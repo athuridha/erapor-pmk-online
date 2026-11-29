@@ -52,8 +52,24 @@ export interface CustomTeks {
 	namaSekolah: string;
 	/** NPSN pada kop (kosong = pakai data master sekolah). */
 	npsn: string;
-	/** Alamat sekolah pada kop (kosong = pakai data master sekolah). */
+	/** Teks jenjang di halaman Cover (kosong = pakai data master sekolah). */
+	jenjang: string;
+	/** Alamat sekolah satu baris pada kop (kosong = pakai data master sekolah). */
 	alamat: string;
+	/** Rincian alamat jalan pada Cover biodata sekolah. */
+	alamatJalan: string;
+	/** Kode pos sekolah pada Cover biodata sekolah. */
+	kodePos: string;
+	/** Desa / Kelurahan pada Cover biodata sekolah. */
+	desa: string;
+	/** Kecamatan pada Cover biodata sekolah. */
+	kecamatan: string;
+	/** Kabupaten / Kota pada Cover biodata sekolah. */
+	kabupaten: string;
+	/** Provinsi pada Cover biodata sekolah. */
+	provinsi: string;
+	/** Website sekolah pada Cover biodata sekolah. */
+	website: string;
 	/** Email sekolah pada kop (kosong = pakai data master sekolah). */
 	email: string;
 	/** Kota penutup (kosong = pakai data master sekolah). */
@@ -115,7 +131,15 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 	teks: {
 		namaSekolah: '',
 		npsn: '',
+		jenjang: '',
 		alamat: '',
+		alamatJalan: '',
+		kodePos: '',
+		desa: '',
+		kecamatan: '',
+		kabupaten: '',
+		provinsi: '',
+		website: '',
 		email: '',
 		kota: '',
 		labelMengetahui: 'Mengetahui',
@@ -210,7 +234,15 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 		teks: {
 			namaSekolah: teks(teksRaw.namaSekolah),
 			npsn: teks(teksRaw.npsn),
+			jenjang: teks(teksRaw.jenjang),
 			alamat: teks(teksRaw.alamat),
+			alamatJalan: teks(teksRaw.alamatJalan),
+			kodePos: teks(teksRaw.kodePos),
+			desa: teks(teksRaw.desa),
+			kecamatan: teks(teksRaw.kecamatan),
+			kabupaten: teks(teksRaw.kabupaten),
+			provinsi: teks(teksRaw.provinsi),
+			website: teks(teksRaw.website),
 			email: teks(teksRaw.email),
 			kota: teks(teksRaw.kota),
 			labelMengetahui: teks(teksRaw.labelMengetahui, DEFAULT_CUSTOM_CETAK.teks.labelMengetahui),
@@ -300,22 +332,114 @@ ${padding ? `table td, table th { padding: ${padding} !important; }` : ''}
 }
 
 /**
+ * Bersihkan override identitas sekolah yang tersinkron langsung ke tabel
+ * `sekolah` & `alamat` supaya data master selalu menjadi sumber tunggal.
+ */
+export function clearSchoolSyncCustomFields(
+	custom: CustomCetak,
+	options: { keepSingleLineAlamat?: boolean } = {}
+): CustomCetak {
+	return {
+		...custom,
+		teks: {
+			...custom.teks,
+			namaSekolah: '',
+			npsn: '',
+			jenjang: '',
+			alamat: options.keepSingleLineAlamat ? custom.teks.alamat : '',
+			alamatJalan: '',
+			kodePos: '',
+			desa: '',
+			kecamatan: '',
+			kabupaten: '',
+			provinsi: '',
+			website: '',
+			email: '',
+			kota: ''
+		}
+	};
+}
+
+/**
  * Terapkan teks/gambar kustom ke data cetak. Nilai kosong berarti pakai
  * data master sekolah, jadi tidak ada perubahan tampilan.
  */
 export function terapkanCustom<T extends Record<string, unknown>>(
 	data: T,
 	custom: CustomCetak,
-	docType: DokumenCetak
+	docType: DokumenCetak,
+	options: { explicitDraft?: boolean } = {}
 ): T {
 	const hasil: Record<string, unknown> = { ...data };
 	const sekolah = (hasil.sekolah ?? {}) as Record<string, unknown>;
 	const overrideSekolah: Record<string, unknown> = { ...sekolah };
+	const explicitDraft = options.explicitDraft === true;
 
 	if (custom.teks.namaSekolah.trim()) overrideSekolah.nama = custom.teks.namaSekolah.trim();
 	if (custom.teks.npsn.trim()) overrideSekolah.npsn = custom.teks.npsn.trim();
-	if (custom.teks.email.trim()) overrideSekolah.email = custom.teks.email.trim();
-	if (custom.teks.alamat.trim()) overrideSekolah.alamat = custom.teks.alamat.trim();
+	if (explicitDraft) {
+		overrideSekolah.jenjangCustom = custom.teks.jenjang.trim() || null;
+		overrideSekolah.website = custom.teks.website.trim() || null;
+		overrideSekolah.email = custom.teks.email.trim() || null;
+	} else {
+		if (custom.teks.jenjang.trim()) overrideSekolah.jenjangCustom = custom.teks.jenjang.trim();
+		if (custom.teks.website.trim()) overrideSekolah.website = custom.teks.website.trim();
+		if (custom.teks.email.trim()) overrideSekolah.email = custom.teks.email.trim();
+	}
+
+	const existingAlamat = overrideSekolah.alamat;
+	if (existingAlamat && typeof existingAlamat === 'object') {
+		const prev = existingAlamat as Record<string, unknown>;
+		overrideSekolah.alamat = explicitDraft
+			? {
+					...prev,
+					jalan: custom.teks.alamatJalan.trim(),
+					kodePos: custom.teks.kodePos.trim() || null,
+					desa: custom.teks.desa.trim(),
+					kecamatan: custom.teks.kecamatan.trim(),
+					kabupaten: custom.teks.kabupaten.trim(),
+					provinsi: custom.teks.provinsi.trim() || null
+				}
+			: {
+					...prev,
+					jalan:
+						custom.teks.alamatJalan !== ''
+							? custom.teks.alamatJalan.trim()
+							: String(prev.jalan ?? ''),
+					kodePos:
+						custom.teks.kodePos !== ''
+							? custom.teks.kodePos.trim() || null
+							: (prev.kodePos ?? null),
+					desa: custom.teks.desa !== '' ? custom.teks.desa.trim() : String(prev.desa ?? ''),
+					kecamatan:
+						custom.teks.kecamatan !== ''
+							? custom.teks.kecamatan.trim()
+							: String(prev.kecamatan ?? ''),
+					kabupaten:
+						custom.teks.kabupaten !== ''
+							? custom.teks.kabupaten.trim()
+							: String(prev.kabupaten ?? ''),
+					provinsi:
+						custom.teks.provinsi !== ''
+							? custom.teks.provinsi.trim() || null
+							: (prev.provinsi ?? null)
+				};
+	} else {
+		const composedParts = [
+			custom.teks.alamatJalan,
+			custom.teks.desa,
+			custom.teks.kecamatan,
+			custom.teks.kabupaten,
+			custom.teks.provinsi
+		]
+			.map((p) => p.trim())
+			.filter(Boolean);
+		if (custom.teks.alamat.trim()) {
+			overrideSekolah.alamat = custom.teks.alamat.trim();
+		} else if (composedParts.length > 0) {
+			overrideSekolah.alamat = composedParts.join(', ');
+		}
+	}
 
 	if (custom.gambar.logo) {
 		overrideSekolah.logoSrc = custom.gambar.logo;

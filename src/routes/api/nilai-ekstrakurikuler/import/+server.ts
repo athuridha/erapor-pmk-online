@@ -1,12 +1,11 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import db from '$lib/server/db';
+import { resolveEkstrakurikulerPeserta } from '$lib/server/ekstrakurikuler-anggota';
 import {
 	tableAsesmenEkstrakurikuler,
 	tableEkstrakurikuler,
 	tableEkstrakurikulerTujuan,
-	tableKelas,
-	tableMurid,
-	tableMuridEkstrakurikuler
+	tableKelas
 } from '$lib/server/db/schema';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { type EkstrakurikulerNilaiKategori } from '$lib/ekstrakurikuler';
@@ -145,28 +144,14 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			colToTujuanMap.set(3 + i, tujuanList[i].id);
 		}
 
-		// Get target students (enrolled cross-class members in Pembina mode, or active class students)
-		let allMurid: Array<{ id: number; nama: string }> = [];
-		if (isPembinaUser && kelasId === 0) {
-			const anggota = await db
-				.select({ id: tableMurid.id, nama: tableMurid.nama })
-				.from(tableMuridEkstrakurikuler)
-				.innerJoin(tableMurid, eq(tableMuridEkstrakurikuler.muridId, tableMurid.id))
-				.where(eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikulerId));
-			if (anggota.length > 0 || ekstrakurikuler.semuaKelas === 1) {
-				allMurid = anggota;
-			} else {
-				allMurid = await db.query.tableMurid.findMany({
-					columns: { id: true, nama: true },
-					where: eq(tableMurid.kelasId, ekstrakurikuler.kelasId)
-				});
-			}
-		} else {
-			allMurid = await db.query.tableMurid.findMany({
-				columns: { id: true, nama: true },
-				where: eq(tableMurid.kelasId, kelasId)
-			});
-		}
+		// Get target students (enrolled participants when configured, or active class fallback)
+		const allMurid = (
+			await resolveEkstrakurikulerPeserta({
+				ekstrakurikuler,
+				kelasId,
+				isPembinaAllClasses: isPembinaUser && kelasId === 0
+			})
+		).map(({ id, nama }) => ({ id, nama }));
 
 		const muridByName = new Map(allMurid.map((m) => [m.nama.trim().toLowerCase(), m.id]));
 

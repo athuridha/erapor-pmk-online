@@ -54,3 +54,124 @@ export function isGraduatingFase(fase: string): boolean {
 export function isGraduatingGrade(tingkat: number | null): boolean {
 	return tingkat !== null && GRADUATING_GRADES.includes(tingkat);
 }
+
+const ARABIC_TO_ROMAN: Record<number, string> = {
+	1: 'I',
+	2: 'II',
+	3: 'III',
+	4: 'IV',
+	5: 'V',
+	6: 'VI',
+	7: 'VII',
+	8: 'VIII',
+	9: 'IX',
+	10: 'X',
+	11: 'XI',
+	12: 'XII'
+};
+
+export type KelasKelompokInfo = {
+	key: string;
+	tingkatOrder: number;
+	tingkatLabel: string;
+	jurusan: string | null;
+	label: string;
+};
+
+/**
+ * Group parallel classes into grade + major clusters (e.g. `X RPL 1` &
+ * `X RPL 2` -> tingkat `X`, jurusan `RPL`).
+ */
+export function parseKelasKelompok(namaKelas: string): KelasKelompokInfo {
+	const cleaned = namaKelas
+		.replace(/^kelas\s+/i, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	const tokens = cleaned.split(/[\s-]+/).filter(Boolean);
+	const tingkatNum = parseTingkat(namaKelas);
+	const firstUpper = tokens[0]?.toUpperCase() ?? '';
+	const tingkatLabel =
+		tingkatNum != null
+			? (ARABIC_TO_ROMAN[tingkatNum] ?? String(tingkatNum))
+			: firstUpper || 'Lainnya';
+
+	const restTokens = tingkatNum != null ? tokens.slice(1) : tokens;
+	// Drop trailing class index (e.g. "1", "2") or trailing single-letter section ("A", "B")
+	while (restTokens.length > 0 && /^\d+$/.test(restTokens[restTokens.length - 1])) {
+		restTokens.pop();
+	}
+	if (
+		restTokens.length > 0 &&
+		restTokens[restTokens.length - 1].length === 1 &&
+		/^[A-Z]$/i.test(restTokens[restTokens.length - 1])
+	) {
+		restTokens.pop();
+	}
+
+	const jurusanRaw = restTokens.join(' ').trim();
+	const jurusan = jurusanRaw || null;
+	const key = `${tingkatLabel}::${jurusan ? jurusan.toUpperCase() : '_'}`;
+	const label = jurusan ? `Kelas ${tingkatLabel} · Jurusan ${jurusan}` : `Kelas ${tingkatLabel}`;
+
+	return {
+		key,
+		tingkatOrder: tingkatNum ?? 999,
+		tingkatLabel,
+		jurusan,
+		label
+	};
+}
+
+export type KelompokKelas = KelasKelompokInfo & {
+	kelasIds: number[];
+	kelasNames: string[];
+};
+
+/** Build sorted grade + major clusters from a list of class rows. */
+export function buildKelompokKelasList<T extends { id: number; nama: string }>(
+	kelasRows: T[]
+): KelompokKelas[] {
+	const map = new Map<string, KelompokKelas>();
+	for (const k of kelasRows) {
+		const info = parseKelasKelompok(k.nama);
+		let group = map.get(info.key);
+		if (!group) {
+			group = {
+				...info,
+				kelasIds: [],
+				kelasNames: []
+			};
+			map.set(info.key, group);
+		}
+		group.kelasIds.push(k.id);
+		group.kelasNames.push(k.nama);
+	}
+	return [...map.values()].sort((a, b) => {
+		if (a.tingkatOrder !== b.tingkatOrder) return a.tingkatOrder - b.tingkatOrder;
+		if (a.tingkatLabel !== b.tingkatLabel)
+			return a.tingkatLabel.localeCompare(b.tingkatLabel, 'id');
+		return (a.jurusan ?? '').localeCompare(b.jurusan ?? '', 'id');
+	});
+}
+
+/** Pick active group from explicit query key, fallback kelas id, active class, or first group. */
+export function resolveSelectedKelompok(
+	kelompokList: KelompokKelas[],
+	opts: {
+		requestedKey?: string | null;
+		requestedKelasId?: number | null;
+		activeKelasId?: number | null;
+	} = {}
+): KelompokKelas | null {
+	if (!kelompokList.length) return null;
+	if (opts.requestedKey) {
+		const byKey = kelompokList.find((g) => g.key === opts.requestedKey);
+		if (byKey) return byKey;
+	}
+	const targetKelasId = opts.requestedKelasId ?? opts.activeKelasId ?? null;
+	if (targetKelasId) {
+		const byKelas = kelompokList.find((g) => g.kelasIds.includes(targetKelasId));
+		if (byKelas) return byKelas;
+	}
+	return kelompokList[0] ?? null;
+}

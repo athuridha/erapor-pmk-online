@@ -1,0 +1,340 @@
+import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
+import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
+import {
+	tableEkstrakurikuler,
+	tableKelas,
+	tableMurid,
+	tableMuridEkstrakurikuler
+} from '$lib/server/db/schema';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+
+export type AnggotaMuridOption = {
+	id: number;
+	nama: string;
+	nis: string;
+	kelasId: number;
+	kelasNama: string;
+};
+
+export type AnggotaEkstraModalPayload = {
+	ekstra: {
+		id: number;
+		nama: string;
+		semuaKelas: boolean;
+		kelasId: number;
+		pembinaUserId: number | null;
+	};
+	murid: AnggotaMuridOption[];
+	kelas: Array<{ id: number; nama: string }>;
+	anggotaAwal: number[];
+	scopeKelasId: number | null;
+};
+
+/**
+ * Load candidate active students and current enrollment IDs for an
+ * extracurricular. When `restrictKelasIds` is provided (e.g. Wali Kelas),
+ * only students in those classes are listed and managed.
+ */
+export async function loadEkstrakurikulerAnggota(params: {
+	sekolahId: number;
+	ekstrakurikulerId: number;
+	scopeKelasId?: number | null;
+	restrictKelasIds?: number[] | null;
+}): Promise<AnggotaEkstraModalPayload | null> {
+	await ensureEkstrakurikulerSchema();
+	const { sekolahId, ekstrakurikulerId, scopeKelasId = null, restrictKelasIds = null } = params;
+
+	const [ekstraRow] = await db
+		.select({
+			id: tableEkstrakurikuler.id,
+			nama: tableEkstrakurikuler.nama,
+			semuaKelas: tableEkstrakurikuler.semuaKelas,
+			kelasId: tableEkstrakurikuler.kelasId,
+			pembinaUserId: tableEkstrakurikuler.pembinaUserId
+		})
+		.from(tableEkstrakurikuler)
+		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+		.where(and(eq(tableEkstrakurikuler.id, ekstrakurikulerId), eq(tableKelas.sekolahId, sekolahId)))
+		.limit(1);
+
+	if (!ekstraRow) return null;
+
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const allowedKelasIds = restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
+
+	const kelasCondition = allowedKelasIds
+		? and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, allowedKelasIds))
+		: academic.activeSemesterId
+			? and(
+					eq(tableKelas.sekolahId, sekolahId),
+					eq(tableKelas.semesterId, academic.activeSemesterId)
+				)
+			: eq(tableKelas.sekolahId, sekolahId);
+
+	const kelasRows = await db
+		.select({ id: tableKelas.id, nama: tableKelas.nama })
+		.from(tableKelas)
+		.where(kelasCondition)
+		.orderBy(asc(tableKelas.nama));
+
+	const kelasIds = kelasRows.map((k) => k.id);
+	const muridRows = kelasIds.length
+		? await db
+				.select({
+					id: tableMurid.id,
+					nama: tableMurid.nama,
+					nis: tableMurid.nis,
+					kelasId: tableMurid.kelasId,
+					kelasNama: tableKelas.nama
+				})
+				.from(tableMurid)
+				.innerJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
+				.where(
+					and(
+						eq(tableMurid.sekolahId, sekolahId),
+						inArray(tableMurid.kelasId, kelasIds),
+						eq(tableMurid.status, 'aktif')
+					)
+				)
+				.orderBy(asc(tableKelas.nama), asc(tableMurid.nama))
+		: [];
+
+	const visibleMuridSet = new Set(muridRows.map((m) => m.id));
+	const existingRows = await db
+		.select({ muridId: tableMuridEkstrakurikuler.muridId })
+		.from(tableMuridEkstrakurikuler)
+		.where(eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikulerId));
+
+	const anggotaAwal = existingRows.map((r) => r.muridId).filter((id) => visibleMuridSet.has(id));
+
+	return {
+		ekstra: {
+			id: ekstraRow.id,
+			nama: ekstraRow.nama,
+			semuaKelas: ekstraRow.semuaKelas === 1,
+			kelasId: ekstraRow.kelasId,
+			pembinaUserId: ekstraRow.pembinaUserId ?? null
+		},
+		murid: muridRows,
+		kelas: kelasRows,
+		anggotaAwal,
+		scopeKelasId: allowedKelasIds?.length === 1 ? allowedKelasIds[0] : scopeKelasId
+	};
+}
+
+/**
+ * Persist extracurricular members. When `restrictKelasIds` is provided, only
+ * members within those classes are replaced so other classes stay intact.
+ */
+export async function saveEkstrakurikulerAnggota(params: {
+	sekolahId: number;
+	ekstrakurikulerId: number;
+	muridIds: number[];
+	restrictKelasIds?: number[] | null;
+}): Promise<{ message?: string; fail?: string; count?: number }> {
+	await ensureEkstrakurikulerSchema();
+	const { sekolahId, ekstrakurikulerId, muridIds, restrictKelasIds = null } = params;
+
+	const [ekstra] = await db
+		.select({ id: tableEkstrakurikuler.id, nama: tableEkstrakurikuler.nama })
+		.from(tableEkstrakurikuler)
+		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+		.where(and(eq(tableEkstrakurikuler.id, ekstrakurikulerId), eq(tableKelas.sekolahId, sekolahId)))
+		.limit(1);
+	if (!ekstra) return { fail: 'Ekstrakurikuler tidak ditemukan.' };
+
+	const scopedKelas = restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
+	const dedupedInput = [...new Set(muridIds.filter((id) => Number.isInteger(id) && id > 0))];
+
+	const validIds = dedupedInput.length
+		? (
+				await queryInChunks(dedupedInput, (ids) =>
+					db
+						.select({ id: tableMurid.id })
+						.from(tableMurid)
+						.where(
+							scopedKelas
+								? and(
+										eq(tableMurid.sekolahId, sekolahId),
+										inArray(tableMurid.id, ids),
+										inArray(tableMurid.kelasId, scopedKelas)
+									)
+								: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids))
+						)
+				)
+			).map((r) => r.id)
+		: [];
+
+	const now = new Date().toISOString();
+
+	try {
+		await db.transaction(async (tx) => {
+			const existingRows = await tx
+				.select({
+					muridId: tableMuridEkstrakurikuler.muridId,
+					kelasId: tableMurid.kelasId
+				})
+				.from(tableMuridEkstrakurikuler)
+				.innerJoin(tableMurid, eq(tableMuridEkstrakurikuler.muridId, tableMurid.id))
+				.where(eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikulerId));
+
+			const scopedExisting = scopedKelas
+				? existingRows.filter((r) => scopedKelas.includes(r.kelasId))
+				: existingRows;
+
+			const lamaSet = new Set(scopedExisting.map((r) => r.muridId));
+			const baruSet = new Set(validIds);
+			const hapus = [...lamaSet].filter((id) => !baruSet.has(id));
+			const tambah = validIds.filter((id) => !lamaSet.has(id));
+
+			if (hapus.length) {
+				await runInChunks(hapus, (muridChunk) =>
+					tx
+						.delete(tableMuridEkstrakurikuler)
+						.where(
+							and(
+								eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikulerId),
+								inArray(tableMuridEkstrakurikuler.muridId, muridChunk)
+							)
+						)
+				);
+			}
+			if (tambah.length) {
+				for (const muridChunk of chunk(tambah, 40)) {
+					await tx.insert(tableMuridEkstrakurikuler).values(
+						muridChunk.map((muridId) => ({
+							muridId,
+							ekstrakurikulerId,
+							createdAt: now
+						}))
+					);
+				}
+			}
+
+			await tx
+				.update(tableEkstrakurikuler)
+				.set({ pesertaConfigured: 1, updatedAt: now })
+				.where(eq(tableEkstrakurikuler.id, ekstrakurikulerId));
+		});
+	} catch (err) {
+		return {
+			fail: err instanceof Error ? err.message : 'Gagal menyimpan peserta ekstrakurikuler.'
+		};
+	}
+
+	return {
+		message: `Peserta ${ekstra.nama} berhasil disimpan (${validIds.length} murid).`,
+		count: validIds.length
+	};
+}
+
+/**
+ * Count registered members per extracurricular, optionally scoped to one class.
+ */
+export async function getEkstrakurikulerMemberCounts(
+	ekstrakurikulerIds: number[],
+	scopeKelasId?: number | null
+): Promise<Map<number, number>> {
+	const counts = new Map<number, number>();
+	if (!ekstrakurikulerIds.length) return counts;
+
+	const rows = await queryInChunks(ekstrakurikulerIds, (ids) =>
+		db
+			.select({
+				ekstrakurikulerId: tableMuridEkstrakurikuler.ekstrakurikulerId,
+				total: sql<number>`count(*)`
+			})
+			.from(tableMuridEkstrakurikuler)
+			.innerJoin(tableMurid, eq(tableMuridEkstrakurikuler.muridId, tableMurid.id))
+			.where(
+				scopeKelasId
+					? and(
+							inArray(tableMuridEkstrakurikuler.ekstrakurikulerId, ids),
+							eq(tableMurid.kelasId, scopeKelasId),
+							eq(tableMurid.status, 'aktif')
+						)
+					: and(
+							inArray(tableMuridEkstrakurikuler.ekstrakurikulerId, ids),
+							eq(tableMurid.status, 'aktif')
+						)
+			)
+			.groupBy(tableMuridEkstrakurikuler.ekstrakurikulerId)
+	);
+
+	for (const row of rows) {
+		counts.set(row.ekstrakurikulerId, Number(row.total ?? 0));
+	}
+	return counts;
+}
+
+/**
+ * Resolve students shown in `/nilai-ekstrakurikuler`, template download, and
+ * Excel import. When participant membership has been configured (or rows exist
+ * in `murid_ekstrakurikuler`), only enrolled students are returned so
+ * non-participating students are excluded.
+ */
+export async function resolveEkstrakurikulerPeserta(params: {
+	ekstrakurikuler: {
+		id: number;
+		kelasId: number;
+		semuaKelas: number;
+		pesertaConfigured?: number | null;
+	};
+	kelasId: number;
+	isPembinaAllClasses: boolean;
+}): Promise<Array<{ id: number; nama: string; kelasNama: string | null }>> {
+	await ensureEkstrakurikulerSchema();
+	const { ekstrakurikuler, kelasId, isPembinaAllClasses } = params;
+
+	const enrolledAll = await db
+		.select({
+			id: tableMurid.id,
+			nama: tableMurid.nama,
+			kelasId: tableMurid.kelasId,
+			kelasNama: tableKelas.nama
+		})
+		.from(tableMuridEkstrakurikuler)
+		.innerJoin(tableMurid, eq(tableMuridEkstrakurikuler.muridId, tableMurid.id))
+		.innerJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
+		.where(
+			and(
+				eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikuler.id),
+				eq(tableMurid.status, 'aktif')
+			)
+		)
+		.orderBy(asc(tableKelas.nama), asc(tableMurid.nama));
+
+	const isConfigured = ekstrakurikuler.pesertaConfigured === 1 || enrolledAll.length > 0;
+
+	if (isPembinaAllClasses) {
+		if (isConfigured || ekstrakurikuler.semuaKelas === 1) {
+			return enrolledAll.map(({ id, nama, kelasNama }) => ({ id, nama, kelasNama }));
+		}
+		const fallback = await db
+			.select({
+				id: tableMurid.id,
+				nama: tableMurid.nama,
+				kelasNama: tableKelas.nama
+			})
+			.from(tableMurid)
+			.innerJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
+			.where(and(eq(tableMurid.kelasId, ekstrakurikuler.kelasId), eq(tableMurid.status, 'aktif')))
+			.orderBy(asc(tableMurid.nama));
+		return fallback;
+	}
+
+	if (isConfigured) {
+		return enrolledAll
+			.filter((m) => m.kelasId === kelasId)
+			.map(({ id, nama }) => ({ id, nama, kelasNama: null }));
+	}
+
+	const classRows = await db.query.tableMurid.findMany({
+		columns: { id: true, nama: true },
+		where: and(eq(tableMurid.kelasId, kelasId), eq(tableMurid.status, 'aktif')),
+		orderBy: asc(tableMurid.nama)
+	});
+	return classRows.map((r) => ({ id: r.id, nama: r.nama, kelasNama: null }));
+}

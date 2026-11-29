@@ -48,23 +48,43 @@ export const POST = (async ({ request, locals, url }) => {
 	previewUrl.searchParams.set('bg_logo', '1');
 
 	let html: string;
+	const previewOpts = { explicitDraft: true };
 	if (doc === 'cover') {
 		const payload = await getCoverPreviewPayload({ locals, url: previewUrl });
-		html = renderHTMLWithCustom('cover', payload.coverData as never, undefined, custom);
+		html = renderHTMLWithCustom(
+			'cover',
+			payload.coverData as never,
+			undefined,
+			custom,
+			previewOpts
+		);
 	} else if (doc === 'biodata') {
 		const payload = await getBiodataPreviewPayload({ locals, url: previewUrl });
-		html = renderHTMLWithCustom('biodata', payload.biodataData as never, undefined, custom);
+		html = renderHTMLWithCustom(
+			'biodata',
+			payload.biodataData as never,
+			undefined,
+			custom,
+			previewOpts
+		);
 	} else if (doc === 'piagam') {
 		const payload = await getPiagamPreviewPayload({ locals, url: previewUrl });
 		html = renderHTMLWithCustom(
 			'piagam',
 			payload.piagamData as never,
 			body.template ?? '1',
-			custom
+			custom,
+			previewOpts
 		);
 	} else {
 		const payload = await getRaporPreviewPayload({ locals, url: previewUrl });
-		html = renderHTMLWithCustom('rapor', payload.raporData as never, undefined, custom);
+		html = renderHTMLWithCustom(
+			'rapor',
+			payload.raporData as never,
+			undefined,
+			custom,
+			previewOpts
+		);
 	}
 
 	// Pakai pipeline yang sama dengan PDF (PagedJS + print media) agar preview

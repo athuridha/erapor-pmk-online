@@ -50,6 +50,95 @@ export const nauganHeaderByKey: Record<NauganKey, [string, string]> = {
 	kemenag: ['KEMENTERIAN AGAMA', 'REPUBLIK INDONESIA']
 };
 
+export function resolveNaunganLabel(naungan?: string | null): string {
+	const raw = (naungan ?? '').trim();
+	if (!raw) return '-';
+	const lower = raw.toLowerCase() as NauganKey;
+	if (lower in nauganLabelByKey) return nauganLabelByKey[lower];
+	return raw;
+}
+
+export function resolveNaunganHeaderLines(naungan?: string | null): string[] {
+	const raw = (naungan ?? '').trim();
+	if (!raw) return [...nauganHeaderByKey.kemendikbud];
+	const lower = raw.toLowerCase();
+	if (lower in nauganHeaderByKey) return [...nauganHeaderByKey[lower as NauganKey]];
+	const matchedOpt = nauganOptions.find((o) => o.label.toLowerCase() === lower);
+	if (matchedOpt) return [...nauganHeaderByKey[matchedOpt.key]];
+	return [raw.toUpperCase()];
+}
+
+export type BaseJenjang = 'sd' | 'smp' | 'sma' | 'slb' | 'pkbm' | 'srt';
+
+export function resolveJenjangLabel(
+	jenjangPendidikan?: string | null,
+	jenjangVariant?: string | null
+): string {
+	const variant = (jenjangVariant ?? '').trim();
+	if (variant) {
+		for (const group of Object.values(jenjangPendidikanSederajat)) {
+			const found = group.find((v) => v.key.toLowerCase() === variant.toLowerCase());
+			if (found) return found.label;
+		}
+		return variant;
+	}
+	const base = (jenjangPendidikan ?? '').trim().toLowerCase() as BaseJenjang;
+	if (base && base in jenjangPendidikanSederajat) {
+		return jenjangPendidikanSederajat[base][0]?.label ?? base.toUpperCase();
+	}
+	return '';
+}
+
+export function resolveJenjangInfo(
+	input?: string | null,
+	fallbackBase: BaseJenjang = 'sma'
+): { jenjangPendidikan: BaseJenjang; jenjangVariant: string | null; label: string } {
+	const raw = (input ?? '').trim();
+	if (!raw) {
+		return {
+			jenjangPendidikan: fallbackBase,
+			jenjangVariant: fallbackBase,
+			label: resolveJenjangLabel(fallbackBase, fallbackBase)
+		};
+	}
+	const lower = raw.toLowerCase();
+	for (const [groupKey, list] of Object.entries(jenjangPendidikanSederajat)) {
+		const found = list.find(
+			(item) => item.key.toLowerCase() === lower || item.label.toLowerCase() === lower
+		);
+		if (found) {
+			return {
+				jenjangPendidikan: groupKey as BaseJenjang,
+				jenjangVariant: found.key,
+				label: found.label
+			};
+		}
+	}
+	let inferredBase: BaseJenjang = fallbackBase;
+	if (/\b(sd|mi|srd|sekolah dasar|ibtidaiyah)\b/i.test(raw)) inferredBase = 'sd';
+	else if (/\b(smp|mts|srmp|pertama|tsanawiyah)\b/i.test(raw)) inferredBase = 'smp';
+	else if (/\b(slb|luar biasa)\b/i.test(raw)) inferredBase = 'slb';
+	else if (/\b(pkbm|skb|kesetaraan)\b/i.test(raw)) inferredBase = 'pkbm';
+	else if (/\b(srt|terintegrasi)\b/i.test(raw)) inferredBase = 'srt';
+	else if (/\b(sma|smk|ma|mak|srma|kejuruan|atas|aliyah)\b/i.test(raw)) inferredBase = 'sma';
+	return {
+		jenjangPendidikan: inferredBase,
+		jenjangVariant: raw,
+		label: raw
+	};
+}
+
+export function normalizeStatusKepalaValue(input?: string | null): string {
+	const raw = (input ?? '').trim();
+	if (!raw) return 'definitif';
+	const lower = raw.toLowerCase();
+	if (lower === 'definitif') return 'definitif';
+	if (lower === 'plt' || lower.startsWith('plt ') || lower.includes('pelaksana tugas')) {
+		return 'plt';
+	}
+	return raw;
+}
+
 const KOP_FALLBACK = '\u2014';
 
 /**
@@ -61,20 +150,21 @@ const KOP_FALLBACK = '\u2014';
  */
 export function getKopSuratLines(input: {
 	jenjangVariant?: string | null;
-	naungan?: NauganKey | null;
+	naungan?: string | null;
 	kabupaten: string;
 	provinsi?: string | null;
 }): string[] {
-	const variant = input.jenjangVariant ?? '';
+	const variant = (input.jenjangVariant ?? '').toLowerCase();
 	const upper = (v: string | null | undefined) => (v ? v.toUpperCase() : KOP_FALLBACK);
 	const kabupaten = upper(input.kabupaten);
 	const provinsi = upper(input.provinsi);
-	const naunganLabel = upper(nauganLabelByKey[input.naungan ?? 'kemendikbud']);
+	const naunganResolved = resolveNaunganLabel(input.naungan ?? 'kemendikbud');
+	const naunganLabel = naunganResolved === '-' ? KOP_FALLBACK : naunganResolved.toUpperCase();
 
 	if (['srd', 'srmp', 'srma', 'srt'].includes(variant)) {
 		return [naunganLabel];
 	}
-	if (['slb', 'sma', 'smk'].includes(variant)) {
+	if (['slb', 'sma', 'smk'].includes(variant) || /\b(smk|sma|slb|kejuruan)\b/i.test(variant)) {
 		const daerah = provinsi === KOP_FALLBACK ? kabupaten : provinsi;
 		return [`PEMERINTAH ${daerah}`, 'DINAS PENDIDIKAN DAN KEBUDAYAAN'];
 	}

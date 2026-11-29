@@ -1,11 +1,10 @@
 import db from '$lib/server/db';
 import {
 	tableEkstrakurikuler,
-	tableMurid,
-	tableMuridEkstrakurikuler,
 	tableKelas,
 	tableEkstrakurikulerTujuan
 } from '$lib/server/db/schema';
+import { resolveEkstrakurikulerPeserta } from '$lib/server/ekstrakurikuler-anggota';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
@@ -73,36 +72,20 @@ export async function POST({ request, locals }) {
 			orderBy: asc(tableEkstrakurikulerTujuan.createdAt)
 		});
 
-		let muridList: Array<{ id: number; nama: string }> = [];
-		let subtitleKelas = 'Kelas';
-		if (isPembinaUser && kelasId === 0) {
-			const anggota = await db
-				.select({ id: tableMurid.id, nama: tableMurid.nama })
-				.from(tableMuridEkstrakurikuler)
-				.innerJoin(tableMurid, eq(tableMuridEkstrakurikuler.muridId, tableMurid.id))
-				.where(eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikulerId))
-				.orderBy(asc(tableMurid.nama));
-			if (anggota.length > 0 || ekstrakurikuler.semuaKelas === 1) {
-				muridList = anggota;
-			} else {
-				muridList = await db.query.tableMurid.findMany({
-					columns: { id: true, nama: true },
-					where: eq(tableMurid.kelasId, ekstrakurikuler.kelasId),
-					orderBy: asc(tableMurid.nama)
-				});
-			}
-			subtitleKelas = 'Anggota Lintas Kelas';
-		} else {
-			muridList = await db.query.tableMurid.findMany({
-				columns: { id: true, nama: true },
-				where: eq(tableMurid.kelasId, kelasId),
-				orderBy: asc(tableMurid.nama)
-			});
-			const kelas = await db.query.tableKelas.findFirst({
+		const isPembinaAllClasses = isPembinaUser && kelasId === 0;
+		const peserta = await resolveEkstrakurikulerPeserta({
+			ekstrakurikuler,
+			kelasId,
+			isPembinaAllClasses
+		});
+		const muridList = peserta.map(({ id, nama }) => ({ id, nama }));
+		let subtitleKelas = 'Anggota Lintas Kelas';
+		if (!isPembinaAllClasses) {
+			const kelasRow = await db.query.tableKelas.findFirst({
 				where: eq(tableKelas.id, kelasId),
 				columns: { nama: true }
 			});
-			subtitleKelas = kelas?.nama ?? 'Kelas';
+			subtitleKelas = kelasRow?.nama ?? 'Kelas';
 		}
 
 		const kelas = { nama: subtitleKelas };

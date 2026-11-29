@@ -6,6 +6,7 @@ import {
 	getTutwuriBwDataUri,
 	customDoc
 } from './shared';
+import { groupMapelForRapor, isSmkJenjang } from '$lib/rapor-kelompok';
 import { parseTingkat, lastGradeOfFase, isGraduatingFase, isGraduatingGrade } from '$lib/tingkat';
 
 export interface RaporPrintData {
@@ -14,6 +15,7 @@ export interface RaporPrintData {
 		alamat: string;
 		bgLogoSrc?: string | null;
 		jenjangVariant?: string | null;
+		jenjangPendidikan?: string | null;
 	};
 	raporPeriode?: 'rts' | 'ras';
 	murid: {
@@ -44,6 +46,9 @@ export interface RaporPrintData {
 	};
 	nilaiIntrakurikuler: Array<{
 		kelompok?: string | null;
+		kelompokRapor?: string | null;
+		dapodikPembelajaranId?: string | null;
+		dapodikIndukPembelajaranId?: string | null;
 		mataPelajaran: string;
 		nilaiAkhir: string;
 		deskripsi: string;
@@ -90,26 +95,10 @@ export function renderRaporHTML(data: RaporPrintData): string {
 			(tingkat === null ? true : lastGradeOfFase[data.rombel.fase ?? ''] === tingkat));
 	const { sakit, izin, tanpaKeterangan } = data.ketidakhadiran;
 
-	const kelompokMap: Record<string, { items: typeof data.nilaiIntrakurikuler }> = {};
-	for (const n of data.nilaiIntrakurikuler) {
-		// Mapel "Belum Dipetakan" (hasil tarikan Dapodik yang belum dipetakan admin)
-		// tidak dicetak di rapor — rapor hanya memuat mapel yang sudah dipetakan.
-		if (n.jenis === 'belum_dipetakan') continue;
-		const jenis = n.jenis || 'wajib';
-		if (!kelompokMap[jenis]) kelompokMap[jenis] = { items: [] };
-		kelompokMap[jenis].items.push(n);
-	}
-
-	const isSMK = data.sekolah.jenjangVariant?.toLowerCase() === 'smk' || true;
-	const jenisLabelText: Record<string, string> = {
-		belum_dipetakan: 'Belum Dipetakan',
-		wajib: isSMK ? 'Mata Pelajaran Umum' : 'Mata Pelajaran Wajib',
-		kejuruan: 'Mata Pelajaran Kejuruan',
-		pilihan: 'Mata Pelajaran Pilihan',
-		mulok: 'Muatan Lokal',
-		pemberdayaan: 'Muatan Pemberdayaan dan Keterampilan'
-	};
-	const jenisOrder = ['wajib', 'kejuruan', 'pilihan', 'mulok', 'pemberdayaan'];
+	const isSMK = isSmkJenjang(data.sekolah.jenjangVariant, data.sekolah.jenjangPendidikan);
+	const raporSections = groupMapelForRapor(data.nilaiIntrakurikuler, {
+		isSmk: isSMK
+	});
 
 	const kepalaStatus =
 		data.kepalaSekolah.statusKepalaSekolah === 'plt' ? 'Plt. Kepala Sekolah' : 'Kepala Sekolah';
@@ -202,8 +191,10 @@ body {
 	background: #f0f0f0;
 }
 .pdf-table .group-header td {
-	font-weight: 600;
+	font-weight: 700;
 	text-align: left;
+	text-transform: uppercase;
+	background: #fafafa;
 }
 
 /* Allow page breaks inside table rows — used for intra/koko/ekstra */
@@ -384,25 +375,22 @@ ${
 		</tr>
 	</thead>
 	<tbody>
-${jenisOrder
-	.filter((j) => kelompokMap[j]?.items.length)
-	.map((jenis, idx) => {
-		const group = kelompokMap[jenis];
-		const letter = String.fromCharCode(65 + idx);
-		return `		<tr class="group-header">
-			<td colspan="4">${letter}. ${jenisLabelText[jenis]}</td>
-		</tr>
-${group.items
+${raporSections
 	.map(
-		(item, i) => `		<tr>
-			<td class="text-center align-top">${i + 1}</td>
-			<td class="align-top">${formatValue(item.mataPelajaran)}</td>
-			<td class="text-center align-top">${formatValue(item.nilaiAkhir)}</td>
-			<td class="align-top">${renderDeskripsi(item.deskripsi)}</td>
+		(section) => `		<tr class="group-header">
+			<td colspan="4">${section.letter}. ${escHtml(section.label)}</td>
+		</tr>
+${section.items
+	.map(
+		(entry) => `		<tr>
+			<td class="text-center align-top">${escHtml(entry.nomor)}</td>
+			<td class="align-top"${entry.isSubItem ? ' style="padding-left:16pt;"' : ''}>${formatValue(entry.item.mataPelajaran)}</td>
+			<td class="text-center align-top">${formatValue(entry.item.nilaiAkhir)}</td>
+			<td class="align-top">${renderDeskripsi(entry.item.deskripsi)}</td>
 		</tr>`
 	)
-	.join('\n')}`;
-	})
+	.join('\n')}`
+	)
 	.join('\n')}
 	</tbody>
 </table>

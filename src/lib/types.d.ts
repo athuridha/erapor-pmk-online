@@ -106,6 +106,7 @@ interface RaporPrintData {
 		alamat: string;
 		bgLogoSrc?: string | null;
 		jenjangVariant?: string | null;
+		jenjangPendidikan?: string | null;
 	};
 	raporPeriode?: 'rts' | 'ras';
 	murid: {
@@ -136,6 +137,9 @@ interface RaporPrintData {
 	};
 	nilaiIntrakurikuler: Array<{
 		kelompok?: string | null;
+		kelompokRapor?: string | null;
+		dapodikPembelajaranId?: string | null;
+		dapodikIndukPembelajaranId?: string | null;
 		mataPelajaran: string;
 		nilaiAkhir: string;
 		deskripsi: string;

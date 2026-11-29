@@ -1,30 +1,87 @@
 import db from '$lib/server/db';
+import { resolveKelompokByKey } from '$lib/server/intrakurikuler-kelompok';
+import { normMapelName } from '$lib/server/dapodik';
 import { tableMataPelajaran, tableTujuanPembelajaran, tableKelas } from '$lib/server/db/schema';
 import { writeAoaToBuffer } from '$lib/utils/excel.js';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { cookieNames } from '$lib/utils';
+import { agamaVariantNames, pksVariantNames } from '$lib/statics';
 
-export async function GET({ cookies }) {
-	const kelasIdCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID) || null;
-	const kelasId = kelasIdCookie ? Number(kelasIdCookie) : null;
-	if (!kelasId || !Number.isFinite(kelasId)) {
-		return new Response(JSON.stringify({ fail: 'Pilih kelas aktif terlebih dahulu.' }), {
-			status: 400
-		});
+const HIDDEN_VARIANT_NAMES = new Set<string>([...agamaVariantNames, ...pksVariantNames]);
+
+export async function GET({ cookies, locals, url }) {
+	const sekolahId = locals.sekolah?.id ?? null;
+	const groupKey = url.searchParams.get('kelompok')?.trim() || null;
+
+	let targetKelasIds: number[] = [];
+	let kelasLabel = 'mapel';
+
+	if (groupKey && sekolahId) {
+		const group = await resolveKelompokByKey(sekolahId, groupKey);
+		if (group) {
+			targetKelasIds = group.kelasIds;
+			kelasLabel = group.jurusan
+				? `Kelas${group.tingkatLabel}-${group.jurusan}`
+				: `Kelas${group.tingkatLabel}`;
+		}
 	}
 
-	const mapelRows = await db.query.tableMataPelajaran.findMany({
-		where: eq(tableMataPelajaran.kelasId, kelasId),
+	if (!targetKelasIds.length) {
+		const kelasIdCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID) || null;
+		const kelasId = kelasIdCookie && kelasIdCookie !== 'semua' ? Number(kelasIdCookie) : null;
+		if (!kelasId || !Number.isFinite(kelasId)) {
+			return new Response(
+				JSON.stringify({ fail: 'Pilih kelompok kelas atau kelas aktif terlebih dahulu.' }),
+				{ status: 400 }
+			);
+		}
+		targetKelasIds = [kelasId];
+		kelasLabel = `kelas-${kelasId}`;
+		try {
+			const kelasRow = await db.query.tableKelas.findFirst({
+				columns: { nama: true },
+				where: eq(tableKelas.id, kelasId)
+			});
+			if (kelasRow?.nama) kelasLabel = kelasRow.nama;
+		} catch {
+			// fallback to kelasId
+		}
+	}
+
+	const rawMapelRows = await db.query.tableMataPelajaran.findMany({
+		where: and(
+			inArray(tableMataPelajaran.kelasId, targetKelasIds),
+			eq(tableMataPelajaran.kategori, 'intrakurikuler')
+		),
 		orderBy: [asc(tableMataPelajaran.jenis), asc(tableMataPelajaran.nama)]
 	});
 
-	const tpRows = await db.query.tableTujuanPembelajaran.findMany({
-		where: inArray(
-			tableTujuanPembelajaran.mataPelajaranId,
-			mapelRows.map((m) => m.id)
-		),
-		orderBy: [asc(tableTujuanPembelajaran.mataPelajaranId), asc(tableTujuanPembelajaran.id)]
+	// Deduplicate across parallel classes while preferring the first class in the group.
+	const primaryKelasId = targetKelasIds[0];
+	rawMapelRows.sort((a, b) => {
+		const aPrimary = a.kelasId === primaryKelasId ? 0 : 1;
+		const bPrimary = b.kelasId === primaryKelasId ? 0 : 1;
+		return aPrimary - bPrimary || a.id - b.id;
 	});
+	const seenNames = new Set<string>();
+	const mapelRows: typeof rawMapelRows = [];
+	for (const row of rawMapelRows) {
+		if (HIDDEN_VARIANT_NAMES.has(row.nama)) continue;
+		const key = normMapelName(row.nama);
+		if (seenNames.has(key)) continue;
+		seenNames.add(key);
+		mapelRows.push(row);
+	}
+
+	const tpRows = mapelRows.length
+		? await db.query.tableTujuanPembelajaran.findMany({
+				where: inArray(
+					tableTujuanPembelajaran.mataPelajaranId,
+					mapelRows.map((m) => m.id)
+				),
+				orderBy: [asc(tableTujuanPembelajaran.mataPelajaranId), asc(tableTujuanPembelajaran.id)]
+			})
+		: [];
 
 	// include Kode column between Mata Pelajaran and Jenis
 	const header = [
@@ -92,22 +149,11 @@ export async function GET({ cookies }) {
 
 	const buffer = await writeAoaToBuffer(rows);
 
-	// include kelas name in filename if possible
-	let kelasLabel = `kelas-${kelasId}`;
-	try {
-		const kelasRow = await db.query.tableKelas.findFirst({
-			columns: { nama: true },
-			where: eq(tableKelas.id, kelasId)
-		});
-		if (kelasRow?.nama) kelasLabel = kelasRow.nama;
-	} catch {
-		// ignore and fallback to kelasId
-	}
 	const safeLabel = kelasLabel
 		.replace(/[\\/:*?"<>|]+/g, '')
 		.replace(/\s+/g, '')
 		.trim();
-	const filename = `mapel-${safeLabel}.xlsx`;
+	const filename = `mapel-${safeLabel || 'intrakurikuler'}.xlsx`;
 
 	return new Response(Buffer.from(buffer), {
 		status: 200,

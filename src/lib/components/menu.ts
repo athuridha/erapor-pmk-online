@@ -53,7 +53,7 @@ export const appMenuItems: MenuItem[] = [
 			{
 				title: 'Ekstrakurikuler',
 				path: '/ekstrakurikuler',
-				tags: ['ekstrakurikuler', 'ekskul', 'tp']
+				tags: ['ekstrakurikuler', 'ekskul', 'tp', 'anggota', 'peserta']
 			},
 			{
 				title: 'Teknik Penilaian',
@@ -197,13 +197,18 @@ export const appMenuItems: MenuItem[] = [
 		]
 	},
 	{
-		title: 'Cetak',
+		title: 'Rapor',
 		icon: 'print',
 		subMenu: [
 			{
 				title: 'Cetak Dokumen',
 				path: '/cetak',
 				tags: ['cetak', 'pdf', 'rapor', 'piagam', 'biodata', 'cover', 'jurnal']
+			},
+			{
+				title: 'Urutan Mapel Rapor',
+				path: '/cetak/urutan-mapel',
+				tags: ['urutan', 'mapel', 'rapor', 'kelompok', 'umum', 'kejuruan', 'mulok']
 			},
 			{
 				title: 'Kustomisasi Cetak',
@@ -235,11 +240,6 @@ export const appMenuItems: MenuItem[] = [
 				title: 'Guru Pengampu',
 				path: '/master-data/pengampu',
 				tags: ['guru pengampu', 'pengampu', 'pembagian tugas', 'guru mapel', 'plotting']
-			},
-			{
-				title: 'Ekstrakurikuler',
-				path: '/master-data/ekstrakurikuler',
-				tags: ['ekstrakurikuler', 'ekskul', 'extracurricular', 'anggota', 'referensi']
 			},
 			{
 				title: 'Akun Pengguna',
@@ -411,11 +411,6 @@ export const menuModulWaliKelas: MenuItem[] = [
 				title: 'Legger',
 				path: '/legger',
 				tags: ['legger', 'leger', 'nilai akhir', 'rekap', 'siswa']
-			},
-			{
-				title: 'Urutan Mapel Kelas',
-				path: '/intrakurikuler',
-				tags: ['urutan', 'mapel', 'intrakurikuler', 'rapor']
 			},
 			{
 				title: 'Kokurikuler',

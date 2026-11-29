@@ -29,6 +29,9 @@ export async function ensureMataPelajaranKategoriSchema() {
 			`ALTER TABLE "mata_pelajaran" ADD COLUMN "kategori" text NOT NULL DEFAULT 'intrakurikuler'`
 		);
 	}
+	if (!(await columnExists('mata_pelajaran', 'kelompok_rapor'))) {
+		await db.$client.execute(`ALTER TABLE "mata_pelajaran" ADD COLUMN "kelompok_rapor" text`);
+	}
 
 	// Seed sekali: mapel uji -> kokurikuler. Flag di app_meta agar tidak menimpa
 	// kategori yang sudah diubah manual oleh pengguna.

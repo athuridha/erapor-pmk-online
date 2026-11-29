@@ -2,7 +2,7 @@
 	import Icon from '$lib/components/icon.svelte';
 	import SekolahModals from '$lib/components/sekolah/modals.svelte';
 	import type { SekolahCard } from '$lib/components/sekolah/types';
-	import { jenjangPendidikanSederajat, nauganLabelByKey } from '$lib/statics.js';
+	import { jenjangPendidikanSederajat, resolveNaunganLabel } from '$lib/statics.js';
 	import { modalRoute } from '$lib/utils';
 
 	import { page } from '$app/state';
@@ -180,7 +180,7 @@
 						<div class="grid grid-cols-1 gap-1 py-2.5 md:grid-cols-3 md:gap-4">
 							<dt class="text-xs font-semibold text-slate-500 dark:text-zinc-400">Naungan</dt>
 							<dd class="text-slate-900 md:col-span-2 dark:text-zinc-100">
-								{nauganLabelByKey[sekolah.naungan as keyof typeof nauganLabelByKey] ?? '-'}
+								{resolveNaunganLabel(sekolah.naungan)}
 							</dd>
 						</div>
 

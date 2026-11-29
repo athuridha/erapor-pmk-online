@@ -1,14 +1,13 @@
 import db from '$lib/server/db';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
 import { ensureAsesmenEkstrakurikulerSchema } from '$lib/server/db/ensure-asesmen-ekstrakurikuler';
+import { resolveEkstrakurikulerPeserta } from '$lib/server/ekstrakurikuler-anggota';
 import {
 	tableAsesmenEkstrakurikuler,
 	tableAuthUser,
 	tableEkstrakurikuler,
 	tableEkstrakurikulerTujuan,
 	tableKelas,
-	tableMurid,
-	tableMuridEkstrakurikuler,
 	tablePegawai
 } from '$lib/server/db/schema';
 import {
@@ -97,6 +96,7 @@ export async function load({ parent, url, depends, locals }) {
 			nama: true,
 			kelasId: true,
 			semuaKelas: true,
+			pesertaConfigured: true,
 			pembinaUserId: true,
 			pembinaNama: true
 		},
@@ -158,43 +158,12 @@ export async function load({ parent, url, depends, locals }) {
 		: null;
 
 	let muridRecords: Array<{ id: number; nama: string; kelasNama: string | null }> = [];
-	if (pembinaMode) {
-		if (selectedEkstrak) {
-			const anggota = await db
-				.select({
-					id: tableMurid.id,
-					nama: tableMurid.nama,
-					kelasNama: tableKelas.nama
-				})
-				.from(tableMuridEkstrakurikuler)
-				.innerJoin(tableMurid, eq(tableMuridEkstrakurikuler.muridId, tableMurid.id))
-				.innerJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
-				.where(eq(tableMuridEkstrakurikuler.ekstrakurikulerId, selectedEkstrak.id))
-				.orderBy(asc(tableKelas.nama), asc(tableMurid.nama));
-
-			if (anggota.length > 0 || selectedEkstrak.semuaKelas === 1) {
-				muridRecords = anggota;
-			} else {
-				const fallback = await db
-					.select({
-						id: tableMurid.id,
-						nama: tableMurid.nama,
-						kelasNama: tableKelas.nama
-					})
-					.from(tableMurid)
-					.innerJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
-					.where(eq(tableMurid.kelasId, selectedEkstrak.kelasId))
-					.orderBy(asc(tableMurid.nama));
-				muridRecords = fallback;
-			}
-		}
-	} else {
-		const rows = await db.query.tableMurid.findMany({
-			columns: { id: true, nama: true },
-			where: eq(tableMurid.kelasId, kelasAktif!.id),
-			orderBy: asc(tableMurid.nama)
+	if (selectedEkstrak) {
+		muridRecords = await resolveEkstrakurikulerPeserta({
+			ekstrakurikuler: selectedEkstrak,
+			kelasId: pembinaMode ? 0 : kelasAktif!.id,
+			isPembinaAllClasses: pembinaMode
 		});
-		muridRecords = rows.map((r) => ({ id: r.id, nama: r.nama, kelasNama: null }));
 	}
 
 	const rawSearch = url.searchParams.get('q')?.trim() ?? '';

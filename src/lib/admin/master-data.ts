@@ -196,6 +196,12 @@ export const MASTER_DATA: MasterData[] = [
 				]
 			},
 			{
+				key: 'kelompok_rapor',
+				label: 'Kelompok di Rapor',
+				tipe: 'teks',
+				placeholder: 'Kosongkan agar mengikuti Jenis (Umum / Kejuruan / Mulok)'
+			},
+			{
 				key: 'kategori',
 				label: 'Kategori',
 				tipe: 'pilihan',
@@ -207,14 +213,14 @@ export const MASTER_DATA: MasterData[] = [
 				]
 			},
 			{ key: 'kode', label: 'Kode', tipe: 'teks', placeholder: 'MTK' },
-			{ key: 'kkm', label: 'KKM', tipe: 'angka', default: 0 },
-			{ key: 'urutan', label: 'Urutan Tampil', tipe: 'angka' }
+			{ key: 'kkm', label: 'KKM', tipe: 'angka', default: 0 }
 		],
 		kolom: [
 			{ key: 'nama', label: 'Mata Pelajaran' },
 			{ key: 'kode', label: 'Kode' },
 			{ key: 'kategori', label: 'Kategori' },
 			{ key: 'jenis', label: 'Jenis' },
+			{ key: 'kelompok_rapor', label: 'Kelompok Rapor' },
 			{ key: 'kkm', label: 'KKM' },
 			{ key: 'kelas', label: 'Kelas / Rombel' },
 			{ key: 'pengampu', label: 'Guru Pengampu' }
@@ -236,6 +242,7 @@ export const MASTER_DATA: MasterData[] = [
 		deskripsi: 'Kegiatan ekstrakurikuler per kelas beserta daftar anggotanya.',
 		ikon: 'layers',
 		tabel: 'ekstrakurikuler',
+		path: '/ekstrakurikuler',
 		fields: [
 			{
 				key: 'nama',

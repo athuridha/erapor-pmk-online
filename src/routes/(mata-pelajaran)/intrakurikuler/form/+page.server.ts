@@ -1,30 +1,42 @@
 import db from '$lib/server/db/index.js';
+import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { normMapelName, resolveReferensiMapelId } from '$lib/server/dapodik';
+import { normalizeKelompokRaporInput } from '$lib/rapor-kelompok';
+import { loadActiveSchoolKelas, resolvePageKelompok } from '$lib/server/intrakurikuler-kelompok';
 import { opsiMapelDapodik } from '$lib/server/dapodik-mapel-options';
 import { tableDapodikPembelajaran, tableKelas, tableMataPelajaran } from '$lib/server/db/schema';
 import { cookieNames, unflattenFormData } from '$lib/utils';
 import { fail } from '@sveltejs/kit';
 import { and, eq, sql } from 'drizzle-orm';
 
-export async function load({ parent, locals }) {
-	const { kelasAktif } = await parent();
+export async function load({ parent, locals, url }) {
+	await ensureMataPelajaranKategoriSchema();
+	const { kelasAktif, daftarKelas: parentDaftarKelas } = await parent();
 	const sekolahId = locals.sekolah?.id;
 
-	const daftarKelas = sekolahId
-		? await db.query.tableKelas.findMany({
-				where: eq(tableKelas.sekolahId, sekolahId),
-				columns: { id: true, nama: true, fase: true },
-				orderBy: (table, { asc }) => [asc(table.nama)]
-			})
-		: [];
+	const daftarKelas = sekolahId ? await loadActiveSchoolKelas(sekolahId) : [];
 
-	const { dapodikMapelList, indukList } = kelasAktif?.id
-		? await opsiMapelDapodik(kelasAktif.id, locals.sekolah)
+	const allowedKelas =
+		(parentDaftarKelas as Array<{ id: number; nama: string; fase?: string | null }> | undefined) ??
+		daftarKelas;
+	const { kelompokList, selectedGroup } = resolvePageKelompok({
+		daftarKelas: allowedKelas,
+		requestedKey: url.searchParams.get('kelompok'),
+		requestedKelasId: Number(url.searchParams.get('kelas_id') ?? 0) || null,
+		activeKelasId: kelasAktif?.id ?? null
+	});
+
+	const repKelasId = kelasAktif?.id ?? selectedGroup?.kelasIds[0] ?? allowedKelas[0]?.id ?? null;
+
+	const { dapodikMapelList, indukList } = repKelasId
+		? await opsiMapelDapodik(repKelasId, locals.sekolah)
 		: { dapodikMapelList: [], indukList: [] };
 	return {
 		meta: { title: `Form Mata Pelajaran` },
 		kelasAktif,
 		daftarKelas,
+		kelompokList,
+		selectedGroup,
 		dapodikMapelList,
 		indukList: indukList.sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
 	};
@@ -37,6 +49,7 @@ export const actions = {
 			nama?: string;
 			nama_lokal?: string;
 			jenis?: string;
+			kelompok_rapor?: string;
 			kkm?: string;
 			kode?: string;
 			induk_pembelajaran_id?: string;
@@ -80,6 +93,7 @@ export const actions = {
 		const nama = formMapel.nama?.trim();
 		const namaLokal = formMapel.nama_lokal?.toString().trim() ?? '';
 		const jenis = formMapel.jenis?.toLowerCase() as MataPelajaran['jenis'] | undefined;
+		const kelompokRapor = normalizeKelompokRaporInput(formMapel.kelompok_rapor);
 		const kkmValue = formMapel.kkm ? Number(formMapel.kkm) : Number.NaN;
 		const kode = formMapel.kode?.toString().trim() ?? '';
 
@@ -139,6 +153,7 @@ export const actions = {
 				nama,
 				namaLokal: namaLokal || null,
 				jenis,
+				kelompokRapor,
 				kkm,
 				kelasId: targetKelasId,
 				kode: kode || null,

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { goto, invalidate } from '$app/navigation';
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
+	import type { KelompokKelas } from '$lib/tingkat';
 	import {
 		agamaMapelNames,
 		agamaParentName,
@@ -25,6 +27,7 @@
 		nama?: string;
 		namaLokal?: string | null;
 		jenis?: MataPelajaran['jenis'];
+		kelompokRapor?: string | null;
 		kkm?: number | null;
 		kode?: string | null;
 		kelas?: KelasLite | null;
@@ -35,6 +38,8 @@
 		mapel?: FormMapel | null;
 		kelasAktif?: KelasLite | null;
 		daftarKelas?: Array<{ id: number; nama: string; fase?: string | null }>;
+		kelompokList?: KelompokKelas[];
+		selectedGroup?: KelompokKelas | null;
 		dapodikMapelList?: Array<{ nama: string; kode: string | null }>;
 		indukList?: Array<{ nama: string; pembelajaranId: string }>;
 	} & Record<string, unknown>;
@@ -44,14 +49,21 @@
 	const mapel = $derived(data?.mapel ?? null);
 	const kelasAktif = $derived(data?.kelasAktif ?? mapel?.kelas ?? null);
 	const daftarKelas = $derived(data?.daftarKelas ?? []);
+	const kelompokList = $derived(data?.kelompokList ?? []);
+	const selectedGroup = $derived(data?.selectedGroup ?? null);
+
+	// svelte-ignore state_referenced_locally
+	let applyToGroup = $state(Boolean(data?.selectedGroup && data.selectedGroup.kelasIds.length > 1));
 
 	// svelte-ignore state_referenced_locally
 	let terpilihKelasIds = $state<number[]>(
-		kelasAktif?.id
-			? [kelasAktif.id]
-			: mode === 'add'
-				? (data.daftarKelas ?? []).map((kelas) => kelas.id)
-				: []
+		data?.selectedGroup?.kelasIds?.length
+			? [...data.selectedGroup.kelasIds]
+			: kelasAktif?.id
+				? [kelasAktif.id]
+				: mode === 'add'
+					? (data.daftarKelas ?? []).map((kelas) => kelas.id)
+					: []
 	);
 
 	const kelasAktifLabel = $derived(
@@ -80,10 +92,13 @@
 					nama_lokal: mapel.namaLokal ?? '',
 					kkm: mapel.kkm ?? '',
 					jenis: mapel.jenis,
+					kelompok_rapor: mapel.kelompokRapor ?? '',
 					kode: mapel.kode ?? ''
 				}
 			: undefined
 	);
+	let localKelompokRapor = $state<string>(untrack(() => String(mapel?.kelompokRapor ?? '')));
+	const kelompokPresetOptions = ['Umum', 'Kejuruan', 'Mata Pelajaran Pilihan', 'Muatan Lokal'];
 	function initialKode(): string {
 		if (mode === 'edit' && isAgamaGroup) return 'PAPB';
 		if (mode === 'edit' && isPksGroup) return 'PKS';
@@ -312,6 +327,30 @@
 						</div>
 					</div>
 
+					<!-- Pilih Cepat per Kelompok Tingkat & Jurusan -->
+					{#if kelompokList.length > 0}
+						<div class="mb-2 flex flex-wrap items-center gap-1.5">
+							<span class="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+								Kelompok:
+							</span>
+							{#each kelompokList as grp (grp.key)}
+								{@const isGrpActive =
+									grp.kelasIds.length > 0 &&
+									grp.kelasIds.every((id) => terpilihKelasIds.includes(id))}
+								<button
+									type="button"
+									class="rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors {isGrpActive
+										? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
+										: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+									onclick={() => (terpilihKelasIds = [...grp.kelasIds])}
+								>
+									{grp.tingkatLabel}
+									{grp.jurusan ?? 'Umum'} ({grp.kelasIds.length})
+								</button>
+							{/each}
+						</div>
+					{/if}
+
 					<!-- Daftar Kelas Selalu Ditampilkan -->
 					<div
 						class="grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-3 dark:border-zinc-800 dark:bg-zinc-900"
@@ -360,6 +399,32 @@
 							>
 						{/if}
 					</div>
+				</div>
+			{:else if selectedGroup && selectedGroup.kelasIds.length > 1}
+				<div
+					class="rounded-xl border border-slate-200 bg-slate-50/75 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/60"
+				>
+					<p class="font-medium text-slate-700 dark:text-zinc-300">
+						Kelompok: <strong class="text-slate-900 dark:text-zinc-100"
+							>{selectedGroup.label}</strong
+						>
+						<span class="text-slate-500 dark:text-zinc-400">
+							({selectedGroup.kelasNames.join(', ')})
+						</span>
+					</p>
+					<label
+						class="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-zinc-300"
+					>
+						<input type="hidden" name="groupKey" value={selectedGroup.key} />
+						<input
+							type="checkbox"
+							name="applyToGroup"
+							value="1"
+							class="checkbox checkbox-xs"
+							bind:checked={applyToGroup}
+						/>
+						<span>Terapkan perubahan ke seluruh kelas paralel pada kelompok ini</span>
+					</label>
 				</div>
 			{:else}
 				<p class="text-xs text-slate-600 dark:text-zinc-400">Kelas aktif: {kelasAktifLabel}</p>
@@ -588,6 +653,46 @@
 					</span>
 				</div>
 			</label>
+			<div class="flex flex-col gap-1.5">
+				<label class="flex flex-col gap-1.5">
+					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+						>Kelompok di Rapor (Opsional)</span
+					>
+					<input
+						type="text"
+						class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
+						name="kelompok_rapor"
+						placeholder="Kosongkan untuk mengikuti Jenis Mapel (Umum / Kejuruan / Mulok)"
+						bind:value={localKelompokRapor}
+						disabled={!adaKelasTujuan}
+					/>
+				</label>
+				<div class="flex flex-wrap items-center gap-1.5">
+					<span class="text-[11px] text-slate-500 dark:text-zinc-400">Pilih cepat:</span>
+					{#each kelompokPresetOptions as preset (preset)}
+						<button
+							type="button"
+							class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors {localKelompokRapor
+								.trim()
+								.toLowerCase() === preset.toLowerCase()
+								? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/50 dark:text-blue-300'
+								: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+							onclick={() => (localKelompokRapor = preset)}
+						>
+							{preset}
+						</button>
+					{/each}
+					{#if localKelompokRapor.trim()}
+						<button
+							type="button"
+							class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-zinc-400 dark:hover:bg-zinc-800"
+							onclick={() => (localKelompokRapor = '')}
+						>
+							Reset (Ikuti Jenis)
+						</button>
+					{/if}
+				</div>
+			</div>
 			{#if mode === 'edit' && isAgamaParent}
 				<p class="text-xs text-slate-600 dark:text-zinc-400">
 					Perubahan KKM akan diterapkan ke semua varian mata pelajaran Pendidikan Agama dan Budi

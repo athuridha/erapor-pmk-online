@@ -1,6 +1,8 @@
 import { error } from '@sveltejs/kit';
 import { asc, and, eq, or } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
+import { isSmkJenjang, resolveRaporGroupMeta } from '$lib/rapor-kelompok';
 import {
 	tableAsesmenEkstrakurikuler,
 	tableAsesmenKokurikuler,
@@ -99,6 +101,7 @@ function formatNilai(value: number | null | undefined): string {
 }
 
 export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
+	await ensureMataPelajaranKategoriSchema();
 	const sekolah = locals.sekolah;
 	if (!sekolah?.id) {
 		throw error(404, 'Sekolah tidak ditemukan.');
@@ -338,6 +341,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	};
 
 	const konfigurasiSekolah = konfigurasiNilaiDariSekolah(sekolah);
+	const isSmk = isSmkJenjang(sekolah.jenjangVariant, sekolah.jenjangPendidikan);
 
 	const nilaiIntrakurikuler = asesmenSumatif
 		.filter((item) => {
@@ -392,6 +396,10 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 				normalizedName,
 				displayName,
 				kelompok: jenisMapel[mapel.jenis] ?? null,
+				kelompokRapor: mapel.kelompokRapor ?? null,
+				dapodikPembelajaranId: mapel.dapodikPembelajaranId ?? null,
+				dapodikIndukPembelajaranId: mapel.dapodikIndukPembelajaranId ?? null,
+				groupOrder: resolveRaporGroupMeta(mapel, isSmk).order,
 				nilaiAkhir: formatNilai(isRTS ? efektif.nilaiAkhirRts : efektif.nilaiAkhir),
 				deskripsi: buildCapaianKompetensi(
 					muridNama,
@@ -404,8 +412,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			};
 		})
 		.sort((a, b) => {
-			// Urutan manual mapel (kolom `urutan`) menang; sisanya pakai urutan lama
-			// (jenis → prioritas wajib → nama). Template tetap mengelompokkan per jenis.
+			if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
 			const urutanA = a.mapel.urutan ?? Number.POSITIVE_INFINITY;
 			const urutanB = b.mapel.urutan ?? Number.POSITIVE_INFINITY;
 			if (urutanA !== urutanB) return urutanA - urutanB;
@@ -433,6 +440,9 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		})
 		.map((entry) => ({
 			kelompok: entry.kelompok,
+			kelompokRapor: entry.kelompokRapor,
+			dapodikPembelajaranId: entry.dapodikPembelajaranId,
+			dapodikIndukPembelajaranId: entry.dapodikIndukPembelajaranId,
 			mataPelajaran: entry.displayName,
 			nilaiAkhir: entry.nilaiAkhir,
 			deskripsi: entry.deskripsi,
@@ -449,9 +459,14 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		}
 	>();
 
+	// Ekskul yang aktif dikonfigurasi pesertanya (pesertaConfigured=1) hanya dicetak
+	// jika murid benar-benar terdaftar sebagai anggota di murid_ekstrakurikuler.
+	const enrolledEkskulIds = new Set(muridEkstrakurikulerSettings.map((s) => s.ekstrakurikulerId));
+
 	for (const item of asesmenEkstrakurikuler) {
 		const kegiatan = item.ekstrakurikuler;
 		if (!kegiatan) continue;
+		if (kegiatan.pesertaConfigured === 1 && !enrolledEkskulIds.has(kegiatan.id)) continue;
 		if (!isEkstrakurikulerNilaiKategori(item.kategori)) continue;
 		const tujuan = item.tujuan?.deskripsi?.trim();
 		if (!tujuan) continue;
@@ -466,6 +481,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 
 	// Tambahkan ekstrakurikuler yang belum dinilai (hanya jika flag nilaiKosong aktif untuk murid ini)
 	for (const ekskul of allEkstrakurikuler) {
+		if (ekskul.pesertaConfigured === 1 && !enrolledEkskulIds.has(ekskul.id)) continue;
 		if (!ekstrakurikulerGrouped.has(ekskul.id)) {
 			// Hanya tambahkan jika flag nilaiKosong aktif untuk murid ini
 			const hasNilaiKosong = nilaiKosongMap.get(ekskul.id) || false;
@@ -589,7 +605,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			nama: sekolah.nama,
 			alamat: composeAlamat(sekolah),
 			bgLogoSrc,
-			jenjangVariant: sekolah.jenjangVariant ?? null
+			jenjangVariant: sekolah.jenjangVariant ?? null,
+			jenjangPendidikan: sekolah.jenjangPendidikan ?? null
 		},
 		showBgLogo,
 		raporPeriode,

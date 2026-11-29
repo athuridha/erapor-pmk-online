@@ -55,7 +55,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			columns: { id: true },
 			where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.waliKelasId, pegawaiIdSendiri))
 		});
-		if (!kelasMilikSendiri) {
+		if (!kelasMilikSendiri && user.type !== 'wali_kelas') {
 			return json(
 				{ message: 'Tanda tangan hanya bisa diunggah oleh wali kelas atau admin.' },
 				{ status: 403 }

@@ -23,6 +23,10 @@ import {
 	resolveKelasKonten,
 	type KelasLite
 } from '$lib/server/kelas-akses';
+import {
+	buildWaliReminderSummary,
+	resolveWaliSignatureRequirement
+} from '$lib/server/wali-onboarding';
 
 /** Nilai penanda "di luar kelas" (data diambil dari semua kelas). */
 const SEMUA_KELAS = 'semua';
@@ -585,7 +589,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		const userType = (user as { type?: string }).type;
 		const canManageMapel = true;
 		const isOwnKelas = kelasAktif != null && resolvedWaliOwnKelasIds.includes(kelasAktif.id);
-		const canEditUrutan =
+		const canManageClassMapel =
 			isAdminUser(user) ||
 			(userType === 'wali_kelas' &&
 				(resolvedWaliOwnKelasIds.length > 0
@@ -593,7 +597,9 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 					: kelasAktif != null && Number(user.kelasId) === kelasAktif.id)) ||
 			// Guru merangkap wali kelas (type 'user'): boleh mengatur kelas diwali-nya.
 			(userType === 'user' && isOwnKelas);
-		const canAddImportMapel = canEditUrutan;
+		// Urutan mapel kelas (tampilan rapor) hanya dikelola admin / kepala sekolah.
+		const canEditUrutan = isAdminUser(user);
+		const canAddImportMapel = canManageClassMapel;
 
 		const resolvedKelasId =
 			(userType === 'wali_kelas' || (userType === 'user' && resolvedWaliOwnKelasIds.length > 0)) &&
@@ -718,6 +724,42 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		pilihan: pilihanPicker.map(({ id, nama, fase }) => ({ id, nama, fase }))
 	};
 
+	const signatureReq = await resolveWaliSignatureRequirement({
+		user,
+		impersonator: locals.impersonator ?? null,
+		sekolahId: sekolah?.id ?? null,
+		activeSemesterId: academicContext?.activeSemesterId ?? null,
+		ownKelasIds: resolvedWaliOwnKelasIds
+	});
+	const signatureSetup =
+		signatureReq.required && signatureReq.pegawaiId
+			? {
+					required: true,
+					pegawaiId: signatureReq.pegawaiId,
+					namaPegawai:
+						pegawaiRecord?.nama ??
+						(user as { namaLengkap?: string | null } | null)?.namaLengkap ??
+						'Wali Kelas',
+					kelasNames: daftarKelas
+						.filter((k) => resolvedWaliOwnKelasIds.includes(k.id))
+						.map((k) => k.nama)
+				}
+			: {
+					required: false,
+					pegawaiId: null as number | null,
+					namaPegawai: '',
+					kelasNames: [] as string[]
+				};
+
+	const waliReminder = buildWaliReminderSummary({
+		user,
+		impersonator: locals.impersonator ?? null,
+		sekolahId: sekolah?.id ?? null,
+		academicContext,
+		activeSemesterNama,
+		ownKelasIds: resolvedWaliOwnKelasIds
+	});
+
 	return {
 		sekolah,
 		meta,
@@ -735,6 +777,8 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		activeModul,
 		canAccessAdmin,
 		canAccessWaliKelas,
-		setupNeeded
+		setupNeeded,
+		signatureSetup,
+		waliReminder
 	};
 };

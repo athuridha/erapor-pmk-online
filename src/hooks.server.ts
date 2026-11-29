@@ -14,6 +14,7 @@ import {
 } from '$lib/server/csrf-origins';
 import { runStartupEnsures } from '$lib/server/db/ensure-bootstrap';
 import { isAuthorizedUser, resolveRoutePermission } from './routes/pengguna/permissions';
+import { resolveWaliSignatureRequirement } from '$lib/server/wali-onboarding';
 import { startBellScheduler } from '$lib/server/bell-scheduler';
 import { markActivity } from '$lib/server/activity';
 import { isVercel } from '$lib/server/vercel-env';
@@ -401,6 +402,56 @@ const cookieParser: Handle = async ({ event, resolve }) => {
 	return resolve(event);
 };
 
+const waliSignatureGuard: Handle = async ({ event, resolve }) => {
+	const routeId = event.route.id;
+	const isPublicRoute = !routeId || PUBLIC_ROUTE_IDS.has(routeId);
+	if (
+		isPublicRoute ||
+		!event.locals.user ||
+		!event.locals.sekolah?.id ||
+		event.locals.impersonator ||
+		event.locals.user.mustChangePassword
+	) {
+		return resolve(event);
+	}
+
+	const allowedPaths = [
+		'/tanda-tangan',
+		'/api/tanda-tangan',
+		'/api/ttd',
+		'/pengaturan',
+		'/logout',
+		'/api/auth/switch-user',
+		'/sekolah/logo',
+		'/sekolah/logo-dinas'
+	];
+	const isAllowed = allowedPaths.some(
+		(p) => event.url.pathname === p || event.url.pathname.startsWith(p + '/')
+	);
+	const isReadOnlyChromeApi =
+		event.request.method === 'GET' &&
+		(event.url.pathname === '/api/tasks' || event.url.pathname === '/api/favorites');
+	if (isAllowed || isReadOnlyChromeApi) {
+		return resolve(event);
+	}
+
+	const { required } = await resolveWaliSignatureRequirement({
+		user: event.locals.user,
+		impersonator: event.locals.impersonator,
+		sekolahId: event.locals.sekolah.id
+	});
+	if (required) {
+		if (event.url.pathname.startsWith('/api/')) {
+			throw error(403, 'Silakan lengkapi tanda tangan wali kelas terlebih dahulu.');
+		}
+		if (event.request.method !== 'GET') {
+			throw redirect(303, '/tanda-tangan?setup=1');
+		}
+	}
+
+	return resolve(event);
+};
+
 function parseAsBytes(value: string | undefined, fallback = '512K') {
 	const v = (value ?? fallback).trim();
 	if (!v) return NaN;
@@ -418,7 +469,7 @@ function parseAsBytes(value: string | undefined, fallback = '512K') {
 // Compose the middleware sequence but ensure every internal `resolve` call
 // uses the `bodySizeLimit` derived from `process.env.BODY_SIZE_LIMIT` so
 // parsing limits follow the .env configuration in dev and prod.
-const _composed = sequence(csrfGuard, authGuard, cookieParser);
+const _composed = sequence(csrfGuard, authGuard, cookieParser, waliSignatureGuard);
 export const handle: Handle = async ({ event, resolve }) => {
 	// Catat aktivitas setiap request — dipakai deteksi "aplikasi menganggur"
 	// oleh mesin auto update sebelum installer dijalankan otomatis.

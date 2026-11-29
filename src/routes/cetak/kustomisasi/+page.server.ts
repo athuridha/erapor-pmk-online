@@ -1,16 +1,33 @@
 import { fail, error } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
-import { tableMurid, tableSemester, tableTahunAjaran } from '$lib/server/db/schema';
 import {
+	tableAlamat,
+	tableMurid,
+	tableSekolah,
+	tableSemester,
+	tableTahunAjaran
+} from '$lib/server/db/schema';
+import {
+	clearSchoolSyncCustomFields,
 	DEFAULT_CUSTOM_CETAK,
 	loadCustomCetak,
 	normalisasiCustomCetak,
 	simpanCustomCetak,
 	type CustomCetak
 } from '$lib/server/cetak/customization';
-import { composeAlamat, fallbackTempat, formatTanggal } from '$lib/server/pdf/preview-utils';
-import { getKopSuratLines, nauganHeaderByKey, type NauganKey } from '$lib/statics';
+import {
+	composeAlamat,
+	fallbackTempat,
+	formatTanggal,
+	invalidateLogoCache
+} from '$lib/server/pdf/preview-utils';
+import {
+	getKopSuratLines,
+	resolveJenjangInfo,
+	resolveJenjangLabel,
+	resolveNaunganHeaderLines
+} from '$lib/statics';
 import { isAdminUser } from '../../pengguna/permissions';
 
 const MAKS_UPLOAD_GAMBAR = 1_500_000; // 1,5 MB (data URL disimpan di app_meta)
@@ -25,16 +42,15 @@ function pastikanAdmin(loci: App.Locals) {
 /** Baris kop bawaan tiap dokumen (dipakai sebagai teks awal form). */
 function kopSekarang(loci: App.Locals) {
 	const sekolah = loci.sekolah;
-	const naungan = (sekolah?.naungan ?? 'kemendikbud') as NauganKey;
-	const [cover1, cover2] = nauganHeaderByKey[naungan];
+	const [cover1, cover2] = resolveNaunganHeaderLines(sekolah?.naungan);
 	const piagam = getKopSuratLines({
 		jenjangVariant: sekolah?.jenjangVariant ?? null,
-		naungan,
+		naungan: sekolah?.naungan ?? null,
 		kabupaten: sekolah?.alamat?.kabupaten ?? '',
 		provinsi: sekolah?.alamat?.provinsi ?? null
 	});
 	return {
-		cover: [cover1, cover2],
+		cover: [cover1 ?? '', cover2 ?? ''],
 		biodata: ['', ''],
 		rapor: ['', ''],
 		piagam: [piagam[0] ?? '', piagam[1] ?? '']
@@ -43,19 +59,36 @@ function kopSekarang(loci: App.Locals) {
 
 /** Nilai sekolah yang dipakai dokumen cetak saat ini (sebagai teks bawaan form). */
 async function ambilSekolahSekarang(loci: App.Locals) {
-	const sekolah = loci.sekolah;
-	const tanggal = await db
-		.select({ tanggalBagiRaport: tableSemester.tanggalBagiRaport })
-		.from(tableSemester)
-		.innerJoin(tableTahunAjaran, eq(tableSemester.tahunAjaranId, tableTahunAjaran.id))
-		.where(and(eq(tableTahunAjaran.sekolahId, sekolah?.id ?? 0), eq(tableSemester.isAktif, true)))
-		.limit(1)
-		.then((rows) => rows[0]?.tanggalBagiRaport ?? '');
+	const sekolahId = loci.sekolah?.id ?? 0;
+	const [sekolahFresh, tanggal] = await Promise.all([
+		sekolahId
+			? db.query.tableSekolah.findFirst({
+					where: eq(tableSekolah.id, sekolahId),
+					with: { alamat: true }
+				})
+			: Promise.resolve(undefined),
+		db
+			.select({ tanggalBagiRaport: tableSemester.tanggalBagiRaport })
+			.from(tableSemester)
+			.innerJoin(tableTahunAjaran, eq(tableSemester.tahunAjaranId, tableTahunAjaran.id))
+			.where(and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableSemester.isAktif, true)))
+			.limit(1)
+			.then((rows) => rows[0]?.tanggalBagiRaport ?? '')
+	]);
+	const sekolah = (sekolahFresh ?? loci.sekolah) as NonNullable<App.Locals['sekolah']> | undefined;
 
 	return {
 		namaSekolah: sekolah?.nama ?? '',
 		npsn: sekolah?.npsn ?? '',
+		jenjang: resolveJenjangLabel(sekolah?.jenjangPendidikan, sekolah?.jenjangVariant),
 		alamat: sekolah ? composeAlamat(sekolah) : '',
+		alamatJalan: sekolah?.alamat?.jalan ?? '',
+		kodePos: sekolah?.alamat?.kodePos ?? '',
+		desa: sekolah?.alamat?.desa ?? '',
+		kecamatan: sekolah?.alamat?.kecamatan ?? '',
+		kabupaten: sekolah?.alamat?.kabupaten ?? '',
+		provinsi: sekolah?.alamat?.provinsi ?? '',
+		website: sekolah?.website ?? '',
 		email: sekolah?.email ?? '',
 		kota: sekolah ? fallbackTempat(sekolah) : '',
 		tanggal: formatTanggal(tanggal)
@@ -99,28 +132,88 @@ export const actions = {
 			return fail(400, { fail: 'Data kustomisasi tidak valid.' });
 		}
 
-		// Nilai yang sama dengan data sekolah = bukan override, supaya perubahan
-		// data master tetap ikut tercetak.
 		const sekarang = await ambilSekolahSekarang(locals);
 		const kop = kopSekarang(locals);
 		const sama = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-		if (sama(custom.teks.namaSekolah, sekarang.namaSekolah)) custom.teks.namaSekolah = '';
-		if (sama(custom.teks.npsn, sekarang.npsn)) custom.teks.npsn = '';
-		if (sama(custom.teks.alamat, sekarang.alamat)) custom.teks.alamat = '';
-		if (sama(custom.teks.email, sekarang.email)) custom.teks.email = '';
-		if (sama(custom.teks.kota, sekarang.kota)) custom.teks.kota = '';
+
+		// Sinkronkan perubahan identitas & biodata Cover langsung ke data master
+		// sekolah + alamat agar /cetak/kustomisasi dan /sekolah/form?sekolahId=1
+		// selalu seragam dua arah.
+		const sekolahId = locals.sekolah?.id;
+		let keepSingleLineAlamat = false;
+		if (sekolahId) {
+			const sekolahDb = await db.query.tableSekolah.findFirst({
+				where: eq(tableSekolah.id, sekolahId),
+				with: { alamat: true }
+			});
+			if (sekolahDb) {
+				const nowIso = new Date().toISOString();
+				const jalanBaru = custom.teks.alamatJalan.trim();
+				const desaBaru = custom.teks.desa.trim();
+				const kecamatanBaru = custom.teks.kecamatan.trim();
+				const kabupatenBaru = custom.teks.kabupaten.trim();
+				const provinsiBaru = custom.teks.provinsi.trim();
+				const kodePosBaru = custom.teks.kodePos.trim();
+
+				await db.transaction(async (tx) => {
+					await tx
+						.update(tableAlamat)
+						.set({
+							jalan: jalanBaru,
+							desa: desaBaru,
+							kecamatan: kecamatanBaru,
+							kabupaten: kabupatenBaru,
+							provinsi: provinsiBaru || null,
+							kodePos: kodePosBaru || null,
+							updatedAt: nowIso
+						})
+						.where(eq(tableAlamat.id, sekolahDb.alamatId));
+
+					const jenjangResolved = custom.teks.jenjang.trim()
+						? resolveJenjangInfo(custom.teks.jenjang, sekolahDb.jenjangPendidikan)
+						: {
+								jenjangPendidikan: sekolahDb.jenjangPendidikan,
+								jenjangVariant: sekolahDb.jenjangVariant
+							};
+
+					await tx
+						.update(tableSekolah)
+						.set({
+							nama: custom.teks.namaSekolah.trim() || sekolahDb.nama,
+							npsn: custom.teks.npsn.trim() || sekolahDb.npsn,
+							email: custom.teks.email.trim(),
+							website: custom.teks.website.trim() || null,
+							lokasiTandaTangan: custom.teks.kota.trim() || null,
+							jenjangPendidikan: jenjangResolved.jenjangPendidikan,
+							jenjangVariant: jenjangResolved.jenjangVariant,
+							updatedAt: nowIso
+						})
+						.where(eq(tableSekolah.id, sekolahDb.id));
+				});
+
+				const composed = [jalanBaru, desaBaru, kecamatanBaru, kabupatenBaru, provinsiBaru]
+					.filter((part) => part && part !== '-')
+					.join(', ');
+				const singleLine = custom.teks.alamat.trim();
+				keepSingleLineAlamat = Boolean(singleLine) && !sama(singleLine, composed);
+
+				locals.sekolahDirty = true;
+				invalidateLogoCache(sekolahDb.id);
+			}
+		}
+
+		custom = clearSchoolSyncCustomFields(custom, { keepSingleLineAlamat });
 		if (sama(custom.teks.tanggal, sekarang.tanggal)) custom.teks.tanggal = '';
 		for (const doc of ['cover', 'biodata', 'rapor', 'piagam'] as const) {
 			const lines = custom.teks.kopBaris[doc] ?? [];
 			const bawaan = kop[doc] ?? [];
 			const samaSemua =
-				lines.length === bawaan.length &&
-				lines.every((line, index) => sama(line, bawaan[index]));
+				lines.length === bawaan.length && lines.every((line, index) => sama(line, bawaan[index]));
 			if (samaSemua) custom.teks.kopBaris[doc] = [];
 		}
 
 		await simpanCustomCetak(custom);
-		return { message: 'Kustomisasi cetak disimpan.' };
+		return { message: 'Kustomisasi cetak & biodata sekolah disimpan.' };
 	},
 
 	async uploadGambar({ request, locals }) {

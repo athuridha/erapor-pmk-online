@@ -7,9 +7,17 @@
 		open?: boolean;
 		onSuccess?: () => void;
 		adaDataDapodik?: boolean;
+		groupKey?: string | null;
+		groupLabel?: string | null;
 	}
 
-	let { open = $bindable(false), onSuccess, adaDataDapodik = false }: Props = $props();
+	let {
+		open = $bindable(false),
+		onSuccess,
+		adaDataDapodik = false,
+		groupKey = null,
+		groupLabel = null
+	}: Props = $props();
 
 	const fileInputId = 'import-mapel-file';
 	let fileInput: HTMLInputElement | null = null;
@@ -155,6 +163,14 @@
 					open = false;
 				}}
 			>
+				{#if groupKey}
+					<input type="hidden" name="groupKey" value={groupKey} />
+				{/if}
+				{#if groupLabel}
+					<p class="mb-2 text-xs text-slate-600 dark:text-zinc-400">
+						Target kelompok: <strong class="text-slate-900 dark:text-zinc-100">{groupLabel}</strong>
+					</p>
+				{/if}
 				<fieldset class="space-y-1.5">
 					<label
 						class="block text-xs font-medium text-slate-700 dark:text-zinc-300"

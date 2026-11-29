@@ -71,6 +71,15 @@ export const load: PageServerLoad = async ({ locals }) => {
 		entries.set(kelas.waliKelasId, entry);
 	}
 
+	// Akun wali_kelas yang belum dipetakan ke waliKelasId rombel tetap bisa mengisi tanda tangannya sendiri.
+	if (waliKelas && pegawaiIdSendiri && !entries.has(pegawaiIdSendiri)) {
+		entries.set(pegawaiIdSendiri, {
+			pegawaiId: pegawaiIdSendiri,
+			peran: 'Wali Kelas',
+			kelas: []
+		});
+	}
+
 	// Guru merangkap wali kelas (user.type === 'user' dengan waliKelasId di rombel) tetap diizinkan
 	if (!admin && !waliKelas && !(pegawaiIdSendiri && entries.has(pegawaiIdSendiri))) {
 		redirect(303, '/forbidden?required=administrasi_tanda_tangan');

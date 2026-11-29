@@ -43,4 +43,9 @@ export async function ensureEkstrakurikulerSchema() {
 	if (!(await columnExists('ekstrakurikuler', 'pembina_nama'))) {
 		await db.$client.execute(`ALTER TABLE "ekstrakurikuler" ADD COLUMN "pembina_nama" text`);
 	}
+	if (!(await columnExists('ekstrakurikuler', 'peserta_configured'))) {
+		await db.$client.execute(
+			`ALTER TABLE "ekstrakurikuler" ADD COLUMN "peserta_configured" integer NOT NULL DEFAULT 0`
+		);
+	}
 }

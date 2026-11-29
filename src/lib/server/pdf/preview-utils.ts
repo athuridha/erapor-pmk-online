@@ -29,6 +29,16 @@ const LOGO_CACHE_TTL = 60_000;
 const logoSrcCache = new Map<number, { src: string; expires: number }>();
 const logoDinasSrcCache = new Map<number, { src: string; expires: number }>();
 
+export function invalidateLogoCache(sekolahId?: number): void {
+	if (typeof sekolahId === 'number') {
+		logoSrcCache.delete(sekolahId);
+		logoDinasSrcCache.delete(sekolahId);
+		return;
+	}
+	logoSrcCache.clear();
+	logoDinasSrcCache.clear();
+}
+
 export function formatTanggal(value: string | Date | null | undefined): string {
 	if (!value) return '';
 	const date = value instanceof Date ? value : new Date(value);
@@ -85,6 +95,6 @@ export function composeAlamat(sekolah: NonNullable<App.Locals['sekolah']>): stri
 	if (!alamat) return '';
 	const parts = [alamat.jalan, alamat.desa, alamat.kecamatan, alamat.kabupaten, alamat.provinsi]
 		.map((part) => (part ?? '').trim())
-		.filter(Boolean);
+		.filter((part) => part.length > 0 && part !== '-');
 	return parts.join(', ');
 }

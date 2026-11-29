@@ -59,13 +59,14 @@ export function renderHTMLWithCustom(
 	docType: DocumentType,
 	data: Record<string, unknown>,
 	template: '1' | '2' | undefined,
-	custom: CustomCetak
+	custom: CustomCetak,
+	options: { explicitDraft?: boolean } = {}
 ): string {
 	const dokumen = (DOKUMEN_CETAK as readonly string[]).includes(docType)
 		? (docType as DokumenCetak)
 		: null;
 	const merged = dokumen
-		? terapkanCustom(data, custom, dokumen)
+		? terapkanCustom(data, custom, dokumen, options)
 		: { ...data, custom: { ...custom, docType, judul: '', subjudul: '', catatan: '' } };
 	return suntikCustomCss(renderHTML(docType, merged, template), custom);
 }

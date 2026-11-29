@@ -1,5 +1,9 @@
 import db from '$lib/server/db';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
+import {
+	getEkstrakurikulerMemberCounts,
+	saveEkstrakurikulerAnggota
+} from '$lib/server/ekstrakurikuler-anggota';
 import { isWaliOfKelas, isWaliKelasAccount, ownedKelasIdSet } from '$lib/server/kelas-akses';
 import {
 	tableAuthUser,
@@ -178,8 +182,14 @@ export async function load({ depends, parent, locals }) {
 		);
 	}
 
+	const memberCounts = await getEkstrakurikulerMemberCounts(
+		ekstrakurikulerRaw.map((r) => r.id),
+		pembinaMode || umumMode ? null : kelasId
+	);
+
 	const ekstrakurikuler = ekstrakurikulerRaw.map((row) => ({
 		...row,
+		anggotaCount: memberCounts.get(row.id) ?? 0,
 		pembinaLabel:
 			row.pembinaNama?.trim() ||
 			(row.pembinaUserId ? (pembinaNameById.get(row.pembinaUserId) ?? null) : null)
@@ -750,5 +760,86 @@ export const actions = {
 		];
 		if (skippedTujuan > 0) parts.push(`${skippedTujuan} tujuan diabaikan karena sudah ada.`);
 		return { message: parts.join(' ') };
+	},
+
+	async simpanAnggota({ request, locals }) {
+		const user = locals.user;
+		const sekolahId = locals.sekolah?.id ?? null;
+		if (!user || !sekolahId) {
+			return fail(401, { fail: 'Sekolah atau sesi tidak ditemukan.' });
+		}
+
+		await ensureEkstrakurikulerSchema();
+		const formData = await request.formData();
+		const ekstrakurikulerId = Number(formData.get('ekstrakurikulerId') ?? 0);
+		if (!Number.isInteger(ekstrakurikulerId) || ekstrakurikulerId <= 0) {
+			return fail(400, { fail: 'Ekstrakurikuler tidak valid.' });
+		}
+
+		const [ekstra] = await db
+			.select({
+				id: tableEkstrakurikuler.id,
+				kelasId: tableEkstrakurikuler.kelasId,
+				semuaKelas: tableEkstrakurikuler.semuaKelas,
+				pembinaUserId: tableEkstrakurikuler.pembinaUserId
+			})
+			.from(tableEkstrakurikuler)
+			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+			.where(
+				and(eq(tableEkstrakurikuler.id, ekstrakurikulerId), eq(tableKelas.sekolahId, sekolahId))
+			)
+			.limit(1);
+
+		if (!ekstra) {
+			return fail(404, { fail: 'Ekstrakurikuler tidak ditemukan.' });
+		}
+
+		let restrictKelasIds: number[] | null = null;
+		if (isAdminUser(user)) {
+			restrictKelasIds = null;
+		} else if (user.type === 'pembina_eskul') {
+			if (ekstra.pembinaUserId !== user.id) {
+				return fail(403, { fail: 'Ekstrakurikuler ini bukan binaan Anda.' });
+			}
+		} else {
+			if (
+				!isAuthorizedUser(
+					['mata_pelajaran_ekstrakurikuler', 'input_nilai_nilai_ekstrakurikuler'],
+					user
+				)
+			) {
+				return fail(403, { fail: 'Anda tidak memiliki izin mengelola peserta.' });
+			}
+			const owned = await ownedKelasIdSet(user);
+			if (!owned.size) {
+				return fail(403, { fail: 'Hanya wali kelas atau admin yang dapat mengatur peserta.' });
+			}
+			if (!ekstra.semuaKelas && !owned.has(ekstra.kelasId)) {
+				return fail(403, { fail: 'Ekstrakurikuler ini berada di luar kelas Anda.' });
+			}
+			const scopeRaw = Number(formData.get('scopeKelasId') ?? 0);
+			restrictKelasIds = scopeRaw && owned.has(scopeRaw) ? [scopeRaw] : [...owned];
+		}
+
+		let ids: number[] = [];
+		try {
+			const parsed = JSON.parse(String(formData.get('anggota') ?? '[]'));
+			if (Array.isArray(parsed)) {
+				ids = [...new Set(parsed.map(Number).filter((v) => Number.isInteger(v) && v > 0))];
+			}
+		} catch {
+			return fail(400, { fail: 'Data peserta tidak valid.' });
+		}
+
+		const hasil = await saveEkstrakurikulerAnggota({
+			sekolahId,
+			ekstrakurikulerId,
+			muridIds: ids,
+			restrictKelasIds
+		});
+		if (hasil.fail) {
+			return fail(400, { fail: hasil.fail });
+		}
+		return { message: hasil.message };
 	}
 };

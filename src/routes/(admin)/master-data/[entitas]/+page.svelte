@@ -5,6 +5,8 @@
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import { buildPageNumbers, OPSI_BARIS_PER_HALAMAN } from '$lib/utils/pagination';
+	import { groupMapelForRapor } from '$lib/rapor-kelompok';
+	import type { KelompokKelas } from '$lib/tingkat';
 	import AnggotaEkstrakurikulerModal from '$lib/components/ekstrakurikuler/anggota-modal.svelte';
 	import { selectAll, semuaTerpilih, toggleId } from '$lib/utils/bulk-select';
 	import { jenjangPendidikanSederajat } from '$lib/statics';
@@ -22,6 +24,9 @@
 	let hapusId = $state<number | null>(null);
 	let terpilih = $state<number[]>([]);
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
+	let localKelompokRapor = $state('');
+	let massalKelompokRapor = $state('');
+	const kelompokPresetOptions = ['Umum', 'Kejuruan', 'Mata Pelajaran Pilihan', 'Muatan Lokal'];
 
 	const entitas = $derived(data.entitas ?? null);
 	/** Entitas dengan halaman editor khusus: tampilkan ringkasan baca-saja. */
@@ -35,6 +40,73 @@
 	const nomorHalaman = $derived(buildPageNumbers(halamanSekarang, totalHalaman));
 	const idsHalaman = $derived(baris.map((row) => Number(row.id ?? 0)).filter((id) => id > 0));
 	const barisTampil = $derived(baris.length);
+
+	const kelompokList = $derived((data as { kelompokList?: KelompokKelas[] }).kelompokList ?? []);
+	const selectedGroup = $derived(
+		(data as { selectedGroup?: KelompokKelas | null }).selectedGroup ?? null
+	);
+	const selectedGroupKey = $derived(
+		(data as { selectedGroupKey?: string | null }).selectedGroupKey ?? null
+	);
+	const isSmk = $derived((data as { isSmk?: boolean }).isSmk ?? false);
+	const scopeKelasIdsJson = $derived(JSON.stringify(selectedGroup?.kelasIds ?? []));
+
+	const tingkatTabs = $derived.by(() => {
+		const map = new Map<string, { label: string; order: number; groups: KelompokKelas[] }>();
+		for (const g of kelompokList) {
+			let entry = map.get(g.tingkatLabel);
+			if (!entry) {
+				entry = { label: g.tingkatLabel, order: g.tingkatOrder, groups: [] };
+				map.set(g.tingkatLabel, entry);
+			}
+			entry.groups.push(g);
+		}
+		return [...map.values()].sort((a, b) => a.order - b.order);
+	});
+
+	const activeTingkatLabel = $derived(
+		selectedGroupKey === 'semua'
+			? null
+			: (selectedGroup?.tingkatLabel ?? tingkatTabs[0]?.label ?? null)
+	);
+	const jurusanInActiveTingkat = $derived(
+		activeTingkatLabel
+			? (tingkatTabs.find((t) => t.label === activeTingkatLabel)?.groups ?? [])
+			: []
+	);
+
+	async function selectKelompok(key: string) {
+		if (!key || key === selectedGroupKey) return;
+		terpilih = [];
+		const params = new URLSearchParams(page.url.search);
+		params.set('kelompok', key);
+		params.delete('page');
+		await goto(`${page.url.pathname}?${params.toString()}`, { keepFocus: true });
+	}
+
+	async function selectTingkat(tingkatLabel: string) {
+		const match = kelompokList.find((g) => g.tingkatLabel === tingkatLabel);
+		if (match) await selectKelompok(match.key);
+	}
+
+	const groupedMapelSections = $derived.by(() => {
+		if (entitas?.key !== 'mata_pelajaran') return [];
+		const adapted = baris.map((row) => ({
+			...row,
+			id: Number(row.id),
+			nama: String(row.nama ?? ''),
+			jenis: String(row.jenis ?? 'wajib'),
+			kelompokRapor: row.kelompok_rapor ? String(row.kelompok_rapor) : null,
+			urutan: row.urutan != null ? Number(row.urutan) : null,
+			dapodikPembelajaranId: row.dapodik_pembelajaran_id
+				? String(row.dapodik_pembelajaran_id)
+				: null,
+			dapodikIndukPembelajaranId: row.dapodik_induk_pembelajaran_id
+				? String(row.dapodik_induk_pembelajaran_id)
+				: null
+		}));
+		return groupMapelForRapor(adapted, { isSmk, includeBelumDipetakan: true });
+	});
 
 	function nilaiField(key: string): string {
 		// Mode tambah: form kosong. Isi field dari baris yang sedang diubah.
@@ -108,23 +180,42 @@
 
 	function bukaTambah() {
 		barisEdit = null;
-		mapelKelasTerpilih = (relasi.kelas ?? []).map((k) => Number(k.value));
+		localKelompokRapor = '';
+		if (entitas?.key === 'mata_pelajaran' && selectedGroup?.kelasIds?.length) {
+			mapelKelasTerpilih = [...selectedGroup.kelasIds];
+		} else {
+			mapelKelasTerpilih = (relasi.kelas ?? []).map((k) => Number(k.value));
+		}
 		formTerbuka = true;
 		sinkronValiditasForm();
 	}
 
 	function bukaUbah(row: Record<string, string | number | null>) {
 		barisEdit = row;
+		localKelompokRapor = String(row.kelompok_rapor ?? '');
 		if (entitas?.key === 'mata_pelajaran') {
-			const kelasStr = String(row.kelas ?? '');
-			const isSemua = kelasStr.startsWith('Semua Kelas');
-			if (isSemua) {
-				mapelKelasTerpilih = (relasi.kelas ?? []).map((k) => Number(k.value));
+			let parsedIds: number[] = [];
+			try {
+				const parsed = JSON.parse(String(row._kelas_ids ?? '[]'));
+				if (Array.isArray(parsed)) {
+					parsedIds = parsed.map(Number).filter((v) => Number.isInteger(v) && v > 0);
+				}
+			} catch {
+				parsedIds = [];
+			}
+			if (parsedIds.length > 0) {
+				mapelKelasTerpilih = parsedIds;
 			} else {
-				const namaKelasList = kelasStr.split(',').map((s) => s.trim().toLowerCase());
-				mapelKelasTerpilih = (relasi.kelas ?? [])
-					.filter((k) => namaKelasList.includes(k.label.trim().toLowerCase()))
-					.map((k) => Number(k.value));
+				const kelasStr = String(row.kelas ?? '');
+				const isSemua = kelasStr.startsWith('Semua Kelas');
+				if (isSemua) {
+					mapelKelasTerpilih = (relasi.kelas ?? []).map((k) => Number(k.value));
+				} else {
+					const namaKelasList = kelasStr.split(',').map((s) => s.trim().toLowerCase());
+					mapelKelasTerpilih = (relasi.kelas ?? [])
+						.filter((k) => namaKelasList.includes(k.label.trim().toLowerCase()))
+						.map((k) => Number(k.value));
+				}
 			}
 		}
 		formTerbuka = true;
@@ -230,79 +321,149 @@
 <div
 	class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
 >
-	<div
-		class="mb-4 flex items-start justify-between gap-3 border-b border-slate-200 pb-4 max-sm:flex-col sm:flex-row dark:border-zinc-800"
-	>
-		<div>
-			<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-				{entitas?.judul ?? 'Master Data'}
-			</h1>
+	<div class="mb-4 border-b border-slate-200 pb-4 dark:border-zinc-800">
+		<div class="flex items-start justify-between gap-3 max-sm:flex-col sm:flex-row">
+			<div>
+				<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+					{entitas?.judul ?? 'Master Data'}
+				</h1>
+				{#if entitas?.key === 'mata_pelajaran' && selectedGroup}
+					<p class="mt-0.5 block text-xs text-slate-600 dark:text-zinc-400">
+						Kelompok aktif:
+						<strong class="text-slate-900 dark:text-zinc-100">{selectedGroup.label}</strong>
+						· Berlaku untuk kelas:
+						<strong class="text-slate-800 dark:text-zinc-200">
+							{selectedGroup.kelasNames.join(', ')}
+						</strong>
+					</p>
+				{:else if entitas}
+					<p class="mt-0.5 block text-xs text-slate-600 dark:text-zinc-400">{entitas.deskripsi}</p>
+				{/if}
+			</div>
 			{#if entitas}
-				<p class="mt-0.5 block text-xs text-slate-600 dark:text-zinc-400">{entitas.deskripsi}</p>
-			{/if}
-		</div>
-		{#if entitas}
-			<div class="flex flex-wrap items-center gap-2 max-sm:w-full">
-				{#if ringkas && entitas.editorPath}
-					<a
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:w-full"
-						href={entitas.editorPath}
-					>
-						<Icon name="edit" class="h-4 w-4" />
-						Ubah di {entitas.editorPath}
-					</a>
-				{:else}
-					{#if terpilih.length}
-						<FormEnhance
-							action="?/hapusMassal"
-							showToast={false}
-							onsuccess={handleHapus}
-							onfailure={handleGagalHapus}
-						>
-							{#snippet children({ submitting })}
-								<input type="hidden" name="ids" value={JSON.stringify(terpilih)} />
-								<button
-									type="submit"
-									class="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-900/50"
-									disabled={submitting}
-								>
-									<Icon name="del" class="h-4 w-4" />
-									Hapus {terpilih.length} Terpilih
-								</button>
-							{/snippet}
-						</FormEnhance>
-					{/if}
-					{#if entitas.formPengguna}
+				<div class="flex flex-wrap items-center gap-2 max-sm:w-full">
+					{#if ringkas && entitas.editorPath}
 						<a
 							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:w-full"
-							href={entitas.tambahPath ?? '/pengguna/form'}
+							href={entitas.editorPath}
 						>
-							<Icon name="plus" class="h-4 w-4" />
-							Tambah Akun
+							<Icon name="edit" class="h-4 w-4" />
+							Ubah di {entitas.editorPath}
 						</a>
 					{:else}
+						{#if terpilih.length}
+							<FormEnhance
+								action="?/hapusMassal"
+								showToast={false}
+								onsuccess={handleHapus}
+								onfailure={handleGagalHapus}
+							>
+								{#snippet children({ submitting })}
+									<input type="hidden" name="ids" value={JSON.stringify(terpilih)} />
+									{#if entitas.key === 'mata_pelajaran' && selectedGroup}
+										<input type="hidden" name="scope_kelas_ids" value={scopeKelasIdsJson} />
+									{/if}
+									<button
+										type="submit"
+										class="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-900/50"
+										disabled={submitting}
+									>
+										<Icon name="del" class="h-4 w-4" />
+										Hapus {terpilih.length} Terpilih
+									</button>
+								{/snippet}
+							</FormEnhance>
+						{/if}
+						{#if entitas.formPengguna}
+							<a
+								class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:w-full"
+								href={entitas.tambahPath ?? '/pengguna/form'}
+							>
+								<Icon name="plus" class="h-4 w-4" />
+								Tambah Akun
+							</a>
+						{:else}
+							<button
+								type="button"
+								class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:w-full"
+								onclick={bukaTambah}
+							>
+								<Icon name="plus" class="h-4 w-4" />
+								Tambah
+							</button>
+						{/if}
+						{#if entitas.key === 'mata_pelajaran'}
+							<button
+								type="button"
+								class="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 max-sm:w-full dark:border-slate-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+								onclick={() => {
+									massalKelompokRapor = '';
+									kelasTerpilihMassal = selectedGroup?.kelasIds?.length
+										? [...selectedGroup.kelasIds]
+										: [];
+									bulkTerbuka = true;
+								}}
+							>
+								<Icon name="layers" class="h-4 w-4" />
+								Tambah Massal
+							</button>
+						{/if}
+					{/if}
+				</div>
+			{/if}
+		</div>
+
+		{#if entitas?.key === 'mata_pelajaran' && kelompokList.length > 0}
+			<div class="mt-3 space-y-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tingkat:</span>
+					<div class="flex flex-wrap gap-1.5">
+						{#each tingkatTabs as t (t.label)}
+							<button
+								type="button"
+								class="inline-flex h-8 items-center rounded-xl border px-3 text-xs font-semibold transition-colors {activeTingkatLabel ===
+								t.label
+									? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+									: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+								onclick={() => selectTingkat(t.label)}
+							>
+								Kelas {t.label}
+							</button>
+						{/each}
 						<button
 							type="button"
-							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:w-full"
-							onclick={bukaTambah}
+							class="inline-flex h-8 items-center rounded-xl border px-3 text-xs font-semibold transition-colors {selectedGroupKey ===
+							'semua'
+								? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+								: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+							onclick={() => selectKelompok('semua')}
 						>
-							<Icon name="plus" class="h-4 w-4" />
-							Tambah
+							Semua Kelas
 						</button>
-					{/if}
-					{#if entitas.key === 'mata_pelajaran'}
-						<button
-							type="button"
-							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 max-sm:w-full dark:border-slate-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-							onclick={() => {
-								kelasTerpilihMassal = [];
-								bulkTerbuka = true;
-							}}
-						>
-							<Icon name="layers" class="h-4 w-4" />
-							Tambah Massal
-						</button>
-					{/if}
+					</div>
+				</div>
+
+				{#if jurusanInActiveTingkat.length > 0}
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Jurusan:</span>
+						<div class="flex flex-wrap gap-1.5">
+							{#each jurusanInActiveTingkat as g (g.key)}
+								<button
+									type="button"
+									class="inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors {selectedGroupKey ===
+									g.key
+										? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
+										: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+									onclick={() => selectKelompok(g.key)}
+								>
+									<span>{g.jurusan ?? 'Umum'}</span>
+									<span class="text-[11px] font-normal opacity-75">
+										({g.kelasNames.join(', ')})
+									</span>
+								</button>
+							{/each}
+						</div>
+					</div>
 				{/if}
 			</div>
 		{/if}
@@ -416,7 +577,18 @@
 							</th>
 						{/if}
 						{#each entitas?.kolom ?? [] as kolom (kolom.key)}
-							<th style="min-width: 140px;" class="px-3 py-2.5">{kolom.label}</th>
+							<th
+								style="min-width: {kolom.key === 'kkm'
+									? '60px'
+									: kolom.key === 'kode'
+										? '72px'
+										: kolom.key === 'jenis' || kolom.key === 'kategori'
+											? '96px'
+											: kolom.key === 'kelompok_rapor'
+												? '110px'
+												: '140px'};"
+								class="px-3 py-2.5">{kolom.label}</th
+							>
 						{/each}
 						{#if !ringkas}
 							<th class="px-3 py-2.5 text-center" style="width: 150px;">Aksi</th>
@@ -424,7 +596,11 @@
 					</tr>
 				</thead>
 				<tbody class="divide-y divide-slate-200 dark:divide-zinc-800">
-					{#each baris as row (row.id)}
+					{#snippet dataRow(
+						row: Record<string, string | number | null>,
+						nomorRapor: string | null = null,
+						isSubItem = false
+					)}
 						<tr
 							class={terpilih.includes(Number(row.id))
 								? 'bg-blue-50/70 dark:bg-blue-950/30'
@@ -446,8 +622,22 @@
 								</td>
 							{/if}
 							{#each entitas?.kolom ?? [] as kolom (kolom.key)}
-								<td class="px-3 py-2.5 text-slate-800 dark:text-zinc-200">
-									{formatNilai(kolom.key, row[kolom.key])}
+								<td
+									class="px-3 py-2.5 text-slate-800 dark:text-zinc-200 {kolom.key === 'nama' &&
+									isSubItem
+										? 'pl-7'
+										: ''}"
+								>
+									{#if kolom.key === 'nama' && nomorRapor}
+										<span class="mr-1.5 text-slate-400 tabular-nums dark:text-zinc-500">
+											{nomorRapor}.
+										</span>
+									{/if}
+									{#if kolom.key === 'kelompok_rapor' && !row[kolom.key]}
+										<span class="text-slate-400 italic dark:text-zinc-500">Ikuti Jenis</span>
+									{:else}
+										{formatNilai(kolom.key, row[kolom.key])}
+									{/if}
 								</td>
 							{/each}
 							{#if !ringkas}
@@ -462,6 +652,9 @@
 											>
 												{#snippet children({ submitting })}
 													<input type="hidden" name="id" value={row.id} />
+													{#if entitas?.key === 'mata_pelajaran' && selectedGroup}
+														<input type="hidden" name="scope_kelas_ids" value={scopeKelasIdsJson} />
+													{/if}
 													<div class="flex items-center justify-center gap-1.5">
 														<button
 															type="submit"
@@ -523,7 +716,7 @@
 												type="button"
 												class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-300 bg-red-50 text-red-700 transition-colors hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-900/50"
 												title="Hapus data"
-												onclick={() => (hapusId = row.id)}
+												onclick={() => (hapusId = Number(row.id))}
 											>
 												<Icon name="del" class="h-3.5 w-3.5" />
 											</button>
@@ -532,16 +725,49 @@
 								</td>
 							{/if}
 						</tr>
+					{/snippet}
+
+					{#if entitas?.key === 'mata_pelajaran'}
+						{#each groupedMapelSections as section (section.key)}
+							<tr class="bg-slate-100/85 dark:bg-zinc-800/80">
+								<td
+									colspan={(entitas?.kolom.length ?? 0) + (ringkas ? 0 : 2)}
+									class="px-3 py-2 text-xs font-bold tracking-wide text-slate-800 uppercase dark:text-zinc-100"
+								>
+									{section.letter}. {section.label}
+								</td>
+							</tr>
+							{#each section.items as entry (entry.item.id)}
+								{@render dataRow(
+									entry.item as unknown as Record<string, string | number | null>,
+									entry.nomor,
+									entry.isSubItem
+								)}
+							{/each}
+						{:else}
+							<tr>
+								<td
+									class="p-8 text-center text-xs italic text-slate-500 dark:text-zinc-400"
+									colspan={(entitas?.kolom.length ?? 0) + (ringkas ? 0 : 2)}
+								>
+									Belum ada data untuk ditampilkan.
+								</td>
+							</tr>
+						{/each}
 					{:else}
-						<tr>
-							<td
-								class="p-8 text-center text-xs italic text-slate-500 dark:text-zinc-400"
-								colspan={(entitas?.kolom.length ?? 0) + (ringkas ? 0 : 2)}
-							>
-								Belum ada data untuk ditampilkan.
-							</td>
-						</tr>
-					{/each}
+						{#each baris as row (row.id)}
+							{@render dataRow(row)}
+						{:else}
+							<tr>
+								<td
+									class="p-8 text-center text-xs italic text-slate-500 dark:text-zinc-400"
+									colspan={(entitas?.kolom.length ?? 0) + (ringkas ? 0 : 2)}
+								>
+									Belum ada data untuk ditampilkan.
+								</td>
+							</tr>
+						{/each}
+					{/if}
 				</tbody>
 			</table>
 		</div>
@@ -608,6 +834,9 @@
 				{#snippet children({ submitting, invalid })}
 					{#if barisEdit}
 						<input type="hidden" name="id" value={barisEdit.id} />
+					{/if}
+					{#if entitas.key === 'mata_pelajaran' && selectedGroup}
+						<input type="hidden" name="scope_kelas_ids" value={scopeKelasIdsJson} />
 					{/if}
 
 					<div class="grid gap-3.5 sm:grid-cols-2">
@@ -701,6 +930,33 @@
 													</button>
 												</div>
 											</div>
+
+											<!-- Pilih Cepat Kelompok Tingkat & Jurusan -->
+											{#if kelompokList.length > 0}
+												<div class="flex flex-wrap items-center gap-1.5">
+													<span class="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+														Kelompok:
+													</span>
+													{#each kelompokList as grp (grp.key)}
+														{@const isGrpActive =
+															grp.kelasIds.length > 0 &&
+															grp.kelasIds.every((id) => mapelKelasTerpilih.includes(id))}
+														<button
+															type="button"
+															class="rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors {isGrpActive
+																? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
+																: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+															onclick={() => {
+																mapelKelasTerpilih = [...grp.kelasIds];
+																sinkronValiditasForm();
+															}}
+														>
+															{grp.tingkatLabel}
+															{grp.jurusan ?? 'Umum'} ({grp.kelasIds.length})
+														</button>
+													{/each}
+												</div>
+											{/if}
 
 											<!-- Daftar Pilihan Kelas Selalu Ditampilkan -->
 											<div
@@ -803,6 +1059,47 @@
 											</span>
 										</div>
 									{/if}
+								{:else if entitas.key === 'mata_pelajaran' && field.key === 'kelompok_rapor'}
+									<div class="space-y-1.5">
+										<input
+											name={field.key}
+											type="text"
+											class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+											bind:value={localKelompokRapor}
+											placeholder={field.placeholder ?? ''}
+											disabled={submitting}
+										/>
+										<div class="flex flex-wrap items-center gap-1">
+											{#each kelompokPresetOptions as preset (preset)}
+												<button
+													type="button"
+													class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors {localKelompokRapor
+														.trim()
+														.toLowerCase() === preset.toLowerCase()
+														? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/50 dark:text-blue-300'
+														: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+													onclick={() => {
+														localKelompokRapor = preset;
+														sinkronValiditasForm();
+													}}
+												>
+													{preset}
+												</button>
+											{/each}
+											{#if localKelompokRapor.trim()}
+												<button
+													type="button"
+													class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-zinc-400 dark:hover:bg-zinc-800"
+													onclick={() => {
+														localKelompokRapor = '';
+														sinkronValiditasForm();
+													}}
+												>
+													Reset
+												</button>
+											{/if}
+										</div>
+									</div>
 								{:else if field.tipe === 'textarea'}
 									<textarea
 										name={field.key}
@@ -949,7 +1246,7 @@
 								disabled={submitting}
 							/>
 						</label>
-						<label class="block sm:col-span-2">
+						<label class="block">
 							<span class="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
 								Guru Pengampu
 							</span>
@@ -972,6 +1269,34 @@
 								</span>
 							</div>
 						</label>
+						<div class="block">
+							<span class="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300">
+								Kelompok di Rapor (Opsional)
+							</span>
+							<input
+								name="kelompok_rapor"
+								type="text"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+								bind:value={massalKelompokRapor}
+								placeholder="Kosongkan agar ikuti Jenis (Umum / Kejuruan)"
+								disabled={submitting}
+							/>
+							<div class="mt-1 flex flex-wrap gap-1">
+								{#each kelompokPresetOptions as preset (preset)}
+									<button
+										type="button"
+										class="rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors {massalKelompokRapor
+											.trim()
+											.toLowerCase() === preset.toLowerCase()
+											? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/50 dark:text-blue-300'
+											: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400'}"
+										onclick={() => (massalKelompokRapor = preset)}
+									>
+										{preset}
+									</button>
+								{/each}
+							</div>
+						</div>
 					</div>
 
 					<div class="mt-4">
@@ -988,6 +1313,28 @@
 								Pilih semua
 							</button>
 						</div>
+						{#if kelompokList.length > 0}
+							<div class="mb-2 flex flex-wrap items-center gap-1.5">
+								<span class="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+									Kelompok:
+								</span>
+								{#each kelompokList as grp (grp.key)}
+									{@const isGrpActive =
+										grp.kelasIds.length > 0 &&
+										grp.kelasIds.every((id) => kelasTerpilihMassal.includes(id))}
+									<button
+										type="button"
+										class="rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors {isGrpActive
+											? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
+											: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+										onclick={() => (kelasTerpilihMassal = [...grp.kelasIds])}
+									>
+										{grp.tingkatLabel}
+										{grp.jurusan ?? 'Umum'} ({grp.kelasIds.length})
+									</button>
+								{/each}
+							</div>
+						{/if}
 						<div
 							class="max-h-56 space-y-0.5 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-zinc-800 dark:bg-zinc-800/40"
 						>
@@ -997,6 +1344,8 @@
 								>
 									<input
 										type="checkbox"
+										name="kelas_ids"
+										value={opsi.value}
 										class="checkbox checkbox-primary checkbox-sm rounded-md"
 										checked={kelasTerpilihMassal.includes(opsi.value)}
 										onchange={(event) =>

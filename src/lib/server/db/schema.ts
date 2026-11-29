@@ -168,10 +168,8 @@ export const tableSekolah = sqliteTable('sekolah', {
 	lokasiTandaTangan: text(),
 	// Referensi Dapodik
 	dapodikSekolahId: text(),
-	// Naungan (organisasi pengelola sekolah)
-	naungan: text({ enum: ['kemendikbud', 'kemsos', 'kemenag'] })
-		.default('kemendikbud')
-		.notNull(),
+	// Naungan (organisasi pengelola sekolah — teks bebas atau kode baku)
+	naungan: text().default('kemendikbud').notNull(),
 	// Default weight distribution for sumatif: lingkup 60%, STS 20%, SAS 20%
 	sumatifBobotLingkup: int().default(60).notNull(),
 	sumatifBobotSts: int().default(20).notNull(),
@@ -182,10 +180,8 @@ export const tableSekolah = sqliteTable('sekolah', {
 	// Rapor: kriteria intrakurikuler (batas atas untuk kategori Cukup / Baik)
 	raporKriteriaCukup: int().default(85).notNull(),
 	raporKriteriaBaik: int().default(95).notNull(),
-	// Status kepala sekolah: definitif atau PLT (Pelaksana Tugas)
-	statusKepalaSekolah: text({ enum: ['definitif', 'plt'] })
-		.default('definitif')
-		.notNull(),
+	// Status kepala sekolah: definitif, plt, atau teks kustom
+	statusKepalaSekolah: text().default('definitif').notNull(),
 	...audit
 });
 
@@ -614,6 +610,8 @@ export const tableMataPelajaran = sqliteTable(
 		pengampuId: int().references(() => tablePegawai.id, { onDelete: 'set null' }),
 		// Nomor urut tampil mapel (tabel intrakurikuler & cetak rapor). NULL = belum diatur → tampil terakhir.
 		urutan: int(),
+		// Kelompok tampilan di rapor (mis. UMUM / KEJURUAN / custom). NULL = ikuti jenis mapel.
+		kelompokRapor: text(),
 		// Referensi Dapodik
 		dapodikPembelajaranId: text(),
 		dapodikMataPelajaranId: text(),
@@ -873,6 +871,8 @@ export const tableEkstrakurikuler = sqliteTable(
 			.notNull(),
 		// 1 = ekstrakurikuler berlaku untuk semua kelas (kelasId hanya menjadi acuan).
 		semuaKelas: int().notNull().default(0),
+		// 1 = peserta ekstrakurikuler telah dikonfigurasi lewat tabel anggota.
+		pesertaConfigured: int().notNull().default(0),
 		// Pembina eskul berakun (pembina eksternal maupun guru internal).
 		pembinaUserId: int().references(() => tableAuthUser.id, { onDelete: 'set null' }),
 		// Nama pembina eksternal manual (fallback bila pelatih tidak dibuatkan akun).

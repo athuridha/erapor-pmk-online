@@ -25,78 +25,53 @@ function readOfficialLogo(): Uint8Array | null {
 export async function ensureSmkPratamaMulya() {
 	if (ensuredDone) return;
 
-	const logo = readOfficialLogo();
 	const nowIso = new Date().toISOString();
 
-	// 1. Alamat Resmi
-	let alamat = await db.query.tableAlamat.findFirst({
-		where: eq(tableAlamat.id, 1)
-	});
-
-	if (!alamat) {
-		const [createdAlamat] = await db
-			.insert(tableAlamat)
-			.values({
-				// Street only: composeAlamat() already joins desa/kecamatan/kabupaten/
-				// provinsi, so repeating them here prints the address twice.
-				jalan: '',
-				desa: 'Kutapohaci',
-				kecamatan: 'Ciampel',
-				kabupaten: 'Kabupaten Karawang',
-				provinsi: 'Jawa Barat',
-				kodePos: '41363',
-				createdAt: nowIso
-			})
-			.returning();
-		alamat = createdAlamat;
-	} else if (
-		alamat.kabupaten !== 'Kabupaten Karawang' ||
-		alamat.desa !== 'Kutapohaci' ||
-		alamat.kecamatan !== 'Ciampel'
-	) {
-		await db
-			.update(tableAlamat)
-			.set({
-				jalan: '',
-				desa: 'Kutapohaci',
-				kecamatan: 'Ciampel',
-				kabupaten: 'Kabupaten Karawang',
-				provinsi: 'Jawa Barat',
-				kodePos: '41363',
-				updatedAt: nowIso
-			})
-			.where(eq(tableAlamat.id, alamat.id));
-	}
-
-	// 2. Kepala Sekolah Resmi
-	let kepalaSekolah = await db.query.tablePegawai.findFirst({
-		where: eq(tablePegawai.nama, 'Dwi Yuni Nugrahayu, S.Pd, M.M')
-	});
-
-	if (!kepalaSekolah) {
-		const [createdKepala] = await db
-			.insert(tablePegawai)
-			.values({
-				nama: 'Dwi Yuni Nugrahayu, S.Pd, M.M',
-				// Empty until the real NIP is known; never a fake placeholder.
-				nip: '',
-				createdAt: nowIso
-			})
-			.returning();
-		kepalaSekolah = createdKepala;
-	}
-
-	// 3. Sekolah SMK Pratama Mulya Karawang
-	let sekolah = await db.query.tableSekolah.findFirst({
-		where: eq(tableSekolah.id, 1)
-	});
+	// Jika data sekolah sudah ada di database, jangan pernah menimpa nilai
+	// identitas, alamat, NPSN, logo, maupun kepala sekolah agar perubahan
+	// melalui /sekolah/form atau /cetak/kustomisasi tetap tersimpan permanen.
+	let sekolah = await db.query.tableSekolah.findFirst();
 
 	if (!sekolah) {
+		const logo = readOfficialLogo();
+
+		let alamat = await db.query.tableAlamat.findFirst();
+		if (!alamat) {
+			const [createdAlamat] = await db
+				.insert(tableAlamat)
+				.values({
+					jalan: '',
+					desa: 'Kutapohaci',
+					kecamatan: 'Ciampel',
+					kabupaten: 'Kabupaten Karawang',
+					provinsi: 'Jawa Barat',
+					kodePos: '41363',
+					createdAt: nowIso
+				})
+				.returning();
+			alamat = createdAlamat;
+		}
+
+		let kepalaSekolah = await db.query.tablePegawai.findFirst({
+			where: eq(tablePegawai.nama, 'Dwi Yuni Nugrahayu, S.Pd, M.M')
+		});
+		if (!kepalaSekolah) {
+			const [createdKepala] = await db
+				.insert(tablePegawai)
+				.values({
+					nama: 'Dwi Yuni Nugrahayu, S.Pd, M.M',
+					nip: '',
+					createdAt: nowIso
+				})
+				.returning();
+			kepalaSekolah = createdKepala;
+		}
+
 		const [createdSekolah] = await db
 			.insert(tableSekolah)
 			.values({
 				nama: 'SMK Pratama Mulya Karawang',
-				npsn: '20260930',
+				npsn: '69774545',
 				jenjangPendidikan: 'sma',
 				jenjangVariant: 'smk',
 				naungan: 'kemendikbud',
@@ -111,24 +86,6 @@ export async function ensureSmkPratamaMulya() {
 			})
 			.returning();
 		sekolah = createdSekolah;
-	} else {
-		await db
-			.update(tableSekolah)
-			.set({
-				nama: 'SMK Pratama Mulya Karawang',
-				npsn: '20260930',
-				jenjangPendidikan: 'sma',
-				jenjangVariant: 'smk',
-				naungan: 'kemendikbud',
-				kepalaSekolahId: kepalaSekolah.id,
-				email: 'info@smkpratamamulya.sch.id',
-				website: 'https://smkpratamamulya.sch.id',
-				lokasiTandaTangan: 'Karawang',
-				logo: logo ?? sekolah.logo,
-				logoType: 'image/png',
-				updatedAt: nowIso
-			})
-			.where(eq(tableSekolah.id, sekolah.id));
 	}
 
 	// 4. Tahun Ajaran 2026/2027

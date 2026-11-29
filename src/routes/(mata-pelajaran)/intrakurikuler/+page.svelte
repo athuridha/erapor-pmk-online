@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { invalidate } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import Icon from '$lib/components/icon.svelte';
-	import { flip } from 'svelte/animate';
+	import { groupMapelForRapor } from '$lib/rapor-kelompok';
+	import type { KelompokKelas } from '$lib/tingkat';
 	import { modalRoute } from '$lib/utils';
 	import ImportMapelDialog from '$lib/components/intrakurikuler/import-mapel-dialog.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -17,21 +18,25 @@
 		pksParentName
 	} from '$lib/statics';
 	import IntrakurikulerModals from '$lib/components/intrakurikuler/modals.svelte';
-	import { touchDragSource, dropTarget } from '$lib/touch-drag.svelte';
 
 	type MapelWithIndicator = MataPelajaran & {
 		tpCount: number;
 		editTpMapelId?: number;
 		keteranganDapodik?: string | null;
 		dapodikIndukPembelajaranId?: string | null;
+		kelasTersediaCount?: number;
 	};
 	let {
 		data
 	}: {
 		data: {
 			mapel: { daftarMapel: MapelWithIndicator[] };
-			kelasId?: number | null;
 			adaDataDapodik?: boolean;
+			kelompokList?: KelompokKelas[];
+			selectedGroupKey?: string | null;
+			selectedGroup?: KelompokKelas | null;
+			canManageGroup?: boolean;
+			isSmk?: boolean;
 		};
 	} = $props();
 
@@ -41,46 +46,58 @@
 	const agamaMapelNameSet = new Set<string>(agamaMapelNames);
 	const pksMapelNameSet = new Set<string>(pksMapelNames);
 
-	const kelasAktifLabel = $derived.by(() => {
-		const kelas = page.data.kelasAktif ?? null;
-		if (!kelas) return null;
-		return kelas.fase ? `${kelas.nama} - ${kelas.fase}` : kelas.nama;
+	const kelompokList = $derived(data.kelompokList ?? []);
+	const selectedGroup = $derived(data.selectedGroup ?? null);
+	const selectedGroupKey = $derived(data.selectedGroupKey ?? selectedGroup?.key ?? null);
+	const groupKelasCount = $derived(selectedGroup?.kelasIds.length ?? 0);
+	const hasSelectedGroup = $derived(Boolean(selectedGroup && groupKelasCount > 0));
+
+	const tingkatTabs = $derived.by(() => {
+		const map = new Map<string, { label: string; order: number; groups: KelompokKelas[] }>();
+		for (const g of kelompokList) {
+			let entry = map.get(g.tingkatLabel);
+			if (!entry) {
+				entry = { label: g.tingkatLabel, order: g.tingkatOrder, groups: [] };
+				map.set(g.tingkatLabel, entry);
+			}
+			entry.groups.push(g);
+		}
+		return [...map.values()].sort((a, b) => a.order - b.order);
 	});
 
-	const hasKelasAktif = $derived.by(() => !!page.data.kelasAktif);
-	// server-provided small permission flag: if false, UI for managing
-	// mata pelajaran should be disabled for this client (role 'user').
+	const activeTingkatLabel = $derived(selectedGroup?.tingkatLabel ?? tingkatTabs[0]?.label ?? null);
+	const jurusanInActiveTingkat = $derived(
+		tingkatTabs.find((t) => t.label === activeTingkatLabel)?.groups ?? []
+	);
+
+	async function selectKelompok(key: string) {
+		if (!key || key === selectedGroupKey) return;
+		await goto(`/intrakurikuler?kelompok=${encodeURIComponent(key)}`, { keepFocus: true });
+	}
+
+	async function selectTingkat(tingkatLabel: string) {
+		const match = kelompokList.find((g) => g.tingkatLabel === tingkatLabel);
+		if (match) await selectKelompok(match.key);
+	}
+
 	const canManageMapel = $derived.by(() => {
 		const u = page.data.user as { canManageMapel?: boolean } | null | undefined;
-		// default to true for backwards compatibility
 		return u?.canManageMapel ?? true;
-	});
-	const baseCanEditUrutan = $derived.by(() => {
-		const u = page.data.user as { canEditUrutan?: boolean } | null | undefined;
-		return u?.canEditUrutan ?? false;
 	});
 	const baseCanAddImportMapel = $derived.by(() => {
 		const u = page.data.user as { canAddImportMapel?: boolean } | null | undefined;
 		return u?.canAddImportMapel ?? false;
 	});
-
-	// Wali kelas sedang melihat kelas bukan miliknya (mis. kelas tempat ia hanya
-	// jadi guru mapel) → hak turun ke level guru: tak bisa tambah/impor/urutan.
-	const isNonOwnClass = $derived.by(() => {
-		const u = page.data.user as
-			{ type?: string; kelasId?: number | null; ownKelasIds?: number[] | null } | null | undefined;
-		if (u?.type !== 'wali_kelas' || data.kelasId == null) return false;
-		const ownIds = u.ownKelasIds?.length ? u.ownKelasIds : u.kelasId != null ? [u.kelasId] : [];
-		return ownIds.length > 0 && !ownIds.includes(data.kelasId);
-	});
-	const canEditUrutan = $derived(baseCanEditUrutan && !isNonOwnClass);
-	const canAddImportMapel = $derived(baseCanAddImportMapel && !isNonOwnClass);
+	const canAddImportMapel = $derived(
+		baseCanAddImportMapel && (data.canManageGroup ?? hasSelectedGroup)
+	);
 
 	// Dapatkan jenjang varian dari sekolah (misalnya 'SMK')
 	const jenjangVariant = $derived.by(() => {
 		const sekolah = page.data.sekolah as { jenjangVariant?: string | null } | null | undefined;
 		return sekolah?.jenjangVariant ?? null;
 	});
+	const isSmk = $derived(data.isSmk ?? jenjangVariant?.toUpperCase() === 'SMK');
 
 	// Fungsi khusus untuk jenjang SMK: ubah label "Wajib" menjadi "Umum"
 	function getWajibLabel(): string {
@@ -97,9 +114,6 @@
 		return ['PKBM', 'SKB'].includes(jenjangVariant?.toUpperCase() ?? '');
 	}
 
-	// Satu daftar gabungan seluruh jenis, sudah diurutkan server (belum dipetakan
-	// paling atas). Baris kejuruan/pemberdayaan hanya tampil sesuai jenjang sekolah
-	// (SMK / PKBM-SKB) — konsisten dengan kotak statistiknya.
 	const daftarMapel = $derived(
 		(data.mapel.daftarMapel ?? []).filter((item) => {
 			if (item.jenis === 'kejuruan') return shouldShowKejuruan();
@@ -107,7 +121,16 @@
 			return true;
 		})
 	);
+	const groupedMapel = $derived(
+		groupMapelForRapor(daftarMapel, {
+			isSmk,
+			includeBelumDipetakan: true
+		})
+	);
 	const totalMapel = $derived(daftarMapel.length);
+	const kelompokQuery = $derived(
+		selectedGroupKey ? `?kelompok=${encodeURIComponent(selectedGroupKey)}` : ''
+	);
 
 	const hitunganJenis = $derived.by(() => {
 		const acc: Record<MataPelajaran['jenis'], number> = {
@@ -127,59 +150,6 @@
 	function formatKkm(kkm: number | null | undefined) {
 		return typeof kkm === 'number' && Number.isFinite(kkm) ? kkm : '-';
 	}
-
-	// ── Edit Urutan (drag-and-drop) ──
-	let editUrutan = $state(false);
-	let urutanList = $state<MapelWithIndicator[]>([]);
-	let dragIndex = $state<number | null>(null);
-	let simpanUrutanPending = $state(false);
-
-	function mulaiEditUrutan() {
-		urutanList = [...daftarMapel];
-		dragIndex = null;
-		editUrutan = true;
-	}
-
-	function batalEditUrutan() {
-		editUrutan = false;
-		dragIndex = null;
-	}
-
-	function handleDragStart(index: number, e: DragEvent) {
-		dragIndex = index;
-		e.dataTransfer?.setData('text/plain', String(index));
-		if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-	}
-
-	function handleDragOver(e: DragEvent) {
-		if (dragIndex === null) return;
-		e.preventDefault();
-		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-	}
-
-	function handleDrop(index: number) {
-		if (dragIndex === null || dragIndex === index) {
-			dragIndex = null;
-			return;
-		}
-		const [moved] = urutanList.splice(dragIndex, 1);
-		urutanList.splice(index, 0, moved);
-		dragIndex = null;
-	}
-
-	// Live reorder preview (pointer drag): the dragged row jumps into the slot
-	// under the cursor and `animate:flip` slides the rows in real time.
-	function reorderHover(targetEl: HTMLElement) {
-		const id = Number(targetEl.dataset.mapelId);
-		if (!Number.isFinite(id) || dragIndex === null) return;
-		const to = urutanList.findIndex((m) => m.id === id);
-		if (to === -1 || to === dragIndex) return;
-		const [moved] = urutanList.splice(dragIndex, 1);
-		urutanList.splice(to, 0, moved);
-		dragIndex = to;
-	}
-
-	const barisTampil = $derived(editUrutan ? urutanList : daftarMapel);
 
 	function handleDeleteClick(event: MouseEvent, mapel: Pick<MataPelajaran, 'nama'>) {
 		if (event.defaultPrevented) return;
@@ -214,54 +184,71 @@
 <div
 	class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
 >
-	<div
-		class="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800"
-	>
-		<div>
-			<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-				Daftar Mata Pelajaran Intrakurikuler
-			</h1>
-			{#if kelasAktifLabel}
-				<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
-					Kelas aktif: {kelasAktifLabel}
-				</p>
-			{:else}
-				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-					Pilih kelas pada pemilih kelas untuk melihat mata pelajaran intrakurikuler.
-				</p>
-			{/if}
+	<div class="border-b border-slate-200 pb-4 dark:border-zinc-800">
+		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+			<div>
+				<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+					Daftar Mata Pelajaran Intrakurikuler
+				</h1>
+				{#if selectedGroup}
+					<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
+						Kelompok aktif:
+						<strong class="text-slate-900 dark:text-zinc-100">{selectedGroup.label}</strong>
+						· Berlaku untuk kelas:
+						<strong class="text-slate-800 dark:text-zinc-200">
+							{selectedGroup.kelasNames.join(', ')}
+						</strong>
+					</p>
+				{:else}
+					<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
+						Belum ada kelompok kelas terdaftar pada semester aktif.
+					</p>
+				{/if}
+			</div>
 		</div>
-		{#if ((page.data as { daftarKelas?: Array<{ id: number; nama: string; fase?: string | null }> }).daftarKelas ?? []).length > 1}
-			{@const listKelas =
-				(page.data as { daftarKelas?: Array<{ id: number; nama: string; fase?: string | null }> })
-					.daftarKelas ?? []}
-			<div class="relative flex w-full items-center sm:w-64">
-				<select
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-semibold text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					title="Ganti Kelas"
-					value={String(page.data.kelasAktif?.id ?? '')}
-					onchange={(e) => {
-						const val = (e.currentTarget as HTMLSelectElement).value;
-						if (val) {
-							const p = new URLSearchParams(page.url.search);
-							p.set('kelas_id', val);
-							window.location.search = p.toString();
-						}
-					}}
-				>
-					{#if page.data.kelasAktif?.id == null}
-						<option value="" disabled selected>Pilih Kelas...</option>
-					{/if}
-					{#each listKelas as k (k.id)}
-						<option value={String(k.id)}>{k.nama}{k.fase ? ` - ${k.fase}` : ''}</option>
-					{/each}
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
+
+		{#if kelompokList.length > 0}
+			<div class="mt-3 space-y-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tingkat:</span>
+					<div class="flex flex-wrap gap-1.5">
+						{#each tingkatTabs as t (t.label)}
+							<button
+								type="button"
+								class="inline-flex h-8 items-center rounded-xl border px-3 text-xs font-semibold transition-colors {activeTingkatLabel ===
+								t.label
+									? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+									: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+								onclick={() => selectTingkat(t.label)}
+							>
+								Kelas {t.label}
+							</button>
+						{/each}
+					</div>
+				</div>
+
+				{#if jurusanInActiveTingkat.length > 0}
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Jurusan:</span>
+						<div class="flex flex-wrap gap-1.5">
+							{#each jurusanInActiveTingkat as g (g.key)}
+								<button
+									type="button"
+									class="inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors {selectedGroupKey ===
+									g.key
+										? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
+										: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+									onclick={() => selectKelompok(g.key)}
+								>
+									<span>{g.jurusan ?? 'Umum'}</span>
+									<span class="text-[11px] font-normal opacity-75">
+										({g.kelasNames.join(', ')})
+									</span>
+								</button>
+							{/each}
+						</div>
+					</div>
+				{/if}
 			</div>
 		{/if}
 	</div>
@@ -335,74 +322,14 @@
 		</div>
 	</div>
 
-	<div class="mt-4 flex flex-wrap items-start justify-between gap-2">
-		{#if canEditUrutan && hasKelasAktif && !editUrutan}
-			<button
-				type="button"
-				class="order-2 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 sm:order-1 sm:w-auto dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-				onclick={mulaiEditUrutan}
-			>
-				<Icon name="menu-drawer" class="h-4 w-4" />
-				Edit Urutan
-			</button>
-		{:else if editUrutan}
-			<form
-				method="POST"
-				action="?/simpan_urutan"
-				class="order-2 flex w-full sm:order-1 sm:w-auto"
-				use:enhance={() => {
-					simpanUrutanPending = true;
-					return async ({ result, update }) => {
-						simpanUrutanPending = false;
-						if (result.type === 'success') {
-							await invalidate('app:mapel');
-							batalEditUrutan();
-							toast({
-								message:
-									(result.data as { success?: string } | undefined)?.success ??
-									'Urutan mata pelajaran berhasil disimpan.',
-								type: 'success'
-							});
-						} else if (result.type === 'failure') {
-							toast({
-								message:
-									(result.data as { fail?: string } | undefined)?.fail ?? 'Gagal menyimpan urutan.',
-								type: 'error'
-							});
-						} else {
-							await update({ reset: false });
-						}
-					};
-				}}
-			>
-				<input type="hidden" name="urutan" value={JSON.stringify(urutanList.map((m) => m.id))} />
-				<button
-					type="submit"
-					class="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-l-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
-					disabled={simpanUrutanPending}
-				>
-					<Icon name="save" class="h-3.5 w-3.5" />
-					Simpan
-				</button>
-				<button
-					type="button"
-					class="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-r-xl border border-red-300 bg-red-50 px-3.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
-					disabled={simpanUrutanPending}
-					onclick={batalEditUrutan}
-				>
-					<Icon name="close-sm" class="h-3.5 w-3.5" />
-					Batal
-				</button>
-			</form>
-		{/if}
-
-		<div class="order-1 max-sm:w-full sm:order-2 sm:ml-auto">
+	<div class="mt-4 flex flex-wrap items-start justify-end gap-2">
+		<div class="max-sm:w-full sm:ml-auto">
 			<div class="flex">
 				<a
 					class="inline-flex h-9 items-center justify-center gap-1.5 rounded-l-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:flex-1 {!canAddImportMapel
 						? 'pointer-events-none opacity-50'
 						: ''}"
-					href={canAddImportMapel ? '/intrakurikuler/form' : '#'}
+					href={canAddImportMapel ? `/intrakurikuler/form${kelompokQuery}` : '#'}
 					use:modalRoute={canAddImportMapel ? 'add-mapel' : ''}
 					aria-disabled={!canAddImportMapel}
 				>
@@ -448,7 +375,9 @@
 								aria-disabled={!canAddImportMapel}
 								onclick={async () => {
 									try {
-										const resp = await fetch('/intrakurikuler/export_mapel', { method: 'GET' });
+										const resp = await fetch(`/intrakurikuler/export_mapel${kelompokQuery}`, {
+											method: 'GET'
+										});
 										if (!resp.ok) {
 											const body = await resp.json().catch(() => ({}));
 											return toast({
@@ -519,11 +448,14 @@
 									};
 								}}
 							>
+								{#if selectedGroupKey}
+									<input type="hidden" name="groupKey" value={selectedGroupKey} />
+								{/if}
 								<button
 									type="submit"
-									class={`flex w-full items-center gap-2 ${!canAddImportMapel || !hasKelasAktif ? 'pointer-events-none opacity-50' : ''}`}
-									disabled={!canAddImportMapel || !hasKelasAktif}
-									aria-disabled={!canAddImportMapel || !hasKelasAktif}
+									class={`flex w-full items-center gap-2 ${!canAddImportMapel || !hasSelectedGroup ? 'pointer-events-none opacity-50' : ''}`}
+									disabled={!canAddImportMapel || !hasSelectedGroup}
+									aria-disabled={!canAddImportMapel || !hasSelectedGroup}
 								>
 									<Icon name="plus" />
 									<span>Tambah PKS</span>
@@ -558,11 +490,14 @@
 									};
 								}}
 							>
+								{#if selectedGroupKey}
+									<input type="hidden" name="groupKey" value={selectedGroupKey} />
+								{/if}
 								<button
 									type="submit"
-									class={`flex w-full items-center gap-2 ${!canAddImportMapel || !hasKelasAktif ? 'pointer-events-none opacity-50' : ''}`}
-									disabled={!canAddImportMapel || !hasKelasAktif}
-									aria-disabled={!canAddImportMapel || !hasKelasAktif}
+									class={`flex w-full items-center gap-2 ${!canAddImportMapel || !hasSelectedGroup ? 'pointer-events-none opacity-50' : ''}`}
+									disabled={!canAddImportMapel || !hasSelectedGroup}
+									aria-disabled={!canAddImportMapel || !hasSelectedGroup}
 								>
 									<Icon name="plus" />
 									<span>Tambah Agama</span>
@@ -580,7 +515,6 @@
 										if (result.type === 'success') {
 											await Promise.all([
 												invalidate('app:mapel'),
-												invalidate('app:asesmen-sumatif'),
 												invalidate('app:asesmen-sumatif')
 											]);
 											const data = result.data as { success?: string } | undefined;
@@ -598,10 +532,13 @@
 									};
 								}}
 							>
+								{#if selectedGroupKey}
+									<input type="hidden" name="groupKey" value={selectedGroupKey} />
+								{/if}
 								<button
 									type="submit"
 									class="flex w-full items-center gap-2 font-semibold text-blue-600 dark:text-blue-400"
-									title="Terapkan 13 mata pelajaran umum standar ke kelas / semua kelas"
+									title="Terapkan 13 mata pelajaran umum standar ke kelompok kelas ini"
 								>
 									<Icon name="layers" />
 									<span>Terapkan Mapel Umum</span>
@@ -614,23 +551,23 @@
 		</div>
 	</div>
 
-	{#if !hasKelasAktif}
+	{#if !hasSelectedGroup}
 		<div
 			class="mt-4 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
 		>
 			<Icon name="info" class="h-4 w-4 shrink-0" />
-			<span>Pilih kelas aktif agar daftar mata pelajaran dapat ditampilkan.</span>
+			<span>Pilih tingkat dan jurusan kelas agar daftar mata pelajaran dapat ditampilkan.</span>
 		</div>
 	{/if}
 
-	{#if hasKelasAktif && totalMapel === 0}
+	{#if hasSelectedGroup && totalMapel === 0}
 		<div
 			class="mt-4 flex items-center gap-2.5 rounded-xl border border-blue-200/80 bg-blue-50/75 px-3.5 py-3 text-xs text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/35 dark:text-blue-200"
 		>
 			<Icon name="info" class="h-4 w-4 shrink-0" />
 			<span
-				>Belum ada data mata pelajaran untuk kelas ini. Gunakan tombol &ldquo;Tambah Mapel&rdquo; di
-				atas.</span
+				>Belum ada data mata pelajaran untuk kelompok ini. Gunakan tombol &ldquo;Tambah Mapel&rdquo;
+				di atas.</span
 			>
 		</div>
 	{/if}
@@ -643,11 +580,6 @@
 				<tr
 					class="border-b border-slate-200 bg-slate-50 text-left font-semibold text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300"
 				>
-					{#if editUrutan}
-						<th class="px-3 py-2.5 text-center" style="width: 48px;" title="Urutkan">
-							<Icon name="menu-drawer" class="h-4 w-4" />
-						</th>
-					{/if}
 					<th class="px-3 py-2.5" style="width: 60px;">No</th>
 					<th class="px-3 py-2.5" style="min-width: 240px;">Mata Pelajaran</th>
 					<th class="px-3 py-2.5" style="min-width: 150px;">Jenis Mapel</th>
@@ -658,156 +590,149 @@
 				</tr>
 			</thead>
 			<tbody class="divide-y divide-slate-200 dark:divide-zinc-800">
-				{#each barisTampil as mapel, index (mapel.id)}
-					<tr
-						draggable={editUrutan}
-						data-mapel-id={editUrutan ? mapel.id : undefined}
-						class="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 {editUrutan
-							? `${dragIndex === index ? 'opacity-40' : 'cursor-grab'} active:cursor-grabbing`
-							: ''}"
-						animate:flip={{ duration: 200 }}
-						ondragstart={(e) => handleDragStart(index, e)}
-						ondragover={handleDragOver}
-						ondragend={() => (dragIndex = null)}
-						ondrop={() => handleDrop(index)}
-						use:touchDragSource={{
-							enabled: editUrutan,
-							dragData: () => ({ kode: String(index) }),
-							live: true,
-							onDragStart: () => {
-								dragIndex = index;
-							},
-							onDragOver: (target) => reorderHover(target)
-						}}
-						use:dropTarget={{ enabled: editUrutan }}
-					>
-						{#if editUrutan}
-							<td class="px-3 py-2.5 text-center">
-								<span
-									class="inline-flex cursor-grab items-center justify-center text-slate-500 dark:text-zinc-400"
-									title="Tarik untuk mengurutkan"
-								>
-									<Icon name="chevron-up-down" class="h-4 w-4" />
-								</span>
+				{#each groupedMapel as section (section.key)}
+					<tr class="bg-slate-100/85 dark:bg-zinc-800/80">
+						<td
+							colspan="7"
+							class="px-3 py-2 text-xs font-bold tracking-wide text-slate-800 uppercase dark:text-zinc-100"
+						>
+							{section.letter}. {section.label}
+						</td>
+					</tr>
+					{#each section.items as entry (entry.item.id)}
+						{@const mapel = entry.item}
+						<tr class="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
+							<td class="px-3 py-2.5 text-slate-600 tabular-nums dark:text-zinc-400">
+								{entry.nomor}
 							</td>
-						{/if}
-						<td class="px-3 py-2.5 text-slate-600 tabular-nums dark:text-zinc-400">{index + 1}</td>
-						<td class="px-3 py-2.5 font-semibold text-slate-900 dark:text-zinc-100">
-							{mapel.namaLokal || mapel.nama}
-							{#if mapel.keteranganDapodik}
-								<p class="mt-0.5 text-[11px] font-normal text-slate-500 dark:text-zinc-400">
-									{mapel.keteranganDapodik}
-								</p>
-							{/if}
-						</td>
-						<td class="px-3 py-2.5 whitespace-nowrap text-slate-700 dark:text-zinc-300"
-							>{jenisMapel[mapel.jenis ?? 'wajib']}</td
-						>
-						<td class="px-3 py-2.5 font-mono text-xs text-slate-700 dark:text-zinc-300"
-							>{mapel.kode ?? (mapel.nama === agamaParentName ? 'PAPB' : '-')}</td
-						>
-						<td class="px-3 py-2.5 text-slate-700 tabular-nums dark:text-zinc-300"
-							>{formatKkm(mapel.kkm)}</td
-						>
-						<td class="px-3 py-2.5">
-							{#if canManageMapel}
-								<a
-									class="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-									href={`/intrakurikuler/${mapel.editTpMapelId ?? mapel.id}/tp-rl`}
-								>
-									<span
-										class="h-2 w-2 rounded-full {mapel.tpCount > 0
-											? 'bg-emerald-600'
-											: 'bg-red-500'}"
-										title={mapel.tpCount > 0 ? 'TP sudah diisi' : 'Masih ada TP yang belum diisi'}
-										aria-label={`Status tujuan pembelajaran: ${
-											mapel.tpCount > 0 ? 'sudah terisi' : 'belum terisi'
-										}`}
-										role="status"
-									></span>
-									<Icon name="edit" class="h-3.5 w-3.5" />
-									Edit TP
-								</a>
-							{:else}
-								<button
-									type="button"
-									class="inline-flex h-8 cursor-not-allowed items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-2.5 text-xs font-semibold text-slate-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-500"
-									disabled
-									aria-disabled="true"
-									title="Anda tidak memiliki izin untuk mengedit"
-								>
-									<span
-										class="h-2 w-2 rounded-full {mapel.tpCount > 0
-											? 'bg-emerald-600'
-											: 'bg-red-500'}"
-										aria-hidden="true"
-									></span>
-									<Icon name="edit" class="h-3.5 w-3.5" />
-									Edit TP
-								</button>
-							{/if}
-						</td>
-						<td class="px-3 py-2.5">
-							<div class="flex flex-row items-center justify-center">
+							<td
+								class="px-3 py-2.5 font-semibold text-slate-900 dark:text-zinc-100 {entry.isSubItem
+									? 'pl-7'
+									: ''}"
+							>
+								<div class="flex flex-wrap items-center gap-1.5">
+									<span>{mapel.namaLokal || mapel.nama}</span>
+									{#if groupKelasCount > 1 && mapel.kelasTersediaCount != null && mapel.kelasTersediaCount < groupKelasCount}
+										<span
+											class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+											title={`Hanya terdaftar di ${mapel.kelasTersediaCount} dari ${groupKelasCount} kelas kelompok ini`}
+										>
+											{mapel.kelasTersediaCount}/{groupKelasCount} kelas
+										</span>
+									{/if}
+								</div>
+								{#if mapel.keteranganDapodik}
+									<p class="mt-0.5 text-[11px] font-normal text-slate-500 dark:text-zinc-400">
+										{mapel.keteranganDapodik}
+									</p>
+								{/if}
+							</td>
+							<td class="px-3 py-2.5 whitespace-nowrap text-slate-700 dark:text-zinc-300"
+								>{jenisMapel[mapel.jenis ?? 'wajib']}</td
+							>
+							<td class="px-3 py-2.5 font-mono text-xs text-slate-700 dark:text-zinc-300"
+								>{mapel.kode ?? (mapel.nama === agamaParentName ? 'PAPB' : '-')}</td
+							>
+							<td class="px-3 py-2.5 text-slate-700 tabular-nums dark:text-zinc-300"
+								>{formatKkm(mapel.kkm)}</td
+							>
+							<td class="px-3 py-2.5">
 								{#if canManageMapel}
 									<a
-										class="inline-flex h-8 items-center gap-1 rounded-l-lg border border-slate-200 bg-white px-2.5 text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-										href={`/intrakurikuler/${mapel.id}/edit`}
-										title={data.adaDataDapodik && agamaMapelNameSet.has(mapel.nama)
-											? mapel.dapodikIndukPembelajaranId
-												? 'Edit data mata pelajaran (Mata Pelajaran Induk sudah disetel)'
-												: 'Edit data mata pelajaran (Mata Pelajaran Induk belum disetel)'
-											: 'Edit data mata pelajaran'}
-										use:modalRoute={'edit-mapel'}
+										class="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+										href={`/intrakurikuler/${mapel.editTpMapelId ?? mapel.id}/tp-rl`}
 									>
-										{#if data.adaDataDapodik && agamaMapelNameSet.has(mapel.nama)}
-											<span
-												class="h-2 w-2 rounded-full {mapel.dapodikIndukPembelajaranId
-													? 'bg-emerald-600'
-													: 'bg-red-500'}"
-												aria-hidden="true"
-											></span>
-										{/if}
+										<span
+											class="h-2 w-2 rounded-full {mapel.tpCount > 0
+												? 'bg-emerald-600'
+												: 'bg-red-500'}"
+											title={mapel.tpCount > 0 ? 'TP sudah diisi' : 'Masih ada TP yang belum diisi'}
+											aria-label={`Status tujuan pembelajaran: ${
+												mapel.tpCount > 0 ? 'sudah terisi' : 'belum terisi'
+											}`}
+											role="status"
+										></span>
 										<Icon name="edit" class="h-3.5 w-3.5" />
-									</a>
-									<a
-										class="inline-flex h-8 w-8 items-center justify-center rounded-r-lg border-y border-r border-slate-200 bg-red-50 text-red-700 transition-colors hover:bg-red-100 dark:border-zinc-700 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950"
-										href={`/intrakurikuler/${mapel.id}/delete`}
-										title="Hapus mata pelajaran"
-										use:modalRoute={'delete-mapel'}
-										onclick={(event) => handleDeleteClick(event, mapel)}
-									>
-										<Icon name="del" class="h-3.5 w-3.5" />
+										Edit TP
 									</a>
 								{:else}
 									<button
 										type="button"
-										class="inline-flex h-8 w-8 cursor-not-allowed items-center justify-center rounded-l-lg border border-slate-200 bg-slate-100 text-slate-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-500"
+										class="inline-flex h-8 cursor-not-allowed items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-2.5 text-xs font-semibold text-slate-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-500"
 										disabled
 										aria-disabled="true"
 										title="Anda tidak memiliki izin untuk mengedit"
 									>
+										<span
+											class="h-2 w-2 rounded-full {mapel.tpCount > 0
+												? 'bg-emerald-600'
+												: 'bg-red-500'}"
+											aria-hidden="true"
+										></span>
 										<Icon name="edit" class="h-3.5 w-3.5" />
-									</button>
-									<button
-										type="button"
-										class="inline-flex h-8 w-8 cursor-not-allowed items-center justify-center rounded-r-lg border-y border-r border-slate-200 bg-slate-100 text-slate-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-500"
-										disabled
-										aria-disabled="true"
-										title="Anda tidak memiliki izin untuk menghapus"
-									>
-										<Icon name="del" class="h-3.5 w-3.5" />
+										Edit TP
 									</button>
 								{/if}
-							</div>
-						</td>
-					</tr>
+							</td>
+							<td class="px-3 py-2.5">
+								<div class="flex flex-row items-center justify-center">
+									{#if canManageMapel}
+										<a
+											class="inline-flex h-8 items-center gap-1 rounded-l-lg border border-slate-200 bg-white px-2.5 text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+											href={`/intrakurikuler/${mapel.id}/edit${kelompokQuery}`}
+											title={data.adaDataDapodik && agamaMapelNameSet.has(mapel.nama)
+												? mapel.dapodikIndukPembelajaranId
+													? 'Edit data mata pelajaran (Mata Pelajaran Induk sudah disetel)'
+													: 'Edit data mata pelajaran (Mata Pelajaran Induk belum disetel)'
+												: 'Edit data mata pelajaran'}
+											use:modalRoute={'edit-mapel'}
+										>
+											{#if data.adaDataDapodik && agamaMapelNameSet.has(mapel.nama)}
+												<span
+													class="h-2 w-2 rounded-full {mapel.dapodikIndukPembelajaranId
+														? 'bg-emerald-600'
+														: 'bg-red-500'}"
+													aria-hidden="true"
+												></span>
+											{/if}
+											<Icon name="edit" class="h-3.5 w-3.5" />
+										</a>
+										<a
+											class="inline-flex h-8 w-8 items-center justify-center rounded-r-lg border-y border-r border-slate-200 bg-red-50 text-red-700 transition-colors hover:bg-red-100 dark:border-zinc-700 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950"
+											href={`/intrakurikuler/${mapel.id}/delete${kelompokQuery}`}
+											title="Hapus mata pelajaran"
+											use:modalRoute={'delete-mapel'}
+											onclick={(event) => handleDeleteClick(event, mapel)}
+										>
+											<Icon name="del" class="h-3.5 w-3.5" />
+										</a>
+									{:else}
+										<button
+											type="button"
+											class="inline-flex h-8 w-8 cursor-not-allowed items-center justify-center rounded-l-lg border border-slate-200 bg-slate-100 text-slate-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-500"
+											disabled
+											aria-disabled="true"
+											title="Anda tidak memiliki izin untuk mengedit"
+										>
+											<Icon name="edit" class="h-3.5 w-3.5" />
+										</button>
+										<button
+											type="button"
+											class="inline-flex h-8 w-8 cursor-not-allowed items-center justify-center rounded-r-lg border-y border-r border-slate-200 bg-slate-100 text-slate-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-500"
+											disabled
+											aria-disabled="true"
+											title="Anda tidak memiliki izin untuk menghapus"
+										>
+											<Icon name="del" class="h-3.5 w-3.5" />
+										</button>
+									{/if}
+								</div>
+							</td>
+						</tr>
+					{/each}
 				{:else}
 					<tr>
-						<td
-							class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400"
-							colspan={editUrutan ? 8 : 7}
-						>
+						<td class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400" colspan="7">
 							{emptyStateMessage}
 						</td>
 					</tr>
@@ -818,21 +743,9 @@
 </div>
 
 <IntrakurikulerModals />
-<ImportMapelDialog bind:open={importMapelOpen} adaDataDapodik={data.adaDataDapodik} />
-
-<style>
-	/* Baris drag-and-drop: background di level sel agar ghost drag punya bg + sudut
-	   membulat (radius di <tr> tidak bekerja pada border-collapse: collapse). */
-	tbody tr[draggable='true'] > td {
-		background-color: var(--color-base-100);
-		border-radius: 0;
-	}
-	tbody tr[draggable='true'] > td:first-child {
-		border-start-start-radius: 0.5rem;
-		border-end-start-radius: 0.5rem;
-	}
-	tbody tr[draggable='true'] > td:last-child {
-		border-start-end-radius: 0.5rem;
-		border-end-end-radius: 0.5rem;
-	}
-</style>
+<ImportMapelDialog
+	bind:open={importMapelOpen}
+	adaDataDapodik={data.adaDataDapodik}
+	groupKey={selectedGroupKey}
+	groupLabel={selectedGroup?.label ?? null}
+/>

@@ -8,11 +8,27 @@ import {
 	simpanMasterData,
 	simpanMasterDataMassal
 } from '$lib/admin/master-data.server';
+import { isSmkJenjang } from '$lib/rapor-kelompok';
+import { loadActiveSchoolKelas } from '$lib/server/intrakurikuler-kelompok';
+import { buildKelompokKelasList, resolveSelectedKelompok, type KelompokKelas } from '$lib/tingkat';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { isAdminUser } from '../../../pengguna/permissions';
 
-export const load = async ({ params, locals, url, depends }) => {
+function parseScopeKelasIds(formData: FormData): number[] | null {
+	const raw = formData.get('scope_kelas_ids');
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(String(raw));
+		if (!Array.isArray(parsed)) return null;
+		const ids = parsed.map(Number).filter((v) => Number.isInteger(v) && v > 0);
+		return ids.length ? ids : null;
+	} catch {
+		return null;
+	}
+}
+
+export const load = async ({ params, locals, url, depends, parent }) => {
 	depends('app:master-data');
 	const meta: PageMeta = { title: 'Master Data' };
 	const sekolahId = locals.sekolah?.id ?? null;
@@ -25,12 +41,15 @@ export const load = async ({ params, locals, url, depends }) => {
 		throw error(403, 'Master data hanya bisa dikelola admin dan kepala sekolah.');
 	}
 
-	// Kelas dikelola di satu halaman: ringkasan + detail + pindah murid.
+	// Kelas, murid, pengguna, dan ekstrakurikuler dikelola lewat halaman terpadunya masing-masing.
 	if (params.entitas === 'kelas') {
 		throw redirect(303, '/master-data/kelas');
 	}
 	if (params.entitas === 'murid') {
 		throw redirect(303, '/master-data/murid');
+	}
+	if (params.entitas === 'ekstrakurikuler') {
+		throw redirect(303, '/ekstrakurikuler');
 	}
 
 	const entitas = cariMasterData(params.entitas ?? '');
@@ -43,11 +62,41 @@ export const load = async ({ params, locals, url, depends }) => {
 		throw redirect(303, '/master-data/pengguna');
 	}
 
+	let kelompokList: KelompokKelas[] = [];
+	let selectedGroup: KelompokKelas | null = null;
+	let selectedGroupKey: string | null = null;
+	let kelasIdsFilter: number[] | null = null;
+	if (entitas.key === 'mata_pelajaran') {
+		const [{ kelasAktif }, schoolKelas] = await Promise.all([
+			parent(),
+			loadActiveSchoolKelas(sekolahId)
+		]);
+		kelompokList = buildKelompokKelasList(schoolKelas);
+		const requestedKey = url.searchParams.get('kelompok')?.trim() || null;
+		if (requestedKey === 'semua') {
+			selectedGroup = null;
+			selectedGroupKey = 'semua';
+			kelasIdsFilter = null;
+		} else {
+			selectedGroup = resolveSelectedKelompok(kelompokList, {
+				requestedKey,
+				activeKelasId: kelasAktif?.id ?? null
+			});
+			selectedGroupKey = selectedGroup?.key ?? null;
+			kelasIdsFilter = selectedGroup?.kelasIds ?? null;
+		}
+	}
+
 	const q = url.searchParams.get('q')?.trim() || null;
 	const perHalaman = normalisasiBarisPerHalaman(url.searchParams.get('per_page'), 50);
 	const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
 	const [daftarBaris, relasi] = await Promise.all([
-		loadBarisMaster(sekolahId, entitas.key, { q, page, perPage: perHalaman }),
+		loadBarisMaster(sekolahId, entitas.key, {
+			q,
+			page,
+			perPage: perHalaman,
+			kelasIdsFilter
+		}),
 		loadOpsiRelasi(sekolahId)
 	]);
 	const anggotaEkstrakurikuler =
@@ -63,7 +112,11 @@ export const load = async ({ params, locals, url, depends }) => {
 		perHalaman: daftarBaris.perHalaman,
 		relasi,
 		anggotaEkstrakurikuler,
-		filter: { q, page, perHalaman }
+		filter: { q, page, perHalaman },
+		kelompokList,
+		selectedGroupKey,
+		selectedGroup,
+		isSmk: isSmkJenjang(locals.sekolah?.jenjangVariant, locals.sekolah?.jenjangPendidikan)
 	};
 };
 
@@ -118,6 +171,7 @@ export const actions = {
 		}
 
 		const formData = await request.formData();
+		const scopeKelasIds = parseScopeKelasIds(formData);
 		const mentah = String(formData.get('ids') ?? '[]');
 		let ids: number[] = [];
 		try {
@@ -137,7 +191,7 @@ export const actions = {
 		let terhapus = 0;
 		const gagal: string[] = [];
 		for (const id of ids) {
-			const hasil = await hapusMasterData(sekolahId, params.entitas ?? '', id);
+			const hasil = await hapusMasterData(sekolahId, params.entitas ?? '', id, scopeKelasIds);
 			if (hasil.fail) gagal.push(hasil.fail);
 			else terhapus += 1;
 		}
@@ -161,7 +215,8 @@ export const actions = {
 
 		const formData = await request.formData();
 		const id = Number(formData.get('id') ?? 0);
-		const hasil = await hapusMasterData(sekolahId, params.entitas ?? '', id);
+		const scopeKelasIds = parseScopeKelasIds(formData);
+		const hasil = await hapusMasterData(sekolahId, params.entitas ?? '', id, scopeKelasIds);
 		if (hasil.fail) {
 			return fail(400, { fail: hasil.fail });
 		}

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { untrack } from 'svelte';
+	import { invalidate, invalidateAll } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -19,7 +20,15 @@
 		teks: {
 			namaSekolah: string;
 			npsn: string;
+			jenjang: string;
 			alamat: string;
+			alamatJalan: string;
+			kodePos: string;
+			desa: string;
+			kecamatan: string;
+			kabupaten: string;
+			provinsi: string;
+			website: string;
 			email: string;
 			kota: string;
 			labelMengetahui: string;
@@ -51,31 +60,68 @@
 	];
 
 	let tab = $state<Tab>('teks');
-	let dokumen = $state<Dokumen>('rapor');
+	let dokumen = $state<Dokumen>('cover');
 	const sekolahSekarang = $derived(
 		data.sekolahSekarang ?? {
 			namaSekolah: '',
 			npsn: '',
+			jenjang: '',
 			alamat: '',
+			alamatJalan: '',
+			kodePos: '',
+			desa: '',
+			kecamatan: '',
+			kabupaten: '',
+			provinsi: '',
+			website: '',
 			email: '',
 			kota: '',
 			tanggal: ''
 		}
 	);
-	// svelte-ignore state_referenced_locally
-	let form = $state<CustomCetak>({
-		...structuredClone(data.custom),
-		teks: {
-			...structuredClone(data.custom.teks),
-			namaSekolah: data.custom.teks.namaSekolah || sekolahSekarang.namaSekolah,
-			npsn: data.custom.teks.npsn || sekolahSekarang.npsn,
-			alamat: data.custom.teks.alamat || sekolahSekarang.alamat,
-			email: data.custom.teks.email || sekolahSekarang.email,
-			kota: data.custom.teks.kota || sekolahSekarang.kota,
-			tanggal: data.custom.teks.tanggal || sekolahSekarang.tanggal,
-			kopBaris: barisKop()
-		}
-	});
+	function buildInitialForm(): CustomCetak {
+		const baseCustom = structuredClone(data.custom);
+		const teksBase = baseCustom.teks;
+		const sek = sekolahSekarang;
+		return {
+			...baseCustom,
+			teks: {
+				...teksBase,
+				namaSekolah: teksBase.namaSekolah || sek.namaSekolah,
+				npsn: teksBase.npsn || sek.npsn,
+				jenjang: teksBase.jenjang || sek.jenjang,
+				alamat: teksBase.alamat || sek.alamat,
+				alamatJalan: teksBase.alamatJalan || sek.alamatJalan,
+				kodePos: teksBase.kodePos || sek.kodePos,
+				desa: teksBase.desa || sek.desa,
+				kecamatan: teksBase.kecamatan || sek.kecamatan,
+				kabupaten: teksBase.kabupaten || sek.kabupaten,
+				provinsi: teksBase.provinsi || sek.provinsi,
+				website: teksBase.website || sek.website,
+				email: teksBase.email || sek.email,
+				kota: teksBase.kota || sek.kota,
+				tanggal: teksBase.tanggal || sek.tanggal,
+				kopBaris: barisKop()
+			}
+		};
+	}
+
+	let form = $state<CustomCetak>(untrack(() => buildInitialForm()));
+	let alamatSingleLineTouched = $state(false);
+
+	function syncSingleLineAlamat() {
+		if (alamatSingleLineTouched) return;
+		form.teks.alamat = [
+			form.teks.alamatJalan,
+			form.teks.desa,
+			form.teks.kecamatan,
+			form.teks.kabupaten,
+			form.teks.provinsi
+		]
+			.map((p) => p.trim())
+			.filter((p) => p && p !== '-')
+			.join(', ');
+	}
 
 	// Baris kop bawaan tiap dokumen (kementerian, republik, dinas, dst).
 	function barisKop(): Record<string, string[]> {
@@ -198,7 +244,11 @@
 		jadwalRefresh();
 	});
 
-	function handleSimpan({ data: hasil }: { data?: Record<string, unknown> }) {
+	async function handleSimpan({ data: hasil }: { data?: Record<string, unknown> }) {
+		await invalidateAll();
+		await invalidate('app:sekolah');
+		form = buildInitialForm();
+		alamatSingleLineTouched = false;
 		toast({
 			message: typeof hasil?.message === 'string' ? hasil.message : 'Kustomisasi disimpan.',
 			type: 'success'
@@ -249,10 +299,23 @@
 				<input type="hidden" name="custom" value={JSON.stringify(form)} />
 
 				{#if tab === 'teks'}
+					<div class="mb-2 flex items-center justify-between gap-2">
+						<span
+							class="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-zinc-300"
+						>
+							Biodata Sekolah &amp; Cover Rapor (Sinkron Data Sekolah)
+						</span>
+						<a
+							href="/sekolah/form?sekolahId=1"
+							class="text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+						>
+							Buka Form Sekolah
+						</a>
+					</div>
 					<div class="grid gap-3 sm:grid-cols-2">
 						<label class="flex flex-col gap-1">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-								>Nama sekolah di kop</span
+								>Nama Sekolah</span
 							>
 							<div class="flex items-center gap-1">
 								<input
@@ -264,7 +327,7 @@
 									type="button"
 									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
 									title="Kembalikan ke data sekolah"
-									onclick={() => (form.teks.namaSekolah = '')}
+									onclick={() => (form.teks.namaSekolah = sekolahSekarang.namaSekolah)}
 								>
 									<Icon name="close" class="h-3.5 w-3.5" />
 								</button>
@@ -282,27 +345,7 @@
 									type="button"
 									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
 									title="Kembalikan ke data sekolah"
-									onclick={() => (form.teks.npsn = '')}
-								>
-									<Icon name="close" class="h-3.5 w-3.5" />
-								</button>
-							</div>
-						</label>
-						<label class="flex flex-col gap-1 sm:col-span-2">
-							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-								>Alamat sekolah di kop</span
-							>
-							<div class="flex items-center gap-1">
-								<input
-									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-									value={form.teks.alamat}
-									oninput={(event) => (form.teks.alamat = event.currentTarget.value)}
-								/>
-								<button
-									type="button"
-									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
-									title="Kembalikan ke data sekolah"
-									onclick={() => (form.teks.alamat = '')}
+									onclick={() => (form.teks.npsn = sekolahSekarang.npsn)}
 								>
 									<Icon name="close" class="h-3.5 w-3.5" />
 								</button>
@@ -310,8 +353,190 @@
 						</label>
 						<label class="flex flex-col gap-1">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-								>Email sekolah</span
+								>Jenjang di Cover</span
 							>
+							<div class="flex items-center gap-1">
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									value={form.teks.jenjang}
+									placeholder="Contoh: Sekolah Menengah Kejuruan (SMK)"
+									oninput={(event) => (form.teks.jenjang = event.currentTarget.value)}
+								/>
+								<button
+									type="button"
+									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+									title="Kembalikan ke data sekolah"
+									onclick={() => (form.teks.jenjang = sekolahSekarang.jenjang)}
+								>
+									<Icon name="close" class="h-3.5 w-3.5" />
+								</button>
+							</div>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Kode Pos</span>
+							<div class="flex items-center gap-1">
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									value={form.teks.kodePos}
+									oninput={(event) => (form.teks.kodePos = event.currentTarget.value)}
+								/>
+								<button
+									type="button"
+									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+									title="Kosongkan kode pos"
+									onclick={() => (form.teks.kodePos = '')}
+								>
+									<Icon name="close" class="h-3.5 w-3.5" />
+								</button>
+							</div>
+						</label>
+						<label class="flex flex-col gap-1 sm:col-span-2">
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+								>Alamat Sekolah (Jalan)</span
+							>
+							<div class="flex items-center gap-1">
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									value={form.teks.alamatJalan}
+									placeholder="Contoh: Jl. Gono Tirtowidjojo"
+									oninput={(event) => {
+										form.teks.alamatJalan = event.currentTarget.value;
+										syncSingleLineAlamat();
+									}}
+								/>
+								<button
+									type="button"
+									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+									title="Kosongkan alamat jalan"
+									onclick={() => {
+										form.teks.alamatJalan = '';
+										syncSingleLineAlamat();
+									}}
+								>
+									<Icon name="close" class="h-3.5 w-3.5" />
+								</button>
+							</div>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+								>Desa / Kelurahan</span
+							>
+							<div class="flex items-center gap-1">
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									value={form.teks.desa}
+									oninput={(event) => {
+										form.teks.desa = event.currentTarget.value;
+										syncSingleLineAlamat();
+									}}
+								/>
+								<button
+									type="button"
+									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+									title="Kosongkan desa/kelurahan"
+									onclick={() => {
+										form.teks.desa = '';
+										syncSingleLineAlamat();
+									}}
+								>
+									<Icon name="close" class="h-3.5 w-3.5" />
+								</button>
+							</div>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Kecamatan</span>
+							<div class="flex items-center gap-1">
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									value={form.teks.kecamatan}
+									oninput={(event) => {
+										form.teks.kecamatan = event.currentTarget.value;
+										syncSingleLineAlamat();
+									}}
+								/>
+								<button
+									type="button"
+									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+									title="Kosongkan kecamatan"
+									onclick={() => {
+										form.teks.kecamatan = '';
+										syncSingleLineAlamat();
+									}}
+								>
+									<Icon name="close" class="h-3.5 w-3.5" />
+								</button>
+							</div>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+								>Kabupaten / Kota</span
+							>
+							<div class="flex items-center gap-1">
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									value={form.teks.kabupaten}
+									oninput={(event) => {
+										form.teks.kabupaten = event.currentTarget.value;
+										syncSingleLineAlamat();
+									}}
+								/>
+								<button
+									type="button"
+									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+									title="Kosongkan kabupaten/kota"
+									onclick={() => {
+										form.teks.kabupaten = '';
+										syncSingleLineAlamat();
+									}}
+								>
+									<Icon name="close" class="h-3.5 w-3.5" />
+								</button>
+							</div>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Provinsi</span>
+							<div class="flex items-center gap-1">
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									value={form.teks.provinsi}
+									oninput={(event) => {
+										form.teks.provinsi = event.currentTarget.value;
+										syncSingleLineAlamat();
+									}}
+								/>
+								<button
+									type="button"
+									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+									title="Kosongkan provinsi"
+									onclick={() => {
+										form.teks.provinsi = '';
+										syncSingleLineAlamat();
+									}}
+								>
+									<Icon name="close" class="h-3.5 w-3.5" />
+								</button>
+							</div>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Website</span>
+							<div class="flex items-center gap-1">
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									value={form.teks.website}
+									oninput={(event) => (form.teks.website = event.currentTarget.value)}
+								/>
+								<button
+									type="button"
+									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+									title="Kosongkan website"
+									onclick={() => (form.teks.website = '')}
+								>
+									<Icon name="close" class="h-3.5 w-3.5" />
+								</button>
+							</div>
+						</label>
+						<label class="flex flex-col gap-1">
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">E-mail</span>
 							<div class="flex items-center gap-1">
 								<input
 									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
@@ -321,8 +546,34 @@
 								<button
 									type="button"
 									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
-									title="Kembalikan ke data sekolah"
+									title="Kosongkan email"
 									onclick={() => (form.teks.email = '')}
+								>
+									<Icon name="close" class="h-3.5 w-3.5" />
+								</button>
+							</div>
+						</label>
+						<label class="flex flex-col gap-1 sm:col-span-2">
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+								>Alamat sekolah di kop (baris tunggal untuk Rapor)</span
+							>
+							<div class="flex items-center gap-1">
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									value={form.teks.alamat}
+									oninput={(event) => {
+										alamatSingleLineTouched = true;
+										form.teks.alamat = event.currentTarget.value;
+									}}
+								/>
+								<button
+									type="button"
+									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+									title="Samakan dengan rincian alamat di atas"
+									onclick={() => {
+										alamatSingleLineTouched = false;
+										syncSingleLineAlamat();
+									}}
 								>
 									<Icon name="close" class="h-3.5 w-3.5" />
 								</button>
@@ -342,7 +593,7 @@
 									type="button"
 									class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
 									title="Kembalikan ke data sekolah"
-									onclick={() => (form.teks.kota = '')}
+									onclick={() => (form.teks.kota = sekolahSekarang.kota)}
 								>
 									<Icon name="close" class="h-3.5 w-3.5" />
 								</button>
@@ -481,6 +732,28 @@
 								placeholder="Contoh: Dokumen asli disimpan otomatis oleh sekolah"
 							/>
 						</label>
+						{#if dokumen === 'rapor'}
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs sm:col-span-2 dark:border-zinc-800 dark:bg-zinc-900/60"
+							>
+								<div>
+									<p class="font-semibold text-slate-800 dark:text-zinc-100">
+										Urutan &amp; Kelompok Mapel Rapor
+									</p>
+									<p class="text-[11px] text-slate-500 dark:text-zinc-400">
+										Pengelompokan (Umum, Kejuruan, Mulok) dan urutan mata pelajaran per kelas diatur
+										oleh Admin.
+									</p>
+								</div>
+								<a
+									href="/cetak/urutan-mapel"
+									class="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+								>
+									<Icon name="menu-drawer" class="h-3.5 w-3.5" />
+									Atur Urutan Mapel
+								</a>
+							</div>
+						{/if}
 					</div>
 				{:else if tab === 'gambar'}
 					<div class="grid gap-4 sm:grid-cols-2">
@@ -850,37 +1123,34 @@
 				</p>
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
-				<div class="relative flex items-center">
-					<select
-						class="h-8 appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-7 pl-2.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-						bind:value={dokumen}
-					>
-						{#each DOKUMEN as item (item.value)}
-							<option value={item.value}>{item.label}</option>
-						{/each}
-					</select>
-					<span
-						aria-hidden="true"
-						class="pointer-events-none absolute right-2 flex items-center text-slate-500 dark:text-zinc-400"
-					>
-						<Icon name="down" class="h-3 w-3" />
-					</span>
+				<div class="flex flex-wrap gap-1">
+					{#each DOKUMEN as item (item.value)}
+						<button
+							type="button"
+							class="inline-flex h-8 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {dokumen ===
+							item.value
+								? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+								: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+							onclick={() => (dokumen = item.value)}
+						>
+							{item.label}
+						</button>
+					{/each}
 				</div>
 				{#if dokumen === 'piagam'}
-					<div class="relative flex items-center">
-						<select
-							class="h-8 appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-7 pl-2.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-							bind:value={templatePiagam}
-						>
-							<option value="1">Template 1</option>
-							<option value="2">Template 2</option>
-						</select>
-						<span
-							aria-hidden="true"
-							class="pointer-events-none absolute right-2 flex items-center text-slate-500 dark:text-zinc-400"
-						>
-							<Icon name="down" class="h-3 w-3" />
-						</span>
+					<div class="flex gap-1">
+						{#each [{ v: '1', l: 'Template 1' }, { v: '2', l: 'Template 2' }] as tpl (tpl.v)}
+							<button
+								type="button"
+								class="inline-flex h-8 items-center rounded-lg border px-2 text-xs font-semibold transition-colors {templatePiagam ===
+								tpl.v
+									? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+									: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'}"
+								onclick={() => (templatePiagam = tpl.v as '1' | '2')}
+							>
+								{tpl.l}
+							</button>
+						{/each}
 					</div>
 				{/if}
 				<div class="relative flex items-center">

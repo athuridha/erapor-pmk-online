@@ -12,6 +12,12 @@
 
 	let { data } = $props();
 	let confirmDelete = $state(false);
+	const kelompokInfo = $derived(
+		(data as { kelompokInfo?: { key: string; label: string; matchedKelasNames: string[] } | null })
+			.kelompokInfo ?? null
+	);
+	// svelte-ignore state_referenced_locally
+	let applyToGroup = $state((data?.kelompokInfo?.matchedKelasNames?.length ?? 0) > 1);
 	const invalidateTargets = ['app:mapel', 'app:mapel_tp-rl', 'app:asesmen-sumatif'];
 	const AGAMA_MAPEL_NAME_SET = new Set<string>(agamaMapelNames);
 	// svelte-ignore state_referenced_locally
@@ -88,6 +94,26 @@
 					</p>
 				</div>
 			</div>
+		{/if}
+
+		{#if kelompokInfo}
+			<input type="hidden" name="groupKey" value={kelompokInfo.key} />
+			<label
+				class="mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/75 p-3 text-xs text-slate-700 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-300"
+			>
+				<input
+					type="checkbox"
+					class="checkbox checkbox-sm mt-0.5"
+					name="applyToGroup"
+					value="1"
+					bind:checked={applyToGroup}
+				/>
+				<span>
+					Hapus juga dari seluruh kelas pada kelompok
+					<strong class="text-slate-900 dark:text-zinc-100">{kelompokInfo.label}</strong>
+					({kelompokInfo.matchedKelasNames.join(', ')})
+				</span>
+			</label>
 		{/if}
 
 		<!-- Konfirmasi eksplisit sebelum menghapus -->

@@ -8,15 +8,16 @@ import {
 	customDoc,
 	escHtml
 } from './shared';
-import { jenjangPendidikanSederajat, nauganHeaderByKey, type NauganKey } from '$lib/statics';
+import { jenjangPendidikanSederajat, resolveNaunganHeaderLines } from '$lib/statics';
 
 export interface CoverPrintData {
 	sekolah: {
 		nama: string;
 		jenjang: 'sd' | 'smp' | 'sma' | 'slb' | 'pkbm' | 'srt';
 		jenjangVariant?: string | null;
+		jenjangCustom?: string | null;
 		npsn: string;
-		naungan?: 'kemendikbud' | 'kemsos' | 'kemenag' | null;
+		naungan?: string | null;
 		alamat: {
 			jalan: string;
 			desa: string;
@@ -43,15 +44,20 @@ function getTutwuriDataUri(): string {
 }
 
 function getSchoolJenjang(data: CoverPrintData): string | null {
+	if (data.sekolah.jenjangCustom?.trim()) {
+		return formatUpper(data.sekolah.jenjangCustom.trim());
+	}
 	const raw = data.sekolah.jenjang;
-	const variantKey = data.sekolah.jenjangVariant;
+	const variantKey = data.sekolah.jenjangVariant?.trim();
+	if (variantKey) {
+		for (const group of Object.values(jenjangPendidikanSederajat)) {
+			const found = group.find((v) => v.key.toLowerCase() === variantKey.toLowerCase());
+			if (found) return formatUpper(found.label);
+		}
+		return formatUpper(variantKey);
+	}
 	if (!raw) return null;
 	const key = raw as keyof typeof jenjangPendidikanSederajat;
-	if (variantKey) {
-		const variants = jenjangPendidikanSederajat[key] ?? [];
-		const found = variants.find((v) => v.key === String(variantKey));
-		if (found) return formatUpper(found.label);
-	}
 	const mapped = (jenjangPendidikanSederajat[key] ?? [])[0]?.label;
 	return mapped ? formatUpper(mapped) : formatUpper(String(raw));
 }
@@ -209,9 +215,9 @@ export function renderCoverHTML(data: CoverPrintData): string {
 	const custom = customDoc(data);
 	const bgLogoSrc = data.sekolah.logoSrc || getTutwuriBwDataUri();
 
-	const naunganKey: NauganKey = data.sekolah.naungan ?? 'kemendikbud';
-	const [headerBawaan1, headerBawaan2] = nauganHeaderByKey[naunganKey];
-	const kopLines = custom.kopBaris.length ? custom.kopBaris : [headerBawaan1, headerBawaan2];
+	const [headerBawaan1, headerBawaan2] = resolveNaunganHeaderLines(data.sekolah.naungan);
+	const defaultKop = [headerBawaan1, headerBawaan2].filter(Boolean);
+	const kopLines = custom.kopBaris.length ? custom.kopBaris : defaultKop;
 
 	const namaMurid = formatUpper(data.murid.nama);
 	const nisn = data.murid.nisn ?? null;

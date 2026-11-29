@@ -5,6 +5,8 @@
 	import GlobalModal, { showModal, hideModal } from '$lib/components/global-modal.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import ForcedPasswordChangeBody from '$lib/components/settings/forced-password-change-body.svelte';
+	import ForcedSignatureSetupBody from '$lib/components/settings/forced-signature-setup-body.svelte';
+	import WaliReminderModal from '$lib/components/modals/wali-reminder-modal.svelte';
 	import Menu from '$lib/components/menu.svelte';
 	import KelasPickerLokal from '$lib/components/kelas-picker-lokal.svelte';
 	import Navbar from '$lib/components/navbar.svelte';
@@ -130,19 +132,134 @@
 		!!data.user && !data.impersonator && data.user.mustChangePassword === true
 	);
 	$effect(() => {
-		if (!forcedPasswordModalShown || forcedPasswordModalDismissed) return;
+		if (!forcedPasswordModalShown) {
+			forcedPasswordModalDismissed = false;
+			return;
+		}
+		if (forcedPasswordModalDismissed) return;
 		forcedPasswordModalDismissed = true;
 		showModal({
 			title: 'Ganti Kata Sandi',
 			body: ForcedPasswordChangeBody,
 			bodyProps: {
 				onPasswordChanged: async () => {
-					await invalidateAll();
 					hideModal();
+					await invalidateAll();
 				}
 			},
 			dismissible: false
 		});
+	});
+
+	let forcedSignatureModalOpened = $state(false);
+	const forcedSignatureModalShown = $derived(
+		!forcedPasswordModalShown &&
+			data.signatureSetup?.required === true &&
+			data.signatureSetup?.pegawaiId != null
+	);
+	$effect(() => {
+		if (!forcedSignatureModalShown) {
+			forcedSignatureModalOpened = false;
+			return;
+		}
+		if (forcedSignatureModalOpened || !data.signatureSetup?.pegawaiId) return;
+		forcedSignatureModalOpened = true;
+		showModal({
+			body: ForcedSignatureSetupBody,
+			bodyProps: {
+				pegawaiId: data.signatureSetup.pegawaiId,
+				namaPegawai: data.signatureSetup.namaPegawai,
+				kelasNames: data.signatureSetup.kelasNames,
+				onSignatureSaved: async () => {
+					hideModal();
+					await invalidateAll();
+				}
+			},
+			dismissible: false
+		});
+	});
+
+	const waliReminderEligible = $derived(
+		!forcedPasswordModalShown &&
+			!forcedSignatureModalShown &&
+			!isLoginPage &&
+			!isTamuPage &&
+			!isJadwalPublikPage &&
+			!isVerifikasiRapor &&
+			!isLimitPage &&
+			!isUnauthenticatedError &&
+			data.waliReminder?.eligible === true
+	);
+
+	function reminderStorageKeys(info: NonNullable<typeof data.waliReminder>) {
+		const scope = `${info.sekolahId}:${info.userId}:${info.semesterId ?? 'none'}`;
+		return {
+			dailyKey: `erapor-pmk-wali-reminder-day:${scope}`,
+			sessionKey: `erapor-pmk-wali-reminder-sess:${scope}`
+		};
+	}
+
+	function markReminderDismissed(
+		info: NonNullable<typeof data.waliReminder>,
+		mode: 'session' | 'day'
+	) {
+		if (typeof window === 'undefined') return;
+		const { dailyKey, sessionKey } = reminderStorageKeys(info);
+		try {
+			window.sessionStorage.setItem(sessionKey, info.todayKey);
+			if (mode === 'day' || !info.isDekatRaport) {
+				window.localStorage.setItem(dailyKey, info.todayKey);
+			}
+		} catch {
+			// ignore storage errors
+		}
+	}
+
+	function isReminderDismissed(info: NonNullable<typeof data.waliReminder>): boolean {
+		if (typeof window === 'undefined') return true;
+		const { dailyKey, sessionKey } = reminderStorageKeys(info);
+		try {
+			if (window.localStorage.getItem(dailyKey) === info.todayKey) return true;
+			if (info.isDekatRaport && window.sessionStorage.getItem(sessionKey) === info.todayKey) {
+				return true;
+			}
+		} catch {
+			// ignore storage errors
+		}
+		return false;
+	}
+
+	$effect(() => {
+		if (!waliReminderEligible || !data.waliReminder) return;
+		const info = data.waliReminder;
+		if (isReminderDismissed(info)) return;
+
+		const timer = window.setTimeout(() => {
+			if (!waliReminderEligible || isReminderDismissed(info)) return;
+			showModal({
+				body: WaliReminderModal,
+				bodyProps: {
+					info,
+					onNavigate: () => {
+						markReminderDismissed(info, info.isDekatRaport ? 'session' : 'day');
+						hideModal();
+					},
+					onDismissSession: () => {
+						markReminderDismissed(info, info.isDekatRaport ? 'session' : 'day');
+						hideModal();
+					},
+					onDismissToday: () => {
+						markReminderDismissed(info, 'day');
+						hideModal();
+					}
+				},
+				onClose: () => {
+					markReminderDismissed(info, info.isDekatRaport ? 'session' : 'day');
+				}
+			});
+		}, 180);
+
+		return () => window.clearTimeout(timer);
 	});
 
 	const hideTaskRail = $derived(page.data.meta?.hideTaskRail === true);

@@ -5,12 +5,16 @@
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import EkstrakurikulerDeleteModal from '$lib/components/ekstrakurikuler/delete-modal.svelte';
+	import AnggotaEkstrakurikulerModal, {
+		type MuridAnggota
+	} from '$lib/components/ekstrakurikuler/anggota-modal.svelte';
 	import ImportEkstraDialog from '$lib/components/ekstrakurikuler/import-ekstra-dialog.svelte';
 	import { showModal } from '$lib/components/global-modal.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 
 	type EkstrakurikulerRow = Ekstrakurikuler & {
 		pembinaLabel?: string | null;
+		anggotaCount?: number;
 	};
 	type PembinaOption = { id: number; label: string };
 
@@ -48,6 +52,14 @@
 	let editingInputRef = $state<HTMLInputElement | null>(null);
 	let editingSubmitting = $state(false);
 	let addLingkup = $state<'kelas' | 'umum'>('kelas');
+	let loadingAnggotaId = $state<number | null>(null);
+	let anggotaModalData = $state<{
+		ekstra: { id: number; nama: string };
+		murid: MuridAnggota[];
+		kelas: Array<{ id: number; nama: string }>;
+		anggotaAwal: number[];
+		scopeKelasId: number | null;
+	} | null>(null);
 
 	const totalData = $derived.by(() => data.ekstrakurikuler.length);
 	const pembinaMode = $derived(Boolean(data.pembinaMode));
@@ -58,8 +70,13 @@
 		if (!kelas) return null;
 		return kelas.fase ? `${kelas.nama} - ${kelas.fase}` : kelas.nama;
 	});
+	const canDeleteItem = (item: EkstrakurikulerRow) =>
+		data.tableReady && canManage && canEdit && (item.semuaKelas !== 1 || bolehUmum);
+	const deletableItems = $derived(data.ekstrakurikuler.filter(canDeleteItem));
 	const anySelected = $derived.by(() => selectedIds.length > 0);
-	const allSelected = $derived.by(() => totalData > 0 && selectedIds.length === totalData);
+	const allSelected = $derived.by(
+		() => deletableItems.length > 0 && deletableItems.every((item) => selectedIds.includes(item.id))
+	);
 	// Admin/kepala sekolah boleh mengelola ekstrakurikuler umum tanpa kelas aktif.
 	const bolehUmum = $derived.by(() => {
 		const t = (page.data.user as { type?: string } | null)?.type;
@@ -198,7 +215,7 @@
 	}
 
 	function handleSelectAll(checked: boolean) {
-		selectedIds = checked ? data.ekstrakurikuler.map((item) => item.id) : [];
+		selectedIds = checked ? deletableItems.map((item) => item.id) : [];
 	}
 
 	function startEditRow(item: EkstrakurikulerRow) {
@@ -224,6 +241,33 @@
 	function openSingleDeleteModal(item: Ekstrakurikuler) {
 		if (!canManage) return;
 		deleteDialogState = { source: 'single', ids: [item.id], item };
+	}
+
+	const canManagePeserta = $derived(
+		data.tableReady && (pembinaMode || bolehUmum || (canManage && canEdit))
+	);
+
+	async function openAnggotaModal(item: EkstrakurikulerRow) {
+		if (!canManagePeserta || loadingAnggotaId === item.id) return;
+		loadingAnggotaId = item.id;
+		try {
+			const query = !pembinaMode && data.kelasId ? `?kelas_id=${data.kelasId}` : '';
+			const res = await fetch(`/api/ekstrakurikuler/${item.id}/anggota${query}`, {
+				credentials: 'same-origin'
+			});
+			const payload = await res.json().catch(() => null);
+			if (!res.ok || !payload) {
+				throw new Error(payload?.message ?? `Gagal memuat daftar peserta (${res.status}).`);
+			}
+			anggotaModalData = payload;
+		} catch (err) {
+			toast({
+				message: err instanceof Error ? err.message : 'Gagal memuat daftar peserta.',
+				type: 'error'
+			});
+		} finally {
+			loadingAnggotaId = null;
+		}
 	}
 
 	function closeDeleteModal() {
@@ -474,13 +518,14 @@
 							type="checkbox"
 							class="checkbox checkbox-sm"
 							bind:this={selectAllCheckbox}
-							disabled={!data.ekstrakurikuler.length || !data.tableReady}
+							disabled={!deletableItems.length || !data.tableReady}
 							checked={allSelected}
 							onchange={(event) => handleSelectAll(event.currentTarget.checked)}
 						/>
 					</th>
 					<th style="width: 56px;" class="px-3 py-2.5">No</th>
 					<th class="w-full px-3 py-2.5" style="min-width: 260px;">Ekstrakurikuler</th>
+					<th class="px-3 py-2.5 whitespace-nowrap">Peserta Didik</th>
 					<th class="px-3 py-2.5 whitespace-nowrap">Tujuan Pembelajaran</th>
 					<th style="width: 140px; min-width: 120px;" class="px-3 py-2.5 text-right">Aksi</th>
 				</tr>
@@ -492,7 +537,7 @@
 						<td class="px-3 py-3 font-medium text-slate-700 tabular-nums dark:text-zinc-300">
 							<span>1</span>
 						</td>
-						<td class="px-3 py-3" colspan="2">
+						<td class="px-3 py-3" colspan="3">
 							<FormEnhance
 								id="add-ekstrakurikuler-form"
 								action="?/add"
@@ -628,7 +673,7 @@
 								type="checkbox"
 								class="checkbox checkbox-sm"
 								checked={selectedIds.includes(item.id)}
-								disabled={!data.tableReady || editingRowId === item.id || item.semuaKelas === 1}
+								disabled={editingRowId === item.id || !canDeleteItem(item)}
 								onchange={(event) => toggleRowSelection(item.id, event.currentTarget.checked)}
 							/>
 						</td>
@@ -727,6 +772,25 @@
 							{/if}
 						</td>
 						<td class="px-3 py-2.5">
+							<button
+								type="button"
+								class="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+								disabled={!canManagePeserta || loadingAnggotaId === item.id}
+								aria-disabled={!canManagePeserta}
+								title={!canManagePeserta
+									? 'Anda tidak memiliki izin mengatur peserta'
+									: 'Keluar masuk peserta didik ekstrakurikuler'}
+								onclick={() => openAnggotaModal(item)}
+							>
+								{#if loadingAnggotaId === item.id}
+									<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+								{:else}
+									<Icon name="users" class="h-3.5 w-3.5" />
+								{/if}
+								<span>Atur Peserta ({item.anggotaCount ?? 0})</span>
+							</button>
+						</td>
+						<td class="px-3 py-2.5">
 							<a
 								href={`ekstrakurikuler/tp-ekstra?ekstrakurikulerId=${item.id}`}
 								class="inline-flex h-8 items-center gap-1 rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 {!canEditTp
@@ -786,12 +850,12 @@
 										type="button"
 										title={!canEdit
 											? 'Anda tidak memiliki izin untuk menghapus'
-											: item.semuaKelas
-												? 'Ekstrakurikuler umum dihapus lewat Master Data'
+											: item.semuaKelas && !bolehUmum
+												? 'Ekstrakurikuler umum hanya bisa dihapus admin'
 												: 'Hapus ekstrakurikuler'}
 										aria-label="Hapus ekstrakurikuler"
-										aria-disabled={!canManage || !canEdit || item.semuaKelas === 1}
-										disabled={!canManage || !canEdit || item.semuaKelas === 1}
+										aria-disabled={!canDeleteItem(item)}
+										disabled={!canDeleteItem(item)}
 										onclick={() => openSingleDeleteModal(item)}
 									>
 										<Icon name="del" class="h-3.5 w-3.5" />
@@ -805,7 +869,7 @@
 						<tr>
 							<td
 								class="p-8 text-center text-xs italic text-slate-500 dark:text-zinc-400"
-								colspan="5"
+								colspan="6"
 							>
 								Belum ada data ekstrakurikuler
 							</td>
@@ -816,3 +880,14 @@
 		</table>
 	</div>
 </div>
+
+{#if anggotaModalData}
+	<AnggotaEkstrakurikulerModal
+		ekstra={anggotaModalData.ekstra}
+		murid={anggotaModalData.murid}
+		kelas={anggotaModalData.kelas}
+		anggotaAwal={anggotaModalData.anggotaAwal}
+		scopeKelasId={anggotaModalData.scopeKelasId}
+		onClose={() => (anggotaModalData = null)}
+	/>
+{/if}

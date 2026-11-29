@@ -398,7 +398,7 @@
 			<span>
 				{#if pembinaMode}
 					Belum ada ekstrakurikuler yang ditugaskan kepada akun Pembina Anda. Hubungi Operator/Admin
-					untuk menetapkan pembina di Master Data Ekstrakurikuler.
+					untuk menetapkan pembina di menu <strong>Ekstrakurikuler</strong>.
 				{:else}
 					Belum ada data ekstrakurikuler untuk kelas ini. Tambahkan terlebih dahulu di menu
 					<strong>Ekstrakurikuler</strong>.
@@ -429,11 +429,12 @@
 			<Icon name="alert" class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
 			<span>
 				{#if pembinaMode}
-					Belum ada anggota terdaftar untuk ekstrakurikuler ini. Minta Operator/Admin memilih
-					anggota di Master Data Ekstrakurikuler.
+					Belum ada anggota terdaftar untuk ekstrakurikuler ini. Atur peserta di menu
+					<a href="/ekstrakurikuler" class="font-semibold underline">Ekstrakurikuler</a>.
 				{:else}
-					Belum ada data murid di kelas ini. Tambahkan murid terlebih dahulu melalui menu
-					<strong>Murid</strong>.
+					Belum ada peserta ekstrakurikuler untuk kelas ini. Atur peserta di menu
+					<a href="/ekstrakurikuler" class="font-semibold underline">Ekstrakurikuler</a>
+					atau pastikan data murid kelas tersedia.
 				{/if}
 			</span>
 		</div>

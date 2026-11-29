@@ -5,7 +5,7 @@ export interface RaporPklSekolahInfo {
 	nama: string;
 	jenjang: 'sd' | 'smp' | 'sma' | 'slb' | 'pkbm' | 'srt';
 	jenjangVariant?: string | null;
-	naungan?: 'kemendikbud' | 'kemsos' | 'kemenag' | null;
+	naungan?: string | null;
 	npsn: string;
 	alamat: {
 		jalan: string;

@@ -21,6 +21,8 @@ import {
 import { and, asc, count, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
+import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
+import { normalizeKelompokRaporInput } from '$lib/rapor-kelompok';
 import { MASTER_DATA } from '$lib/admin/master-data';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 
@@ -134,14 +136,19 @@ export interface HasilBarisMaster {
 export async function loadBarisMaster(
 	sekolahId: number,
 	key: string,
-	opsi: { q?: string | null; page?: number; perPage?: number } = {}
+	opsi: {
+		q?: string | null;
+		page?: number;
+		perPage?: number;
+		kelasIdsFilter?: number[] | null;
+	} = {}
 ): Promise<HasilBarisMaster> {
 	const perHalaman = normalisasiBarisPerHalaman(String(opsi.perPage ?? 50), 50);
 	const page = Math.max(1, opsi.page ?? 1);
 	const q = opsi.q?.trim() ?? '';
 	const like = `%${q}%`;
 
-	const semua = await muatSemuaBaris(sekolahId, key, q, like);
+	const semua = await muatSemuaBaris(sekolahId, key, q, like, opsi.kelasIdsFilter ?? null);
 	const total = semua.length;
 	const totalHalaman = Math.max(1, Math.ceil(total / perHalaman));
 	const mulai = (page - 1) * perHalaman;
@@ -157,7 +164,8 @@ async function muatSemuaBaris(
 	sekolahId: number,
 	key: string,
 	q: string,
-	like: string
+	like: string,
+	kelasIdsFilter: number[] | null = null
 ): Promise<BarisMaster[]> {
 	switch (key) {
 		case 'tahun_ajaran': {
@@ -221,13 +229,26 @@ async function muatSemuaBaris(
 			return rows;
 		}
 		case 'mata_pelajaran': {
-			const totalKelasSekolah =
-				(
-					await db
-						.select({ count: count() })
-						.from(tableKelas)
-						.where(eq(tableKelas.sekolahId, sekolahId))
-				)[0]?.count ?? 0;
+			await ensureMataPelajaranKategoriSchema();
+			const hasFilter = Array.isArray(kelasIdsFilter) && kelasIdsFilter.length > 0;
+			const totalKelasSekolah = hasFilter
+				? kelasIdsFilter.length
+				: ((
+						await db
+							.select({ count: count() })
+							.from(tableKelas)
+							.where(eq(tableKelas.sekolahId, sekolahId))
+					)[0]?.count ?? 0);
+
+			const filterConditions = [eq(tableKelas.sekolahId, sekolahId)];
+			if (hasFilter) {
+				filterConditions.push(inArray(tableMataPelajaran.kelasId, kelasIdsFilter));
+			}
+			if (q) {
+				filterConditions.push(
+					sql`(${tableMataPelajaran.nama} like ${like} or coalesce(${tableMataPelajaran.kode}, '') like ${like} or coalesce(${tableMataPelajaran.kelompokRapor}, '') like ${like})`
+				);
+			}
 
 			const rows = await db
 				.select({
@@ -235,40 +256,53 @@ async function muatSemuaBaris(
 					nama: tableMataPelajaran.nama,
 					jenis: sql<string>`max(${tableMataPelajaran.jenis})`,
 					kategori: sql<string>`max(${tableMataPelajaran.kategori})`,
+					kelompok_rapor: sql<string | null>`max(${tableMataPelajaran.kelompokRapor})`,
 					kode: sql<string | null>`max(${tableMataPelajaran.kode})`,
 					kkm: sql<number>`max(${tableMataPelajaran.kkm})`,
 					urutan: sql<number | null>`min(${tableMataPelajaran.urutan})`,
+					dapodik_pembelajaran_id: sql<
+						string | null
+					>`max(${tableMataPelajaran.dapodikPembelajaranId})`,
+					dapodik_induk_pembelajaran_id: sql<
+						string | null
+					>`max(${tableMataPelajaran.dapodikIndukPembelajaranId})`,
+					kelas_ids_csv: sql<string>`group_concat(distinct ${tableMataPelajaran.kelasId})`,
 					total_kelas: sql<number>`count(distinct ${tableKelas.id})`,
-					kelas: sql<string | null>`case
-						when count(distinct ${tableKelas.id}) >= ${totalKelasSekolah} and ${totalKelasSekolah} > 0
-						then 'Semua Kelas (' || count(distinct ${tableKelas.id}) || ')'
-						else group_concat(distinct ${tableKelas.nama})
-					end`,
+					kelas_names: sql<string | null>`group_concat(distinct ${tableKelas.nama})`,
 					pengampu: sql<string | null>`group_concat(distinct ${tablePegawai.nama})`
 				})
 				.from(tableMataPelajaran)
 				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
 				.leftJoin(tablePegawai, eq(tableMataPelajaran.pengampuId, tablePegawai.id))
-				.where(
-					q
-						? and(
-								eq(tableKelas.sekolahId, sekolahId),
-								sql`(${tableMataPelajaran.nama} like ${like} or coalesce(${tableMataPelajaran.kode}, '') like ${like})`
-							)
-						: eq(tableKelas.sekolahId, sekolahId)
-				)
+				.where(and(...filterConditions))
 				.groupBy(tableMataPelajaran.nama)
 				.orderBy(
 					sql`coalesce(min(${tableMataPelajaran.urutan}), 999)`,
 					asc(tableMataPelajaran.nama)
 				);
 
-			return rows.map((r) => ({
-				...r,
-				kode: r.kode ?? '—',
-				pengampu: r.pengampu || '—',
-				kelas: r.kelas || '—'
-			}));
+			return rows.map((r) => {
+				const totalCount = Number(r.total_kelas ?? 0);
+				const kelasLabel =
+					totalKelasSekolah > 0 && totalCount >= totalKelasSekolah
+						? hasFilter
+							? `Semua di kelompok (${totalCount})`
+							: `Semua Kelas (${totalCount})`
+						: r.kelas_names || '—';
+				return {
+					...r,
+					kode: r.kode ?? '—',
+					kelompok_rapor: r.kelompok_rapor ?? null,
+					pengampu: r.pengampu || '—',
+					kelas: kelasLabel,
+					_kelas_ids: JSON.stringify(
+						(r.kelas_ids_csv ?? '')
+							.split(',')
+							.map((v) => Number(v.trim()))
+							.filter((v) => Number.isInteger(v) && v > 0)
+					)
+				};
+			});
 		}
 		case 'pengampu': {
 			const rows = await db
@@ -694,6 +728,7 @@ export async function simpanMasterData(
 			return { message: 'Kelas ditambahkan.' };
 		}
 		case 'mata_pelajaran': {
+			await ensureMataPelajaranKategoriSchema();
 			const nama = teks(formData, 'nama');
 			if (!nama) return { fail: 'Nama mata pelajaran wajib diisi.' };
 
@@ -701,11 +736,13 @@ export async function simpanMasterData(
 			const pengampuId = hasPengampu ? Number(teks(formData, 'pengampu_id')) || null : undefined;
 			const jenis = (teks(formData, 'jenis') || 'wajib') as
 				'belum_dipetakan' | 'wajib' | 'pilihan' | 'mulok' | 'kejuruan' | 'pemberdayaan';
+			const kelompokRapor = normalizeKelompokRaporInput(teks(formData, 'kelompok_rapor'));
 			const kategori = (teks(formData, 'kategori') || 'intrakurikuler') as
 				'intrakurikuler' | 'kokurikuler';
 			const kode = teks(formData, 'kode') || null;
 			const kkm = angkaAtau(formData, 'kkm', 0) ?? 0;
-			const urutan = angkaAtau(formData, 'urutan', null);
+			const hasUrutan = formData.has('urutan');
+			const urutan = hasUrutan ? angkaAtau(formData, 'urutan', null) : undefined;
 
 			const allSchoolKelasIds = (
 				await db
@@ -715,6 +752,18 @@ export async function simpanMasterData(
 			).map((row) => row.id);
 
 			if (!allSchoolKelasIds.length) return { fail: 'Belum ada kelas terdaftar di sekolah ini.' };
+
+			let scopeKelasIds: number[] = [];
+			try {
+				const parsedScope = JSON.parse(String(formData.get('scope_kelas_ids') ?? '[]'));
+				if (Array.isArray(parsedScope)) {
+					scopeKelasIds = parsedScope
+						.map(Number)
+						.filter((kId) => Number.isInteger(kId) && allSchoolKelasIds.includes(kId));
+				}
+			} catch {
+				scopeKelasIds = [];
+			}
 
 			// Form mengirim checkbox `semua_kelas` + daftar `kelas_ids`; field `kelas_id`
 			// tidak pernah ada, jadi jangan jadikan ketiadaannya tanda "semua kelas".
@@ -736,7 +785,8 @@ export async function simpanMasterData(
 				if (!id) {
 					return { fail: 'Pilih minimal satu kelas tujuan untuk mata pelajaran ini.' };
 				}
-				// Mode ubah dengan 0 kelas terpilih = lepaskan mapel dari semua kelas
+				const scopeForRelease = scopeKelasIds.length ? scopeKelasIds : allSchoolKelasIds;
+				// Mode ubah dengan 0 kelas terpilih = lepaskan mapel dari kelas pada cakupan aktif
 				// (B10). Penghapusan memakai pengaman relasi yang sama dengan tombol hapus.
 				const [existing] = await db
 					.select({ id: tableMataPelajaran.id })
@@ -744,18 +794,22 @@ export async function simpanMasterData(
 					.where(
 						and(
 							eq(tableMataPelajaran.nama, nama),
-							inArray(tableMataPelajaran.kelasId, allSchoolKelasIds)
+							inArray(tableMataPelajaran.kelasId, scopeForRelease)
 						)
 					)
 					.limit(1);
 				if (!existing) {
 					return { fail: `Mata pelajaran "${nama}" tidak ditemukan di kelas sekolah ini.` };
 				}
-				const hasilHapus = await hapusMasterData(sekolahId, 'mata_pelajaran', existing.id);
+				const hasilHapus = await hapusMasterData(
+					sekolahId,
+					'mata_pelajaran',
+					existing.id,
+					scopeKelasIds.length ? scopeKelasIds : null
+				);
 				if (hasilHapus.fail) return { fail: hasilHapus.fail };
 				return {
-					message:
-						`Mata pelajaran "${nama}" dilepas dari semua kelas. ${hasilHapus.message ?? ''}`.trim()
+					message: `Mata pelajaran "${nama}" dilepas. ${hasilHapus.message ?? ''}`.trim()
 				};
 			}
 
@@ -768,10 +822,11 @@ export async function simpanMasterData(
 						.update(tableMataPelajaran)
 						.set({
 							jenis,
+							kelompokRapor,
 							kategori,
 							kode,
 							kkm,
-							urutan,
+							...(hasUrutan ? { urutan } : {}),
 							...(hasPengampu ? { pengampuId } : {}),
 							updatedAt: now
 						})
@@ -781,10 +836,11 @@ export async function simpanMasterData(
 						kelasId: kId,
 						nama,
 						jenis,
+						kelompokRapor,
 						kategori,
 						kode,
 						kkm,
-						urutan,
+						...(urutan !== undefined ? { urutan } : {}),
 						pengampuId: hasPengampu && pengampuId ? pengampuId : null,
 						createdAt: now
 					});
@@ -792,7 +848,8 @@ export async function simpanMasterData(
 			}
 
 			if (id && !semuaKelas) {
-				const unselectedKelasIds = allSchoolKelasIds.filter((kId) => !targetKelasIds.includes(kId));
+				const scopeForUncheck = scopeKelasIds.length ? scopeKelasIds : allSchoolKelasIds;
+				const unselectedKelasIds = scopeForUncheck.filter((kId) => !targetKelasIds.includes(kId));
 				if (unselectedKelasIds.length > 0) {
 					const orphanedMapels = await db
 						.select({ id: tableMataPelajaran.id })
@@ -1119,10 +1176,12 @@ export async function simpanMasterDataMassal(
 		).map((row) => row.kelasId)
 	);
 
+	await ensureMataPelajaranKategoriSchema();
 	const now = new Date().toISOString();
 	const pengampuId = Number(teks(formData, 'pengampu_id')) || null;
 	const jenis = (teks(formData, 'jenis') || 'wajib') as
 		'belum_dipetakan' | 'wajib' | 'pilihan' | 'mulok' | 'kejuruan' | 'pemberdayaan';
+	const kelompokRapor = normalizeKelompokRaporInput(teks(formData, 'kelompok_rapor'));
 	const kode = teks(formData, 'kode') || null;
 	const kkm = angkaAtau(formData, 'kkm', 0) ?? 0;
 	const urutan = angkaAtau(formData, 'urutan', null);
@@ -1138,6 +1197,7 @@ export async function simpanMasterDataMassal(
 			kelasId,
 			nama,
 			jenis,
+			kelompokRapor,
 			kode,
 			kkm,
 			urutan,
@@ -1157,7 +1217,8 @@ export async function simpanMasterDataMassal(
 export async function hapusMasterData(
 	sekolahId: number,
 	key: string,
-	id: number
+	id: number,
+	scopeKelasIds: number[] | null = null
 ): Promise<HasilSimpan> {
 	switch (key) {
 		case 'tahun_ajaran': {
@@ -1242,13 +1303,17 @@ export async function hapusMasterData(
 			});
 			if (!target) return { fail: 'Mata pelajaran tidak ditemukan.' };
 
-			const kelasIds = (
+			const schoolKelasIds = (
 				await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
 					.where(eq(tableKelas.sekolahId, sekolahId))
 			).map((r) => r.id);
-			if (!kelasIds.length) return { fail: 'Belum ada kelas di sekolah ini.' };
+			const kelasIds =
+				Array.isArray(scopeKelasIds) && scopeKelasIds.length > 0
+					? schoolKelasIds.filter((kId) => scopeKelasIds.includes(kId))
+					: schoolKelasIds;
+			if (!kelasIds.length) return { fail: 'Belum ada kelas pada cakupan ini.' };
 
 			const matchingMapels = await db
 				.select({ id: tableMataPelajaran.id })
