@@ -41,6 +41,11 @@ export const appMenuItems: MenuItem[] = [
 		icon: 'book',
 		subMenu: [
 			{
+				title: 'Guru Pengampu',
+				path: '/master-data/pengampu',
+				tags: ['guru pengampu', 'pengampu', 'pembagian tugas', 'guru mapel', 'plotting']
+			},
+			{
 				title: 'Intrakurikuler',
 				path: '/intrakurikuler',
 				tags: ['tujuan pembelajaran', 'lingkup materi', 'tp', 'mapel', 'mata pelajaran']
@@ -235,11 +240,6 @@ export const appMenuItems: MenuItem[] = [
 				title: 'Mata Pelajaran',
 				path: '/master-data/mata_pelajaran',
 				tags: ['mapel', 'mata pelajaran', 'kkm', 'pengampu', 'referensi']
-			},
-			{
-				title: 'Guru Pengampu',
-				path: '/master-data/pengampu',
-				tags: ['guru pengampu', 'pengampu', 'pembagian tugas', 'guru mapel', 'plotting']
 			},
 			{
 				title: 'Akun Pengguna',
