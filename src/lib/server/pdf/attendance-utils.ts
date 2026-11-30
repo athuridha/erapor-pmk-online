@@ -1,15 +1,13 @@
 import db from '$lib/server/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
-	tablePresensiSettings,
-	tableKetidakhadiranHarian,
-	tableKetidakhadiranRapor
+	tableKehadiranMurid,
+	tableKetidakhadiranRapor,
+	tableMurid,
+	tablePresensiSettings
 } from '$lib/server/db/schema';
-import { isSchoolDay } from '$lib/hari-sekolah';
-
-function dateStr(year: number, month: number, day: number) {
-	return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
+import { calculateDailyRaporTotals } from '$lib/server/absen/rapor-ketidakhadiran';
+import { isValidDate } from '$lib/server/absen/utils';
 
 export type AttendanceCounts = {
 	sakit: number;
@@ -21,107 +19,17 @@ export async function computeRaporAttendance(
 	sekolahId: number,
 	tahunAjaranId: number,
 	muridId: number,
-	semester: { id: number; tanggalMasuk: string | null; tanggalBagiRaport: string | null }
+	semester: {
+		id: number;
+		tanggalMasuk: string | null;
+		tanggalBagiRaport: string | null;
+		tanggalMulai?: string | null;
+		tanggalSelesai?: string | null;
+	}
 ): Promise<AttendanceCounts> {
-	const tanggalMulaiRapor = semester.tanggalMasuk;
-	const tanggalAkhirRapor = semester.tanggalBagiRaport;
 	const semesterId = semester.id;
-
-	if (!tanggalMulaiRapor || !tanggalAkhirRapor || !semesterId) {
+	if (!semesterId) {
 		return { sakit: 0, izin: 0, alfa: 0 };
-	}
-
-	const presensiSettings = await db.query.tablePresensiSettings.findFirst({
-		where: and(
-			eq(tablePresensiSettings.sekolahId, sekolahId),
-			eq(tablePresensiSettings.tahunAjaranId, tahunAjaranId)
-		)
-	});
-
-	const hariSekolah = presensiSettings?.hariSekolah ?? 6;
-	const hariSekolahCustom = presensiSettings?.hariSekolahCustom ?? null;
-
-	const liburDates = new Set<string>();
-	const rangeStartDate = new Date(tanggalMulaiRapor + 'T00:00:00');
-	const rangeEndDate = new Date(tanggalAkhirRapor + 'T00:00:00');
-
-	if (presensiSettings?.liburNasional) {
-		try {
-			const parsed: string[] = JSON.parse(presensiSettings.liburNasional);
-			if (Array.isArray(parsed)) {
-				for (const d of parsed) {
-					if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d >= tanggalMulaiRapor && d <= tanggalAkhirRapor) {
-						liburDates.add(d);
-					}
-				}
-			}
-		} catch {
-			/* ignore */
-		}
-	}
-
-	if (presensiSettings?.liburSemester) {
-		try {
-			const parsed: Array<{ start: string; end: string }> = JSON.parse(
-				presensiSettings.liburSemester
-			);
-			if (Array.isArray(parsed)) {
-				for (const r of parsed) {
-					if (
-						r?.start &&
-						r?.end &&
-						/^\d{4}-\d{2}-\d{2}$/.test(r.start) &&
-						/^\d{4}-\d{2}-\d{2}$/.test(r.end)
-					) {
-						const s = new Date(r.start + 'T00:00:00');
-						const e = new Date(r.end + 'T00:00:00');
-						const c = new Date(Math.max(s.getTime(), rangeStartDate.getTime()));
-						const rangeEnd = new Date(Math.min(e.getTime(), rangeEndDate.getTime()));
-						while (c <= rangeEnd) {
-							const tgl = dateStr(c.getFullYear(), c.getMonth() + 1, c.getDate());
-							if (!liburDates.has(tgl)) {
-								liburDates.add(tgl);
-							}
-							c.setDate(c.getDate() + 1);
-						}
-					}
-				}
-			}
-		} catch {
-			/* ignore */
-		}
-	}
-
-	const allDates: string[] = [];
-	const redDaySet = new Set<string>();
-	const cur = new Date(rangeStartDate);
-	while (cur <= rangeEndDate) {
-		const y = cur.getFullYear();
-		const m = cur.getMonth() + 1;
-		const d = cur.getDate();
-		const tgl = dateStr(y, m, d);
-		allDates.push(tgl);
-
-		const isWeekend = !isSchoolDay(hariSekolah, hariSekolahCustom, y, m, d);
-
-		if (isWeekend || liburDates.has(tgl)) {
-			redDaySet.add(tgl);
-		}
-		cur.setDate(cur.getDate() + 1);
-	}
-
-	const allKetidakhadiran = await db.query.tableKetidakhadiranHarian.findMany({
-		columns: { tanggal: true, keterangan: true },
-		where: and(
-			eq(tableKetidakhadiranHarian.muridId, muridId),
-			sql`${tableKetidakhadiranHarian.tanggal} >= ${tanggalMulaiRapor}`,
-			sql`${tableKetidakhadiranHarian.tanggal} <= ${tanggalAkhirRapor}`
-		)
-	});
-
-	const khMap = new Map<string, string | null>();
-	for (const kh of allKetidakhadiran) {
-		khMap.set(kh.tanggal, kh.keterangan);
 	}
 
 	const override = await db.query.tableKetidakhadiranRapor.findFirst({
@@ -132,28 +40,62 @@ export async function computeRaporAttendance(
 		)
 	});
 
-	let sakit = 0,
-		izin = 0,
-		alfa = 0;
-	for (const tgl of allDates) {
-		if (redDaySet.has(tgl)) continue;
-		const keterangan = khMap.get(tgl);
-		if (keterangan === undefined) {
-			// Hari yang belum diisi presensinya BUKAN ketidakhadiran: hanya
-			// sakit/izin/alfa eksplisit yang dihitung. Presensi kehadiran
-			// (absensi) tidak menambah apa pun karena ketidakhadiran = 0.
-			continue;
-		}
-		if (keterangan === null) {
-			/* hadir */
-		} else if (keterangan === 'sakit') sakit++;
-		else if (keterangan === 'izin') izin++;
-		else if (keterangan === 'alfa') alfa++;
+	if (override && override.sakit !== null && override.izin !== null && override.alfa !== null) {
+		return {
+			sakit: override.sakit,
+			izin: override.izin,
+			alfa: override.alfa
+		};
 	}
 
+	const tanggalMulaiRapor = semester.tanggalMasuk ?? semester.tanggalMulai ?? null;
+	const tanggalAkhirRapor = semester.tanggalBagiRaport ?? semester.tanggalSelesai ?? null;
+
+	let daily: { hadir: number; sakit: number; izin: number; alfa: number } | undefined;
+	if (
+		tanggalMulaiRapor &&
+		tanggalAkhirRapor &&
+		isValidDate(tanggalMulaiRapor) &&
+		isValidDate(tanggalAkhirRapor)
+	) {
+		const [muridRow, presensiSettings] = await Promise.all([
+			db.query.tableMurid.findFirst({
+				columns: { kelasId: true },
+				where: eq(tableMurid.id, muridId)
+			}),
+			db.query.tablePresensiSettings.findFirst({
+				where: and(
+					eq(tablePresensiSettings.sekolahId, sekolahId),
+					eq(tablePresensiSettings.tahunAjaranId, tahunAjaranId)
+				)
+			})
+		]);
+
+		if (muridRow?.kelasId) {
+			const res = await calculateDailyRaporTotals({
+				sekolahId,
+				kelasId: muridRow.kelasId,
+				muridIds: [muridId],
+				presensiSettings: presensiSettings ?? null,
+				tanggalMulaiRapor,
+				tanggalAkhirRapor
+			});
+			daily = res.totalsByMurid.get(muridId);
+		}
+	}
+
+	const hasDaily =
+		daily != null && (daily.hadir > 0 || daily.sakit > 0 || daily.izin > 0 || daily.alfa > 0);
+	const legacy = !hasDaily
+		? await db.query.tableKehadiranMurid.findFirst({
+				columns: { sakit: true, izin: true, alfa: true },
+				where: eq(tableKehadiranMurid.muridId, muridId)
+			})
+		: null;
+
 	return {
-		sakit: override?.sakit ?? sakit,
-		izin: override?.izin ?? izin,
-		alfa: override?.alfa ?? alfa
+		sakit: override?.sakit ?? (hasDaily ? daily!.sakit : (legacy?.sakit ?? 0)),
+		izin: override?.izin ?? (hasDaily ? daily!.izin : (legacy?.izin ?? 0)),
+		alfa: override?.alfa ?? (hasDaily ? daily!.alfa : (legacy?.alfa ?? 0))
 	};
 }

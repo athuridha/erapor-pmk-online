@@ -120,7 +120,17 @@ export const appMenuItems: MenuItem[] = [
 			{
 				title: 'Presensi Murid',
 				path: '/presensi-murid',
-				tags: ['presensi', 'absen', 'kehadiran', 'murid']
+				tags: [
+					'presensi',
+					'absen',
+					'kehadiran',
+					'murid',
+					'manual',
+					'sakit',
+					'izin',
+					'alfa',
+					'impor'
+				]
 			},
 			{
 				title: 'Jurnal Mengajar',
@@ -373,7 +383,19 @@ export const menuModulWaliKelas: MenuItem[] = [
 			{
 				title: 'Presensi Murid',
 				path: '/presensi-murid',
-				tags: ['presensi', 'absen', 'kehadiran', 'harian', 'bulanan', 'rapor']
+				tags: [
+					'presensi',
+					'absen',
+					'kehadiran',
+					'harian',
+					'bulanan',
+					'rapor',
+					'manual',
+					'sakit',
+					'izin',
+					'alfa',
+					'impor'
+				]
 			},
 			{
 				title: 'Poin Siswa',

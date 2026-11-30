@@ -7,7 +7,6 @@ import {
 	tableBellSettings,
 	tableEkstrakurikuler,
 	tableKokurikuler,
-	tableKehadiranMurid,
 	tableKegiatanCustom,
 	tableKelas,
 	tableJadwalPelajaran,
@@ -19,6 +18,7 @@ import {
 } from '$lib/server/db/schema';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { queryInChunks } from '$lib/server/db/chunk';
+import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
 import { getRingkasanKelas } from '$lib/server/statistik-kelas';
 
 const AGAMA_BASE_SUBJECT = 'Pendidikan Agama dan Budi Pekerti';
@@ -303,7 +303,7 @@ export async function load(event) {
 		);
 
 		const muridRows = await db.query.tableMurid.findMany({
-			columns: { id: true },
+			columns: { id: true, semesterId: true },
 			where: eq(tableMurid.kelasId, kelasAktifId)
 		});
 		const muridIds = muridRows.map((murid) => murid.id);
@@ -339,13 +339,15 @@ export async function load(event) {
 
 		let absensiCompleted = 0;
 		if (totalStudents > 0) {
-			const attendanceRows = await db
-				.select({ muridId: tableKehadiranMurid.muridId })
-				.from(tableKehadiranMurid)
-				.where(inArray(tableKehadiranMurid.muridId, muridIds));
-
-			const attendanceSet = new Set(attendanceRows.map((row) => row.muridId));
-			absensiCompleted = attendanceSet.size;
+			const summaryMap = await loadKetidakhadiranSummaryForMurids(
+				muridRows.map((m) => ({
+					id: m.id,
+					semesterId: m.semesterId ?? activeSemesterId ?? null
+				}))
+			);
+			for (const entry of summaryMap.values()) {
+				if (entry.hasRecord) absensiCompleted += 1;
+			}
 		}
 
 		let ekstrakCompleted = 0;

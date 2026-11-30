@@ -8,13 +8,18 @@ import {
 	tableAuthUserMataPelajaran,
 	tableMataPelajaran,
 	tablePresensiSettings,
-	tableTahunAjaran,
-	tableSemester
+	tableTahunAjaran
 } from '$lib/server/db/schema';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 import { agamaMapelNames } from '$lib/statics';
+import { runInChunks } from '$lib/server/db/chunk';
+import {
+	canUserManageManualAbsen,
+	resolveKelasAttendanceContext,
+	upsertManualKetidakhadiranBatch
+} from './rapor-ketidakhadiran';
 import {
 	canUserEditAbsen,
 	isTableMissingError,
@@ -22,8 +27,6 @@ import {
 	todayDateString,
 	TABLE_MISSING_MESSAGE
 } from './utils';
-import { isWaliKelasAccount, isWaliOfKelas } from '../kelas-akses';
-import { isAdminUser } from '../../../routes/pengguna/permissions';
 
 import {
 	simWriteKetidakhadiran,
@@ -1049,27 +1052,9 @@ export async function handleUpdateRapor({
 	}
 
 	const raporUser = locals.user;
-	const raporIsStaff = isAdminUser(raporUser);
-	if (!raporIsStaff) {
-		// Guru merangkap wali kelas (tipe 'user' dengan relasi waliKelasId)
-		// diperlakukan sama seperti wali kelas lama; guru murni dan wali asuh ditolak.
-		const raporIsWali = raporUser?.type !== 'wali_asuh' && (await isWaliKelasAccount(raporUser));
-		if (!raporIsWali) {
-			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data kehadiran' });
-		}
+	if (!(await canUserManageManualAbsen(raporUser, sekolahId, null))) {
+		return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data kehadiran' });
 	}
-
-	const activeTa = await db.query.tableTahunAjaran.findFirst({
-		where: and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableTahunAjaran.isAktif, true))
-	});
-	if (!activeTa) return fail(400, { fail: 'Tahun ajaran aktif tidak ditemukan' });
-
-	const activeSemester = await db.query.tableSemester.findFirst({
-		where: and(eq(tableSemester.tahunAjaranId, activeTa.id), eq(tableSemester.isAktif, true))
-	});
-	if (!activeSemester) return fail(400, { fail: 'Semester aktif tidak ditemukan' });
-
-	const semesterId = activeSemester.id;
 
 	const formData = await request.formData();
 	const muridIdRaw = formData.get('muridId');
@@ -1083,24 +1068,30 @@ export async function handleUpdateRapor({
 		return fail(400, { fail: 'ID murid tidak valid' });
 	}
 
-	const sakitRaw = formData.get('sakit')?.toString().trim() ?? '';
-	const izinRaw = formData.get('izin')?.toString().trim() ?? '';
-	const alfaRaw = formData.get('alfa')?.toString().trim() ?? '';
+	const parseCount = (raw: FormDataEntryValue | null) => {
+		const text = raw?.toString().trim() ?? '';
+		if (!text) return 0;
+		const parsed = Number(text);
+		return parsed;
+	};
 
-	const sakit = sakitRaw ? Number(sakitRaw) : null;
-	const izin = izinRaw ? Number(izinRaw) : null;
-	const alfa = alfaRaw ? Number(alfaRaw) : null;
+	const sakit = parseCount(formData.get('sakit'));
+	const izin = parseCount(formData.get('izin'));
+	const alfa = parseCount(formData.get('alfa'));
 
 	if (
-		(sakit !== null && (!Number.isInteger(sakit) || sakit < 0)) ||
-		(izin !== null && (!Number.isInteger(izin) || izin < 0)) ||
-		(alfa !== null && (!Number.isInteger(alfa) || alfa < 0))
+		!Number.isInteger(sakit) ||
+		sakit < 0 ||
+		!Number.isInteger(izin) ||
+		izin < 0 ||
+		!Number.isInteger(alfa) ||
+		alfa < 0
 	) {
-		return fail(400, { fail: 'Nilai tidak valid' });
+		return fail(400, { fail: 'Nilai ketidakhadiran harus berupa bilangan bulat minimal 0' });
 	}
 
 	const muridRecord = await db.query.tableMurid.findFirst({
-		columns: { id: true, kelasId: true },
+		columns: { id: true, kelasId: true, semesterId: true },
 		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 	});
 
@@ -1108,18 +1099,18 @@ export async function handleUpdateRapor({
 		return fail(404, { fail: 'Murid tidak ditemukan atau bukan bagian dari sekolah ini' });
 	}
 
-	if (!raporIsStaff && !(await isWaliOfKelas(raporUser, muridRecord.kelasId))) {
+	if (!(await canUserManageManualAbsen(raporUser, sekolahId, muridRecord.kelasId))) {
 		return fail(403, { fail: 'Anda bukan wali kelas dari murid ini.' });
 	}
 
+	const kelasCtx = await resolveKelasAttendanceContext(sekolahId, muridRecord.kelasId);
+	const semesterId = kelasCtx?.semesterId ?? muridRecord.semesterId ?? null;
+	if (!semesterId) {
+		return fail(400, { fail: 'Semester kelas tidak ditemukan' });
+	}
+
 	try {
-		await db
-			.insert(tableKetidakhadiranRapor)
-			.values({ muridId, semesterId, sakit, izin, alfa })
-			.onConflictDoUpdate({
-				target: [tableKetidakhadiranRapor.muridId, tableKetidakhadiranRapor.semesterId],
-				set: { sakit, izin, alfa, updatedAt: new Date().toISOString() }
-			});
+		await upsertManualKetidakhadiranBatch([{ muridId, semesterId, sakit, izin, alfa }]);
 	} catch (error) {
 		if (isTableMissingError(error)) {
 			return fail(500, { fail: TABLE_MISSING_MESSAGE });
@@ -1127,7 +1118,111 @@ export async function handleUpdateRapor({
 		throw error;
 	}
 
-	return { message: 'Data kehadiran rapor berhasil diperbarui' };
+	return { message: 'Data ketidakhadiran rapor berhasil diperbarui' };
+}
+
+export async function handleSimpanRaporMassal({
+	request,
+	locals
+}: {
+	request: Request;
+	locals: App.Locals;
+}) {
+	const sekolahId = locals.sekolah?.id ?? null;
+	if (!sekolahId) {
+		return fail(401, { fail: 'Sekolah tidak ditemukan' });
+	}
+
+	const formData = await request.formData();
+	const kelasId = Number(formData.get('kelasId')?.toString() ?? '');
+	if (!Number.isInteger(kelasId) || kelasId <= 0) {
+		return fail(400, { fail: 'Kelas aktif tidak ditemukan' });
+	}
+
+	if (!(await canUserManageManualAbsen(locals.user, sekolahId, kelasId))) {
+		return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data ketidakhadiran' });
+	}
+
+	const kelasCtx = await resolveKelasAttendanceContext(sekolahId, kelasId);
+	if (!kelasCtx) {
+		return fail(404, { fail: 'Kelas tidak ditemukan di sekolah ini' });
+	}
+	if (!kelasCtx.semesterId) {
+		return fail(400, { fail: 'Semester untuk kelas ini belum diatur' });
+	}
+
+	let parsedEntries: unknown;
+	try {
+		parsedEntries = JSON.parse(formData.get('entries')?.toString() ?? '[]');
+	} catch {
+		return fail(400, { fail: 'Format data ketidakhadiran tidak valid' });
+	}
+	if (!Array.isArray(parsedEntries) || parsedEntries.length === 0) {
+		return fail(400, { fail: 'Tidak ada data perubahan yang dikirim' });
+	}
+
+	const deduped = new Map<number, { sakit: number; izin: number; alfa: number }>();
+	for (const raw of parsedEntries) {
+		if (!raw || typeof raw !== 'object') {
+			return fail(400, { fail: 'Format baris ketidakhadiran tidak valid' });
+		}
+		const row = raw as Record<string, unknown>;
+		const muridId = Number(row.muridId);
+		const sakit = Number(row.sakit === '' || row.sakit == null ? 0 : row.sakit);
+		const izin = Number(row.izin === '' || row.izin == null ? 0 : row.izin);
+		const alfa = Number(row.alfa === '' || row.alfa == null ? 0 : row.alfa);
+		if (
+			!Number.isInteger(muridId) ||
+			muridId <= 0 ||
+			!Number.isInteger(sakit) ||
+			sakit < 0 ||
+			!Number.isInteger(izin) ||
+			izin < 0 ||
+			!Number.isInteger(alfa) ||
+			alfa < 0
+		) {
+			return fail(400, {
+				fail: 'Nilai sakit, izin, dan alfa harus berupa bilangan bulat minimal 0'
+			});
+		}
+		deduped.set(muridId, { sakit, izin, alfa });
+	}
+
+	const targetMuridIds = [...deduped.keys()];
+	const muridRows = await db.query.tableMurid.findMany({
+		columns: { id: true },
+		where: and(
+			inArray(tableMurid.id, targetMuridIds),
+			eq(tableMurid.sekolahId, sekolahId),
+			eq(tableMurid.kelasId, kelasId)
+		)
+	});
+	if (muridRows.length !== targetMuridIds.length) {
+		return fail(400, { fail: 'Sebagian murid bukan anggota kelas yang dipilih' });
+	}
+
+	const semesterId = kelasCtx.semesterId;
+	try {
+		await upsertManualKetidakhadiranBatch(
+			targetMuridIds.map((muridId) => {
+				const counts = deduped.get(muridId)!;
+				return {
+					muridId,
+					semesterId,
+					sakit: counts.sakit,
+					izin: counts.izin,
+					alfa: counts.alfa
+				};
+			})
+		);
+	} catch (error) {
+		if (isTableMissingError(error)) {
+			return fail(500, { fail: TABLE_MISSING_MESSAGE });
+		}
+		throw error;
+	}
+
+	return { message: `${targetMuridIds.length} data ketidakhadiran murid berhasil disimpan` };
 }
 
 export async function handleResetRapor({
@@ -1143,27 +1238,9 @@ export async function handleResetRapor({
 	}
 
 	const raporUser = locals.user;
-	const raporIsStaff = isAdminUser(raporUser);
-	if (!raporIsStaff) {
-		// Guru merangkap wali kelas (tipe 'user' dengan relasi waliKelasId)
-		// diperlakukan sama seperti wali kelas lama; guru murni dan wali asuh ditolak.
-		const raporIsWali = raporUser?.type !== 'wali_asuh' && (await isWaliKelasAccount(raporUser));
-		if (!raporIsWali) {
-			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data kehadiran' });
-		}
+	if (!(await canUserManageManualAbsen(raporUser, sekolahId, null))) {
+		return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data kehadiran' });
 	}
-
-	const activeTa = await db.query.tableTahunAjaran.findFirst({
-		where: and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableTahunAjaran.isAktif, true))
-	});
-	if (!activeTa) return fail(400, { fail: 'Tahun ajaran aktif tidak ditemukan' });
-
-	const activeSemester = await db.query.tableSemester.findFirst({
-		where: and(eq(tableSemester.tahunAjaranId, activeTa.id), eq(tableSemester.isAktif, true))
-	});
-	if (!activeSemester) return fail(400, { fail: 'Semester aktif tidak ditemukan' });
-
-	const semesterId = activeSemester.id;
 
 	const formData = await request.formData();
 	const muridIdRaw = formData.get('muridId');
@@ -1178,7 +1255,7 @@ export async function handleResetRapor({
 	}
 
 	const muridRecord = await db.query.tableMurid.findFirst({
-		columns: { id: true, kelasId: true },
+		columns: { id: true, kelasId: true, semesterId: true },
 		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 	});
 
@@ -1186,8 +1263,14 @@ export async function handleResetRapor({
 		return fail(404, { fail: 'Murid tidak ditemukan atau bukan bagian dari sekolah ini' });
 	}
 
-	if (!raporIsStaff && !(await isWaliOfKelas(raporUser, muridRecord.kelasId))) {
+	if (!(await canUserManageManualAbsen(raporUser, sekolahId, muridRecord.kelasId))) {
 		return fail(403, { fail: 'Anda bukan wali kelas dari murid ini.' });
+	}
+
+	const kelasCtx = await resolveKelasAttendanceContext(sekolahId, muridRecord.kelasId);
+	const semesterId = kelasCtx?.semesterId ?? muridRecord.semesterId ?? null;
+	if (!semesterId) {
+		return fail(400, { fail: 'Semester kelas tidak ditemukan' });
 	}
 
 	try {
@@ -1206,5 +1289,63 @@ export async function handleResetRapor({
 		throw error;
 	}
 
-	return { message: 'Data kehadiran rapor berhasil direset' };
+	return { message: 'Isian manual dikembalikan ke perhitungan harian' };
+}
+
+export async function handleResetRaporKelas({
+	request,
+	locals
+}: {
+	request: Request;
+	locals: App.Locals;
+}) {
+	const sekolahId = locals.sekolah?.id ?? null;
+	if (!sekolahId) {
+		return fail(401, { fail: 'Sekolah tidak ditemukan' });
+	}
+
+	const formData = await request.formData();
+	const kelasId = Number(formData.get('kelasId')?.toString() ?? '');
+	if (!Number.isInteger(kelasId) || kelasId <= 0) {
+		return fail(400, { fail: 'Kelas aktif tidak ditemukan' });
+	}
+
+	if (!(await canUserManageManualAbsen(locals.user, sekolahId, kelasId))) {
+		return fail(403, { fail: 'Anda tidak memiliki izin untuk mereset data kehadiran' });
+	}
+
+	const kelasCtx = await resolveKelasAttendanceContext(sekolahId, kelasId);
+	if (!kelasCtx?.semesterId) {
+		return fail(400, { fail: 'Semester kelas tidak ditemukan' });
+	}
+	const semesterId = kelasCtx.semesterId;
+
+	const muridRows = await db.query.tableMurid.findMany({
+		columns: { id: true },
+		where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId))
+	});
+	const muridIds = muridRows.map((m) => m.id);
+	if (muridIds.length === 0) {
+		return { message: 'Tidak ada data murid di kelas ini' };
+	}
+
+	try {
+		await runInChunks(muridIds, (ids) =>
+			db
+				.delete(tableKetidakhadiranRapor)
+				.where(
+					and(
+						inArray(tableKetidakhadiranRapor.muridId, ids),
+						eq(tableKetidakhadiranRapor.semesterId, semesterId)
+					)
+				)
+		);
+	} catch (error) {
+		if (isTableMissingError(error)) {
+			return fail(500, { fail: TABLE_MISSING_MESSAGE });
+		}
+		throw error;
+	}
+
+	return { message: 'Semua isian manual kelas ini berhasil dikembalikan ke rekap harian' };
 }

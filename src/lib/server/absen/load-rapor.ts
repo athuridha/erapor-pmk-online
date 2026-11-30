@@ -1,22 +1,20 @@
 import db from '$lib/server/db';
 import {
-	tableMurid,
-	tableKetidakhadiranHarian,
+	tableKehadiranMurid,
 	tableKetidakhadiranRapor,
-	tableAbsensi,
-	tableSemester,
-	tableMataPelajaran,
-	tableJadwalPelajaran
+	tableMurid,
+	tableSemester
 } from '$lib/server/db/schema';
 import { asc, eq, inArray, and, sql } from 'drizzle-orm';
 import { queryInChunks } from '$lib/server/db/chunk';
-import { isValidDate, waktuToLocalDate } from './utils';
-import { computePagination, PER_PAGE } from './pagination';
-import { buildRangeLiburDates, buildRangeRedDays } from './libur';
-import { getUniqueSubjectKodes } from './first-mapel';
+import { isValidDate } from './utils';
+import { computePagination } from './pagination';
+import { calculateDailyRaporTotals } from './rapor-ketidakhadiran';
 import type { RaporRow, AbsenLoadData } from './types';
 import type { PresensiCheckResult } from './presensi';
 import type { AcademicContext } from '$lib/server/db/academic';
+
+const MANUAL_RAPOR_PER_PAGE = 100;
 
 export async function loadRapor(params: {
 	sekolahId: number;
@@ -24,12 +22,12 @@ export async function loadRapor(params: {
 	search: string | null;
 	pageNumber: number;
 	academicContext: AcademicContext | null;
-	presensiSettings: NonNullable<PresensiCheckResult['presensiSettings']>;
+	presensiSettings: PresensiCheckResult['presensiSettings'];
 	simHari: string | null;
 	simJam: string | null;
 	url: URL;
-	tahunAjaranId: number;
-	semesterId: number;
+	tahunAjaranId: number | null;
+	semesterId: number | null;
 }): Promise<AbsenLoadData> {
 	const {
 		sekolahId,
@@ -45,28 +43,31 @@ export async function loadRapor(params: {
 		semesterId: kelasSemesterId
 	} = params;
 
-	const jenisPresensi = presensiSettings.jenisPresensi ?? 'wali_kelas_saja';
-	const tipePresensi = presensiSettings.tipePresensi ?? '';
-	const isWaliKelasMasukPulang =
-		jenisPresensi === 'wali_kelas_saja' && tipePresensi === 'masuk_pulang';
-	const isTiapMapel = jenisPresensi === 'tiap_mapel';
-	const defaultData = {
-		meta: { title: 'Kehadiran Murid' } as const,
+	const jenisPresensi = presensiSettings?.jenisPresensi ?? 'wali_kelas_saja';
+	const tipePresensi = presensiSettings?.tipePresensi ?? '';
+	const defaultData: AbsenLoadData = {
+		meta: { title: 'Kehadiran Murid' },
 		tableReady: true,
-		page: { search, currentPage: 1, totalPages: 1, totalItems: 0, perPage: PER_PAGE },
+		page: {
+			search,
+			currentPage: 1,
+			totalPages: 1,
+			totalItems: 0,
+			perPage: MANUAL_RAPOR_PER_PAGE
+		},
 		daftarMurid: [],
 		semuaMurid: [],
 		totalMurid: 0,
 		muridCount: 0,
 		tanggal: '',
-		mode: 'rapor' as const,
+		mode: 'rapor',
 		bulan: 0,
 		tahun: 0,
 		daysInMonth: 0,
 		totalHariBelajar: 0,
 		totalPertemuan: 0,
 		bulananRows: [],
-		raporRows: [] as RaporRow[],
+		raporRows: [],
 		persentaseBulananRows: [],
 		persentaseSemesterRows: [],
 		redDays: [],
@@ -87,45 +88,50 @@ export async function loadRapor(params: {
 		isLibur: false
 	};
 
-	const activeTa = academicContext?.tahunAjaranList.find((ta) => ta.id === tahunAjaranId);
-	const activeSem = activeTa?.semester.find((s) => s.id === kelasSemesterId);
+	const activeTa = tahunAjaranId
+		? academicContext?.tahunAjaranList.find((ta) => ta.id === tahunAjaranId)
+		: academicContext?.tahunAjaranList.find((ta) => ta.id === academicContext?.activeTahunAjaranId);
+	const semesterId = kelasSemesterId ?? academicContext?.activeSemesterId ?? null;
+	const activeSem = semesterId ? activeTa?.semester.find((s) => s.id === semesterId) : undefined;
 	let tanggalMulaiRapor = activeSem?.tanggalMasuk ?? activeSem?.tanggalMulai ?? null;
 	let tanggalAkhirRapor = activeSem?.tanggalBagiRaport ?? activeSem?.tanggalSelesai ?? null;
-	const semesterId = kelasSemesterId;
 
-	if (!tanggalMulaiRapor || !tanggalAkhirRapor) {
-		const semesterDb = semesterId
-			? await db.query.tableSemester.findFirst({
-					where: eq(tableSemester.id, semesterId),
-					columns: {
-						tanggalMasuk: true,
-						tanggalBagiRaport: true,
-						tanggalMulai: true,
-						tanggalSelesai: true
-					}
-				})
-			: null;
+	if ((!tanggalMulaiRapor || !tanggalAkhirRapor) && semesterId) {
+		const semesterDb = await db.query.tableSemester.findFirst({
+			where: eq(tableSemester.id, semesterId),
+			columns: {
+				tanggalMasuk: true,
+				tanggalBagiRaport: true,
+				tanggalMulai: true,
+				tanggalSelesai: true
+			}
+		});
 		if (semesterDb) {
-			tanggalMulaiRapor = semesterDb.tanggalMasuk ?? semesterDb.tanggalMulai ?? null;
-			tanggalAkhirRapor = semesterDb.tanggalBagiRaport ?? semesterDb.tanggalSelesai ?? null;
+			tanggalMulaiRapor =
+				tanggalMulaiRapor ?? semesterDb.tanggalMasuk ?? semesterDb.tanggalMulai ?? null;
+			tanggalAkhirRapor =
+				tanggalAkhirRapor ?? semesterDb.tanggalBagiRaport ?? semesterDb.tanggalSelesai ?? null;
 		}
 	}
 
-	if (!tanggalMulaiRapor || !tanggalAkhirRapor || !semesterId) {
-		return {
-			...defaultData,
-			presensiReady: false,
-			presensiWarningMessage:
-				'Tidak dapat menampilkan rekap rapor. Atur tanggal masuk semester dan tanggal bagi rapor di halaman /akademik.'
-		};
-	}
+	const hasValidDateRange =
+		!!tanggalMulaiRapor &&
+		!!tanggalAkhirRapor &&
+		isValidDate(tanggalMulaiRapor) &&
+		isValidDate(tanggalAkhirRapor);
 
-	if (!isValidDate(tanggalMulaiRapor) || !isValidDate(tanggalAkhirRapor)) {
-		return {
-			...defaultData,
-			presensiReady: false,
-			presensiWarningMessage: 'Format tanggal masuk atau tanggal bagi rapor tidak valid.'
-		};
+	// Do not block manual input / Excel import when semester dates are incomplete;
+	// surface a non-blocking warning while still loading students and overrides.
+	let nonBlockingWarning = '';
+	if (!semesterId) {
+		nonBlockingWarning =
+			'Kelas belum terhubung ke semester. Atur di halaman /akademik agar isian manual tersimpan.';
+	} else if (!tanggalMulaiRapor || !tanggalAkhirRapor) {
+		nonBlockingWarning =
+			'Rentang tanggal semester belum diatur di /akademik. Rekap harian otomatis dilewati, tetapi Anda tetap bisa mengisi manual atau mengimpor Excel.';
+	} else if (!hasValidDateRange) {
+		nonBlockingWarning =
+			'Format tanggal masuk atau tanggal bagi rapor tidak valid. Rekap harian otomatis dilewati, namun isian manual & impor tetap bisa digunakan.';
 	}
 
 	const baseFilter = and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId));
@@ -133,7 +139,7 @@ export async function loadRapor(params: {
 		? and(baseFilter, sql`${tableMurid.nama} LIKE ${'%' + search + '%'} COLLATE NOCASE`)
 		: baseFilter;
 
-	const pagination = await computePagination(searchFilter, pageNumber, url);
+	const pagination = await computePagination(searchFilter, pageNumber, url, MANUAL_RAPOR_PER_PAGE);
 
 	const [{ muridCount }] = await db
 		.select({ muridCount: sql<number>`count(*)` })
@@ -144,7 +150,7 @@ export async function loadRapor(params: {
 		columns: { id: true, nama: true },
 		where: searchFilter,
 		orderBy: asc(tableMurid.nama),
-		limit: PER_PAGE,
+		limit: pagination.perPage,
 		offset: pagination.offset
 	});
 
@@ -157,244 +163,51 @@ export async function loadRapor(params: {
 				currentPage: pagination.currentPage,
 				totalPages: pagination.totalPages,
 				totalItems: pagination.total,
-				perPage: PER_PAGE
+				perPage: pagination.perPage
 			},
 			totalMurid: pagination.total,
 			muridCount: muridCount ?? 0,
-			tanggalMulaiRapor,
-			tanggalAkhirRapor
+			tanggalMulaiRapor: hasValidDateRange && tanggalMulaiRapor ? tanggalMulaiRapor : '',
+			tanggalAkhirRapor: hasValidDateRange && tanggalAkhirRapor ? tanggalAkhirRapor : '',
+			presensiWarningMessage: nonBlockingWarning
 		};
 	}
 
-	const hariSekolah = presensiSettings.hariSekolah ?? 6;
-	const hariSekolahCustom = presensiSettings.hariSekolahCustom ?? null;
-	const rangeLiburDates = buildRangeLiburDates(
-		presensiSettings,
-		tanggalMulaiRapor,
-		tanggalAkhirRapor
-	);
-	const { allDates, redDaySet } = buildRangeRedDays(
-		hariSekolah,
-		hariSekolahCustom,
-		tanggalMulaiRapor,
-		tanggalAkhirRapor,
-		rangeLiburDates
-	);
-
-	const totalHariBelajar = allDates.filter((tgl) => !redDaySet.has(tgl)).length;
-	// Local-midnight bounds so records stored as previous-day UTC instants
-	// (legacy backdated fills, early-morning entries in UTC+X zones) are included.
-	const rangeStartISO = new Date(tanggalMulaiRapor + 'T00:00:00').toISOString();
-	const rangeEndISO = new Date(tanggalAkhirRapor + 'T23:59:59.999').toISOString();
-
-	// For tiap_mapel, build day -> subject mapping across full range
-	const dateSubjectKodesMap = new Map<string, string[]>();
-	const kodeToMpMap = new Map<string, number>();
-
-	if (isTiapMapel) {
-		const dayNames = ['minggu', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'];
-		const hariJadwalCache = new Map<string, string[]>();
-
-		for (const tgl of allDates) {
-			if (redDaySet.has(tgl)) continue;
-			const hariNama = dayNames[new Date(tgl + 'T00:00:00').getDay()];
-
-			let uniqueKode: string[];
-			if (hariJadwalCache.has(hariNama)) {
-				uniqueKode = hariJadwalCache.get(hariNama)!;
-			} else {
-				const jadwal = await db.query.tableJadwalPelajaran.findMany({
-					columns: { kodeKegiatan: true, jamKe: true },
-					where: and(
-						eq(tableJadwalPelajaran.sekolahId, sekolahId),
-						eq(tableJadwalPelajaran.kelasId, kelasId),
-						eq(tableJadwalPelajaran.hari, hariNama)
-					),
-					orderBy: [asc(tableJadwalPelajaran.jamKe)]
-				});
-				uniqueKode = getUniqueSubjectKodes(jadwal);
-				hariJadwalCache.set(hariNama, uniqueKode);
-			}
-
-			dateSubjectKodesMap.set(tgl, uniqueKode);
-		}
-
-		// Build kodeToMpMap from all unique kodes across all days
-		const allKodes = [...new Set(Array.from(dateSubjectKodesMap.values()).flat())];
-		const matchingMp = await db.query.tableMataPelajaran.findMany({
-			columns: { id: true, kode: true },
-			where: and(
-				eq(tableMataPelajaran.kelasId, kelasId),
-				inArray(tableMataPelajaran.kode, allKodes)
-			)
-		});
-		for (const mp of matchingMp) {
-			if (mp.kode) kodeToMpMap.set(mp.kode, mp.id);
-		}
-
-		// Keep all kodes — rapor uses only the first valid mapel per day
-	}
-
-	const mpIds = [...kodeToMpMap.values()];
-
-	let allKetidakhadiran: Array<{
-		muridId: number;
-		tanggal: string;
-		keterangan: string | null;
-		keteranganPulang: string | null;
-		mataPelajaranId: number | null;
-	}> = [];
-	let allAbsensi: Array<{ muridId: number; waktu: string; mataPelajaranId?: number | null }> = [];
-	let allNullKetidakhadiran: Array<{
-		muridId: number;
-		tanggal: string;
-		keterangan: string | null;
-		keteranganPulang: string | null;
-	}> = [];
-	let allNullAbsensi: Array<{ muridId: number; waktu: string }> = [];
-
-	if (isTiapMapel) {
-		const isiMapelKhPromise =
-			mpIds.length > 0
-				? queryInChunks(muridIds, (ids) =>
-						db.query.tableKetidakhadiranHarian.findMany({
-							columns: {
-								muridId: true,
-								tanggal: true,
-								keterangan: true,
-								keteranganPulang: true,
-								mataPelajaranId: true
-							},
-							where: and(
-								inArray(tableKetidakhadiranHarian.muridId, ids),
-								sql`${tableKetidakhadiranHarian.tanggal} >= ${tanggalMulaiRapor}`,
-								sql`${tableKetidakhadiranHarian.tanggal} <= ${tanggalAkhirRapor}`,
-								inArray(tableKetidakhadiranHarian.mataPelajaranId, mpIds)
-							)
-						})
-					)
-				: Promise.resolve([]);
-		const isiMapelAbsPromise =
-			mpIds.length > 0
-				? queryInChunks(muridIds, (ids) =>
-						db.query.tableAbsensi.findMany({
-							columns: { muridId: true, waktu: true, mataPelajaranId: true },
-							where: and(
-								inArray(tableAbsensi.muridId, ids),
-								sql`${tableAbsensi.waktu} >= ${rangeStartISO}`,
-								sql`${tableAbsensi.waktu} <= ${rangeEndISO}`,
-								inArray(tableAbsensi.mataPelajaranId, mpIds)
-							)
-						})
-					)
-				: Promise.resolve([]);
-		const [kh, abs, nullKh, nullAbs] = await Promise.all([
-			isiMapelKhPromise,
-			isiMapelAbsPromise,
-			queryInChunks(muridIds, (ids) =>
-				db.query.tableKetidakhadiranHarian.findMany({
-					columns: { muridId: true, tanggal: true, keterangan: true, keteranganPulang: true },
-					where: and(
-						inArray(tableKetidakhadiranHarian.muridId, ids),
-						sql`${tableKetidakhadiranHarian.tanggal} >= ${tanggalMulaiRapor}`,
-						sql`${tableKetidakhadiranHarian.tanggal} <= ${tanggalAkhirRapor}`,
-						sql`${tableKetidakhadiranHarian.mataPelajaranId} IS NULL`
-					)
+	const [dailyResult, allOverrides, legacyRows] = await Promise.all([
+		hasValidDateRange && tanggalMulaiRapor && tanggalAkhirRapor
+			? calculateDailyRaporTotals({
+					sekolahId,
+					kelasId,
+					muridIds,
+					presensiSettings,
+					tanggalMulaiRapor,
+					tanggalAkhirRapor
 				})
-			),
-			queryInChunks(muridIds, (ids) =>
-				db.query.tableAbsensi.findMany({
-					columns: { muridId: true, waktu: true },
-					where: and(
-						inArray(tableAbsensi.muridId, ids),
-						sql`${tableAbsensi.waktu} >= ${rangeStartISO}`,
-						sql`${tableAbsensi.waktu} <= ${rangeEndISO}`,
-						sql`${tableAbsensi.mataPelajaranId} IS NULL`
-					)
-				})
-			)
-		]);
-		allKetidakhadiran = kh;
-		allAbsensi = abs;
-		allNullKetidakhadiran = nullKh;
-		allNullAbsensi = nullAbs;
-	} else if (!isTiapMapel) {
-		const [kh, abs] = await Promise.all([
-			queryInChunks(muridIds, (ids) =>
-				db.query.tableKetidakhadiranHarian.findMany({
-					columns: {
-						muridId: true,
-						tanggal: true,
-						keterangan: true,
-						keteranganPulang: true,
-						mataPelajaranId: true
-					},
-					where: and(
-						inArray(tableKetidakhadiranHarian.muridId, ids),
-						sql`${tableKetidakhadiranHarian.tanggal} >= ${tanggalMulaiRapor}`,
-						sql`${tableKetidakhadiranHarian.tanggal} <= ${tanggalAkhirRapor}`,
-						sql`${tableKetidakhadiranHarian.mataPelajaranId} IS NULL`
-					)
-				})
-			),
-			queryInChunks(muridIds, (ids) =>
-				db.query.tableAbsensi.findMany({
-					columns: { muridId: true, waktu: true, mataPelajaranId: true },
-					where: and(
-						inArray(tableAbsensi.muridId, ids),
-						sql`${tableAbsensi.waktu} >= ${rangeStartISO}`,
-						sql`${tableAbsensi.waktu} <= ${rangeEndISO}`,
-						sql`${tableAbsensi.mataPelajaranId} IS NULL`
-					)
-				})
-			)
-		]);
-		allKetidakhadiran = kh;
-		allAbsensi = abs;
-	}
-
-	const khMap = new Map<string, string | null>();
-	const khPulangMap = new Map<string, string | null>();
-	const nullKhMap = new Map<string, string | null>();
-	const nullKhPulangMap = new Map<string, string | null>();
-	for (const kh of allKetidakhadiran) {
-		if (isTiapMapel) {
-			khMap.set(`${kh.muridId}:${kh.tanggal}:${kh.mataPelajaranId}`, kh.keterangan);
-			khPulangMap.set(`${kh.muridId}:${kh.tanggal}:${kh.mataPelajaranId}`, kh.keteranganPulang);
-		} else {
-			khMap.set(`${kh.muridId}:${kh.tanggal}`, kh.keterangan);
-			khPulangMap.set(`${kh.muridId}:${kh.tanggal}`, kh.keteranganPulang);
-		}
-	}
-	for (const kh of allNullKetidakhadiran) {
-		nullKhMap.set(`${kh.muridId}:${kh.tanggal}`, kh.keterangan);
-		nullKhPulangMap.set(`${kh.muridId}:${kh.tanggal}`, kh.keteranganPulang);
-	}
-
-	const absensiSet = new Set<string>();
-	const absensiPerMapel = new Map<string, number>();
-	const nullAbsensiSet = new Set<string>();
-	for (const a of allAbsensi) {
-		if (isTiapMapel) {
-			const key = `${a.muridId}:${waktuToLocalDate(a.waktu)}:${a.mataPelajaranId}`;
-			absensiPerMapel.set(key, (absensiPerMapel.get(key) ?? 0) + 1);
-		} else {
-			absensiSet.add(`${a.muridId}:${waktuToLocalDate(a.waktu)}`);
-		}
-	}
-	for (const a of allNullAbsensi) {
-		nullAbsensiSet.add(`${a.muridId}:${waktuToLocalDate(a.waktu)}`);
-	}
-
-	const allOverrides = await queryInChunks(muridIds, (ids) =>
-		db.query.tableKetidakhadiranRapor.findMany({
-			columns: { muridId: true, sakit: true, izin: true, alfa: true },
-			where: and(
-				inArray(tableKetidakhadiranRapor.muridId, ids),
-				eq(tableKetidakhadiranRapor.semesterId, semesterId)
-			)
-		})
-	);
+			: Promise.resolve({
+					totalHariBelajar: 0,
+					totalsByMurid: new Map<
+						number,
+						{ hadir: number; sakit: number; izin: number; alfa: number }
+					>()
+				}),
+		semesterId
+			? queryInChunks(muridIds, (ids) =>
+					db.query.tableKetidakhadiranRapor.findMany({
+						columns: { muridId: true, sakit: true, izin: true, alfa: true },
+						where: and(
+							inArray(tableKetidakhadiranRapor.muridId, ids),
+							eq(tableKetidakhadiranRapor.semesterId, semesterId)
+						)
+					})
+				)
+			: Promise.resolve([]),
+		queryInChunks(muridIds, (ids) =>
+			db.query.tableKehadiranMurid.findMany({
+				columns: { muridId: true, sakit: true, izin: true, alfa: true },
+				where: inArray(tableKehadiranMurid.muridId, ids)
+			})
+		)
+	]);
 
 	const overrideMap = new Map<
 		number,
@@ -403,104 +216,30 @@ export async function loadRapor(params: {
 	for (const o of allOverrides) {
 		overrideMap.set(o.muridId, { sakit: o.sakit, izin: o.izin, alfa: o.alfa });
 	}
+	const legacyMap = new Map(legacyRows.map((r) => [r.muridId, r]));
 
 	const raporRows: RaporRow[] = semuaMurid.map((murid, index) => {
-		let hadir = 0;
-		let sakit = 0;
-		let izin = 0;
-		let alfa = 0;
-
-		if (isWaliKelasMasukPulang) {
-			for (const tgl of allDates) {
-				if (redDaySet.has(tgl)) continue;
-				const keterangan = khMap.get(`${murid.id}:${tgl}`);
-				if (keterangan !== undefined) {
-					if (keterangan === null) hadir++;
-					else if (keterangan === 'sakit') sakit++;
-					else if (keterangan === 'izin') izin++;
-					else if (keterangan === 'alfa') alfa++;
-					else alfa++;
-				} else if (absensiSet.has(`${murid.id}:${tgl}`)) {
-					hadir++;
-				}
-			}
-		} else if (isTiapMapel) {
-			for (const tgl of allDates) {
-				if (redDaySet.has(tgl)) continue;
-				const subjectKodes = dateSubjectKodesMap.get(tgl) ?? [];
-
-				// Rapor follows harian/bulanan: use first valid mapel only
-				let mpId: number | null = null;
-				for (const kode of subjectKodes) {
-					const found = kodeToMpMap.get(kode);
-					if (found != null) {
-						mpId = found;
-						break;
-					}
-				}
-
-				const nullKey = `${murid.id}:${tgl}`;
-				let keterangan: string | null | undefined;
-
-				if (mpId != null) {
-					const khKey = `${murid.id}:${tgl}:${mpId}`;
-					keterangan = khMap.get(khKey);
-					if (keterangan === undefined && nullKhMap.has(nullKey)) {
-						keterangan = nullKhMap.get(nullKey);
-					}
-				} else {
-					// No valid mapel — fall back to null-mpId record
-					keterangan = nullKhMap.get(nullKey);
-				}
-
-				if (keterangan !== undefined) {
-					if (keterangan === null) {
-						hadir++;
-					} else if (keterangan === 'sakit') {
-						sakit++;
-					} else if (keterangan === 'izin') {
-						izin++;
-					} else {
-						alfa++;
-					}
-				} else {
-					const hasAbsensi =
-						mpId != null
-							? absensiPerMapel.has(`${murid.id}:${tgl}:${mpId}`) || nullAbsensiSet.has(nullKey)
-							: nullAbsensiSet.has(nullKey);
-					if (hasAbsensi) {
-						hadir++;
-					}
-				}
-			}
-		} else {
-			for (const tgl of allDates) {
-				if (redDaySet.has(tgl)) continue;
-
-				const keterangan = khMap.get(`${murid.id}:${tgl}`);
-				if (keterangan !== undefined) {
-					if (keterangan === null) hadir++;
-					else if (keterangan === 'sakit') sakit++;
-					else if (keterangan === 'izin') izin++;
-					else if (keterangan === 'alfa') alfa++;
-					else alfa++;
-				} else if (absensiSet.has(`${murid.id}:${tgl}`)) {
-					hadir++;
-				}
-			}
-		}
-
+		const daily = dailyResult.totalsByMurid.get(murid.id) ?? {
+			hadir: 0,
+			sakit: 0,
+			izin: 0,
+			alfa: 0
+		};
+		const hasDaily = daily.hadir > 0 || daily.sakit > 0 || daily.izin > 0 || daily.alfa > 0;
+		const legacy = legacyMap.get(murid.id);
 		const override = overrideMap.get(murid.id);
-		const overridden = !!override;
+		const overridden =
+			override != null &&
+			(override.sakit !== null || override.izin !== null || override.alfa !== null);
 
 		return {
 			id: murid.id,
-			no: index + 1,
+			no: pagination.offset + index + 1,
 			nama: murid.nama,
-			hadir,
-			sakit: override?.sakit ?? sakit,
-			izin: override?.izin ?? izin,
-			alfa: override?.alfa ?? alfa,
+			hadir: daily.hadir,
+			sakit: override?.sakit ?? (hasDaily ? daily.sakit : (legacy?.sakit ?? 0)),
+			izin: override?.izin ?? (hasDaily ? daily.izin : (legacy?.izin ?? 0)),
+			alfa: override?.alfa ?? (hasDaily ? daily.alfa : (legacy?.alfa ?? 0)),
 			overridden
 		};
 	});
@@ -512,13 +251,14 @@ export async function loadRapor(params: {
 			currentPage: pagination.currentPage,
 			totalPages: pagination.totalPages,
 			totalItems: pagination.total,
-			perPage: PER_PAGE
+			perPage: pagination.perPage
 		},
 		totalMurid: pagination.total,
 		muridCount: muridCount ?? 0,
-		tanggalMulaiRapor,
-		tanggalAkhirRapor,
-		totalHariBelajar,
+		tanggalMulaiRapor: hasValidDateRange && tanggalMulaiRapor ? tanggalMulaiRapor : '',
+		tanggalAkhirRapor: hasValidDateRange && tanggalAkhirRapor ? tanggalAkhirRapor : '',
+		presensiWarningMessage: nonBlockingWarning,
+		totalHariBelajar: dailyResult.totalHariBelajar,
 		raporRows
 	};
 }

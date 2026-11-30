@@ -2,11 +2,11 @@ import { and, eq, inArray } from 'drizzle-orm';
 
 import db from '$lib/server/db';
 import { queryInChunks } from '$lib/server/db/chunk';
+import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
 import {
 	tableAsesmenSumatif,
 	tableAuthUser,
 	tableAuthUserMataPelajaran,
-	tableKehadiranMurid,
 	tableKelas,
 	tableMataPelajaran,
 	tableMurid,
@@ -99,7 +99,7 @@ export async function getRingkasanKelas(
 		: eq(tableMurid.sekolahId, sekolahId);
 	const muridRows = await db.query.tableMurid.findMany({
 		where: muridWhere,
-		columns: { id: true, kelasId: true, jenisKelamin: true }
+		columns: { id: true, kelasId: true, semesterId: true, jenisKelamin: true }
 	});
 	const muridIds = muridRows.map((murid) => murid.id);
 	const muridKelas = new Map(muridRows.map((murid) => [murid.id, murid.kelasId]));
@@ -118,11 +118,8 @@ export async function getRingkasanKelas(
 		})
 	);
 
-	const kehadiranRows = await queryInChunks(muridIds, (ids) =>
-		db.query.tableKehadiranMurid.findMany({
-			where: inArray(tableKehadiranMurid.muridId, ids),
-			columns: { muridId: true, sakit: true, izin: true, alfa: true }
-		})
+	const kehadiranMap = await loadKetidakhadiranSummaryForMurids(
+		muridRows.map((murid) => ({ id: murid.id, semesterId: murid.semesterId ?? semesterId }))
 	);
 
 	const assignmentRows = await queryInChunks(mapelIds, (ids) =>
@@ -213,13 +210,14 @@ export async function getRingkasanKelas(
 		number,
 		{ sakit: number; izin: number; alfa: number; murid: number }
 	>();
-	for (const row of kehadiranRows) {
-		const kelasId = muridKelas.get(row.muridId);
-		if (kelasId == null) continue;
+	for (const murid of muridRows) {
+		const row = kehadiranMap.get(murid.id);
+		if (!row?.hasRecord) continue;
+		const kelasId = murid.kelasId;
 		const entry = kehadiranPerKelas.get(kelasId) ?? { sakit: 0, izin: 0, alfa: 0, murid: 0 };
-		entry.sakit += row.sakit ?? 0;
-		entry.izin += row.izin ?? 0;
-		entry.alfa += row.alfa ?? 0;
+		entry.sakit += row.sakit;
+		entry.izin += row.izin;
+		entry.alfa += row.alfa;
 		entry.murid += 1;
 		kehadiranPerKelas.set(kelasId, entry);
 	}

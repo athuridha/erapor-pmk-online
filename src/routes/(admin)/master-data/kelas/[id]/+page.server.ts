@@ -8,10 +8,16 @@ import {
 	tableMataPelajaran,
 	tableMurid,
 	tableMuridMataPelajaran,
-	tablePegawai
+	tablePegawai,
+	tablePresensiSettings
 } from '$lib/server/db/schema';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { hitungPersen } from '$lib/server/statistik-kelas';
+import {
+	calculateDailyRaporTotals,
+	loadKetidakhadiranSummaryForMurids
+} from '$lib/server/absen/rapor-ketidakhadiran';
+import { isValidDate } from '$lib/server/absen/utils';
 import { isAdminUser, isAuthorizedUser } from '../../../../pengguna/permissions';
 import { pindahkanMuridKelas } from '$lib/server/murid-pindah-kelas';
 import type { PageServerLoad } from './$types';
@@ -66,7 +72,6 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			waliId: true
 		},
 		with: {
-			kehadiran: true,
 			wali: { columns: { nama: true } }
 		},
 		orderBy: (murid, { asc }) => [asc(murid.nis)]
@@ -169,9 +174,37 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		: [];
 	const pegawaiMap = new Map(pegawaiRows.map((pegawai) => [pegawai.id, pegawai]));
 
+	const tglMulai = kelas.semester?.tanggalMasuk ?? kelas.semester?.tanggalMulai ?? null;
+	const tglAkhir = kelas.semester?.tanggalBagiRaport ?? kelas.semester?.tanggalSelesai ?? null;
+	const hasDateRange = !!tglMulai && !!tglAkhir && isValidDate(tglMulai) && isValidDate(tglAkhir);
+	const presensiSettings =
+		hasDateRange && sekolahId && kelas.tahunAjaranId
+			? await db.query.tablePresensiSettings.findFirst({
+					where: and(
+						eq(tablePresensiSettings.sekolahId, sekolahId),
+						eq(tablePresensiSettings.tahunAjaranId, kelas.tahunAjaranId)
+					)
+				})
+			: null;
+	const dailyTotals =
+		hasDateRange && sekolahId && muridIds.length > 0 && tglMulai && tglAkhir
+			? await calculateDailyRaporTotals({
+					sekolahId,
+					kelasId,
+					muridIds,
+					presensiSettings: presensiSettings ?? null,
+					tanggalMulaiRapor: tglMulai,
+					tanggalAkhirRapor: tglAkhir
+				})
+			: null;
+	const kehadiranMap = await loadKetidakhadiranSummaryForMurids(
+		muridRows.map((m) => ({ id: m.id, semesterId: kelas.semesterId })),
+		{ dailyTotalsByMurid: dailyTotals?.totalsByMurid }
+	);
+
 	const daftarMurid = muridRows.map((murid) => {
 		const nilai = nilaiPerMurid.get(murid.id) ?? { terisi: 0, jumlah: 0, ada: 0 };
-		const kehadiran = murid.kehadiran ?? null;
+		const kehadiran = kehadiranMap.get(murid.id) ?? null;
 		return {
 			id: murid.id,
 			nis: murid.nis,

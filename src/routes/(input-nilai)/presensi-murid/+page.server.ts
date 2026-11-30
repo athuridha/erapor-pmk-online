@@ -15,8 +15,11 @@ import {
 	handleDeletePresensi,
 	handleUpdateRapor,
 	handleResetRapor,
+	handleSimpanRaporMassal,
+	handleResetRaporKelas,
 	handleSimpanMassal
 } from '$lib/server/absen/actions';
+import { isWaliKelasAccount } from '$lib/server/kelas-akses';
 import { ensurePresensiSettingsSchema } from '$lib/server/db/ensure-presensi-settings';
 import { ensureAbsensiSchema } from '$lib/server/db/ensure-absensi';
 import { ensureKetidakhadiranHarianSchema } from '$lib/server/db/ensure-ketidakhadiran-harian';
@@ -31,7 +34,9 @@ const MODE_BY_KEY: Record<string, PresensiMode> = {
 	bulanan: 'bulanan',
 	persentase_bulanan: 'persentase_bulanan',
 	persentase_semester: 'persentase_semester',
-	rapor: 'rapor'
+	rapor: 'rapor',
+	manual: 'rapor',
+	isi_manual: 'rapor'
 };
 
 type PresensiMode =
@@ -82,10 +87,11 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 	const { presensiReady, presensiWarningMessage, presensiSettings, bellSettings, kegiatanCustom } =
 		await checkPresensiReadiness(sekolahId, kelasAktif?.id ?? null, tahunAjaranId, academicContext);
 
-	// Presensi harian diatur wali kelas; guru mapel hanya untuk mode tiap mapel.
+	// Presensi harian & manual rapor diatur wali kelas (termasuk guru merangkap wali);
+	// guru mapel murni hanya diizinkan pada mode tiap mapel.
 	const bolehPresensi =
 		isAdminUser(locals.user) ||
-		locals.user.type === 'wali_kelas' ||
+		(await isWaliKelasAccount(locals.user)) ||
 		(locals.user.type === 'user' && presensiSettings?.jenisPresensi === 'tiap_mapel');
 	if (!bolehPresensi) {
 		throw redirect(303, '/forbidden?required=administrasi_absen');
@@ -337,31 +343,6 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 				tipePresensiEfektif
 			);
 		}
-		if (!presensiSettings) {
-			return defaultEmpty(
-				'rapor',
-				search,
-				tanggal,
-				simHari,
-				simJam,
-				presensiReady,
-				presensiWarningMessage,
-				'wali_kelas_saja'
-			);
-		}
-		if (!tahunAjaranId || !kelasSemesterId) {
-			return defaultEmpty(
-				'rapor',
-				search,
-				tanggal,
-				simHari,
-				simJam,
-				false,
-				'Kelas belum memiliki tahun ajaran atau semester. Atur di halaman /akademik.',
-				presensiSettings.jenisPresensi ?? 'wali_kelas_saja',
-				tipePresensiEfektif
-			);
-		}
 		return loadRapor({
 			sekolahId,
 			kelasId: kelasAktif.id,
@@ -482,5 +463,7 @@ export const actions = {
 	isiSekaligus: (event: RequestEvent) => handleIsiSekaligus(event),
 	deletePresensi: (event: RequestEvent) => handleDeletePresensi(event),
 	updateRapor: (event: RequestEvent) => handleUpdateRapor(event),
-	resetRapor: (event: RequestEvent) => handleResetRapor(event)
+	resetRapor: (event: RequestEvent) => handleResetRapor(event),
+	simpanRaporMassal: (event: RequestEvent) => handleSimpanRaporMassal(event),
+	resetRaporKelas: (event: RequestEvent) => handleResetRaporKelas(event)
 };

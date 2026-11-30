@@ -7,10 +7,10 @@ import {
 	type OpsiKelas,
 	type SemesterColumn
 } from '$lib/admin/rekap.server';
-import { chunk, queryInChunks } from '$lib/server/db/chunk';
+import { chunk } from '$lib/server/db/chunk';
+import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
 import {
 	tableAsesmenSumatif,
-	tableKehadiranMurid,
 	tableKelas,
 	tableMataPelajaran,
 	tableMurid,
@@ -518,7 +518,7 @@ export async function buildLeggerMurid(params: {
 	const historyKelasIds = [...new Set(historyRows.map((r) => r.kelasId))];
 	const historyMuridIds = historyRows.map((r) => r.id);
 
-	const [semuaSemester, kelasRows, mapelRows, kehadiranRows] = await Promise.all([
+	const [semuaSemester, kelasRows, mapelRows] = await Promise.all([
 		daftarSemester(sekolahId),
 		historyKelasIds.length
 			? db.query.tableKelas.findMany({
@@ -544,14 +544,6 @@ export async function buildLeggerMurid(params: {
 					},
 					where: inArray(tableMataPelajaran.kelasId, historyKelasIds)
 				})
-			: Promise.resolve([]),
-		historyMuridIds.length
-			? queryInChunks(historyMuridIds, (ids) =>
-					db.query.tableKehadiranMurid.findMany({
-						columns: { muridId: true, sakit: true, izin: true, alfa: true },
-						where: inArray(tableKehadiranMurid.muridId, ids)
-					})
-				)
 			: Promise.resolve([])
 	]);
 
@@ -569,7 +561,12 @@ export async function buildLeggerMurid(params: {
 	const semesterById = new Map<number, SemesterColumn>(
 		semuaSemester.map((sem) => [sem.semesterId, sem])
 	);
-	const kehadiranByMurid = new Map(kehadiranRows.map((k) => [k.muridId, k]));
+	const kehadiranByMurid = await loadKetidakhadiranSummaryForMurids(
+		historyRows.map((r) => ({
+			id: r.id,
+			semesterId: r.semesterId ?? kelasById.get(r.kelasId)?.semesterId ?? null
+		}))
+	);
 
 	const intraMapelPerKelas = new Map<number, MapelLeggerRow[]>();
 	const allIntraMapelIds: number[] = [];

@@ -86,6 +86,16 @@
 			labelAksi: 'Buka RPM',
 			pathIzin: '/rpm',
 			catatan: 'Tombol “Import JSON” ada di halaman RPM.'
+		},
+		{
+			judul: 'Impor Ketidakhadiran Rapor',
+			deskripsi:
+				'Unduh template dan impor jumlah Sakit, Izin, serta Alfa murid dari file Excel per kelas.',
+			href: '/presensi-murid?mode=rapor',
+			icon: 'check-square',
+			labelAksi: 'Buka Isi Manual Presensi',
+			pathIzin: '/presensi-murid',
+			catatan: 'Untuk admin atau wali kelas pada tab Isi Manual (Rapor).'
 		}
 	];
 

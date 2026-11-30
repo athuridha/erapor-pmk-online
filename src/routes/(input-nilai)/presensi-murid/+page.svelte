@@ -190,14 +190,6 @@
 	});
 	let editingSubmitting = $state(false);
 
-	let raporEditingRowId = $state<number | null>(null);
-	let raporEditingValues = $state<{ sakit: number; izin: number; alfa: number }>({
-		sakit: 0,
-		izin: 0,
-		alfa: 0
-	});
-	let raporEditingSubmitting = $state(false);
-
 	// Multi-select massal (khusus mode Harian): centang beberapa murid lalu
 	// terapkan satu status MASUK/PULANG sekaligus lewat aksi `?/simpanMassal`.
 	let selectedMuridIds = $state<number[]>([]);
@@ -248,12 +240,6 @@
 		}
 	});
 
-	$effect(() => {
-		if (raporEditingRowId == null) {
-			raporEditingValues = { sakit: 0, izin: 0, alfa: 0 };
-		}
-	});
-
 	// Keluar dari mode edit & kosongkan pilihan massal saat konteks tabel
 	// berganti (tanggal/mode/bulan/halaman/pencarian).
 	$effect(() => {
@@ -264,7 +250,6 @@
 		void data.page.currentPage;
 		void data.page.search;
 		editingRowId = null;
-		raporEditingRowId = null;
 		selectedMuridIds = [];
 	});
 
@@ -364,25 +349,7 @@
 		await invalidate('app:absen');
 	}
 
-	const raporEditingSaveDisabled = $derived.by(
-		() => raporEditingRowId == null || raporEditingSubmitting
-	);
-
-	function startRaporEdit(row: RaporRow) {
-		raporEditingRowId = row.id;
-		raporEditingValues = {
-			sakit: row.sakit,
-			izin: row.izin,
-			alfa: row.alfa
-		};
-	}
-
-	function cancelRaporEdit() {
-		raporEditingRowId = null;
-	}
-
 	async function handleRaporUpdateSuccess() {
-		raporEditingRowId = null;
 		await invalidate('app:absen');
 	}
 
@@ -397,6 +364,22 @@
 	});
 
 	type PresensiMode = PageData['mode'];
+
+	const modeTabs = $derived.by<Array<{ value: PresensiMode; label: string }>>(() => {
+		const tabs: Array<{ value: PresensiMode; label: string }> = [
+			{ value: 'harian', label: 'Harian' },
+			{ value: 'bulanan', label: 'Bulanan' }
+		];
+		if (data.jenisPresensi === 'tiap_mapel') {
+			tabs.push({ value: 'persentase_harian', label: 'Persentase Harian' });
+		}
+		tabs.push(
+			{ value: 'persentase_bulanan', label: 'Persentase Bulanan' },
+			{ value: 'persentase_semester', label: 'Persentase Semester' },
+			{ value: 'rapor', label: 'Isi Manual (Rapor)' }
+		);
+		return tabs;
+	});
 
 	// Pemilih mode/tanggal memakai writable `$derived` supaya binding
 	// <select>/<input> mengikuti pilihan pengguna sekaligus tersinkron saat server
@@ -652,7 +635,7 @@
 						</span>
 					{/if}
 				{:else if data.mode === 'rapor'}
-					Rekap Kehadiran Rapor
+					Isi Manual & Ketidakhadiran Rapor
 					{#if data.tanggalMulaiRapor && data.tanggalAkhirRapor}
 						:
 						<span class="text-blue-600 dark:text-blue-400">
@@ -672,9 +655,13 @@
 			</h1>
 			{#if kelasAktifLabel}
 				<p class="mt-0.5 block text-xs text-slate-500 dark:text-zinc-400">
-					{kelasAktifLabel}
-					{#if data.mode === 'harian' || data.mode === 'persentase_harian'}
-						· {data.isLibur ? 'Libur' : 'Masuk'}
+					{#if data.mode === 'rapor'}
+						{kelasAktifLabel} · Isi jumlah Sakit, Izin, dan Alfa secara manual atau impor Excel
+					{:else}
+						{kelasAktifLabel}
+						{#if data.mode === 'harian' || data.mode === 'persentase_harian'}
+							· {data.isLibur ? 'Libur' : 'Masuk'}
+						{/if}
 					{/if}
 				</p>
 			{/if}
@@ -770,112 +757,123 @@
 	</div>
 
 	<div
-		class="mb-4 flex items-start justify-between gap-2 max-sm:flex-col sm:flex-row sm:items-center"
+		class="mb-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/80 p-1 dark:border-zinc-800 dark:bg-zinc-800/60"
+		role="tablist"
+		aria-label="Mode presensi murid"
 	>
-		<div class="flex flex-wrap items-center gap-1.5 max-sm:w-full">
+		{#each modeTabs as tab (tab.value)}
+			<button
+				type="button"
+				role="tab"
+				aria-selected={data.mode === tab.value}
+				class="inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors {data.mode ===
+				tab.value
+					? 'bg-blue-600 text-white shadow-2xs dark:bg-blue-500'
+					: 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-zinc-300 dark:hover:bg-zinc-900 dark:hover:text-zinc-100'}"
+				onclick={() => handleModeChange(tab.value)}
+			>
+				{tab.label}
+			</button>
+		{/each}
+	</div>
+
+	{#if data.mode !== 'rapor'}
+		<div
+			class="mb-4 flex items-start justify-between gap-2 max-sm:flex-col sm:flex-row sm:items-center"
+		>
 			<div class="flex flex-wrap items-center gap-1.5 max-sm:w-full">
-				{#if data.mode === 'bulanan' || data.mode === 'persentase_bulanan'}
-					<div class="relative flex min-w-36 flex-1 items-center">
-						<select
-							class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-							bind:value={selectedBulan}
-						>
-							{#each bulanList as nama, i (nama)}
-								<option value={i + 1}>{nama}</option>
-							{/each}
-						</select>
+				<div class="flex flex-wrap items-center gap-1.5 max-sm:w-full">
+					{#if data.mode === 'bulanan' || data.mode === 'persentase_bulanan'}
+						<div class="relative flex min-w-36 flex-1 items-center">
+							<select
+								class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+								bind:value={selectedBulan}
+							>
+								{#each bulanList as nama, i (nama)}
+									<option value={i + 1}>{nama}</option>
+								{/each}
+							</select>
+							<span
+								aria-hidden="true"
+								class="pointer-events-none absolute right-2.5 flex items-center text-slate-400 dark:text-zinc-400"
+							>
+								<Icon name="down" class="h-3.5 w-3.5" />
+							</span>
+						</div>
+						<input
+							type="number"
+							class="h-9 w-24 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+							bind:value={selectedTahun}
+							min="2000"
+							max="2099"
+						/>
+					{:else if data.mode === 'persentase_semester'}
 						<span
-							aria-hidden="true"
-							class="pointer-events-none absolute right-2.5 flex items-center text-slate-400 dark:text-zinc-400"
+							class="inline-flex h-9 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
 						>
-							<Icon name="down" class="h-3.5 w-3.5" />
+							{data.tanggalMulaiRapor && data.tanggalAkhirRapor
+								? `${formatTanggal(data.tanggalMulaiRapor)} - ${formatTanggal(data.tanggalAkhirRapor)}`
+								: 'Rentang tanggal tidak tersedia'}
 						</span>
-					</div>
-					<input
-						type="number"
-						class="h-9 w-24 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-						bind:value={selectedTahun}
-						min="2000"
-						max="2099"
-					/>
-				{:else if data.mode === 'rapor'}
-					<span
-						class="inline-flex h-9 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+					{:else if data.mode === 'persentase_harian'}
+						<input
+							type="date"
+							class="h-9 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none max-sm:flex-1 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+							bind:value={selectedTanggal}
+						/>
+					{:else}
+						<input
+							type="date"
+							class="h-9 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none max-sm:flex-1 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+							bind:value={selectedTanggal}
+						/>
+					{/if}
+					<button
+						type="button"
+						class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+						aria-label="Lihat presensi"
+						title="Lihat presensi"
+						onclick={viewDate}
+						disabled={data.mode === 'persentase_semester'}
 					>
-						{data.tanggalMulaiRapor && data.tanggalAkhirRapor
-							? `${formatTanggal(data.tanggalMulaiRapor)} - ${formatTanggal(data.tanggalAkhirRapor)}`
-							: 'Rentang tanggal tidak tersedia'}
-					</span>
-				{:else if data.mode === 'persentase_semester'}
-					<span
-						class="inline-flex h-9 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+						<Icon name="eye" class="h-4 w-4" />
+					</button>
+					<button
+						type="button"
+						class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+						aria-label={data.mode === 'bulanan' || data.mode === 'persentase_bulanan'
+							? 'Kembali ke bulan ini'
+							: 'Kembali ke hari ini'}
+						title={data.mode === 'bulanan' || data.mode === 'persentase_bulanan'
+							? 'Kembali ke bulan ini'
+							: 'Kembali ke hari ini'}
+						onclick={data.mode === 'bulanan' || data.mode === 'persentase_bulanan'
+							? resetToCurrentBulan
+							: resetToToday}
+						disabled={data.mode === 'bulanan' || data.mode === 'persentase_bulanan'
+							? isCurrentBulan
+							: data.mode === 'persentase_semester'
+								? true
+								: isToday}
 					>
-						{data.tanggalMulaiRapor && data.tanggalAkhirRapor
-							? `${formatTanggal(data.tanggalMulaiRapor)} - ${formatTanggal(data.tanggalAkhirRapor)}`
-							: 'Rentang tanggal tidak tersedia'}
-					</span>
-				{:else if data.mode === 'persentase_harian'}
-					<input
-						type="date"
-						class="h-9 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none max-sm:flex-1 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-						bind:value={selectedTanggal}
-					/>
-				{:else}
-					<input
-						type="date"
-						class="h-9 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none max-sm:flex-1 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-						bind:value={selectedTanggal}
-					/>
-				{/if}
-				<button
-					type="button"
-					class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-					aria-label="Lihat presensi"
-					title="Lihat presensi"
-					onclick={viewDate}
-					disabled={data.mode === 'rapor' || data.mode === 'persentase_semester'}
-				>
-					<Icon name="eye" class="h-4 w-4" />
-				</button>
-				<button
-					type="button"
-					class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-					aria-label={data.mode === 'bulanan' || data.mode === 'persentase_bulanan'
-						? 'Kembali ke bulan ini'
-						: 'Kembali ke hari ini'}
-					title={data.mode === 'bulanan' || data.mode === 'persentase_bulanan'
-						? 'Kembali ke bulan ini'
-						: 'Kembali ke hari ini'}
-					onclick={data.mode === 'bulanan' || data.mode === 'persentase_bulanan'
-						? resetToCurrentBulan
-						: resetToToday}
-					disabled={data.mode === 'bulanan' || data.mode === 'persentase_bulanan'
-						? isCurrentBulan
-						: data.mode === 'rapor' || data.mode === 'persentase_semester'
-							? true
-							: isToday}
-				>
-					<Icon name="repeat" class="h-4 w-4" />
-				</button>
-				<button
-					type="button"
-					class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-red-300 bg-red-50 text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
-					aria-label="Hapus data presensi"
-					aria-disabled={data.mode === 'bulanan' ||
-						data.mode === 'persentase_bulanan' ||
-						data.mode === 'rapor' ||
-						data.mode === 'persentase_semester' ||
-						data.mode === 'persentase_harian' ||
-						!canEdit ||
-						isGuruMapelMode}
-					title={isGuruMapelMode
-						? 'Guru mapel tidak dapat menghapus presensi'
-						: data.mode === 'bulanan'
-							? 'Tidak dapat menghapus dalam mode bulanan'
-							: data.mode === 'persentase_bulanan'
-								? 'Tidak dapat menghapus dalam mode persentase bulanan'
-								: data.mode === 'rapor'
-									? 'Tidak dapat menghapus dalam mode rapor'
+						<Icon name="repeat" class="h-4 w-4" />
+					</button>
+					<button
+						type="button"
+						class="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-red-300 bg-red-50 text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
+						aria-label="Hapus data presensi"
+						aria-disabled={data.mode === 'bulanan' ||
+							data.mode === 'persentase_bulanan' ||
+							data.mode === 'persentase_semester' ||
+							data.mode === 'persentase_harian' ||
+							!canEdit ||
+							isGuruMapelMode}
+						title={isGuruMapelMode
+							? 'Guru mapel tidak dapat menghapus presensi'
+							: data.mode === 'bulanan'
+								? 'Tidak dapat menghapus dalam mode bulanan'
+								: data.mode === 'persentase_bulanan'
+									? 'Tidak dapat menghapus dalam mode persentase bulanan'
 									: data.mode === 'persentase_semester'
 										? 'Tidak dapat menghapus dalam mode persentase semester'
 										: data.mode === 'persentase_harian'
@@ -883,28 +881,28 @@
 											: !canEdit
 												? 'Anda tidak memiliki izin untuk menghapus presensi'
 												: 'Hapus data presensi tanggal ini'}
-					onclick={openDeleteConfirm}
-					disabled={data.mode === 'bulanan' ||
-						data.mode === 'persentase_bulanan' ||
-						data.mode === 'rapor' ||
-						data.mode === 'persentase_semester' ||
-						data.mode === 'persentase_harian' ||
-						!canEdit ||
-						isGuruMapelMode}
-				>
-					<Icon name="del" class="h-4 w-4" />
-				</button>
+						onclick={openDeleteConfirm}
+						disabled={data.mode === 'bulanan' ||
+							data.mode === 'persentase_bulanan' ||
+							data.mode === 'persentase_semester' ||
+							data.mode === 'persentase_harian' ||
+							!canEdit ||
+							isGuruMapelMode}
+					>
+						<Icon name="del" class="h-4 w-4" />
+					</button>
+				</div>
 			</div>
+			<button
+				type="button"
+				class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 max-sm:w-full sm:w-auto dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+				onclick={openDownloadRekap}
+			>
+				<Icon name="download" class="h-4 w-4" />
+				Download Rekap (.xlsx)
+			</button>
 		</div>
-		<button
-			type="button"
-			class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 max-sm:w-full sm:w-auto dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-			onclick={openDownloadRekap}
-		>
-			<Icon name="download" class="h-4 w-4" />
-			Download Rekap (.xlsx)
-		</button>
-	</div>
+	{/if}
 
 	{#if showSimulasi}
 		<div
@@ -992,30 +990,6 @@
 				oninput={handleSearchInput}
 				autocomplete="off"
 			/>
-		</div>
-		<div class="relative flex items-center sm:w-52">
-			<select
-				class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-				bind:value={selectedMode}
-				title="Pilih mode presensi"
-				onchange={(event) =>
-					handleModeChange((event.currentTarget as HTMLSelectElement).value as PresensiMode)}
-			>
-				<option value="harian">Harian</option>
-				<option value="bulanan">Bulanan</option>
-				{#if data.jenisPresensi === 'tiap_mapel'}
-					<option value="persentase_harian">Persentase Harian</option>
-				{/if}
-				<option value="persentase_bulanan">Persentase Bulanan</option>
-				<option value="persentase_semester">Persentase Semester</option>
-				<option value="rapor">Rapor</option>
-			</select>
-			<span
-				aria-hidden="true"
-				class="pointer-events-none absolute right-2.5 flex items-center text-slate-400 dark:text-zinc-400"
-			>
-				<Icon name="down" class="h-3.5 w-3.5" />
-			</span>
 		</div>
 	</form>
 
@@ -1133,22 +1107,6 @@
 			<Icon name="info" class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
 			<span>Tidak ada murid yang cocok dengan pencarian.</span>
 		</div>
-	{:else if data.mode === 'rapor' && !data.presensiReady && data.presensiWarningMessage}
-		<div
-			class="mt-5 flex items-center gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
-		>
-			<Icon name="alert" class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-			<span>{data.presensiWarningMessage}</span>
-		</div>
-	{:else if data.mode === 'rapor' && (!data.tanggalMulaiRapor || !data.tanggalAkhirRapor)}
-		<div
-			class="mt-5 flex items-center gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
-		>
-			<Icon name="alert" class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-			<span>
-				Tanggal masuk semester atau tanggal bagi rapor belum diatur. Atur di halaman /akademik.
-			</span>
-		</div>
 	{:else if data.mode === 'persentase_semester' && !data.presensiReady && data.presensiWarningMessage}
 		<div
 			class="mt-5 flex items-center gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
@@ -1179,16 +1137,10 @@
 			search={data.page.search}
 			{canEdit}
 			tableReady={data.tableReady}
-			editingRowId={raporEditingRowId}
-			editingValues={raporEditingValues}
-			editingSubmitting={raporEditingSubmitting}
-			editingSaveDisabled={raporEditingSaveDisabled}
+			kelasId={kelasAktif?.id ?? null}
 			totalHariBelajar={data.totalHariBelajar}
-			onStartEdit={startRaporEdit}
-			onCancelEdit={cancelRaporEdit}
-			onEditValueChange={(v) => (raporEditingValues = v)}
+			dateRangeWarning={data.presensiWarningMessage}
 			onUpdateSuccess={handleRaporUpdateSuccess}
-			onSubmitStateChange={(v) => (raporEditingSubmitting = v)}
 		/>
 		<AbsenPagination {pages} {currentPage} onPageClick={handlePageClick} />
 	{:else if data.mode === 'persentase_bulanan'}

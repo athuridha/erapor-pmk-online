@@ -17,17 +17,19 @@ type PaginationResult = {
 export async function computePagination(
 	searchFilter: SQL | undefined,
 	pageNumber: number,
-	url: URL
+	url: URL,
+	perPage = PER_PAGE
 ): Promise<PaginationResult> {
 	const [{ totalItems }] = await db
 		.select({ totalItems: sql<number>`count(*)` })
 		.from(tableMurid)
 		.where(searchFilter);
 
+	const effectivePerPage = Math.max(1, perPage);
 	const total = totalItems ?? 0;
-	const totalPages = Math.max(1, Math.ceil(total / PER_PAGE));
+	const totalPages = Math.max(1, Math.ceil(total / effectivePerPage));
 	const currentPage = Math.min(Math.max(pageNumber, 1), totalPages);
-	const offset = (currentPage - 1) * PER_PAGE;
+	const offset = (currentPage - 1) * effectivePerPage;
 
 	if (pageNumber !== currentPage) {
 		const params = new URLSearchParams(url.searchParams);
@@ -39,7 +41,7 @@ export async function computePagination(
 		throw redirect(303, `${url.pathname}${params.size ? `?${params}` : ''}`);
 	}
 
-	return { total, totalPages, currentPage, offset, perPage: PER_PAGE };
+	return { total, totalPages, currentPage, offset, perPage: effectivePerPage };
 }
 
 export { PER_PAGE };
