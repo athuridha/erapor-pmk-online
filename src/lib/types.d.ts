@@ -117,6 +117,7 @@ interface RaporPrintData {
 	rombel: {
 		nama: string;
 		fase: string;
+		jurusan?: string | null;
 	};
 	periode: {
 		tahunPelajaran: string;

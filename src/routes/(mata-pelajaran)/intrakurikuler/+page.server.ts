@@ -87,8 +87,14 @@ export async function load({ depends, url, parent }) {
 	await ensureMataPelajaranKategoriSchema();
 	const { kelasAktif, daftarKelas, user, sekolah } = await parent();
 	const daftarKelasEntries = [
-		...((daftarKelas as Array<{ id: number; nama: string; fase?: string | null }> | undefined) ??
-			[])
+		...((daftarKelas as
+			| Array<{
+					id: number;
+					nama: string;
+					fase?: string | null;
+					jurusan?: { id?: number | null; kode?: string | null; nama?: string | null } | null;
+			  }>
+			| undefined) ?? [])
 	].sort((a, b) => compareNamaKelas(a.nama, b.nama));
 
 	const requestedKey = url.searchParams.get('kelompok')?.trim() || null;
@@ -345,11 +351,22 @@ export async function load({ depends, url, parent }) {
 	]);
 	const adaDataDapodik = Boolean(referensiDapodik || pembelajaranDapodik);
 
+	const selectedKelasInfo = selectedKelas
+		? (() => {
+				const parsed = parseKelasKelompok(selectedKelas.nama);
+				return {
+					...parsed,
+					jurusan: selectedKelas.jurusan?.kode ?? parsed.jurusan,
+					jurusanNama: selectedKelas.jurusan?.nama ?? parsed.jurusanNama
+				};
+			})()
+		: null;
+
 	return {
 		kelasId,
 		daftarKelas: daftarKelasEntries,
 		selectedKelas,
-		selectedKelasInfo: selectedKelas ? parseKelasKelompok(selectedKelas.nama) : null,
+		selectedKelasInfo,
 		mapel: { daftarMapel },
 		adaDataDapodik,
 		kelompokList,

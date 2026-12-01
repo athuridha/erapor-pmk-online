@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { normMapelName } from '$lib/server/dapodik';
@@ -30,6 +31,7 @@ export type KelompokKelasRapor = KelompokKelas;
 export const load: PageServerLoad = async ({ depends, locals, parent, url }) => {
 	depends('app:mapel', 'app:urutan-rapor');
 	await ensureMataPelajaranKategoriSchema();
+	await ensureJurusanSchema();
 
 	const user = locals.user;
 	if (!user || !isAdminUser(user)) {
@@ -52,6 +54,7 @@ export const load: PageServerLoad = async ({ depends, locals, parent, url }) => 
 	const academic = await resolveSekolahAcademicContext(sekolahId);
 	const daftarKelas = await db.query.tableKelas.findMany({
 		columns: { id: true, nama: true, fase: true },
+		with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
 		where: academic.activeSemesterId
 			? and(
 					eq(tableKelas.sekolahId, sekolahId),
@@ -182,9 +185,11 @@ export const actions: Actions = {
 			return fail(400, { fail: 'Format data urutan tidak valid.' });
 		}
 
+		await ensureJurusanSchema();
 		const academic = await resolveSekolahAcademicContext(sekolahId);
 		const allKelas = await db.query.tableKelas.findMany({
 			columns: { id: true, nama: true, fase: true },
+			with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
 			where: academic.activeSemesterId
 				? and(
 						eq(tableKelas.sekolahId, sekolahId),

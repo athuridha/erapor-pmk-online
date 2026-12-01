@@ -78,6 +78,16 @@
 	let lampiranCustom = $state('');
 
 	const kelasAktif = $derived(data.kelasAktif);
+	const kelasAktifJurusan = $derived.by(() => {
+		const jur = (
+			kelasAktif as { jurusan?: { kode?: string; nama?: string } | null } | null | undefined
+		)?.jurusan;
+		if (!jur?.kode && !jur?.nama) return null;
+		if (jur.nama && jur.kode && jur.nama.toUpperCase() !== jur.kode.toUpperCase()) {
+			return `${jur.nama} (${jur.kode})`;
+		}
+		return jur.nama ?? jur.kode ?? null;
+	});
 	const selectedMapel = $derived(data.mapelList.find((m) => m.id === mapelId));
 	const isAgamaFamily = $derived(
 		selectedMapel
@@ -129,7 +139,6 @@
 
 	const canGenerate = $derived(
 		aiStatus === 'ready' &&
-			capaianPembelajaran.trim().length > 0 &&
 			mapelId > 0 &&
 			(!showAgamaSelect || !!agamaKey) &&
 			lingkupMateri.trim().length > 0 &&
@@ -137,7 +146,6 @@
 	);
 	const generateTitle = $derived.by(() => {
 		if (aiStatus !== 'ready') return 'Fitur AI belum aktif. Setel kunci API di halaman Pengaturan.';
-		if (!capaianPembelajaran.trim()) return 'Capaian Pembelajaran wajib diisi.';
 		if (!mapelId) return 'Mata pelajaran wajib dipilih.';
 		if (showAgamaSelect && !agamaKey)
 			return 'Pilih agama terlebih dahulu agar menggunakan varian PABP yang sesuai.';
@@ -240,7 +248,9 @@
 			karakteristik: generated.karakteristik,
 			lingkupMateri: lingkupMateri.trim(),
 			profilLulusan: profilLulusanLabels,
-			capaianPembelajaran: capaianPembelajaran.trim(),
+			capaianPembelajaran:
+				capaianPembelajaran.trim() ||
+				`Pembelajaran ${mapelNama} Kelas ${kelasAktif.nama}${kelasAktifJurusan ? ` (${kelasAktifJurusan})` : ''}`,
 			lintasDisiplinIlmu: generated.lintasDisiplinIlmu,
 			tujuanPembelajaran: generated.tujuanPembelajaran.length
 				? generated.tujuanPembelajaran
@@ -362,7 +372,9 @@
 			kelasId: kelasAktif.id,
 			fase: kelasAktif.fase ?? null,
 			lingkupMateri: lingkupMateri.trim(),
-			capaianPembelajaran: capaianPembelajaran.trim(),
+			capaianPembelajaran:
+				capaianPembelajaran.trim() ||
+				`Pembelajaran ${mapelNama} Kelas ${kelasAktif.nama}${kelasAktifJurusan ? ` (${kelasAktifJurusan})` : ''}`,
 			tujuanPembelajaran: generated.tujuanPembelajaran.length
 				? generated.tujuanPembelajaran
 				: selectedTps.map((tp) => tp.deskripsi),
@@ -673,6 +685,22 @@
 				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
 					Buat RPM Kurikulum Merdeka terstruktur dengan bantuan AI, lalu periksa sebelum dicetak.
 				</p>
+				{#if kelasAktif}
+					<div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+						<span
+							class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-medium text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+						>
+							Kelas {kelasAktif.nama}{kelasAktif.fase ? ` (${kelasAktif.fase})` : ''}
+						</span>
+						{#if kelasAktifJurusan}
+							<span
+								class="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-semibold text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
+							>
+								Jurusan: {kelasAktifJurusan}
+							</span>
+						{/if}
+					</div>
+				{/if}
 			</div>
 			<button
 				class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
@@ -823,12 +851,12 @@
 
 				<div>
 					<span class="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-						>Capaian Pembelajaran</span
+						>Capaian Pembelajaran (Opsional)</span
 					>
 					<textarea
 						class="w-full rounded-xl border border-[#7e8b9b] bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
 						bind:value={capaianPembelajaran}
-						placeholder="Tempel atau tulis Capaian Pembelajaran (CP) yang akan dijadikan dasar penyusunan RPM"
+						placeholder="Opsional. Kosongkan agar AI menyesuaikan otomatis dengan mapel, kelas, dan jurusan aktif, atau tempel CP khusus."
 						rows="6"></textarea>
 				</div>
 

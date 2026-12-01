@@ -164,6 +164,20 @@
 		if (!kelas) return null;
 		return kelas.fase ? `${kelas.nama} - ${kelas.fase}` : kelas.nama;
 	});
+	const mapelKelasLabel = $derived.by(() => {
+		const k = data.mapel?.kelas ?? null;
+		if (!k) return kelasAktifLabel ?? '';
+		return k.fase ? `${k.nama} - ${k.fase}` : k.nama;
+	});
+	const mapelJurusanLabel = $derived.by(() => {
+		const jur = (data.mapel?.kelas as { jurusan?: { kode?: string; nama?: string } | null } | null)
+			?.jurusan;
+		if (!jur?.kode && !jur?.nama) return null;
+		if (jur.nama && jur.kode && jur.nama.toUpperCase() !== jur.kode.toUpperCase()) {
+			return `${jur.nama} (${jur.kode})`;
+		}
+		return jur.nama ?? jur.kode ?? null;
+	});
 
 	let groupedTujuanPembelajaran = $state<TujuanPembelajaranGroup[]>([]);
 	let groupForm = $state<GroupFormState | null>(null);
@@ -1143,7 +1157,8 @@
 	<GenerateTpModal
 		mapelId={data.mapel.id}
 		mapelName={mapelDisplayName}
-		kelasLabel={kelasAktifLabel ?? data.mapel.kelas.nama}
+		kelasLabel={mapelKelasLabel}
+		jurusanLabel={mapelJurusanLabel}
 		{kelasDiampuLain}
 		onCancel={handleGenerateCancel}
 		onSuccess={handleGenerateSuccess}

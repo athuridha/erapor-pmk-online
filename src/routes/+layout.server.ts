@@ -1,6 +1,7 @@
 import db, { isD1Runtime } from '$lib/server/db';
 import { isVercel } from '$lib/server/vercel-env';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	tableKelas,
 	tablePegawai,
@@ -206,6 +207,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 			: 'guru';
 
 	if (sekolah?.id) {
+		await ensureJurusanSchema();
 		const userWithType = user as {
 			type?: string;
 			id?: number;
@@ -315,7 +317,10 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 			if (targetKelasSet.size > 0) {
 				daftarKelas = await db.query.tableKelas.findMany({
 					columns: { id: true, nama: true, fase: true },
-					with: { waliKelas: { columns: { id: true, nama: true } } },
+					with: {
+						waliKelas: { columns: { id: true, nama: true } },
+						jurusan: { columns: { id: true, kode: true, nama: true } }
+					},
 					where: academicContext?.activeSemesterId
 						? and(
 								eq(tableKelas.sekolahId, sekolah.id),
@@ -331,7 +336,10 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 			} else {
 				daftarKelas = await db.query.tableKelas.findMany({
 					columns: { id: true, nama: true, fase: true },
-					with: { waliKelas: { columns: { id: true, nama: true } } },
+					with: {
+						waliKelas: { columns: { id: true, nama: true } },
+						jurusan: { columns: { id: true, kode: true, nama: true } }
+					},
 					where: academicContext?.activeSemesterId
 						? and(
 								eq(tableKelas.sekolahId, sekolah.id),
@@ -344,7 +352,10 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		} else {
 			daftarKelas = await db.query.tableKelas.findMany({
 				columns: { id: true, nama: true, fase: true },
-				with: { waliKelas: { columns: { id: true, nama: true } } },
+				with: {
+					waliKelas: { columns: { id: true, nama: true } },
+					jurusan: { columns: { id: true, kode: true, nama: true } }
+				},
 				where: academicContext?.activeSemesterId
 					? and(
 							eq(tableKelas.sekolahId, sekolah.id),
@@ -422,7 +433,10 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 				kandidat =
 					(await db.query.tableKelas.findFirst({
 						columns: { id: true, nama: true, fase: true },
-						with: { waliKelas: { columns: { id: true, nama: true } } },
+						with: {
+							waliKelas: { columns: { id: true, nama: true } },
+							jurusan: { columns: { id: true, kode: true, nama: true } }
+						},
 						where: academicContext?.activeSemesterId
 							? and(
 									eq(tableKelas.id, overrideId),

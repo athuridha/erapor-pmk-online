@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableMataPelajaran } from '$lib/server/db/schema.js';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { error } from '@sveltejs/kit';
@@ -12,9 +13,11 @@ export async function load({ params, locals }) {
 	const mapelId = Number(params.id);
 	if (!Number.isInteger(mapelId) || mapelId <= 0) error(400, 'ID mata pelajaran tidak valid');
 
+	await ensureJurusanSchema();
+
 	const mapel = await db.query.tableMataPelajaran.findFirst({
 		where: eq(tableMataPelajaran.id, mapelId),
-		with: { kelas: true }
+		with: { kelas: { with: { jurusan: { columns: { id: true, kode: true, nama: true } } } } }
 	});
 	if (!mapel || mapel.kelas.sekolahId !== sekolahId) {
 		error(404, `Data mata pelajar tidak ditemukan`);

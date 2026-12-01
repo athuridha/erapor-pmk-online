@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { buildGenerateTpPrompt, type GenerateTpPromptInput } from '$lib/ai-prompts';
 import { parseJsonFromModelText, readAiResponseJson } from '$lib/server/ai-http';
 import { tableAiSettings } from '$lib/server/db/schema';
 import { eq } from 'drizzle-orm';
@@ -192,39 +193,17 @@ export async function withAi429Retry<T>(task: () => Promise<T>): Promise<T> {
 	throw lastErr;
 }
 
-export type GenerateTujuanPembelajaranInput = {
+export type GenerateTujuanPembelajaranInput = GenerateTpPromptInput & {
 	apiKey: string;
 	model: string;
 	baseUrl: string | null;
-	capaianPembelajaran: string;
-	mapelNama: string;
-	kelasLabel: string;
-	semesterAktif: string;
-	maxLingkupMateri: number;
-	maxTujuanPembelajaran: number;
 };
 
 export async function generateTujuanPembelajaran(
 	input: GenerateTujuanPembelajaranInput
 ): Promise<GeneratedGroup[]> {
-	const {
-		apiKey,
-		model,
-		baseUrl,
-		capaianPembelajaran,
-		mapelNama,
-		kelasLabel,
-		semesterAktif,
-		maxLingkupMateri,
-		maxTujuanPembelajaran
-	} = input;
-
-	const userPrompt = `${capaianPembelajaran}
-
-Berdasarkan capaian pembelajaran untuk ${mapelNama} ${kelasLabel} ${semesterAktif} di atas, generate maksimal ${maxLingkupMateri} Lingkup Materi, tiap lingkup materi maksimal terdiri atas ${maxTujuanPembelajaran} Tujuan Pembelajaran. Tujuan Pembelajaran harus terstruktur menggunakan Taksonomi SOLO yang akan digunakan pada pendekatan pembelajaran mendalam. Tujuan Pembelajaran gunakan huruf kecil di awal kalimat, tanpa titik di akhir kalimat, limit 100 karakter.
-
-Jawab HANYA dengan JSON tanpa teks lain, dengan format:
-{"lingkupMateri":[{"nama":"nama lingkup materi","tujuanPembelajaran":["tujuan pembelajaran 1","tujuan pembelajaran 2"]}]}`;
+	const { apiKey, model, baseUrl } = input;
+	const userPrompt = buildGenerateTpPrompt(input);
 
 	const responseSchema = {
 		type: 'object',

@@ -81,7 +81,9 @@
 													<option value="">Belum menjadi wali kelas</option>
 													{#each data.kelas as kelas (kelas.id)}
 														<option value={kelas.id}>
-															{kelas.nama}{kelas.fase ? ` (${kelas.fase})` : ''}
+															{kelas.nama}{kelas.jurusanNama
+																? ` - ${kelas.jurusanNama}`
+																: ''}{kelas.fase ? ` (${kelas.fase})` : ''}
 														</option>
 													{/each}
 												</select>

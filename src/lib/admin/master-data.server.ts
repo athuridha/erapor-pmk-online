@@ -5,6 +5,7 @@ import {
 	tableAsesmenSumatif,
 	tableAuthUser,
 	tableEkstrakurikuler,
+	tableJurusan,
 	tableJurnalMengajar,
 	tableKelas,
 	tableKunciNilai,
@@ -21,6 +22,7 @@ import {
 import { and, asc, count, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { normalizeKelompokRaporInput } from '$lib/rapor-kelompok';
 import { MASTER_DATA } from '$lib/admin/master-data';
@@ -204,6 +206,27 @@ async function muatSemuaBaris(
 				.where(eq(tableTahunAjaran.sekolahId, sekolahId))
 				.orderBy(desc(tableTahunAjaran.nama), asc(tableSemester.tipe));
 			return rows.map((row) => ({ ...row, is_aktif: row.is_aktif ? 'Ya' : 'Tidak' }));
+		}
+		case 'jurusan': {
+			await ensureJurusanSchema();
+			const rows = await db
+				.select({
+					id: tableJurusan.id,
+					kode: tableJurusan.kode,
+					nama: tableJurusan.nama,
+					jumlah_kelas: sql<number>`(select count(*) from kelas k where k.jurusan_id = jurusan.id)`
+				})
+				.from(tableJurusan)
+				.where(
+					q
+						? and(
+								eq(tableJurusan.sekolahId, sekolahId),
+								sql`(${tableJurusan.kode} like ${like} or ${tableJurusan.nama} like ${like})`
+							)
+						: eq(tableJurusan.sekolahId, sekolahId)
+				)
+				.orderBy(asc(tableJurusan.kode));
+			return rows;
 		}
 		case 'kelas': {
 			const rows = await db

@@ -127,6 +127,22 @@ export const MASTER_DATA: MasterData[] = [
 		]
 	},
 	{
+		key: 'jurusan',
+		judul: 'Jurusan / Kompetensi Keahlian',
+		deskripsi: 'Daftar jurusan SMK (mis. RPL, MP, TKR, TSM) yang dipakai pada rombel.',
+		ikon: 'layers',
+		tabel: 'jurusan',
+		path: '/master-data/jurusan',
+		readOnly: true,
+		editorPath: '/master-data/jurusan',
+		fields: [],
+		kolom: [
+			{ key: 'kode', label: 'Kode' },
+			{ key: 'nama', label: 'Nama Jurusan' },
+			{ key: 'jumlah_kelas', label: 'Jumlah Kelas' }
+		]
+	},
+	{
 		key: 'kelas',
 		judul: 'Kelas / Rombel',
 		deskripsi: 'Rombongan belajar beserta semester, fase, dan wali kelasnya.',

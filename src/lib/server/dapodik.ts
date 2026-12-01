@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import db from '$lib/server/db';
+import { backfillJurusanDariKelas } from '$lib/server/db/ensure-jurusan';
 import { triggerSchemaSync } from '$lib/server/schema-sync';
 import {
 	tableAlamat,
@@ -1426,6 +1427,10 @@ async function upsertKelasFromRombel(
 			for (const pb of pbRows) {
 				result.pembelajaranItems.push({ kelasId, row: pb });
 			}
+		}
+
+		if (created > 0 || updated > 0) {
+			await backfillJurusanDariKelas({ force: true });
 		}
 
 		sections.push({

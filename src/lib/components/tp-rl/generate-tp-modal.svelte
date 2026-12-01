@@ -13,6 +13,7 @@
 		mapelId: number;
 		mapelName: string;
 		kelasLabel: string;
+		jurusanLabel?: string | null;
 		kelasDiampuLain?: Array<{ mapelId: number; kelasNama: string }>;
 		onCancel: () => void;
 		onSuccess: (data?: Record<string, unknown>) => void;
@@ -22,6 +23,7 @@
 		mapelId,
 		mapelName,
 		kelasLabel,
+		jurusanLabel = null,
 		kelasDiampuLain = [],
 		onCancel,
 		onSuccess
@@ -71,10 +73,6 @@
 		resetError();
 		if (!isFormEnabled) {
 			errorMessage = UNCONFIGURED_MESSAGE;
-			return;
-		}
-		if (!capaianPembelajaran.trim()) {
-			errorMessage = 'Capaian Pembelajaran wajib diisi.';
 			return;
 		}
 		if (!Number.isInteger(maxLingkupMateri) || maxLingkupMateri < 1) {
@@ -311,14 +309,47 @@
 
 			{#if !hasGenerated}
 				<div class="flex flex-col gap-4">
+					<div
+						class="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-800/50"
+					>
+						<p class="text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
+							Konteks Otomatis AI
+						</p>
+						<div class="mt-2 flex flex-wrap gap-1.5 text-xs">
+							<span
+								class="inline-flex items-center rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+							>
+								Mapel: {mapelName}
+							</span>
+							{#if kelasLabel}
+								<span
+									class="inline-flex items-center rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+								>
+									Kelas: {kelasLabel}
+								</span>
+							{/if}
+							{#if jurusanLabel}
+								<span
+									class="inline-flex items-center rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 font-semibold text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
+								>
+									Jurusan: {jurusanLabel}
+								</span>
+							{/if}
+						</div>
+						<p class="mt-2 text-[11px] text-slate-500 dark:text-zinc-400">
+							AI sudah otomatis mengenali mata pelajaran, tingkat kelas, fase, dan jurusan. Anda
+							bisa langsung klik Generate.
+						</p>
+					</div>
+
 					<label class="block space-y-1.5">
 						<span class="block text-xs font-medium text-slate-700 dark:text-zinc-300"
-							>Capaian Pembelajaran</span
+							>Capaian Pembelajaran / Catatan Tambahan (Opsional)</span
 						>
 						<textarea
-							class="min-h-40 w-full rounded-xl border border-[#7e8b9b] bg-white p-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
+							class="min-h-36 w-full rounded-xl border border-[#7e8b9b] bg-white p-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
 							bind:value={capaianPembelajaran}
-							placeholder="Tempel atau tulis Capaian Pembelajaran mata pelajaran ini"
+							placeholder="Opsional. Kosongkan untuk langsung generate otomatis sesuai mapel, kelas, dan jurusan di atas, atau tempel CP/catatan khusus."
 							disabled={!isFormEnabled}></textarea>
 					</label>
 

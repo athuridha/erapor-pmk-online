@@ -26,6 +26,7 @@ export interface RaporPrintData {
 	rombel: {
 		nama: string;
 		fase: string;
+		jurusan?: string | null;
 	};
 	periode: {
 		tahunPelajaran: string;
@@ -356,6 +357,13 @@ ${bgLogoSrc ? `<img src="${escHtml(bgLogoSrc)}" alt="" class="watermark">` : ''}
 	<div class="font-bold">Tahun Ajaran</div>
 	<div>:</div>
 	<div>${formatValue(data.periode.tahunPelajaran)}</div>
+${
+	isSMK && data.rombel.jurusan
+		? `	<div class="font-bold">Jurusan</div>
+	<div>:</div>
+	<div style="grid-column: span 4;">${formatValue(data.rombel.jurusan)}</div>`
+		: ''
+}
 </div>
 
 ${

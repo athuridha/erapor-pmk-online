@@ -22,7 +22,12 @@ export interface RaporPklSekolahInfo {
 }
 
 export interface RaporPklHalaman {
-	murid: { nama: string; nisn?: string | null; kelas?: string | null };
+	murid: {
+		nama: string;
+		nisn?: string | null;
+		kelas?: string | null;
+		jurusan?: string | null;
+	};
 	nilai: Array<{
 		urutan: number | null;
 		deskripsi: string;
@@ -303,6 +308,7 @@ function identitasHTML(halaman: RaporPklHalaman): string {
 			<tr><td>Nama Murid</td><td> : ${formatUpper(murid.nama)}</td></tr>
 			<tr><td>NISN</td><td> : ${formatValue(murid.nisn ?? '')}</td></tr>
 			<tr><td>Kelas</td><td> : ${formatValue(murid.kelas ?? '')}</td></tr>
+			${murid.jurusan ? `<tr><td>Jurusan</td><td> : ${formatValue(murid.jurusan)}</td></tr>` : ''}
 		</table>
 	</div>`;
 }

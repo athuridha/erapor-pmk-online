@@ -49,6 +49,14 @@ export const SHEETS: Record<SheetKey, SheetSpec> = {
 		kunci: 'nama kelas',
 		kolom: [
 			{ key: 'nama', label: 'Nama Kelas', wajib: true, contoh: 'X RPL 1', lebar: 20 },
+			{
+				key: 'jurusan',
+				label: 'Jurusan',
+				contoh: 'RPL',
+				petunjuk:
+					'Kode jurusan (mis. RPL, MP, TKR, TSM). Kosongkan untuk deteksi otomatis dari nama kelas.',
+				lebar: 14
+			},
 			{ key: 'fase', label: 'Fase', contoh: 'E', lebar: 10 },
 			{
 				key: 'wali_kelas_nip',

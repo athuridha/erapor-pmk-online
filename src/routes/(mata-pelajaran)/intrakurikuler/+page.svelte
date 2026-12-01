@@ -222,7 +222,9 @@
 							{#if selectedKelasInfo.jurusan}
 								· Jurusan
 								<strong class="text-slate-800 dark:text-zinc-200"
-									>{selectedKelasInfo.jurusan}</strong
+									>{selectedKelasInfo.jurusan}{selectedKelasInfo.jurusanNama
+										? ` (${selectedKelasInfo.jurusanNama})`
+										: ''}</strong
 								>
 							{/if}
 						{/if}
@@ -268,6 +270,7 @@
 							{#each jurusanInActiveTingkat as g (g.key)}
 								<button
 									type="button"
+									title={g.jurusanNama ?? undefined}
 									class="inline-flex h-8 cursor-pointer items-center rounded-xl border px-3 text-xs font-semibold transition-colors {selectedGroupKey ===
 									g.key
 										? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'

@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+	buildGenerateTpPrompt,
+	buildRpmPrompt,
+	formatFaseLabel,
+	formatJurusanLabel
+} from '../src/lib/ai-prompts.ts';
+import {
+	buildKelompokKelasList,
 	composeNamaKelas,
 	defaultFaseUntukTingkat,
 	parseKomponenKelas,
@@ -86,4 +93,106 @@ test('defaultFaseUntukTingkat and tingkatOptionsForJenjang match SMK rules', () 
 	assert.equal(defaultFaseUntukTingkat('XII'), 'Fase F');
 	assert.deepEqual(tingkatOptionsForJenjang('smk'), ['X', 'XI', 'XII']);
 	assert.deepEqual(tingkatOptionsForJenjang('sma'), ['X', 'XI', 'XII']);
+});
+
+test('buildKelompokKelasList prefers DB jurusan metadata and preserves fallback', () => {
+	const groups = buildKelompokKelasList([
+		{
+			id: 1,
+			nama: 'X RPL 1',
+			jurusan: { id: 1, kode: 'RPL', nama: 'Rekayasa Perangkat Lunak' }
+		},
+		{
+			id: 2,
+			nama: 'X RPL 2',
+			jurusan: { id: 1, kode: 'RPL', nama: 'Rekayasa Perangkat Lunak' }
+		},
+		{
+			id: 3,
+			nama: 'XI TSM'
+		}
+	]);
+
+	assert.equal(groups.length, 2);
+	assert.equal(groups[0].key, 'X::RPL');
+	assert.equal(groups[0].jurusan, 'RPL');
+	assert.equal(groups[0].jurusanNama, 'Rekayasa Perangkat Lunak');
+	assert.deepEqual(groups[0].kelasIds, [1, 2]);
+
+	assert.equal(groups[1].key, 'XI::TSM');
+	assert.equal(groups[1].jurusan, 'TSM');
+	assert.equal(groups[1].jurusanNama, null);
+});
+
+test('buildGenerateTpPrompt works with blank CP and normalizes Fase without duplication', () => {
+	assert.equal(formatFaseLabel('Fase E'), 'Fase E');
+	assert.equal(formatFaseLabel('E'), 'Fase E');
+	assert.equal(
+		formatJurusanLabel('RPL', 'Rekayasa Perangkat Lunak'),
+		'Rekayasa Perangkat Lunak (RPL)'
+	);
+
+	const promptAuto = buildGenerateTpPrompt({
+		capaianPembelajaran: '',
+		mapelNama: 'Pemrograman Web dan Perangkat Bergerak',
+		kelasLabel: 'Kelas XI RPL 1 (Fase F)',
+		semesterAktif: 'Semester Ganjil',
+		maxLingkupMateri: 6,
+		maxTujuanPembelajaran: 8,
+		tingkatLabel: 'XI',
+		fase: 'Fase F',
+		jurusanKode: 'RPL',
+		jurusanNama: 'Rekayasa Perangkat Lunak',
+		jenjangLabel: 'SMK'
+	});
+
+	assert.match(promptAuto, /Mata Pelajaran: Pemrograman Web dan Perangkat Bergerak/);
+	assert.match(promptAuto, /Jenjang: SMK/);
+	assert.match(promptAuto, /Kelas: Tingkat XI \(Kelas XI RPL 1 \(Fase F\)\)/);
+	assert.match(promptAuto, /Fase: Fase F/);
+	assert.doesNotMatch(promptAuto, /Fase Fase/);
+	assert.match(promptAuto, /Jurusan \/ Kompetensi Keahlian: Rekayasa Perangkat Lunak \(RPL\)/);
+	assert.match(promptAuto, /Capaian Pembelajaran belum diisi manual/);
+
+	const promptManual = buildGenerateTpPrompt({
+		capaianPembelajaran: 'Peserta didik mampu memahami basis data relasional.',
+		mapelNama: 'Basis Data',
+		kelasLabel: 'Kelas XI RPL 1',
+		semesterAktif: 'Semester Ganjil',
+		maxLingkupMateri: 4,
+		maxTujuanPembelajaran: 5,
+		tingkatLabel: 'XI',
+		fase: 'F',
+		jurusanKode: 'RPL',
+		jurusanNama: 'Rekayasa Perangkat Lunak',
+		jenjangLabel: 'SMK'
+	});
+
+	assert.match(promptManual, /CAPAIAN PEMBELAJARAN \/ CATATAN TAMBAHAN:/);
+	assert.match(promptManual, /basis data relasional/);
+	assert.match(promptManual, /Fase: Fase F/);
+});
+
+test('buildRpmPrompt supports optional CP and injects SMK jurusan context', () => {
+	const rpmPrompt = buildRpmPrompt(
+		{
+			mapelNama: 'Pemeliharaan Sasis dan Pemindah Tenaga',
+			kelasLabel: 'Kelas XII TKR 1',
+			fase: 'Fase F',
+			capaianPembelajaran: '',
+			lingkupMateri: 'Sistem Rem Hidrolik',
+			tujuanPembelajaran: ['menganalisis cara kerja sistem rem hidrolik'],
+			inputCustom: '',
+			profilLulusan: ['Bernalar Kritis'],
+			jurusanKode: 'TKR',
+			jurusanNama: 'Teknik Kendaraan Ringan',
+			jenjangLabel: 'SMK'
+		},
+		'all'
+	);
+
+	assert.match(rpmPrompt, /- Jenjang: SMK/);
+	assert.match(rpmPrompt, /- Jurusan \/ Kompetensi Keahlian: Teknik Kendaraan Ringan \(TKR\)/);
+	assert.match(rpmPrompt, /\(tidak diisi manual; susun selaras dengan Kurikulum Merdeka SMK/);
+	assert.doesNotMatch(rpmPrompt, /Fase Fase/);
 });

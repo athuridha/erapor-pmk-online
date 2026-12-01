@@ -1,9 +1,11 @@
 import { error } from '@sveltejs/kit';
 import { asc, and, eq, or } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { isSmkJenjang, resolveRaporGroupMeta } from '$lib/rapor-kelompok';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { isAdminUser } from '../../pengguna/permissions';
 import {
 	tableAsesmenEkstrakurikuler,
@@ -106,7 +108,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	if (!locals.user) {
 		throw error(401, 'Silakan login terlebih dahulu.');
 	}
-	await ensureMataPelajaranKategoriSchema();
+	await Promise.all([ensureMataPelajaranKategoriSchema(), ensureJurusanSchema()]);
 	const sekolah = locals.sekolah;
 	if (!sekolah?.id) {
 		throw error(404, 'Sekolah tidak ditemukan.');
@@ -131,6 +133,13 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 							nip: true
 						}
 					},
+					jurusan: {
+						columns: {
+							id: true,
+							kode: true,
+							nama: true
+						}
+					},
 					tahunAjaran: true,
 					semester: true
 				}
@@ -152,7 +161,10 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	if (kelasId && murid.kelasId !== kelasId) {
 		throw error(400, 'Murid tidak terdaftar pada kelas yang diminta.');
 	}
-	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolah.id, murid.kelasId))) {
+	if (
+		!isAdminUser(locals.user) &&
+		!(await canAccessKelas(locals.user, sekolah.id, murid.kelasId))
+	) {
 		throw error(403, 'Anda tidak berwenang mengakses rapor murid ini.');
 	}
 
@@ -608,6 +620,15 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			? await computeRaporAttendance(sekolah.id, tahunAjaranData.id, murid.id, semesterData)
 			: { sakit: 0, izin: 0, alfa: 0 };
 
+	const fallbackKodeJurusan = murid.kelas?.nama
+		? parseKelasKelompok(murid.kelas.nama).jurusan
+		: null;
+	const jurusanNamaRapor =
+		murid.kelas?.jurusan?.nama ??
+		(fallbackKodeJurusan
+			? (DEFAULT_SMK_JURUSAN_MAP[normalizeKodeJurusan(fallbackKodeJurusan)] ?? null)
+			: null);
+
 	const raporData: RaporPrintData = {
 		sekolah: {
 			nama: sekolah.nama,
@@ -625,7 +646,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		},
 		rombel: {
 			nama: murid.kelas?.nama ?? '',
-			fase: murid.kelas?.fase ?? ''
+			fase: murid.kelas?.fase ?? '',
+			jurusan: jurusanNamaRapor
 		},
 		periode: {
 			tahunPelajaran: murid.kelas?.tahunAjaran?.nama ?? murid.semester?.nama ?? '',

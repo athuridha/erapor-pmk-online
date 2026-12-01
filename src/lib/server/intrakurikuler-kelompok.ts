@@ -1,5 +1,6 @@
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { isWaliOfKelas } from '$lib/server/kelas-akses';
 import { tableKelas } from '$lib/server/db/schema';
 import { buildKelompokKelasList, resolveSelectedKelompok, type KelompokKelas } from '$lib/tingkat';
@@ -32,9 +33,11 @@ export async function canManageKelasMapel(
 }
 
 export async function loadActiveSchoolKelas(sekolahId: number) {
+	await ensureJurusanSchema();
 	const academic = await resolveSekolahAcademicContext(sekolahId);
 	return db.query.tableKelas.findMany({
 		columns: { id: true, nama: true, fase: true },
+		with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
 		where: academic.activeSemesterId
 			? and(
 					eq(tableKelas.sekolahId, sekolahId),
@@ -129,7 +132,12 @@ export async function resolveActionTargetKelas(opts: {
 }
 
 export function resolvePageKelompok(opts: {
-	daftarKelas: Array<{ id: number; nama: string; fase?: string | null }>;
+	daftarKelas: Array<{
+		id: number;
+		nama: string;
+		fase?: string | null;
+		jurusan?: { id?: number | null; kode?: string | null; nama?: string | null } | null;
+	}>;
 	requestedKey?: string | null;
 	requestedKelasId?: number | null;
 	activeKelasId?: number | null;

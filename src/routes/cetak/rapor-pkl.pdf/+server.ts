@@ -1,6 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tablePklKelompok, tablePklNilai, tablePklTujuan } from '$lib/server/db/schema';
 import { renderPDF } from '$lib/server/pdf/pagedpdf';
 import { buildRaporPklHtml, type RaporPklPrintData } from '$lib/server/pdf/templates/rapor-pkl';
@@ -44,6 +45,8 @@ async function loadRaporPklData({
 	const kelompokId = requireInteger('kelompok', url.searchParams.get('kelompok'));
 	const muridOnly = optionalInteger('murid', url.searchParams.get('murid'));
 
+	await ensureJurusanSchema();
+
 	const kelompok = await db.query.tablePklKelompok.findFirst({
 		columns: {
 			id: true,
@@ -54,7 +57,10 @@ async function loadRaporPklData({
 			lokasi: true
 		},
 		with: {
-			kelas: { columns: { nama: true } },
+			kelas: {
+				columns: { nama: true },
+				with: { jurusan: { columns: { kode: true, nama: true } } }
+			},
 			perusahaan: {
 				columns: { nama: true, alamat: true, pembimbing: true }
 			},
@@ -132,7 +138,8 @@ async function loadRaporPklData({
 				murid: {
 					nama: anggotaMurid.murid?.nama ?? '',
 					nisn: anggotaMurid.murid?.nisn ?? null,
-					kelas: kelompok.kelas?.nama ?? null
+					kelas: kelompok.kelas?.nama ?? null,
+					jurusan: kelompok.kelas?.jurusan?.nama ?? null
 				},
 				nilai,
 				catatan: anggotaMurid.catatan ?? null,

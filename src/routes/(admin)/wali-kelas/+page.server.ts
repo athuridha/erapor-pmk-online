@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableKelas, tablePegawai, tableAuthUser } from '$lib/server/db/schema';
 import { and, asc, eq } from 'drizzle-orm';
 import { error, fail, redirect } from '@sveltejs/kit';
@@ -15,12 +16,17 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const sekolahId = locals.sekolah?.id ?? null;
 	if (!sekolahId) throw error(401, 'Sekolah aktif tidak ditemukan.');
 
+	await ensureJurusanSchema();
+
 	const academic = await resolveSekolahAcademicContext(sekolahId);
 	const semesterId = academic?.activeSemesterId ?? null;
 
 	const kelas = await db.query.tableKelas.findMany({
 		columns: { id: true, nama: true, fase: true, waliKelasId: true },
-		with: { semester: { columns: { nama: true } } },
+		with: {
+			semester: { columns: { nama: true } },
+			jurusan: { columns: { kode: true, nama: true } }
+		},
 		where: semesterId
 			? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semesterId))
 			: eq(tableKelas.sekolahId, sekolahId),
@@ -42,7 +48,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 	return {
 		meta: { title: 'Wali Kelas' },
 		pegawai,
-		kelas: kelas.map(({ id, nama, fase }) => ({ id, nama, fase })),
+		kelas: kelas.map(({ id, nama, fase, jurusan }) => ({
+			id,
+			nama,
+			fase,
+			jurusanNama: jurusan?.nama ?? null
+		})),
 		semesterNama: kelas[0]?.semester?.nama ?? null,
 		waliKelasByPegawai
 	};

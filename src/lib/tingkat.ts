@@ -82,6 +82,7 @@ export type KelasKelompokInfo = {
 	tingkatOrder: number;
 	tingkatLabel: string;
 	jurusan: string | null;
+	jurusanNama: string | null;
 	label: string;
 };
 
@@ -125,6 +126,7 @@ export function parseKelasKelompok(namaKelas: string): KelasKelompokInfo {
 		tingkatOrder: tingkatNum ?? 999,
 		tingkatLabel,
 		jurusan,
+		jurusanNama: null,
 		label
 	};
 }
@@ -135,13 +137,33 @@ export type KelompokKelas = KelasKelompokInfo & {
 };
 
 /** Build sorted grade + major clusters from a list of class rows. */
-export function buildKelompokKelasList<T extends { id: number; nama: string }>(
-	kelasRows: T[]
-): KelompokKelas[] {
+export function buildKelompokKelasList<
+	T extends {
+		id: number;
+		nama: string;
+		jurusan?: { id?: number | null; kode?: string | null; nama?: string | null } | null;
+		jurusanKode?: string | null;
+		jurusanNama?: string | null;
+	}
+>(kelasRows: T[]): KelompokKelas[] {
 	const sortedRows = [...kelasRows].sort((a, b) => compareNamaKelas(a.nama, b.nama));
 	const map = new Map<string, KelompokKelas>();
 	for (const k of sortedRows) {
-		const info = parseKelasKelompok(k.nama);
+		const parsed = parseKelasKelompok(k.nama);
+		const dbKodeRaw = k.jurusan?.kode ?? k.jurusanKode ?? '';
+		const dbKode = dbKodeRaw ? normalizeKodeJurusan(dbKodeRaw) : '';
+		const dbNama = (k.jurusan?.nama ?? k.jurusanNama ?? '').trim() || null;
+
+		const info: KelasKelompokInfo = dbKode
+			? {
+					...parsed,
+					jurusan: dbKode,
+					jurusanNama: dbNama,
+					key: `${parsed.tingkatLabel}::${dbKode}`,
+					label: `Kelas ${parsed.tingkatLabel} · Jurusan ${dbKode}`
+				}
+			: parsed;
+
 		let group = map.get(info.key);
 		if (!group) {
 			group = {
@@ -150,6 +172,8 @@ export function buildKelompokKelasList<T extends { id: number; nama: string }>(
 				kelasNames: []
 			};
 			map.set(info.key, group);
+		} else if (!group.jurusanNama && info.jurusanNama) {
+			group.jurusanNama = info.jurusanNama;
 		}
 		group.kelasIds.push(k.id);
 		group.kelasNames.push(k.nama);

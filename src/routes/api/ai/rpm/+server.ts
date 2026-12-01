@@ -1,8 +1,11 @@
 import db from '$lib/server/db';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableMataPelajaran, tableTujuanPembelajaran } from '$lib/server/db/schema';
+import { isSmkJenjang } from '$lib/rapor-kelompok';
 import { ADMIN_TYPES, getAiSettings, withAi429Retry } from '$lib/server/ai';
 import { generateRpm } from '$lib/server/ai-rpm';
 import { enqueueAi } from '$lib/server/ai-queue';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { json } from '@sveltejs/kit';
 import { and, eq, inArray } from 'drizzle-orm';
 
@@ -41,9 +44,6 @@ export const POST = async ({ request, locals }) => {
 	if (!Number.isFinite(mapelId)) {
 		return json({ message: 'Mata pelajaran tidak valid.' }, { status: 400 });
 	}
-	if (!capaianPembelajaran) {
-		return json({ message: 'Capaian Pembelajaran wajib diisi.' }, { status: 400 });
-	}
 	if (!lingkupMateri) {
 		return json({ message: 'Lingkup materi wajib dipilih.' }, { status: 400 });
 	}
@@ -60,20 +60,40 @@ export const POST = async ({ request, locals }) => {
 		);
 	}
 
+	await ensureJurusanSchema();
+
 	const mapel = await db.query.tableMataPelajaran.findFirst({
 		where: eq(tableMataPelajaran.id, mapelId),
-		with: { kelas: { with: { semester: true } } }
+		with: { kelas: { with: { semester: true, jurusan: true } } }
 	});
 	if (!mapel) {
 		return json({ message: 'Mata pelajaran tidak ditemukan.' }, { status: 404 });
 	}
 
-	const kelas = mapel.kelas as { nama: string; fase: string | null; sekolahId: number };
+	const kelas = mapel.kelas as {
+		nama: string;
+		fase: string | null;
+		sekolahId: number;
+		jurusan?: { kode: string; nama: string } | null;
+	};
 	const kelasLabel = `Kelas ${kelas.nama}`;
 
 	if (locals.sekolah?.id && kelas.sekolahId !== locals.sekolah.id) {
 		return json({ message: 'Mata pelajaran tidak ditemukan.' }, { status: 404 });
 	}
+
+	const parsedKelompok = parseKelasKelompok(kelas.nama);
+	const jurusanKode =
+		kelas.jurusan?.kode ??
+		(parsedKelompok.jurusan ? normalizeKodeJurusan(parsedKelompok.jurusan) : null);
+	const jurusanNama =
+		kelas.jurusan?.nama ?? (jurusanKode ? (DEFAULT_SMK_JURUSAN_MAP[jurusanKode] ?? null) : null);
+	const jenjangLabel = isSmkJenjang(
+		locals.sekolah?.jenjangVariant,
+		locals.sekolah?.jenjangPendidikan
+	)
+		? 'SMK'
+		: locals.sekolah?.jenjangPendidikan?.toUpperCase() || null;
 
 	const tujuanPembelajaran =
 		tujuanPembelajaranIds.length > 0
@@ -104,7 +124,10 @@ export const POST = async ({ request, locals }) => {
 					tujuanPembelajaran,
 					inputCustom,
 					karakteristik: karakteristik || undefined,
-					profilLulusan
+					profilLulusan,
+					jurusanKode,
+					jurusanNama,
+					jenjangLabel
 				})
 			)
 		);

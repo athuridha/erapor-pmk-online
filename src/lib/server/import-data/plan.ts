@@ -4,14 +4,17 @@
 // Dengan begitu hasil pratinjau dan hasil simpan tidak mungkin berbeda aturan.
 
 import db from '$lib/server/db/index.js';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	tableAlamat,
+	tableJurusan,
 	tableKelas,
 	tableMataPelajaran,
 	tableMurid,
 	tablePegawai,
 	tableWaliMurid
 } from '$lib/server/db/schema.js';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import { keJenisKelamin, keTanggalIso, type WorkbookParse } from './parse';
 import { AGAMA_JENIS_MAPEL, SHEETS, normalKolom, type SheetKey } from './sheets';
@@ -67,7 +70,13 @@ export function kePratinjau(rencana: Rencana): Pratinjau {
 const KOSONG = 'Belum diisi';
 
 type PegawaiAda = { id: number; nama: string; nuptk: string | null; sekolahId: number | null };
-type KelasAda = { id: number; nama: string; fase: string | null; waliKelasId: number | null };
+type KelasAda = {
+	id: number;
+	nama: string;
+	fase: string | null;
+	jurusanId: number | null;
+	waliKelasId: number | null;
+};
 type MuridAda = {
 	id: number;
 	nis: string;
@@ -100,6 +109,7 @@ export async function susunRencana(
 	tahunAjaranId: number,
 	hasil: WorkbookParse
 ): Promise<Rencana> {
+	await ensureJurusanSchema();
 	const baris: BarisRencana[] = [];
 
 	// --- Data yang sudah ada di basis data ---
@@ -127,6 +137,7 @@ export async function susunRencana(
 			id: tableKelas.id,
 			nama: tableKelas.nama,
 			fase: tableKelas.fase,
+			jurusanId: tableKelas.jurusanId,
 			waliKelasId: tableKelas.waliKelasId
 		})
 		.from(tableKelas)
@@ -136,6 +147,33 @@ export async function susunRencana(
 	for (const k of kelasRows) {
 		const kunci = normalKolom(k.nama);
 		if (kunci && !kelasByNama.has(kunci)) kelasByNama.set(kunci, k);
+	}
+
+	const jurusanRows = await db
+		.select({ id: tableJurusan.id, kode: tableJurusan.kode })
+		.from(tableJurusan)
+		.where(eq(tableJurusan.sekolahId, sekolahId));
+	const jurusanByKode = new Map<string, number>();
+	for (const j of jurusanRows) {
+		jurusanByKode.set(normalizeKodeJurusan(j.kode), j.id);
+	}
+
+	async function resolveOrCreateJurusanId(tx: TX, kode: string): Promise<number | null> {
+		if (!kode) return null;
+		const cached = jurusanByKode.get(kode);
+		if (cached) return cached;
+		const namaDefault = DEFAULT_SMK_JURUSAN_MAP[kode] ?? kode;
+		const createdAt = now();
+		await tx
+			.insert(tableJurusan)
+			.values({ sekolahId, kode, nama: namaDefault, createdAt, updatedAt: createdAt })
+			.onConflictDoNothing();
+		const found = await tx.query.tableJurusan.findFirst({
+			columns: { id: true },
+			where: and(eq(tableJurusan.sekolahId, sekolahId), eq(tableJurusan.kode, kode))
+		});
+		if (found) jurusanByKode.set(kode, found.id);
+		return found?.id ?? null;
 	}
 
 	const muridRows = await db
@@ -322,6 +360,10 @@ export async function susunRencana(
 					continue;
 				}
 				const fase = (nilai.fase ?? '').trim() || null;
+				const kodeJurusanRaw =
+					(nilai.jurusan ?? '').trim() || (parseKelasKelompok(nama).jurusan ?? '');
+				const kodeJurusan = kodeJurusanRaw ? normalizeKodeJurusan(kodeJurusanRaw) : '';
+				const knownJurusanId = kodeJurusan ? (jurusanByKode.get(kodeJurusan) ?? null) : null;
 				const nipWali = (nilai.wali_kelas_nip ?? '').trim();
 				let waliKelasId: number | null = null;
 				if (nipWali) {
@@ -350,10 +392,16 @@ export async function susunRencana(
 						aksi: 'baru',
 						ringkas: [
 							fase ? `fase ${fase}` : 'tanpa fase',
+							kodeJurusan ? `jurusan ${kodeJurusan}` : null,
 							nipWali ? 'dengan wali kelas' : 'tanpa wali kelas'
-						].join(', '),
+						]
+							.filter(Boolean)
+							.join(', '),
 						jalankan: async (tx) => {
 							const waliId = nipWali ? (resolveWali(nipWali) ?? null) : null;
+							const jurusanId = kodeJurusan
+								? await resolveOrCreateJurusanId(tx, kodeJurusan)
+								: null;
 							const insert = await tx
 								.insert(tableKelas)
 								.values({
@@ -362,13 +410,20 @@ export async function susunRencana(
 									semesterId,
 									nama,
 									fase,
+									jurusanId,
 									waliKelasId: waliId,
 									createdAt: now(),
 									updatedAt: now()
 								})
 								.returning({ id: tableKelas.id });
 							const idBaru = insert[0]?.id ?? 0;
-							kelasByNama.set(normalKolom(nama), { id: idBaru, nama, fase, waliKelasId: waliId });
+							kelasByNama.set(normalKolom(nama), {
+								id: idBaru,
+								nama,
+								fase,
+								jurusanId,
+								waliKelasId: waliId
+							});
 						}
 					});
 					continue;
@@ -377,6 +432,9 @@ export async function susunRencana(
 				if (nipWali && waliKelasId == null) waliKelasId = ada.waliKelasId;
 				const ubah: string[] = [];
 				if ((ada.fase ?? '') !== (fase ?? '')) ubah.push('fase');
+				if (kodeJurusan && (knownJurusanId == null || (ada.jurusanId ?? null) !== knownJurusanId)) {
+					ubah.push('jurusan');
+				}
 				if ((ada.waliKelasId ?? null) !== (waliKelasId ?? null)) ubah.push('wali kelas');
 				if (!ubah.length) {
 					baris.push({
@@ -396,11 +454,20 @@ export async function susunRencana(
 					ringkas: `ubah: ${ubah.join(', ')}`,
 					jalankan: async (tx) => {
 						const waliId = nipWali ? (resolveWali(nipWali) ?? null) : null;
+						const jurusanId = kodeJurusan
+							? await resolveOrCreateJurusanId(tx, kodeJurusan)
+							: ada.jurusanId;
 						await tx
 							.update(tableKelas)
-							.set({ fase, waliKelasId: waliId, updatedAt: now() })
+							.set({ fase, jurusanId, waliKelasId: waliId, updatedAt: now() })
 							.where(eq(tableKelas.id, ada.id));
-						kelasByNama.set(normalKolom(nama), { id: ada.id, nama, fase, waliKelasId: waliId });
+						kelasByNama.set(normalKolom(nama), {
+							id: ada.id,
+							nama,
+							fase,
+							jurusanId,
+							waliKelasId: waliId
+						});
 					}
 				});
 				continue;

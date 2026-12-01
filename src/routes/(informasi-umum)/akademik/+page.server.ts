@@ -1,6 +1,7 @@
 import db from '$lib/server/db';
 import type { AcademicContext } from '$lib/server/db/academic';
 import { resolveSekolahAcademicContext, invalidateAcademicCache } from '$lib/server/db/academic';
+import { backfillJurusanDariKelas, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensurePresensiSettingsSchema } from '$lib/server/db/ensure-presensi-settings';
 import { parseHariSekolahCustom } from '$lib/hari-sekolah';
 import {
@@ -373,6 +374,8 @@ async function importKelasDanMuridFromExcel(
 
 	const rombelNames = Array.from(rombelMap.values());
 
+	await ensureJurusanSchema();
+
 	let insertedKelas = 0;
 	let insertedMurid = 0;
 	let updatedMurid = 0;
@@ -511,6 +514,10 @@ async function importKelasDanMuridFromExcel(
 		}
 	});
 
+	if (insertedKelas > 0) {
+		await backfillJurusanDariKelas({ force: true });
+	}
+
 	return {
 		message: `Impor selesai: ${insertedKelas} kelas baru, ${insertedMurid} murid baru, ${updatedMurid} murid diperbarui.`
 	} as const;
@@ -533,6 +540,7 @@ async function copyKelasDanMuridDariGanjilKeGenap(opts: {
 				id: true,
 				nama: true,
 				fase: true,
+				jurusanId: true,
 				waliKelasId: true
 			}
 		});
@@ -558,6 +566,7 @@ async function copyKelasDanMuridDariGanjilKeGenap(opts: {
 				id: true,
 				nama: true,
 				fase: true,
+				jurusanId: true,
 				waliKelasId: true
 			}
 		});
@@ -577,12 +586,14 @@ async function copyKelasDanMuridDariGanjilKeGenap(opts: {
 			if (existing) {
 				const needsUpdate =
 					(existing.fase ?? '') !== (kelas.fase ?? '') ||
+					(existing.jurusanId ?? null) !== (kelas.jurusanId ?? null) ||
 					(existing.waliKelasId ?? null) !== (kelas.waliKelasId ?? null);
 				if (needsUpdate) {
 					await tx
 						.update(tableKelas)
 						.set({
 							fase: kelas.fase,
+							jurusanId: kelas.jurusanId,
 							waliKelasId: kelas.waliKelasId,
 							updatedAt: timestamp
 						})
@@ -598,6 +609,7 @@ async function copyKelasDanMuridDariGanjilKeGenap(opts: {
 				.values({
 					nama: kelas.nama,
 					fase: kelas.fase,
+					jurusanId: kelas.jurusanId,
 					waliKelasId: kelas.waliKelasId,
 					sekolahId: opts.sekolahId,
 					tahunAjaranId: opts.targetSemester.tahunAjaranId,
@@ -774,7 +786,10 @@ export const actions: Actions = {
 			operatorLevel?: string | null;
 			sekolahId?: number | null;
 		} | null;
-		if ((isKepalaSekolahUser(authUser) || !isFullAdmin(authUser)) && authUser?.sekolahId !== sekolah.id) {
+		if (
+			(isKepalaSekolahUser(authUser) || !isFullAdmin(authUser)) &&
+			authUser?.sekolahId !== sekolah.id
+		) {
 			error(403, 'Kepala Sekolah hanya dapat mengakses sekolah aktifnya.');
 		}
 
