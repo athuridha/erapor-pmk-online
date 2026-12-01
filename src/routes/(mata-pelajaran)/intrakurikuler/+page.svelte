@@ -4,7 +4,7 @@
 	import { enhance } from '$app/forms';
 	import Icon from '$lib/components/icon.svelte';
 	import { groupMapelForRapor } from '$lib/rapor-kelompok';
-	import type { KelompokKelas } from '$lib/tingkat';
+	import type { KelasKelompokInfo, KelompokKelas } from '$lib/tingkat';
 	import { modalRoute } from '$lib/utils';
 	import ImportMapelDialog from '$lib/components/intrakurikuler/import-mapel-dialog.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -30,6 +30,9 @@
 		data
 	}: {
 		data: {
+			daftarKelas?: Array<{ id: number; nama: string; fase?: string | null }>;
+			selectedKelas?: { id: number; nama: string; fase?: string | null } | null;
+			selectedKelasInfo?: KelasKelompokInfo | null;
 			mapel: { daftarMapel: MapelWithIndicator[] };
 			adaDataDapodik?: boolean;
 			kelompokList?: KelompokKelas[];
@@ -46,11 +49,13 @@
 	const agamaMapelNameSet = new Set<string>(agamaMapelNames);
 	const pksMapelNameSet = new Set<string>(pksMapelNames);
 
+	const daftarKelas = $derived(data.daftarKelas ?? []);
+	const selectedKelas = $derived(data.selectedKelas ?? null);
+	const selectedKelasInfo = $derived(data.selectedKelasInfo ?? null);
 	const kelompokList = $derived(data.kelompokList ?? []);
 	const selectedGroup = $derived(data.selectedGroup ?? null);
 	const selectedGroupKey = $derived(data.selectedGroupKey ?? selectedGroup?.key ?? null);
-	const groupKelasCount = $derived(selectedGroup?.kelasIds.length ?? 0);
-	const hasSelectedGroup = $derived(Boolean(selectedGroup && groupKelasCount > 0));
+	const hasSelectedKelas = $derived(Boolean(selectedKelas?.id));
 
 	const tingkatTabs = $derived.by(() => {
 		const map = new Map<string, { label: string; order: number; groups: KelompokKelas[] }>();
@@ -65,19 +70,33 @@
 		return [...map.values()].sort((a, b) => a.order - b.order);
 	});
 
-	const activeTingkatLabel = $derived(selectedGroup?.tingkatLabel ?? tingkatTabs[0]?.label ?? null);
+	const activeTingkatLabel = $derived(
+		selectedKelasInfo?.tingkatLabel ?? selectedGroup?.tingkatLabel ?? tingkatTabs[0]?.label ?? null
+	);
 	const jurusanInActiveTingkat = $derived(
 		tingkatTabs.find((t) => t.label === activeTingkatLabel)?.groups ?? []
 	);
+	const kelasInActiveJurusan = $derived.by(() => {
+		if (!selectedGroup) return daftarKelas;
+		const idSet = new Set(selectedGroup.kelasIds);
+		return daftarKelas.filter((k) => idSet.has(k.id));
+	});
 
-	async function selectKelompok(key: string) {
-		if (!key || key === selectedGroupKey) return;
-		await goto(`/intrakurikuler?kelompok=${encodeURIComponent(key)}`, { keepFocus: true });
+	async function selectKelas(id: number) {
+		if (!id || id === selectedKelas?.id) return;
+		await goto(`/intrakurikuler?kelas_id=${id}`, { keepFocus: true });
+	}
+
+	async function selectJurusan(group: KelompokKelas) {
+		const targetKelasId = group.kelasIds[0];
+		if (targetKelasId) {
+			await selectKelas(targetKelasId);
+		}
 	}
 
 	async function selectTingkat(tingkatLabel: string) {
 		const match = kelompokList.find((g) => g.tingkatLabel === tingkatLabel);
-		if (match) await selectKelompok(match.key);
+		if (match?.kelasIds[0]) await selectKelas(match.kelasIds[0]);
 	}
 
 	const canManageMapel = $derived.by(() => {
@@ -89,7 +108,7 @@
 		return u?.canAddImportMapel ?? false;
 	});
 	const canAddImportMapel = $derived(
-		baseCanAddImportMapel && (data.canManageGroup ?? hasSelectedGroup)
+		baseCanAddImportMapel && (data.canManageGroup ?? hasSelectedKelas)
 	);
 
 	// Dapatkan jenjang varian dari sekolah (misalnya 'SMK')
@@ -128,8 +147,9 @@
 		})
 	);
 	const totalMapel = $derived(daftarMapel.length);
+	const kelasQuery = $derived(selectedKelas?.id ? `?kelas_id=${selectedKelas.id}` : '');
 	const kelompokQuery = $derived(
-		selectedGroupKey ? `?kelompok=${encodeURIComponent(selectedGroupKey)}` : ''
+		selectedGroupKey ? `?kelompok=${encodeURIComponent(selectedGroupKey)}` : kelasQuery
 	);
 
 	const hitunganJenis = $derived.by(() => {
@@ -190,65 +210,96 @@
 				<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
 					Daftar Mata Pelajaran Intrakurikuler
 				</h1>
-				{#if selectedGroup}
+				{#if selectedKelas}
 					<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
-						Kelompok aktif:
-						<strong class="text-slate-900 dark:text-zinc-100">{selectedGroup.label}</strong>
-						· Berlaku untuk kelas:
-						<strong class="text-slate-800 dark:text-zinc-200">
-							{selectedGroup.kelasNames.join(', ')}
-						</strong>
+						Kelas aktif:
+						<strong class="text-slate-900 dark:text-zinc-100">{selectedKelas.nama}</strong>
+						{#if selectedKelasInfo}
+							· Tingkat
+							<strong class="text-slate-800 dark:text-zinc-200"
+								>{selectedKelasInfo.tingkatLabel}</strong
+							>
+							{#if selectedKelasInfo.jurusan}
+								· Jurusan
+								<strong class="text-slate-800 dark:text-zinc-200"
+									>{selectedKelasInfo.jurusan}</strong
+								>
+							{/if}
+						{/if}
 					</p>
 				{:else}
 					<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-						Belum ada kelompok kelas terdaftar pada semester aktif.
+						Belum ada kelas terdaftar pada semester aktif.
 					</p>
 				{/if}
 			</div>
 		</div>
 
-		{#if kelompokList.length > 0}
+		{#if daftarKelas.length > 0}
 			<div class="mt-3 space-y-2">
-				<div class="flex flex-wrap items-center gap-2">
-					<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tingkat:</span>
-					<div class="flex flex-wrap gap-1.5">
-						{#each tingkatTabs as t (t.label)}
-							<button
-								type="button"
-								class="inline-flex h-8 items-center rounded-xl border px-3 text-xs font-semibold transition-colors {activeTingkatLabel ===
-								t.label
-									? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-									: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
-								onclick={() => selectTingkat(t.label)}
-							>
-								Kelas {t.label}
-							</button>
-						{/each}
-					</div>
-				</div>
-
-				{#if jurusanInActiveTingkat.length > 0}
+				{#if tingkatTabs.length > 0}
 					<div class="flex flex-wrap items-center gap-2">
-						<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Jurusan:</span>
+						<span class="w-14 shrink-0 text-xs font-semibold text-slate-600 dark:text-zinc-400"
+							>Tingkat:</span
+						>
 						<div class="flex flex-wrap gap-1.5">
-							{#each jurusanInActiveTingkat as g (g.key)}
+							{#each tingkatTabs as t (t.label)}
 								<button
 									type="button"
-									class="inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors {selectedGroupKey ===
-									g.key
-										? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
-										: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
-									onclick={() => selectKelompok(g.key)}
+									class="inline-flex h-8 cursor-pointer items-center rounded-xl border px-3 text-xs font-semibold transition-colors {activeTingkatLabel ===
+									t.label
+										? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+										: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+									onclick={() => selectTingkat(t.label)}
 								>
-									<span>{g.jurusan ?? 'Umum'}</span>
-									<span class="text-[11px] font-normal opacity-75">
-										({g.kelasNames.join(', ')})
-									</span>
+									Kelas {t.label}
 								</button>
 							{/each}
 						</div>
 					</div>
 				{/if}
+
+				{#if jurusanInActiveTingkat.some((g) => g.jurusan)}
+					<div class="flex flex-wrap items-center gap-2">
+						<span class="w-14 shrink-0 text-xs font-semibold text-slate-600 dark:text-zinc-400"
+							>Jurusan:</span
+						>
+						<div class="flex flex-wrap gap-1.5">
+							{#each jurusanInActiveTingkat as g (g.key)}
+								<button
+									type="button"
+									class="inline-flex h-8 cursor-pointer items-center rounded-xl border px-3 text-xs font-semibold transition-colors {selectedGroupKey ===
+									g.key
+										? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
+										: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+									onclick={() => selectJurusan(g)}
+								>
+									{g.jurusan ?? 'Umum'}
+								</button>
+							{/each}
+						</div>
+					</div>
+				{/if}
+
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="w-14 shrink-0 text-xs font-semibold text-slate-600 dark:text-zinc-400"
+						>Kelas:</span
+					>
+					<div class="flex flex-wrap gap-1.5">
+						{#each kelasInActiveJurusan as k (k.id)}
+							<button
+								type="button"
+								class="inline-flex h-8 cursor-pointer items-center rounded-xl border px-3 text-xs font-semibold transition-colors {selectedKelas?.id ===
+								k.id
+									? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+									: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+								onclick={() => selectKelas(k.id)}
+							>
+								{k.nama}
+							</button>
+						{/each}
+					</div>
+				</div>
 			</div>
 		{/if}
 	</div>
@@ -329,7 +380,7 @@
 					class="inline-flex h-9 items-center justify-center gap-1.5 rounded-l-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:flex-1 {!canAddImportMapel
 						? 'pointer-events-none opacity-50'
 						: ''}"
-					href={canAddImportMapel ? `/intrakurikuler/form${kelompokQuery}` : '#'}
+					href={canAddImportMapel ? `/intrakurikuler/form${kelasQuery}` : '#'}
 					use:modalRoute={canAddImportMapel ? 'add-mapel' : ''}
 					aria-disabled={!canAddImportMapel}
 				>
@@ -375,7 +426,7 @@
 								aria-disabled={!canAddImportMapel}
 								onclick={async () => {
 									try {
-										const resp = await fetch(`/intrakurikuler/export_mapel${kelompokQuery}`, {
+										const resp = await fetch(`/intrakurikuler/export_mapel${kelasQuery}`, {
 											method: 'GET'
 										});
 										if (!resp.ok) {
@@ -448,14 +499,14 @@
 									};
 								}}
 							>
-								{#if selectedGroupKey}
-									<input type="hidden" name="groupKey" value={selectedGroupKey} />
+								{#if selectedKelas?.id}
+									<input type="hidden" name="kelasId" value={selectedKelas.id} />
 								{/if}
 								<button
 									type="submit"
-									class={`flex w-full items-center gap-2 ${!canAddImportMapel || !hasSelectedGroup ? 'pointer-events-none opacity-50' : ''}`}
-									disabled={!canAddImportMapel || !hasSelectedGroup}
-									aria-disabled={!canAddImportMapel || !hasSelectedGroup}
+									class={`flex w-full items-center gap-2 ${!canAddImportMapel || !hasSelectedKelas ? 'pointer-events-none opacity-50' : ''}`}
+									disabled={!canAddImportMapel || !hasSelectedKelas}
+									aria-disabled={!canAddImportMapel || !hasSelectedKelas}
 								>
 									<Icon name="plus" />
 									<span>Tambah PKS</span>
@@ -490,14 +541,14 @@
 									};
 								}}
 							>
-								{#if selectedGroupKey}
-									<input type="hidden" name="groupKey" value={selectedGroupKey} />
+								{#if selectedKelas?.id}
+									<input type="hidden" name="kelasId" value={selectedKelas.id} />
 								{/if}
 								<button
 									type="submit"
-									class={`flex w-full items-center gap-2 ${!canAddImportMapel || !hasSelectedGroup ? 'pointer-events-none opacity-50' : ''}`}
-									disabled={!canAddImportMapel || !hasSelectedGroup}
-									aria-disabled={!canAddImportMapel || !hasSelectedGroup}
+									class={`flex w-full items-center gap-2 ${!canAddImportMapel || !hasSelectedKelas ? 'pointer-events-none opacity-50' : ''}`}
+									disabled={!canAddImportMapel || !hasSelectedKelas}
+									aria-disabled={!canAddImportMapel || !hasSelectedKelas}
 								>
 									<Icon name="plus" />
 									<span>Tambah Agama</span>
@@ -532,13 +583,13 @@
 									};
 								}}
 							>
-								{#if selectedGroupKey}
-									<input type="hidden" name="groupKey" value={selectedGroupKey} />
+								{#if selectedKelas?.id}
+									<input type="hidden" name="kelasId" value={selectedKelas.id} />
 								{/if}
 								<button
 									type="submit"
 									class="flex w-full items-center gap-2 font-semibold text-blue-600 dark:text-blue-400"
-									title="Terapkan 13 mata pelajaran umum standar ke kelompok kelas ini"
+									title="Terapkan 13 mata pelajaran umum standar ke kelas ini"
 								>
 									<Icon name="layers" />
 									<span>Terapkan Mapel Umum</span>
@@ -551,23 +602,23 @@
 		</div>
 	</div>
 
-	{#if !hasSelectedGroup}
+	{#if !hasSelectedKelas}
 		<div
 			class="mt-4 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
 		>
 			<Icon name="info" class="h-4 w-4 shrink-0" />
-			<span>Pilih tingkat dan jurusan kelas agar daftar mata pelajaran dapat ditampilkan.</span>
+			<span>Pilih tingkat, jurusan, dan kelas agar daftar mata pelajaran dapat ditampilkan.</span>
 		</div>
 	{/if}
 
-	{#if hasSelectedGroup && totalMapel === 0}
+	{#if hasSelectedKelas && totalMapel === 0}
 		<div
 			class="mt-4 flex items-center gap-2.5 rounded-xl border border-blue-200/80 bg-blue-50/75 px-3.5 py-3 text-xs text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/35 dark:text-blue-200"
 		>
 			<Icon name="info" class="h-4 w-4 shrink-0" />
 			<span
-				>Belum ada data mata pelajaran untuk kelompok ini. Gunakan tombol &ldquo;Tambah Mapel&rdquo;
-				di atas.</span
+				>Belum ada data mata pelajaran untuk kelas ini. Gunakan tombol &ldquo;Tambah Mapel&rdquo; di
+				atas.</span
 			>
 		</div>
 	{/if}
@@ -612,14 +663,6 @@
 							>
 								<div class="flex flex-wrap items-center gap-1.5">
 									<span>{mapel.namaLokal || mapel.nama}</span>
-									{#if groupKelasCount > 1 && mapel.kelasTersediaCount != null && mapel.kelasTersediaCount < groupKelasCount}
-										<span
-											class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-											title={`Hanya terdaftar di ${mapel.kelasTersediaCount} dari ${groupKelasCount} kelas kelompok ini`}
-										>
-											{mapel.kelasTersediaCount}/{groupKelasCount} kelas
-										</span>
-									{/if}
 								</div>
 								{#if mapel.keteranganDapodik}
 									<p class="mt-0.5 text-[11px] font-normal text-slate-500 dark:text-zinc-400">
@@ -746,6 +789,8 @@
 <ImportMapelDialog
 	bind:open={importMapelOpen}
 	adaDataDapodik={data.adaDataDapodik}
+	kelasId={selectedKelas?.id ?? null}
+	kelasLabel={selectedKelas?.nama ?? null}
 	groupKey={selectedGroupKey}
 	groupLabel={selectedGroup?.label ?? null}
 />

@@ -2,6 +2,7 @@ import db from '$lib/server/db';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
 import { tableAsesmenSumatif, tableMataPelajaran, tableMurid } from '$lib/server/db/schema';
 import { loadKonfigurasiNilai, nilaiSumatifEfektif } from '$lib/server/nilai-sumatif';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 
 function formatScore(value: number | null | undefined) {
@@ -155,7 +156,11 @@ export async function computeNilaiAkhirRekap({
 }): Promise<NilaiAkhirRekap> {
 	const muridRecords = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true, agama: true },
-		where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId)),
+		where: and(
+			eq(tableMurid.sekolahId, sekolahId),
+			eq(tableMurid.kelasId, kelasId),
+			muridAktifDiKelas()
+		),
 		orderBy: asc(tableMurid.nama)
 	});
 

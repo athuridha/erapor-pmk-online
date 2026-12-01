@@ -1,3 +1,4 @@
+import { createClient, type InValue } from '@libsql/client';
 import { env } from '$env/dynamic/private';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -20,36 +21,39 @@ import { personSignatureDataUrl } from '$lib/server/ttd';
 import { konfigurasiNilaiDariSekolah, nilaiSumatifEfektif } from '$lib/server/nilai-sumatif';
 
 /** D1 khusus portal; jangan pakai database pusat e-Rapor. */
-export const PORTAL_D1_DATABASE_ID =
-	env.PORTAL_D1_DATABASE_ID?.trim() ||
-	process.env.PORTAL_D1_DATABASE_ID?.trim() ||
-	'';
-
-export const PORTAL_CLOUDFLARE_ACCOUNT_ID =
-	env.CLOUDFLARE_ACCOUNT_ID?.trim() ||
-	process.env.CLOUDFLARE_ACCOUNT_ID?.trim() ||
-	'';
-
 export interface PortalD1Config {
+	apiUrl: string;
 	accountId: string;
 	databaseId: string;
 	apiToken: string;
+	localDbUrl: string;
 }
 
-function getPortalD1Config(): PortalD1Config {
+export function getPortalD1Config(): PortalD1Config {
+	const apiUrl = (env.PORTAL_D1_API_URL || process.env.PORTAL_D1_API_URL || '').trim();
+	const databaseId = (env.PORTAL_D1_DATABASE_ID || process.env.PORTAL_D1_DATABASE_ID || '').trim();
+	const accountId = (env.CLOUDFLARE_ACCOUNT_ID || process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
 	const apiToken = (
 		env.PORTAL_D1_API_TOKEN ||
 		process.env.PORTAL_D1_API_TOKEN ||
-		env.CLOUDFLARE_API_TOKEN ||
-		process.env.CLOUDFLARE_API_TOKEN ||
+		(!apiUrl ? env.CLOUDFLARE_API_TOKEN || process.env.CLOUDFLARE_API_TOKEN : '') ||
 		''
 	).trim();
+	const localDbUrl = (env.PORTAL_LOCAL_DB_URL || process.env.PORTAL_LOCAL_DB_URL || '').trim();
 
-	return {
-		accountId: PORTAL_CLOUDFLARE_ACCOUNT_ID,
-		databaseId: PORTAL_D1_DATABASE_ID,
-		apiToken
-	};
+	return { apiUrl, accountId, databaseId, apiToken, localDbUrl };
+}
+
+export function getPortalTargetMode(): 'd1' | 'local' | 'unconfigured' {
+	const cfg = getPortalD1Config();
+	if (cfg.apiUrl && cfg.apiToken) return 'd1';
+	if (cfg.accountId && cfg.databaseId && cfg.apiToken) return 'd1';
+	if (cfg.localDbUrl) return 'local';
+	return 'unconfigured';
+}
+
+export function isPortalD1Configured(): boolean {
+	return getPortalTargetMode() !== 'unconfigured';
 }
 
 async function executeD1Query(
@@ -57,50 +61,75 @@ async function executeD1Query(
 	sqlQuery: string,
 	params: unknown[] = []
 ): Promise<{ success: boolean; result?: unknown; error?: string }> {
-	if (!config.accountId || !config.databaseId || !config.apiToken) {
-		return {
-			success: false,
-			error:
-				'Kredensial D1 Portal (PORTAL_D1_DATABASE_ID, CLOUDFLARE_ACCOUNT_ID, & API Token) belum diisi.'
-		};
-	}
+	const remoteUrl =
+		config.apiUrl && config.apiToken
+			? config.apiUrl
+			: config.accountId && config.databaseId && config.apiToken
+				? `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/d1/database/${config.databaseId}/query`
+				: '';
 
-	const url = `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/d1/database/${config.databaseId}/query`;
+	if (remoteUrl) {
+		try {
+			const res = await fetch(remoteUrl, {
+				method: 'POST',
+				headers: {
+					Authorization: 'Bearer ' + config.apiToken,
+					'Content-Type': 'application/json'
+				},
+				body: JSON.stringify({
+					sql: sqlQuery,
+					params
+				})
+			});
 
-	try {
-		const res = await fetch(url, {
-			method: 'POST',
-			headers: {
-				Authorization: 'Bearer ' + config.apiToken,
-				'Content-Type': 'application/json'
-			},
-			body: JSON.stringify({
-				sql: sqlQuery,
-				params
-			})
-		});
+			const data = (await res.json().catch(() => null)) as {
+				success?: boolean;
+				result?: unknown;
+				errors?: { code?: number; message?: string }[];
+			} | null;
 
-		const data = (await res.json().catch(() => null)) as {
-			success?: boolean;
-			result?: unknown;
-			errors?: { code?: number; message?: string }[];
-		} | null;
+			if (!res.ok || !data?.success) {
+				const message = data?.errors?.[0]?.message;
+				return {
+					success: false,
+					error: message || `Permintaan D1 portal gagal dengan status ${res.status}.`
+				};
+			}
 
-		if (!res.ok || !data?.success) {
-			const message = data?.errors?.[0]?.message;
+			const normalized = Array.isArray(data.result)
+				? data.result
+				: data.result
+					? [data.result]
+					: [];
+			return { success: true, result: normalized };
+		} catch (err) {
 			return {
 				success: false,
-				error: message || `Permintaan D1 portal gagal dengan status ${res.status}.`
+				error: err instanceof Error ? err.message : 'Koneksi ke D1 portal gagal.'
 			};
 		}
-
-		return { success: true, result: data.result };
-	} catch (err) {
-		return {
-			success: false,
-			error: err instanceof Error ? err.message : 'Koneksi ke D1 portal gagal.'
-		};
 	}
+
+	if (config.localDbUrl) {
+		const client = createClient({ url: config.localDbUrl });
+		try {
+			const rs = await client.execute({ sql: sqlQuery, args: params as InValue[] });
+			return { success: true, result: [{ results: rs.rows }] };
+		} catch (err) {
+			return {
+				success: false,
+				error: err instanceof Error ? err.message : 'Kueri database lokal portal gagal.'
+			};
+		} finally {
+			client.close();
+		}
+	}
+
+	return {
+		success: false,
+		error:
+			'Kredensial D1 Portal (PORTAL_D1_DATABASE_ID, CLOUDFLARE_ACCOUNT_ID, & API Token) belum diisi.'
+	};
 }
 
 type Row = Record<string, unknown>;
@@ -120,6 +149,135 @@ export interface PortalPublishResult {
 	subjects: number;
 }
 
+const PORTAL_SCHEMA_DDL = [
+	`CREATE TABLE IF NOT EXISTS portal_sekolah (
+		id INTEGER PRIMARY KEY,
+		nama TEXT NOT NULL,
+		npsn TEXT,
+		alamat TEXT,
+		telepon TEXT,
+		email TEXT,
+		website TEXT,
+		kepala_sekolah TEXT,
+		kepala_sekolah_nip TEXT,
+		kepala_sekolah_ttd TEXT,
+		logo_data_url TEXT,
+		updated_at TEXT
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_semester (
+		id INTEGER PRIMARY KEY,
+		nama TEXT NOT NULL,
+		tipe TEXT,
+		tahun_ajaran TEXT,
+		tanggal_mulai TEXT,
+		tanggal_selesai TEXT,
+		tanggal_bagi_rapor TEXT,
+		is_aktif INTEGER DEFAULT 0
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_kelas (
+		id INTEGER PRIMARY KEY,
+		nama TEXT NOT NULL,
+		fase TEXT,
+		semester_id INTEGER,
+		tahun_ajaran TEXT,
+		wali_kelas TEXT,
+		wali_kelas_nip TEXT,
+		wali_kelas_ttd TEXT,
+		urutan INTEGER DEFAULT 0
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_murid (
+		id INTEGER PRIMARY KEY,
+		nis TEXT,
+		nisn TEXT,
+		nama TEXT NOT NULL,
+		jenis_kelamin TEXT,
+		agama TEXT,
+		tempat_lahir TEXT,
+		tanggal_lahir TEXT,
+		alamat TEXT,
+		kelas_id INTEGER,
+		semester_id INTEGER,
+		foto_data_url TEXT,
+		wali_asuh_nama TEXT,
+		wali_asuh_nip TEXT,
+		ayah_nama TEXT,
+		ibu_nama TEXT,
+		wali_nama TEXT
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_mapel (
+		id INTEGER PRIMARY KEY,
+		kelas_id INTEGER,
+		nama TEXT NOT NULL,
+		nama_lokal TEXT,
+		kode TEXT,
+		kkm INTEGER DEFAULT 0,
+		urutan INTEGER DEFAULT 0,
+		jenis TEXT
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_nilai (
+		murid_id INTEGER NOT NULL,
+		mapel_id INTEGER NOT NULL,
+		semester_id INTEGER NOT NULL,
+		nilai REAL,
+		nilai_rts REAL,
+		deskripsi TEXT,
+		PRIMARY KEY (murid_id, mapel_id, semester_id)
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_presensi (
+		murid_id INTEGER NOT NULL,
+		semester_id INTEGER NOT NULL,
+		sakit INTEGER DEFAULT 0,
+		izin INTEGER DEFAULT 0,
+		alfa INTEGER DEFAULT 0,
+		hari_efektif INTEGER,
+		PRIMARY KEY (murid_id, semester_id)
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_catatan (
+		murid_id INTEGER NOT NULL,
+		semester_id INTEGER NOT NULL,
+		catatan TEXT NOT NULL,
+		PRIMARY KEY (murid_id, semester_id)
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_jadwal (
+		id INTEGER PRIMARY KEY,
+		kelas_id INTEGER NOT NULL,
+		hari TEXT NOT NULL,
+		jam_ke INTEGER NOT NULL,
+		kode TEXT,
+		nama TEXT NOT NULL,
+		jenis TEXT
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_orangtua (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		sekolah_id INTEGER NOT NULL,
+		telepon TEXT NOT NULL UNIQUE,
+		nama TEXT NOT NULL,
+		password_hash TEXT NOT NULL,
+		password_salt TEXT NOT NULL,
+		must_change_password INTEGER DEFAULT 1 NOT NULL,
+		is_active INTEGER DEFAULT 1 NOT NULL,
+		created_at TEXT NOT NULL,
+		updated_at TEXT
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_orangtua_murid (
+		orangtua_id INTEGER NOT NULL,
+		murid_id INTEGER NOT NULL,
+		hubungan TEXT DEFAULT 'wali' NOT NULL,
+		PRIMARY KEY (orangtua_id, murid_id)
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_meta (
+		key TEXT PRIMARY KEY,
+		value TEXT
+	)`,
+	`CREATE TABLE IF NOT EXISTS portal_sesi (
+		id TEXT PRIMARY KEY,
+		orangtua_id INTEGER NOT NULL,
+		expires_at TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		user_agent TEXT
+	)`
+];
+
 async function d1(
 	config: PortalD1Config,
 	sql: string,
@@ -130,6 +288,12 @@ async function d1(
 		throw new Error(result.error || 'Kueri D1 portal gagal.');
 	}
 	return (result.result as D1QueryResult[] | undefined) ?? [];
+}
+
+async function ensurePortalRemoteSchema(config: PortalD1Config): Promise<void> {
+	for (const ddl of PORTAL_SCHEMA_DDL) {
+		await d1(config, ddl);
+	}
 }
 
 async function insertRows(
@@ -241,7 +405,8 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 					where: and(
 						eq(tableMurid.sekolahId, sekolahId),
 						eq(tableMurid.semesterId, activeSemester.id),
-						inArray(tableMurid.kelasId, classIds)
+						inArray(tableMurid.kelasId, classIds),
+						eq(tableMurid.belumAdaKelas, false)
 					)
 				})
 			: Promise.resolve([]),
@@ -325,9 +490,10 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	);
 
 	const config = getPortalD1Config();
+	await ensurePortalRemoteSchema(config);
 
-	// Hapus data anak dulu, lalu data induk. Akun orang tua tidak dihapus agar
-	// password yang sudah diganti di portal tetap tersimpan.
+	// shortcut: single-school portal DB; scope deletes by sekolah_id when multi-school sharing is needed
+	// Keep portal_orangtua rows intact so parent-changed passwords survive routine publishes.
 	await d1(config, 'delete from portal_orangtua_murid');
 	await d1(config, 'delete from portal_nilai');
 	await d1(config, 'delete from portal_presensi');
@@ -391,8 +557,8 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 		semesterRows.map((row) => ({
 			id: row.id,
 			nama: row.nama,
-			tipe: row.tipe,
-			tahun_ajaran: tahunAjaranRows.find((t) => t.id === row.tahunAjaranId)?.nama ?? '',
+			tipe: row.tipe || 'Ganjil',
+			tahun_ajaran: tahunAjaranRows.find((t) => t.id === row.tahunAjaranId)?.nama || '-',
 			tanggal_mulai: row.tanggalMulai,
 			tanggal_selesai: row.tanggalSelesai,
 			tanggal_bagi_rapor: row.tanggalBagiRaport,
@@ -548,7 +714,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 				kelas_id: row.kelasId,
 				hari: row.hari,
 				jam_ke: row.jamKe,
-				kode: row.kodeKegiatan,
+				kode: row.kodeKegiatan || '-',
 				nama: label.nama,
 				jenis: label.jenis
 			};
@@ -588,24 +754,56 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	// diganti orang tua di portal.
 	await upsertAccounts(config, accountColumns, preserveAccounts.map(accountRow), false);
 
-	const accountIdResult = await d1(
+	// Pertahankan akun berbasis NIS/NISN yang sudah otomatis aktif saat orang tua masuk pertama kali di portal.
+	const allPortalAccountsResult = await d1(
 		config,
-		'select id, telepon from portal_orangtua where is_active = 1'
+		'select id, telepon, is_active from portal_orangtua'
 	);
-	const portalAccountIds = new Map(
-		(accountIdResult[0]?.results ?? []).map((row) => [String(row.telepon), Number(row.id)])
+	const allPortalAccounts = allPortalAccountsResult[0]?.results ?? [];
+	const portalAccountByKey = new Map(
+		allPortalAccounts.map((row) => [
+			String(row.telepon),
+			{ id: Number(row.id), active: Number(row.is_active) === 1 }
+		])
 	);
+
 	const localAccountPhone = new Map(accountRows.map((row) => [row.id, row.telepon]));
+	const linkedMuridIds = new Set<number>();
 	const linkPayload: Row[] = [];
 	for (const row of linkRows) {
 		const phone = localAccountPhone.get(row.orangtuaId);
-		const portalId = phone ? portalAccountIds.get(phone) : null;
-		if (!portalId) continue;
+		const entry = phone ? portalAccountByKey.get(phone) : null;
+		if (!entry || !entry.active) continue;
+		linkedMuridIds.add(row.muridId);
 		linkPayload.push({
-			orangtua_id: portalId,
+			orangtua_id: entry.id,
 			murid_id: row.muridId,
 			hubungan: row.hubungan
 		});
+	}
+
+	const reactivateIds: number[] = [];
+	for (const student of studentRows) {
+		if (linkedMuridIds.has(student.id)) continue;
+		const matched =
+			(student.nis ? portalAccountByKey.get(student.nis.trim()) : undefined) ??
+			(student.nisn ? portalAccountByKey.get(student.nisn.trim()) : undefined);
+		if (!matched) continue;
+		if (!matched.active) reactivateIds.push(matched.id);
+		linkPayload.push({
+			orangtua_id: matched.id,
+			murid_id: student.id,
+			hubungan: 'wali'
+		});
+	}
+
+	for (let i = 0; i < reactivateIds.length; i += 80) {
+		const slice = reactivateIds.slice(i, i + 80);
+		await d1(
+			config,
+			`update portal_orangtua set is_active = 1 where id in (${slice.map(() => '?').join(', ')})`,
+			slice
+		);
 	}
 
 	await insertRows(

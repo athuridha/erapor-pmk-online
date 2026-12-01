@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import db from '$lib/server/db/index.js';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableAlamat, tableKelas, tableMurid, tableWaliMurid } from '$lib/server/db/schema.js';
 import { uploadsDir } from '$lib/server/data-dirs';
 import { unflattenFormData } from '$lib/utils.js';
 import { error, redirect } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { isAdminUser } from '../../../../../pengguna/permissions';
 
 export async function load({ params, locals, url }) {
@@ -90,20 +91,55 @@ export const actions = {
 			}
 		}
 		formMurid.sekolahId = locals.sekolah!.id;
-		if (!formMurid.kelasId) {
-			error(400, 'Kelas harus dipilih');
+		const rawKelasId = formData.get('kelasId')?.toString().trim() ?? '';
+		const chosenKelasId = rawKelasId ? Number(rawKelasId) : 0;
+
+		if (Number.isInteger(chosenKelasId) && chosenKelasId > 0) {
+			const kelas = await db.query.tableKelas.findFirst({
+				where: eq(tableKelas.id, chosenKelasId),
+				columns: { id: true, sekolahId: true, semesterId: true }
+			});
+
+			if (!kelas || kelas.sekolahId !== formMurid.sekolahId) {
+				error(400, 'Kelas tidak valid untuk sekolah ini');
+			}
+
+			formMurid.kelasId = kelas.id;
+			formMurid.semesterId = kelas.semesterId;
+			formMurid.belumAdaKelas = false;
+		} else {
+			// Operator menambah/menyimpan siswa tanpa kelas ("Belum Ada Kelas"):
+			// pakai kelas acuan di semester aktif agar constraint FK NOT NULL tetap aman.
+			const academicContext = await resolveSekolahAcademicContext(formMurid.sekolahId);
+			const activeSemesterId = academicContext?.activeSemesterId ?? null;
+			const kelasAcuan =
+				(activeSemesterId
+					? await db.query.tableKelas.findFirst({
+							where: and(
+								eq(tableKelas.sekolahId, formMurid.sekolahId),
+								eq(tableKelas.semesterId, activeSemesterId)
+							),
+							columns: { id: true, semesterId: true },
+							orderBy: asc(tableKelas.nama)
+						})
+					: null) ??
+				(await db.query.tableKelas.findFirst({
+					where: eq(tableKelas.sekolahId, formMurid.sekolahId),
+					columns: { id: true, semesterId: true },
+					orderBy: asc(tableKelas.nama)
+				}));
+
+			if (!kelasAcuan) {
+				error(
+					400,
+					'Buat minimal satu kelas terlebih dahulu di menu Master Data Kelas sebelum menambahkan murid.'
+				);
+			}
+
+			formMurid.kelasId = kelasAcuan.id;
+			formMurid.semesterId = activeSemesterId ?? kelasAcuan.semesterId;
+			formMurid.belumAdaKelas = true;
 		}
-
-		const kelas = await db.query.tableKelas.findFirst({
-			where: eq(tableKelas.id, formMurid.kelasId),
-			columns: { id: true, sekolahId: true, semesterId: true }
-		});
-
-		if (!kelas || kelas.sekolahId !== formMurid.sekolahId) {
-			error(400, 'Kelas tidak valid untuk sekolah ini');
-		}
-
-		formMurid.semesterId = kelas.semesterId;
 
 		// Validate uploaded foto UPFRONT (before any DB write / file I/O) so the
 		// transaction never holds the DB lock while doing filesystem work.

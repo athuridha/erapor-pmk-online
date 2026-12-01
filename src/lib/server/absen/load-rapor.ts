@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import {
 	tableKehadiranMurid,
 	tableKetidakhadiranRapor,
@@ -134,7 +135,11 @@ export async function loadRapor(params: {
 			'Format tanggal masuk atau tanggal bagi rapor tidak valid. Rekap harian otomatis dilewati, namun isian manual & impor tetap bisa digunakan.';
 	}
 
-	const baseFilter = and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId));
+	const baseFilter = and(
+		eq(tableMurid.sekolahId, sekolahId),
+		eq(tableMurid.kelasId, kelasId),
+		muridAktifDiKelas()
+	);
 	const searchFilter = search
 		? and(baseFilter, sql`${tableMurid.nama} LIKE ${'%' + search + '%'} COLLATE NOCASE`)
 		: baseFilter;

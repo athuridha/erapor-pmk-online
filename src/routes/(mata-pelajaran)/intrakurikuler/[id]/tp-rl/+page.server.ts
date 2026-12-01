@@ -14,7 +14,12 @@ import { fail } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 import { redirect } from '@sveltejs/kit';
-import { getKelasDiampuLainForMapel, syncTujuanPembelajaran } from '$lib/server/mapel-tp';
+import { insertInChunks, runInChunks } from '$lib/server/db/chunk';
+import {
+	deleteMatchingTpAcrossTargets,
+	getKelasDiampuLainForMapel,
+	syncTujuanPembelajaran
+} from '$lib/server/mapel-tp';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { canAccessKelas, isWaliOfKelas } from '$lib/server/kelas-akses';
 import { recalcMapelSumatifScores } from '$lib/server/nilai-sumatif';
@@ -28,7 +33,7 @@ async function assertMapelActionAccess(mataPelajaranId: number, locals: App.Loca
 	if (!sekolahId) return fail(401, { fail: 'Sekolah aktif tidak ditemukan.' });
 
 	const mapel = await db.query.tableMataPelajaran.findFirst({
-		columns: { id: true, nama: true, kelasId: true },
+		columns: { id: true, nama: true, kelasId: true, pengampuId: true },
 		where: eq(tableMataPelajaran.id, mataPelajaranId),
 		with: { kelas: { columns: { id: true, sekolahId: true } } }
 	});
@@ -39,16 +44,55 @@ async function assertMapelActionAccess(mataPelajaranId: number, locals: App.Loca
 		if (!(await canAccessKelas(locals.user, sekolahId, mapel.kelasId))) {
 			return fail(403, { fail: 'Anda tidak berwenang mengakses kelas ini.' });
 		}
-		if (locals.user.type === 'user' && !(await isWaliOfKelas(locals.user, mapel.kelasId))) {
-			const akses = await getAksesMapelUser(locals.user, sekolahId);
-			const allowed =
-				akses.ids.has(mapel.id) || akses.names.has(normMapelName(mapel.nama));
-			if (!allowed) {
-				return fail(403, { fail: 'Anda tidak berwenang mengubah TP mata pelajaran ini.' });
+		if (!(await isWaliOfKelas(locals.user, mapel.kelasId))) {
+			const isPengampu =
+				mapel.pengampuId != null &&
+				locals.user.pegawaiId != null &&
+				mapel.pengampuId === locals.user.pegawaiId;
+			if (!isPengampu) {
+				const akses = await getAksesMapelUser(locals.user, mapel.kelasId);
+				const allowed = akses.ids.has(mapel.id) || akses.names.has(normMapelName(mapel.nama));
+				if (!allowed) {
+					return fail(403, { fail: 'Anda tidak berwenang mengubah TP mata pelajaran ini.' });
+				}
 			}
 		}
 	}
 	return null;
+}
+
+async function syncToOtherClasses(
+	sourceMapelId: number,
+	locals: App.Locals,
+	mode: 'replace' | 'merge'
+): Promise<{ syncedCount: number; warning?: string }> {
+	try {
+		const otherClasses = await getKelasDiampuLainForMapel(
+			sourceMapelId,
+			locals.user,
+			locals.sekolah?.id
+		);
+		const targetIds = otherClasses.map((k) => k.mapelId);
+		if (targetIds.length === 0) return { syncedCount: 0 };
+		const res = await syncTujuanPembelajaran({
+			sourceMapelId,
+			targetMapelIds: targetIds,
+			mode
+		});
+		if (!res.success) {
+			return { syncedCount: 0, warning: res.message };
+		}
+		if (locals.sekolah && targetIds.length > 0) {
+			await recalcMapelSumatifScores(targetIds, locals.sekolah);
+		}
+		return { syncedCount: res.syncedKelasCount };
+	} catch (err) {
+		console.error('[tp-rl] Gagal menyinkronkan ke kelas lain:', err);
+		return {
+			syncedCount: 0,
+			warning: 'Sebagian kelas lain gagal disinkronkan. Gunakan tombol Sinkronkan untuk mengulang.'
+		};
+	}
 }
 
 const MAX_IMPORT_FILE_SIZE = 2 * 1024 * 1024; // 2MB
@@ -87,7 +131,6 @@ export async function load({ depends, params, parent, locals }) {
 	}
 
 	depends('app:mapel_tp-rl');
-	const kelasDiampuLain = await getKelasDiampuLainForMapel(+params.id, user, sekolahId);
 
 	// pull mapel and user from parent so we can adapt behaviour for assigned agama teachers
 	const { mapel } = await parent();
@@ -98,6 +141,8 @@ export async function load({ depends, params, parent, locals }) {
 	if (mapel.nama === 'Pendalaman Kitab Suci' || /^pendalaman kitab suci/i.test(mapel.nama)) {
 		await ensurePksMapelForClasses([mapel.kelasId]);
 	}
+
+	const kelasDiampuLain = await getKelasDiampuLainForMapel(+params.id, user, sekolahId);
 
 	let tujuanPembelajaran: (typeof tableTujuanPembelajaran.$inferSelect)[];
 
@@ -324,6 +369,11 @@ export async function load({ depends, params, parent, locals }) {
 				...opt,
 				isActive: opt.id === assignedLocal.id
 			}));
+			const variantKelasDiampuLain = await getKelasDiampuLainForMapel(
+				assignedLocal.id,
+				user,
+				sekolahId
+			);
 			return {
 				tujuanPembelajaran,
 				teknikPenilaianList,
@@ -342,7 +392,7 @@ export async function load({ depends, params, parent, locals }) {
 					})()
 				),
 				lockedAgamaSelectionId: assignedLocalMapelId ?? assignedGlobalId,
-				kelasDiampuLain,
+				kelasDiampuLain: variantKelasDiampuLain,
 				meta: { title: `Tujuan Pembelajaran - ${assignedLocal.name}` }
 			};
 		}
@@ -405,35 +455,71 @@ export const actions = {
 		if (accessDenied) return accessDenied;
 
 		const formData = await request.formData();
+		const customSourceRaw = Number(formData.get('sourceMapelId') ?? '');
+		const sourceMapelId =
+			Number.isInteger(customSourceRaw) && customSourceRaw > 0 ? customSourceRaw : mataPelajaranId;
+
+		if (sourceMapelId !== mataPelajaranId) {
+			const sourceDenied = await assertMapelActionAccess(sourceMapelId, locals);
+			if (sourceDenied) return sourceDenied;
+		}
+
 		const rawTargetIds = formData.getAll('targetMapelIds');
-		const requestedIds = rawTargetIds
-			.map((v) => Number(v))
-			.filter((n) => Number.isFinite(n) && n > 0 && n !== mataPelajaranId);
+		const requestedIds = [
+			...new Set(
+				rawTargetIds
+					.map((v) => Number(v))
+					.filter((n) => Number.isFinite(n) && n > 0 && n !== sourceMapelId)
+			)
+		];
+
+		if (requestedIds.length === 0) {
+			return fail(400, { fail: 'Pilih minimal satu kelas tujuan untuk disinkronkan.' });
+		}
+
+		const allowedTargets = await getKelasDiampuLainForMapel(
+			sourceMapelId,
+			locals.user,
+			locals.sekolah?.id
+		);
+		const allowedTargetSet = new Set(allowedTargets.map((k) => k.mapelId));
+		allowedTargetSet.add(mataPelajaranId);
 
 		const targetMapelIds: number[] = [];
 		for (const targetId of requestedIds) {
-			if (!(await assertMapelActionAccess(targetId, locals))) {
+			if (allowedTargetSet.has(targetId)) {
 				targetMapelIds.push(targetId);
+				continue;
 			}
+			const denied = await assertMapelActionAccess(targetId, locals);
+			if (denied) return denied;
+			targetMapelIds.push(targetId);
 		}
 
 		const mode = formData.get('mode') === 'merge' ? 'merge' : 'replace';
 
-		if (targetMapelIds.length === 0) {
-			return fail(400, { fail: 'Pilih minimal satu kelas tujuan untuk disinkronkan.' });
+		try {
+			const result = await syncTujuanPembelajaran({
+				sourceMapelId,
+				targetMapelIds,
+				mode
+			});
+
+			if (!result.success) {
+				return fail(400, { fail: result.message });
+			}
+
+			if (locals.sekolah && targetMapelIds.length > 0) {
+				await recalcMapelSumatifScores(targetMapelIds, locals.sekolah);
+			}
+
+			return { message: result.message };
+		} catch (err) {
+			console.error('[tp-rl] sync_all gagal:', err);
+			return fail(500, {
+				fail: 'Gagal menyinkronkan Tujuan Pembelajaran ke kelas tujuan. Silakan coba lagi.'
+			});
 		}
-
-		const result = await syncTujuanPembelajaran({
-			sourceMapelId: mataPelajaranId,
-			targetMapelIds,
-			mode
-		});
-
-		if (!result.success) {
-			return fail(400, { fail: result.message });
-		}
-
-		return { message: result.message };
 	},
 
 	async save({ params, request, locals }) {
@@ -522,69 +608,35 @@ export const actions = {
 
 		const hasDeskripsi = entries.some((entry) => entry.deskripsi.length > 0);
 
+		const terapkanSemuaKelas =
+			formData.get('terapkanSemuaKelas') === '1' ||
+			(payload as unknown as { terapkanSemuaKelas?: string })?.terapkanSemuaKelas === '1';
+
 		if (mode === 'create') {
 			if (!hasDeskripsi || toInsert.length === 0) {
 				return fail(400, { fail: 'Minimal satu tujuan pembelajaran harus diisi.' });
 			}
 
-			await db.insert(tableTujuanPembelajaran).values(
+			await insertInChunks(
 				toInsert.map((entry) => ({
 					lingkupMateri,
 					deskripsi: entry.deskripsi,
 					teknikPenilaianId: entry.teknikPenilaianId ?? null,
 					mataPelajaranId
-				}))
+				})),
+				4,
+				(part) => db.insert(tableTujuanPembelajaran).values(part)
 			);
 
-			const terapkanSemuaKelas =
-				formData.get('terapkanSemuaKelas') === '1' ||
-				(payload as unknown as { terapkanSemuaKelas?: string })?.terapkanSemuaKelas === '1';
-
+			let syncInfo = '';
 			if (terapkanSemuaKelas) {
-				try {
-					const otherClasses = await getKelasDiampuLainForMapel(
-						mataPelajaranId,
-						locals.user,
-						locals.sekolah?.id
-					);
-					if (otherClasses.length > 0 && toInsert.length > 0) {
-						await db.transaction(async (tx) => {
-							for (const target of otherClasses) {
-								const existingTarget = await tx.query.tableTujuanPembelajaran.findMany({
-									columns: { lingkupMateri: true, deskripsi: true },
-									where: eq(tableTujuanPembelajaran.mataPelajaranId, target.mapelId)
-								});
-								const existingSet = new Set(
-									existingTarget.map(
-										(e) =>
-											`${e.lingkupMateri.trim().toLowerCase()}::${e.deskripsi.trim().toLowerCase()}`
-									)
-								);
-								const targetInserts = toInsert
-									.filter(
-										(e) =>
-											!existingSet.has(
-												`${lingkupMateri.trim().toLowerCase()}::${e.deskripsi.trim().toLowerCase()}`
-											)
-									)
-									.map((e) => ({
-										lingkupMateri,
-										deskripsi: e.deskripsi,
-										teknikPenilaianId: e.teknikPenilaianId ?? null,
-										mataPelajaranId: target.mapelId
-									}));
-								if (targetInserts.length > 0) {
-									await tx.insert(tableTujuanPembelajaran).values(targetInserts);
-								}
-							}
-						});
-					}
-				} catch (err) {
-					console.warn('[tp-rl] Gagal menerapkan ke kelas lain', err);
-				}
+				const syncRes = await syncToOtherClasses(mataPelajaranId, locals, 'merge');
+				if (syncRes.warning) syncInfo = ` (${syncRes.warning})`;
+				else if (syncRes.syncedCount > 0)
+					syncInfo = ` dan disinkronkan ke ${syncRes.syncedCount} kelas lain`;
 			}
 
-			return { message: `Tujuan pembelajaran berhasil ditambahkan` };
+			return { message: `Tujuan pembelajaran berhasil ditambahkan${syncInfo}.` };
 		}
 
 		if (!hasDeskripsi && toDeleteIds.length === 0) {
@@ -592,43 +644,48 @@ export const actions = {
 		}
 
 		if (toUpdate.length === 0 && toInsert.length === 0 && toDeleteIds.length === 0) {
+			if (terapkanSemuaKelas) {
+				const syncRes = await syncToOtherClasses(mataPelajaranId, locals, 'replace');
+				if (syncRes.syncedCount > 0) {
+					return {
+						message: `Tujuan pembelajaran disinkronkan ke ${syncRes.syncedCount} kelas lain.`
+					};
+				}
+			}
 			return { message: `Tidak ada perubahan pada tujuan pembelajaran` };
 		}
 
 		await db.transaction(async (tx) => {
-			if (toUpdate.length > 0) {
-				await Promise.all(
-					toUpdate.map((entry) =>
-						entry.id
-							? tx
-									.update(tableTujuanPembelajaran)
-									.set({
-										lingkupMateri,
-										deskripsi: entry.deskripsi,
-										teknikPenilaianId: entry.teknikPenilaianId ?? null,
-										mataPelajaranId
-									})
-									.where(eq(tableTujuanPembelajaran.id, entry.id))
-							: Promise.resolve()
-					)
-				);
+			for (const entry of toUpdate) {
+				if (!entry.id) continue;
+				await tx
+					.update(tableTujuanPembelajaran)
+					.set({
+						lingkupMateri,
+						deskripsi: entry.deskripsi,
+						teknikPenilaianId: entry.teknikPenilaianId ?? null,
+						mataPelajaranId
+					})
+					.where(eq(tableTujuanPembelajaran.id, entry.id));
 			}
 
 			if (toInsert.length > 0) {
-				await tx.insert(tableTujuanPembelajaran).values(
+				await insertInChunks(
 					toInsert.map((entry) => ({
 						lingkupMateri,
 						deskripsi: entry.deskripsi,
 						teknikPenilaianId: entry.teknikPenilaianId ?? null,
 						mataPelajaranId
-					}))
+					})),
+					4,
+					(part) => tx.insert(tableTujuanPembelajaran).values(part)
 				);
 			}
 
 			if (toDeleteIds.length > 0) {
-				await tx
-					.delete(tableTujuanPembelajaran)
-					.where(inArray(tableTujuanPembelajaran.id, toDeleteIds));
+				await runInChunks(toDeleteIds, (part) =>
+					tx.delete(tableTujuanPembelajaran).where(inArray(tableTujuanPembelajaran.id, part))
+				);
 			}
 		});
 
@@ -636,7 +693,15 @@ export const actions = {
 			await recalcMapelSumatifScores([mataPelajaranId], locals.sekolah);
 		}
 
-		return { message: `Tujuan pembelajaran berhasil diperbarui` };
+		let syncInfo = '';
+		if (terapkanSemuaKelas) {
+			const syncRes = await syncToOtherClasses(mataPelajaranId, locals, 'replace');
+			if (syncRes.warning) syncInfo = ` (${syncRes.warning})`;
+			else if (syncRes.syncedCount > 0)
+				syncInfo = ` dan disinkronkan ke ${syncRes.syncedCount} kelas lain`;
+		}
+
+		return { message: `Tujuan pembelajaran berhasil diperbarui${syncInfo}.` };
 	},
 
 	async aigenerate({ params, request, locals }) {
@@ -735,52 +800,15 @@ export const actions = {
 			};
 		}
 
-		await db.insert(tableTujuanPembelajaran).values(toInsert);
-
-		if (formData.get('terapkanSemuaKelas') === '1') {
-			try {
-				const otherClasses = await getKelasDiampuLainForMapel(
-					mataPelajaranId,
-					locals.user,
-					locals.sekolah?.id
-				);
-				if (otherClasses.length > 0 && toInsert.length > 0) {
-					await db.transaction(async (tx) => {
-						for (const target of otherClasses) {
-							const existingTarget = await tx.query.tableTujuanPembelajaran.findMany({
-								columns: { lingkupMateri: true, deskripsi: true },
-								where: eq(tableTujuanPembelajaran.mataPelajaranId, target.mapelId)
-							});
-							const existingSet = new Set(
-								existingTarget.map(
-									(e) =>
-										`${e.lingkupMateri.trim().toLowerCase()}::${e.deskripsi.trim().toLowerCase()}`
-								)
-							);
-							const targetInserts = toInsert
-								.filter(
-									(e) =>
-										!existingSet.has(
-											`${e.lingkupMateri.trim().toLowerCase()}::${e.deskripsi.trim().toLowerCase()}`
-										)
-								)
-								.map((e) => ({
-									lingkupMateri: e.lingkupMateri,
-									deskripsi: e.deskripsi,
-									mataPelajaranId: target.mapelId
-								}));
-							if (targetInserts.length > 0) {
-								await tx.insert(tableTujuanPembelajaran).values(targetInserts);
-							}
-						}
-					});
-				}
-			} catch (err) {
-				console.warn('[tp-rl] Gagal menerapkan aigenerate ke kelas lain', err);
-			}
-		}
+		await insertInChunks(toInsert, 3, (part) => db.insert(tableTujuanPembelajaran).values(part));
 
 		const parts = [`Berhasil menambahkan ${toInsert.length} tujuan pembelajaran.`];
+		if (formData.get('terapkanSemuaKelas') === '1') {
+			const syncRes = await syncToOtherClasses(mataPelajaranId, locals, 'merge');
+			if (syncRes.warning) parts.push(syncRes.warning);
+			else if (syncRes.syncedCount > 0)
+				parts.push(`Disinkronkan ke ${syncRes.syncedCount} kelas lain.`);
+		}
 		if (duplicateCount > 0) {
 			parts.push(`${duplicateCount} data diabaikan karena sudah ada.`);
 		}
@@ -788,7 +816,7 @@ export const actions = {
 		return { message: parts.join(' '), longEntryCount };
 	},
 
-	async delete({ request, locals }) {
+	async delete({ params, request, locals }) {
 		// Allow admin, kepala_sekolah, user, wali_kelas; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
@@ -809,7 +837,7 @@ export const actions = {
 		}
 
 		const targets = await db.query.tableTujuanPembelajaran.findMany({
-			columns: { mataPelajaranId: true },
+			columns: { mataPelajaranId: true, lingkupMateri: true, deskripsi: true },
 			where: inArray(tableTujuanPembelajaran.id, ids)
 		});
 		const affectedMapelIds = [...new Set(targets.map((t) => t.mataPelajaranId))];
@@ -821,11 +849,39 @@ export const actions = {
 			if (accessDenied) return accessDenied;
 		}
 
-		await db.delete(tableTujuanPembelajaran).where(inArray(tableTujuanPembelajaran.id, ids));
-		if (affectedMapelIds.length > 0 && locals.sekolah) {
-			await recalcMapelSumatifScores(affectedMapelIds, locals.sekolah);
+		await runInChunks(ids, (part) =>
+			db.delete(tableTujuanPembelajaran).where(inArray(tableTujuanPembelajaran.id, part))
+		);
+
+		let syncedOtherIds: number[] = [];
+		if (formData.get('terapkanSemuaKelas') === '1') {
+			const sourceMapelId = Number(params.id) || affectedMapelIds[0];
+			const otherClasses = await getKelasDiampuLainForMapel(
+				sourceMapelId,
+				locals.user,
+				locals.sekolah?.id
+			);
+			if (otherClasses.length > 0) {
+				syncedOtherIds = await deleteMatchingTpAcrossTargets({
+					deletedRows: targets.map((t) => ({
+						lingkupMateri: t.lingkupMateri,
+						deskripsi: t.deskripsi
+					})),
+					targetMapelIds: otherClasses.map((k) => k.mapelId)
+				});
+			}
 		}
-		return { message: `Lingkup materi dan tujuan pembelajaran telah dihapus.` };
+
+		const recalcIds = [...new Set([...affectedMapelIds, ...syncedOtherIds])];
+		if (recalcIds.length > 0 && locals.sekolah) {
+			await recalcMapelSumatifScores(recalcIds, locals.sekolah);
+		}
+		return {
+			message:
+				syncedOtherIds.length > 0
+					? `Lingkup materi dan tujuan pembelajaran telah dihapus beserta pada ${syncedOtherIds.length} kelas lain.`
+					: `Lingkup materi dan tujuan pembelajaran telah dihapus.`
+		};
 	},
 
 	async savebobot({
@@ -921,8 +977,19 @@ export const actions = {
 			await recalcMapelSumatifScores([mataPelajaranId], locals.sekolah);
 		}
 
+		let syncInfo = '';
+		if (formData.get('terapkanSemuaKelas') === '1') {
+			const syncRes = await syncToOtherClasses(mataPelajaranId, locals, 'replace');
+			if (syncRes.warning) syncInfo = ` (${syncRes.warning})`;
+			else if (syncRes.syncedCount > 0)
+				syncInfo = ` dan disinkronkan ke ${syncRes.syncedCount} kelas lain`;
+		}
+
 		return {
-			message: updateCount > 0 ? 'Bobot berhasil disimpan.' : 'Tidak ada perubahan pada bobot.'
+			message:
+				updateCount > 0 || syncInfo
+					? `Bobot berhasil disimpan${syncInfo}.`
+					: 'Tidak ada perubahan pada bobot.'
 		};
 	},
 
@@ -1082,52 +1149,15 @@ export const actions = {
 			};
 		}
 
-		await db.insert(tableTujuanPembelajaran).values(toInsert);
-
-		if (formData.get('terapkanSemuaKelas') === '1') {
-			try {
-				const otherClasses = await getKelasDiampuLainForMapel(
-					mataPelajaranId,
-					locals.user,
-					locals.sekolah?.id
-				);
-				if (otherClasses.length > 0 && toInsert.length > 0) {
-					await db.transaction(async (tx) => {
-						for (const target of otherClasses) {
-							const existingTarget = await tx.query.tableTujuanPembelajaran.findMany({
-								columns: { lingkupMateri: true, deskripsi: true },
-								where: eq(tableTujuanPembelajaran.mataPelajaranId, target.mapelId)
-							});
-							const existingSet = new Set(
-								existingTarget.map(
-									(e) =>
-										`${e.lingkupMateri.trim().toLowerCase()}::${e.deskripsi.trim().toLowerCase()}`
-								)
-							);
-							const targetInserts = toInsert
-								.filter(
-									(e) =>
-										!existingSet.has(
-											`${e.lingkupMateri.trim().toLowerCase()}::${e.deskripsi.trim().toLowerCase()}`
-										)
-								)
-								.map((e) => ({
-									lingkupMateri: e.lingkupMateri,
-									deskripsi: e.deskripsi,
-									mataPelajaranId: target.mapelId
-								}));
-							if (targetInserts.length > 0) {
-								await tx.insert(tableTujuanPembelajaran).values(targetInserts);
-							}
-						}
-					});
-				}
-			} catch (err) {
-				console.warn('[tp-rl] Gagal menerapkan import ke kelas lain', err);
-			}
-		}
+		await insertInChunks(toInsert, 3, (part) => db.insert(tableTujuanPembelajaran).values(part));
 
 		const parts = [`Berhasil mengimpor ${toInsert.length} tujuan pembelajaran.`];
+		if (formData.get('terapkanSemuaKelas') === '1') {
+			const syncRes = await syncToOtherClasses(mataPelajaranId, locals, 'merge');
+			if (syncRes.warning) parts.push(syncRes.warning);
+			else if (syncRes.syncedCount > 0)
+				parts.push(`Disinkronkan ke ${syncRes.syncedCount} kelas lain.`);
+		}
 		if (duplicateCount > 0) {
 			parts.push(`${duplicateCount} data diabaikan karena sudah ada.`);
 		}

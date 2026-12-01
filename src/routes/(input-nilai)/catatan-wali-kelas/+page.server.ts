@@ -3,7 +3,7 @@ import { ensureCatatanWaliSchema } from '$lib/server/db/ensure-catatan-wali';
 import { tableCatatanWaliKelas, tableMurid, tableKelas } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { buildKelasContext } from '$lib/server/route-utils';
+import { buildKelasContext, muridAktifDiKelas } from '$lib/server/route-utils';
 import { insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { isWaliKelasAccount } from '$lib/server/kelas-akses';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
@@ -65,6 +65,7 @@ export async function load({ locals, url, depends, parent }) {
 	const baseFilter = and(
 		eq(tableMurid.sekolahId, sekolahId),
 		kelasId ? eq(tableMurid.kelasId, Number(kelasId)) : inArray(tableMurid.kelasId, kelasIds),
+		muridAktifDiKelas(),
 		search ? sql`${tableMurid.nama} LIKE ${'%' + search + '%'} COLLATE NOCASE` : undefined
 	);
 

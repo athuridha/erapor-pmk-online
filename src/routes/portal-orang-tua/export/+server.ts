@@ -1,18 +1,15 @@
 import { eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { queryInChunks } from '$lib/server/db/chunk';
+import { ensurePortalOrangtuaSchema } from '$lib/server/db/ensure-portal-orangtua';
 import { tableMurid, tablePortalOrangtua, tablePortalOrangtuaMurid } from '$lib/server/db/schema';
-import { defaultPortalPassword } from '$lib/server/portal-auth';
+import { csvCell, defaultPortalPassword } from '$lib/server/portal-auth';
 import { authority } from '../../pengguna/utils.server';
 import type { RequestHandler } from './$types';
 
-function csvCell(value: string | number | null | undefined): string {
-	const text = value == null ? '' : String(value);
-	return `"${text.replaceAll('"', '""')}"`;
-}
-
 export const GET: RequestHandler = async ({ locals }) => {
 	authority('portal_orang_tua');
+	await ensurePortalOrangtuaSchema();
 	const sekolahId = locals.sekolah?.id;
 	if (!sekolahId) return new Response('Sekolah aktif belum dipilih.', { status: 400 });
 
@@ -43,7 +40,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 	}
 
 	const lines = [
-		['Nama', 'Nomor HP', 'Anak', 'Password Awal', 'Wajib Ganti Password', 'Status']
+		['Nama', 'ID Masuk (No HP / NIS)', 'Siswa', 'Kata Sandi Awal', 'Wajib Ganti Sandi', 'Status']
 			.map(csvCell)
 			.join(','),
 		...accounts.map((account) =>

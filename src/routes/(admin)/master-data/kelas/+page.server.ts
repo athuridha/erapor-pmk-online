@@ -150,7 +150,7 @@ export const actions: Actions = {
 		const [{ n: nMurid } = { n: 0 }] = await db
 			.select({ n: count() })
 			.from(tableMurid)
-			.where(eq(tableMurid.kelasId, id));
+			.where(and(eq(tableMurid.kelasId, id), eq(tableMurid.belumAdaKelas, false)));
 		if (nMurid > 0) {
 			return fail(400, {
 				fail: `Kelas ${kelas.nama} masih memiliki ${nMurid} siswa. Pindahkan atau hapus siswanya terlebih dahulu.`

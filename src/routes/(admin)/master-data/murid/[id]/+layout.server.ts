@@ -20,7 +20,7 @@ export async function load({ params, locals }) {
 		with: { kelas: true, alamat: true, ibu: true, ayah: true, wali: true, lampiran: true }
 	});
 	if (!murid) error(404, `Data murid tidak ditemukan`);
-	if (!isAdminUser(locals.user) && murid.kelasId) {
+	if (!isAdminUser(locals.user) && !murid.belumAdaKelas && murid.kelasId) {
 		const allowed = await canAccessKelas(locals.user, sekolahId, murid.kelasId);
 		if (!allowed) error(403, 'Anda tidak berwenang mengakses murid dari kelas ini');
 	}

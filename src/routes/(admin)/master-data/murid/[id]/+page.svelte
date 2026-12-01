@@ -39,7 +39,9 @@
 		return fase ? `${nama} Fase ${fase}` : nama;
 	}
 
-	let kelas = $derived(labelKelasFase(data.murid.kelas));
+	let kelas = $derived(
+		data.murid.belumAdaKelas ? 'Belum Ada Kelas' : labelKelasFase(data.murid.kelas)
+	);
 	let deletingFoto = $state(false);
 	let isUploadModalOpen = $state(false);
 

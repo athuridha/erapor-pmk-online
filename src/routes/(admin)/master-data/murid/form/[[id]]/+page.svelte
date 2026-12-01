@@ -14,7 +14,11 @@
 <FormEnhance
 	action="?/save"
 	enctype="multipart/form-data"
-	init={data.murid ?? (data.kelasAwal ? { kelasId: data.kelasAwal } : undefined)}
+	init={data.murid
+		? { ...data.murid, kelasId: data.murid.belumAdaKelas ? '' : data.murid.kelasId }
+		: data.kelasAwal
+			? { kelasId: data.kelasAwal }
+			: { kelasId: '' }}
 	onsuccess={async ({ data: res }) => {
 		await invalidate('app:murid');
 		// navigate back to detail modal first, then dispatch update event
@@ -97,17 +101,14 @@
 							<div class="relative flex items-center">
 								<select
 									class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-									title="Pilih kelas"
+									title="Pilih kelas atau kosongkan bila belum ditempatkan"
 									name="kelasId"
-									required
 								>
-									<option value="" disabled selected>Pilih Kelas</option>
+									<option value="">Belum Ada Kelas (Ditentukan Nanti)</option>
 									{#each data.daftarKelas as kelas (kelas.id)}
 										<option value={kelas.id}>
-											{kelas.nama} &bullet; {kelas.fase}
+											{kelas.nama}{kelas.fase ? ` • ${kelas.fase}` : ''}
 										</option>
-									{:else}
-										<option value="" disabled selected>Belum ada data kelas</option>
 									{/each}
 								</select>
 								<span

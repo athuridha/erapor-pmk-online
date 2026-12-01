@@ -64,11 +64,30 @@ export async function resolveActionTargetKelas(opts: {
 	user: IntrakurikulerUser;
 	cookies: Cookies;
 	groupKey?: string | null;
+	kelasId?: number | null;
 }): Promise<{
 	selectedGroup: KelompokKelas | null;
 	targetKelasIds: number[];
 	manageableKelasIds: number[];
 }> {
+	const explicitKelasId =
+		opts.kelasId && Number.isInteger(opts.kelasId) && opts.kelasId > 0 ? opts.kelasId : null;
+	if (explicitKelasId) {
+		const ownedKelas = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, explicitKelasId), eq(tableKelas.sekolahId, opts.sekolahId))
+		});
+		if (!ownedKelas) {
+			return { selectedGroup: null, targetKelasIds: [], manageableKelasIds: [] };
+		}
+		const allowed = await canManageKelasMapel(opts.user, explicitKelasId);
+		return {
+			selectedGroup: null,
+			targetKelasIds: [explicitKelasId],
+			manageableKelasIds: allowed ? [explicitKelasId] : []
+		};
+	}
+
 	const key = opts.groupKey?.trim() || null;
 	if (key) {
 		const group = await resolveKelompokByKey(opts.sekolahId, key);

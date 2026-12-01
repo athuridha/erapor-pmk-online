@@ -38,6 +38,40 @@ export async function ownedKelasIdSet(
 }
 
 /**
+ * Set kelas perwalian milik akun pada sekolah aktif (mencakup relasi
+ * `kelas.waliKelasId` maupun fallback `auth_user.kelasId` untuk akun `wali_kelas`).
+ */
+export async function managedWaliKelasIdSet(
+	user:
+		| {
+				type?: string | null;
+				pegawaiId?: number | null;
+				kelasId?: number | null;
+		  }
+		| null
+		| undefined,
+	sekolahId: number
+): Promise<Set<number>> {
+	if (!user || sekolahId <= 0) return new Set();
+	const ids = new Set<number>();
+	if (user.pegawaiId) {
+		const rows = await db.query.tableKelas.findMany({
+			columns: { id: true },
+			where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.waliKelasId, user.pegawaiId))
+		});
+		for (const r of rows) ids.add(r.id);
+	}
+	if (ids.size === 0 && user.type === 'wali_kelas' && user.kelasId) {
+		const fallback = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, Number(user.kelasId)), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (fallback) ids.add(fallback.id);
+	}
+	return ids;
+}
+
+/**
  * True bila akun berperan sebagai wali kelas: tipe legacy 'wali_kelas', atau
  * guru (type 'user') yang memang wali dari minimal satu kelas (relasi
  * waliKelasId). Dipakai untuk memutuskan kapan aturan kepemilikan wali berlaku
@@ -86,6 +120,9 @@ export async function canAccessKelas(
 		} else if (user.kelasId && user.kelasId === kelasId) {
 			return true;
 		}
+		// Wali kelas yang juga mengampu mata pelajaran di kelas lain boleh mengakses kelas ampuannya.
+		const taught = await kelasDiampuSet(user, sekolahId);
+		if (taught.has(kelasId)) return true;
 		// Kelas lintas only with kelas_pindah permission (mirror verifyWaliKelasAccess
 		// in +layout.server.ts: cookie-selected kelas is nulled for wali_kelas otherwise).
 		const hasPindah = Array.isArray(user.permissions) && user.permissions.includes('kelas_pindah');

@@ -16,6 +16,7 @@ import {
 } from '$lib/statics';
 import { unflattenFormData } from '$lib/utils';
 import { canAccessKelas } from '$lib/server/kelas-akses';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 import { fail, redirect } from '@sveltejs/kit';
 import { asc, and, eq } from 'drizzle-orm';
@@ -141,7 +142,7 @@ export async function load({ parent, url, depends }) {
 
 	const muridRaw = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true },
-		where: eq(tableMurid.kelasId, kelasId),
+		where: and(eq(tableMurid.kelasId, kelasId), muridAktifDiKelas()),
 		orderBy: asc(tableMurid.nama)
 	});
 
@@ -292,7 +293,10 @@ export const actions = {
 		if (!muridRecord) {
 			return fail(404, { fail: 'Data murid tidak ditemukan' });
 		}
-		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, muridRecord.kelasId))) {
+		if (
+			!isAdminUser(locals.user) &&
+			!(await canAccessKelas(locals.user, sekolahId, muridRecord.kelasId))
+		) {
 			return fail(403, { fail: 'Anda tidak berwenang menilai murid pada kelas ini' });
 		}
 

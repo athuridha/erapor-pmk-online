@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { deserialize } from '$app/forms';
 	import { onMount } from 'svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -12,17 +13,26 @@
 		mapelId: number;
 		mapelName: string;
 		kelasLabel: string;
+		kelasDiampuLain?: Array<{ mapelId: number; kelasNama: string }>;
 		onCancel: () => void;
 		onSuccess: (data?: Record<string, unknown>) => void;
 	}
 
-	let { mapelId, mapelName, kelasLabel, onCancel, onSuccess }: Props = $props();
+	let {
+		mapelId,
+		mapelName,
+		kelasLabel,
+		kelasDiampuLain = [],
+		onCancel,
+		onSuccess
+	}: Props = $props();
 
 	let capaianPembelajaran = $state('');
 	let maxLingkupMateri = $state(10);
 	let maxTujuanPembelajaran = $state(10);
 	let generating = $state(false);
 	let saving = $state(false);
+	let terapkanSemuaKelas = $state(true);
 	let errorMessage = $state('');
 	let groups = $state<GeneratedGroup[]>([]);
 
@@ -161,19 +171,28 @@
 				formData.append(`groups.${groupIndex}.deskripsi.${tpIndex}`, tp);
 			});
 		});
+		if (terapkanSemuaKelas && kelasDiampuLain.length > 0) {
+			formData.append('terapkanSemuaKelas', '1');
+		}
 
 		saving = true;
 		try {
 			const response = await fetch('?/aigenerate', {
 				method: 'POST',
+				headers: { 'x-sveltekit-action': 'true' },
 				body: formData
 			});
-			const body = await response.json().catch(() => ({}));
-			if (!response.ok) {
-				toast(body?.data?.fail || 'Gagal menyimpan tujuan pembelajaran.', 'error');
+			const result = deserialize(await response.text());
+			if (result.type === 'failure') {
+				const failMsg = (result.data as { fail?: string } | undefined)?.fail;
+				toast(failMsg || 'Gagal menyimpan tujuan pembelajaran.', 'error');
 				return;
 			}
-			const data = (body?.data ?? {}) as Record<string, unknown>;
+			if (result.type !== 'success') {
+				toast('Gagal menyimpan tujuan pembelajaran.', 'error');
+				return;
+			}
+			const data = (result.data ?? {}) as Record<string, unknown>;
 			toast(
 				typeof data.message === 'string' ? data.message : 'Tujuan pembelajaran berhasil disimpan.',
 				'success'
@@ -392,6 +411,23 @@
 							</div>
 						</div>
 					{/each}
+					{#if kelasDiampuLain.length > 0}
+						<label
+							class="flex cursor-pointer items-center gap-2 rounded-xl border border-blue-200/80 bg-blue-50/70 p-2.5 text-xs dark:border-blue-900/60 dark:bg-blue-950/35"
+						>
+							<input
+								type="checkbox"
+								bind:checked={terapkanSemuaKelas}
+								class="checkbox checkbox-xs cursor-pointer rounded border-slate-300 checked:border-blue-600 checked:bg-blue-600 checked:text-white dark:border-zinc-600"
+							/>
+							<span class="font-semibold text-slate-800 dark:text-zinc-100">
+								Terapkan juga ke <strong>{kelasDiampuLain.length} kelas lain</strong>
+								<span class="font-normal text-slate-600 dark:text-zinc-400">
+									({kelasDiampuLain.map((k) => k.kelasNama).join(', ')})
+								</span>
+							</span>
+						</label>
+					{/if}
 				</div>
 			{/if}
 		</div>

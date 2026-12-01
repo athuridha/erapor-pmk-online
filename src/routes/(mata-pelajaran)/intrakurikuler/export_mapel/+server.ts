@@ -13,18 +13,35 @@ const HIDDEN_VARIANT_NAMES = new Set<string>([...agamaVariantNames, ...pksVarian
 
 export async function GET({ cookies, locals, url }) {
 	if (!locals.user) {
-		return new Response(JSON.stringify({ fail: 'Silakan login terlebih dahulu.' }), { status: 401 });
+		return new Response(JSON.stringify({ fail: 'Silakan login terlebih dahulu.' }), {
+			status: 401
+		});
 	}
 	const sekolahId = locals.sekolah?.id ?? null;
 	if (!sekolahId) {
-		return new Response(JSON.stringify({ fail: 'Sekolah aktif tidak ditemukan.' }), { status: 401 });
+		return new Response(JSON.stringify({ fail: 'Sekolah aktif tidak ditemukan.' }), {
+			status: 401
+		});
 	}
+	const kelasIdParam = Number(url.searchParams.get('kelas_id') ?? '');
 	const groupKey = url.searchParams.get('kelompok')?.trim() || null;
 
 	let targetKelasIds: number[] = [];
 	let kelasLabel = 'mapel';
 
-	if (groupKey) {
+	if (Number.isInteger(kelasIdParam) && kelasIdParam > 0) {
+		const kelasRow = await db.query.tableKelas.findFirst({
+			columns: { id: true, nama: true },
+			where: and(eq(tableKelas.id, kelasIdParam), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasRow) {
+			return new Response(JSON.stringify({ fail: 'Kelas tidak ditemukan di sekolah aktif.' }), {
+				status: 404
+			});
+		}
+		targetKelasIds = [kelasRow.id];
+		kelasLabel = kelasRow.nama || `kelas-${kelasRow.id}`;
+	} else if (groupKey) {
 		const group = await resolveKelompokByKey(sekolahId, groupKey);
 		if (group) {
 			targetKelasIds = group.kelasIds;

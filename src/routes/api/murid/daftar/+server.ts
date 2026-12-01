@@ -2,10 +2,11 @@ import db from '$lib/server/db';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { isKeluargaAgama, isKeluargaPks, muridAgamaKey } from '$lib/server/mapel-picker';
 import { canAccessKelas } from '$lib/server/kelas-akses';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { agamaMapelOptions, pksMapelOptions } from '$lib/statics';
 import { tableKelas, tableMataPelajaran, tableMurid } from '$lib/server/db/schema';
 import { error, json } from '@sveltejs/kit';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
 export async function GET({ url, locals }) {
 	const sekolahId = locals.sekolah?.id;
@@ -37,7 +38,7 @@ export async function GET({ url, locals }) {
 
 	const muridRows = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true, agama: true },
-		where: eq(tableMurid.kelasId, kelasId),
+		where: and(eq(tableMurid.kelasId, kelasId), muridAktifDiKelas()),
 		orderBy: asc(tableMurid.nama)
 	});
 

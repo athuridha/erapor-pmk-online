@@ -47,6 +47,13 @@ export function parseTingkat(namaKelas: string): number | null {
 	return null;
 }
 
+export function compareNamaKelas(a: string, b: string): number {
+	const ta = parseTingkat(a) ?? 999;
+	const tb = parseTingkat(b) ?? 999;
+	if (ta !== tb) return ta - tb;
+	return a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' });
+}
+
 export function isGraduatingFase(fase: string): boolean {
 	return GRADUATING_FASES.includes(fase);
 }
@@ -131,8 +138,9 @@ export type KelompokKelas = KelasKelompokInfo & {
 export function buildKelompokKelasList<T extends { id: number; nama: string }>(
 	kelasRows: T[]
 ): KelompokKelas[] {
+	const sortedRows = [...kelasRows].sort((a, b) => compareNamaKelas(a.nama, b.nama));
 	const map = new Map<string, KelompokKelas>();
-	for (const k of kelasRows) {
+	for (const k of sortedRows) {
 		const info = parseKelasKelompok(k.nama);
 		let group = map.get(info.key);
 		if (!group) {

@@ -1,8 +1,31 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import Icon from '$lib/components/icon.svelte';
+	import { toast } from '$lib/components/toast.svelte';
+	import { buildPageNumbers } from '$lib/utils/pagination';
 	import type { PageData } from './$types';
 
 	let { data, form } = $props();
+
+	type ChildLink = {
+		muridId: number;
+		nama: string;
+		nis: string;
+		kelas: string;
+		hubungan: string;
+	};
+
+	type AccountRow = {
+		id: number;
+		nama: string;
+		telepon: string;
+		isActive: boolean;
+		mustChangePassword: boolean;
+		lastPublishedAt: string | null;
+		createdAt: string;
+		children: ChildLink[];
+	};
 
 	type Feedback = {
 		error?: string;
@@ -22,40 +45,165 @@
 		};
 	};
 
-	const pageData = $derived(data as PageData);
+	const pageData = $derived(
+		data as PageData & {
+			portalTarget?: 'd1' | 'local' | 'unconfigured';
+			isD1Configured?: boolean;
+			classes?: Array<{ id: number; nama: string }>;
+		}
+	);
 	const feedback = $derived(form as Feedback | null);
-	const accounts = $derived(pageData.accounts ?? []);
+	const accounts = $derived((pageData.accounts ?? []) as AccountRow[]);
 	const students = $derived(pageData.students ?? []);
+	const classOptions = $derived(pageData.classes ?? []);
+	const targetMode = $derived(
+		pageData.portalTarget ?? (pageData.isD1Configured ? 'd1' : 'unconfigured')
+	);
 
-	let query = $state('');
+	let cariAkun = $state('');
+	let filterStatus = $state<'semua' | 'aktif' | 'nonaktif' | 'belum_publikasi'>('semua');
+	let halamanAkun = $state(1);
+	const PER_HALAMAN = 20;
+
+	let queryMurid = $state('');
+	let filterKelasMurid = $state('semua');
 	let selectedIds = $state<number[]>([]);
 
-	const filteredStudents = $derived.by(() => {
-		const needle = query.trim().toLowerCase();
-		const rows = needle
-			? students.filter((student) =>
-					`${student.nama} ${student.nis} ${student.kelas}`.toLowerCase().includes(needle)
-				)
-			: students;
-		return rows.slice(0, 80);
-	});
+	let busy = $state<string | null>(null);
+	let konfirmasi = $state<
+		| { jenis: 'publikasi' }
+		| { jenis: 'reset'; akun: AccountRow }
+		| { jenis: 'hapus'; akun: AccountRow }
+		| null
+	>(null);
+
+	function track(key: string, onDone?: () => void): SubmitFunction {
+		return () => {
+			busy = key;
+			return async ({ update }) => {
+				await update();
+				busy = null;
+				onDone?.();
+			};
+		};
+	}
 
 	const totalLinks = $derived(
 		accounts.reduce((total, account) => total + (account.children?.length ?? 0), 0)
 	);
+	const totalAktif = $derived(accounts.filter((account) => account.isActive).length);
+	const totalBelumPublikasi = $derived(
+		accounts.filter((account) => account.isActive && !account.lastPublishedAt).length
+	);
+
+	const kredensialBaru = $derived(
+		feedback?.created
+			? {
+					judul: `Akun orang tua berhasil dibuat: ${feedback.created.nama}`,
+					nama: feedback.created.nama,
+					telepon: feedback.created.telepon,
+					password: feedback.created.password,
+					catatan: `${feedback.created.children} siswa terhubung. Jalankan Publikasikan ke Portal agar akun aktif di portal daring.`
+				}
+			: feedback?.reset
+				? {
+						judul: `Kata sandi diatur ulang: ${feedback.reset.nama}`,
+						nama: feedback.reset.nama,
+						telepon: feedback.reset.telepon,
+						password: feedback.reset.password,
+						catatan:
+							'Kata sandi baru berlaku di portal daring setelah Publikasikan ke Portal dijalankan.'
+					}
+				: null
+	);
+
+	const infoAksi = $derived.by(() => {
+		if (feedback?.publish) {
+			const p = feedback.publish;
+			return {
+				nada: 'sukses' as const,
+				judul: 'Publikasi ke portal daring berhasil',
+				isi: `${p.students} siswa, ${p.parents} akun orang tua, ${p.links} tautan siswa, ${p.subjects} mata pelajaran, ${p.grades} nilai, ${p.attendance} rekap presensi, dan ${p.schedules} baris jadwal telah diperbarui.`
+			};
+		}
+		if (feedback?.generated) {
+			const g = feedback.generated;
+			return {
+				nada: 'sukses' as const,
+				judul: 'Sinkronisasi data wali selesai',
+				isi: `${g.accounts} akun baru dibuat dan ${g.links} tautan siswa ditambahkan dari ${g.phones} nomor HP unik.`
+			};
+		}
+		if (feedback?.toggled) {
+			return {
+				nada: 'info' as const,
+				judul: `Akun ${feedback.toggled.nama} ${feedback.toggled.active ? 'diaktifkan' : 'dinonaktifkan'}`,
+				isi: 'Jalankan Publikasikan ke Portal agar perubahan status ikut berlaku di portal daring.'
+			};
+		}
+		if (feedback?.deleted) {
+			return {
+				nada: 'info' as const,
+				judul: `Akun ${feedback.deleted.nama} dihapus dari e-Rapor`,
+				isi: 'Jalankan Publikasikan ke Portal untuk menonaktifkan akses akun tersebut di portal daring.'
+			};
+		}
+		return null;
+	});
+
+	const akunTersaring = $derived.by(() => {
+		const q = cariAkun.trim().toLowerCase();
+		return accounts.filter((account) => {
+			if (filterStatus === 'aktif' && !account.isActive) return false;
+			if (filterStatus === 'nonaktif' && account.isActive) return false;
+			if (filterStatus === 'belum_publikasi' && account.lastPublishedAt) return false;
+			if (!q) return true;
+			if (account.nama.toLowerCase().includes(q) || account.telepon.toLowerCase().includes(q)) {
+				return true;
+			}
+			return account.children.some(
+				(c) =>
+					c.nama.toLowerCase().includes(q) ||
+					c.nis.toLowerCase().includes(q) ||
+					c.kelas.toLowerCase().includes(q)
+			);
+		});
+	});
+
+	const totalHalamanAkun = $derived(Math.max(1, Math.ceil(akunTersaring.length / PER_HALAMAN)));
+	const halamanEfektif = $derived(Math.min(halamanAkun, totalHalamanAkun));
+	const akunHalaman = $derived(
+		akunTersaring.slice((halamanEfektif - 1) * PER_HALAMAN, halamanEfektif * PER_HALAMAN)
+	);
+	const nomorHalaman = $derived(buildPageNumbers(halamanEfektif, totalHalamanAkun));
+
+	const studentMap = $derived(new Map(students.map((s) => [s.id, s])));
+	const selectedStudents = $derived(
+		selectedIds
+			.map((id) => studentMap.get(id))
+			.filter((item): item is NonNullable<typeof item> => Boolean(item))
+	);
+
+	// Cap rendered list to 80 items so typing stays instant in schools with 1,000+ students.
+	const filteredStudents = $derived.by(() => {
+		const needle = queryMurid.trim().toLowerCase();
+		return students
+			.filter((student) => {
+				if (filterKelasMurid !== 'semua' && student.kelas !== filterKelasMurid) return false;
+				if (!needle) return true;
+				return `${student.nama} ${student.nis} ${student.kelas}`.toLowerCase().includes(needle);
+			})
+			.slice(0, 80);
+	});
 
 	function toggleStudent(id: number, checked: boolean) {
 		selectedIds = checked
-			? [...selectedIds, id]
+			? [...new Set([...selectedIds, id])]
 			: selectedIds.filter((selectedId) => selectedId !== id);
 	}
 
-	function confirmAction(message: string): boolean {
-		return window.confirm(message);
-	}
-
 	function formatDate(value: string | null | undefined) {
-		if (!value) return 'Belum pernah';
+		if (!value) return 'Belum dipublikasikan';
 		const date = new Date(value);
 		if (Number.isNaN(date.getTime())) return value;
 		return new Intl.DateTimeFormat('id-ID', {
@@ -64,521 +212,877 @@
 		}).format(date);
 	}
 
+	async function salinKredensial(nama: string, telepon: string, sandi: string) {
+		const teks = `Portal Orang Tua SMK Pratama Mulya Karawang\nNama: ${nama}\nID Masuk (No HP / NIS): ${telepon}\nKata Sandi: ${sandi}\nTautan: ${pageData.portalUrl}`;
+		try {
+			await navigator.clipboard.writeText(teks);
+			toast('Kredensial berhasil disalin ke papan klip.', 'success');
+		} catch {
+			toast('Gagal menyalin otomatis. Salin teks kredensial secara manual.', 'warning');
+		}
+	}
+
+	function tutupKonfirmasi() {
+		if (busy === 'confirm') return;
+		konfirmasi = null;
+	}
+
 	$effect(() => {
 		if (feedback?.created) {
 			selectedIds = [];
-			query = '';
+			queryMurid = '';
 		}
 	});
 </script>
 
-<div class="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-	<div>
-		<h1 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-			Portal Orang Tua
-		</h1>
-		<p class="mt-0.5 text-xs text-slate-500 sm:text-sm dark:text-zinc-400">
-			Kelola akun orang tua/wali dan kirim data akademik ke portal publik.
-		</p>
-	</div>
-	<div class="flex flex-wrap items-center gap-2">
-		<a
-			class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-			href="/portal-orang-tua/export"
-		>
-			<Icon name="download" class="h-4 w-4" />
-			Unduh Kredensial
-		</a>
-		<form method="POST" action="?/publish">
-			<button
-				class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600"
-				type="submit"
-				onclick={(event) => {
-					if (
-						!confirmAction(
-							'Publikasikan data terbaru ke portal? Data nilai/presensi di portal akan diganti dengan data saat ini.'
-						)
-					) {
-						event.preventDefault();
-					}
-				}}
-			>
-				<Icon name="telegram" class="h-4 w-4" />
-				Publikasikan ke Portal
-			</button>
-		</form>
-	</div>
-</div>
+<svelte:window onkeydown={(e) => e.key === 'Escape' && tutupKonfirmasi()} />
 
-{#if feedback?.error}
-	<div
-		class="mb-4 flex items-start gap-2.5 rounded-2xl border border-red-200/80 bg-red-50/90 px-4 py-3 text-xs text-red-950 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
-		role="alert"
+<div class="space-y-5">
+	<section
+		class="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
 	>
-		<Icon name="error" class="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
-		<span>{feedback.error}</span>
-	</div>
-{/if}
-
-{#if feedback?.created}
-	<div
-		class="mb-4 flex items-start gap-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/90 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-200"
-	>
-		<Icon name="success" class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-		<div>
-			<p class="font-semibold">Akun dibuat: {feedback.created.nama}</p>
-			<p class="mt-0.5">
-				Nomor HP <strong>{feedback.created.telepon}</strong>, password awal
-				<strong>{feedback.created.password}</strong> ({feedback.created.children} anak terhubung).
-			</p>
-			<p class="mt-0.5 text-emerald-800/80 dark:text-emerald-300/80">
-				Minta orang tua mengganti password setelah login pertama.
-			</p>
-		</div>
-	</div>
-{/if}
-
-{#if feedback?.reset}
-	<div
-		class="mb-4 flex items-start gap-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/90 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-200"
-	>
-		<Icon name="key" class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-		<div>
-			<p class="font-semibold">Password direset: {feedback.reset.nama}</p>
-			<p class="mt-0.5">
-				Nomor HP <strong>{feedback.reset.telepon}</strong>, password baru
-				<strong>{feedback.reset.password}</strong>.
-			</p>
-			<p class="mt-0.5 text-emerald-800/80 dark:text-emerald-300/80">
-				Password akan dipakai portal setelah tombol <strong>Publikasikan ke Portal</strong> dijalankan.
-			</p>
-		</div>
-	</div>
-{/if}
-
-{#if feedback?.generated}
-	<div
-		class="mb-4 flex items-start gap-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/90 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-200"
-	>
-		<Icon name="users" class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-		<span>
-			Akun baru: <strong>{feedback.generated.accounts}</strong>, tautan anak baru:
-			<strong>{feedback.generated.links}</strong>, nomor HP unik:
-			<strong>{feedback.generated.phones}</strong>.
-		</span>
-	</div>
-{/if}
-
-{#if feedback?.toggled}
-	<div
-		class="mb-4 flex items-center gap-2.5 rounded-2xl border border-blue-200/80 bg-blue-50/85 px-4 py-3 text-xs text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200"
-	>
-		<Icon name="info" class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-		<span>
-			Akun {feedback.toggled.nama}
-			{feedback.toggled.active ? 'diaktifkan' : 'dinonaktifkan'}. Publikasikan ulang agar status di
-			portal ikut berubah.
-		</span>
-	</div>
-{/if}
-
-{#if feedback?.deleted}
-	<div
-		class="mb-4 flex items-center gap-2.5 rounded-2xl border border-blue-200/80 bg-blue-50/85 px-4 py-3 text-xs text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200"
-	>
-		<Icon name="info" class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-		<span>
-			Akun {feedback.deleted.nama} dihapus dari e-Rapor. Publikasikan ulang untuk menonaktifkannya di
-			portal.
-		</span>
-	</div>
-{/if}
-
-{#if feedback?.publish}
-	<div
-		class="mb-4 flex items-start gap-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/90 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-200"
-	>
-		<Icon name="success" class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-		<div>
-			<p class="font-semibold">Publikasi selesai.</p>
-			<p class="mt-0.5 tabular-nums">
-				{feedback.publish.students} murid, {feedback.publish.parents} akun orang tua,
-				{feedback.publish.links} tautan anak, {feedback.publish.subjects} mata pelajaran,
-				{feedback.publish.grades} nilai, {feedback.publish.attendance} rekap presensi,
-				{feedback.publish.schedules} baris jadwal.
-			</p>
-		</div>
-	</div>
-{/if}
-
-<div class="mb-5 grid grid-cols-2 gap-3.5 sm:grid-cols-4">
-	<div
-		class="flex items-start gap-3 rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
-	>
-		<div
-			class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400"
-		>
-			<Icon name="users" class="h-5 w-5" />
-		</div>
-		<div class="min-w-0">
-			<div class="text-xs font-medium text-slate-500 dark:text-zinc-400">Murid Aktif</div>
-			<div class="mt-0.5 text-2xl font-bold text-slate-900 tabular-nums dark:text-zinc-100">
-				{students.length}
+		<div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+			<div class="min-w-0 space-y-1">
+				<div class="flex flex-wrap items-center gap-2">
+					<h1
+						class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-zinc-100"
+					>
+						Portal Orang Tua
+					</h1>
+					{#if targetMode === 'd1'}
+						<span
+							class="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300"
+						>
+							<Icon name="check" class="h-3 w-3" />
+							<span>D1 Portal Siap</span>
+						</span>
+					{:else if targetMode === 'local'}
+						<span
+							class="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800 dark:border-blue-800/70 dark:bg-blue-950/50 dark:text-blue-300"
+						>
+							<Icon name="check" class="h-3 w-3" />
+							<span>DB Lokal Portal Aktif</span>
+						</span>
+					{:else}
+						<span
+							class="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300"
+						>
+							<Icon name="warning" class="h-3 w-3" />
+							<span>D1 Portal Belum Diatur</span>
+						</span>
+					{/if}
+				</div>
+				<p class="text-xs text-slate-600 sm:text-[13px] dark:text-zinc-300">
+					Kelola akun orang tua atau wali siswa, lalu publikasikan nilai, presensi, jadwal, dan
+					catatan wali kelas ke portal daring.
+				</p>
+				<div
+					class="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-slate-600 dark:text-zinc-300"
+				>
+					<span>
+						Sinkronisasi terakhir:
+						<strong class="font-semibold text-slate-900 tabular-nums dark:text-zinc-100">
+							{formatDate(pageData.lastPublish)}
+						</strong>
+					</span>
+					<a
+						class="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-blue-400"
+						href={pageData.portalUrl}
+						target="_blank"
+						rel="noreferrer"
+					>
+						<span>Buka Portal Publik</span>
+						<span aria-hidden="true"><Icon name="export" class="h-3.5 w-3.5" /></span>
+					</a>
+				</div>
 			</div>
-			<div class="mt-0.5 truncate text-[11px] text-slate-500 dark:text-zinc-400">
-				{pageData.semester?.nama ?? 'Semester belum diatur'}
-			</div>
-		</div>
-	</div>
-	<div
-		class="flex items-start gap-3 rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
-	>
-		<div
-			class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400"
-		>
-			<Icon name="user" class="h-5 w-5" />
-		</div>
-		<div class="min-w-0">
-			<div class="text-xs font-medium text-slate-500 dark:text-zinc-400">Wali Punya HP</div>
-			<div class="mt-0.5 text-2xl font-bold text-slate-900 tabular-nums dark:text-zinc-100">
-				{pageData.contactCount}
-			</div>
-			<div class="mt-0.5 truncate text-[11px] text-slate-500 dark:text-zinc-400">
-				Dari data wali murid
-			</div>
-		</div>
-	</div>
-	<div
-		class="flex items-start gap-3 rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
-	>
-		<div
-			class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400"
-		>
-			<Icon name="key" class="h-5 w-5" />
-		</div>
-		<div class="min-w-0">
-			<div class="text-xs font-medium text-slate-500 dark:text-zinc-400">Akun Portal</div>
-			<div class="mt-0.5 text-2xl font-bold text-slate-900 tabular-nums dark:text-zinc-100">
-				{accounts.length}
-			</div>
-			<div class="mt-0.5 truncate text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
-				{accounts.filter((account) => account.isActive).length} aktif
-			</div>
-		</div>
-	</div>
-	<div
-		class="flex items-start gap-3 rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
-	>
-		<div
-			class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600 dark:bg-violet-950/60 dark:text-violet-400"
-		>
-			<Icon name="layers" class="h-5 w-5" />
-		</div>
-		<div class="min-w-0">
-			<div class="text-xs font-medium text-slate-500 dark:text-zinc-400">Tautan Anak</div>
-			<div class="mt-0.5 text-2xl font-bold text-slate-900 tabular-nums dark:text-zinc-100">
-				{totalLinks}
-			</div>
-			<div class="mt-0.5 truncate text-[11px] text-slate-500 dark:text-zinc-400">
-				Satu akun bisa banyak anak
-			</div>
-		</div>
-	</div>
-</div>
 
-{#if pageData.contactCount === 0 && accounts.length === 0}
-	<div
-		class="mb-5 flex items-start gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
-	>
-		<Icon name="warning" class="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-		<div>
-			<p class="font-semibold">Belum ada nomor HP orang tua/wali.</p>
-			<p class="mt-0.5">
-				Isi kolom kontak pada data orang tua/wali di menu
+			<div class="flex flex-wrap items-center gap-2">
 				<a
-					class="font-semibold text-blue-700 underline dark:text-blue-400"
-					href="/master-data/murid">Murid</a
-				>, lalu gunakan tombol <strong>Buat dari Data Wali</strong>. Untuk uji coba, akun juga bisa
-				dibuat manual di samping.
-			</p>
+					class="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 active:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+					href="/portal-orang-tua/export"
+				>
+					<span aria-hidden="true"><Icon name="download" class="h-4 w-4" /></span>
+					<span>Unduh Kredensial (.csv)</span>
+				</a>
+				<button
+					type="button"
+					class="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 active:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+					onclick={() => (konfirmasi = { jenis: 'publikasi' })}
+					disabled={busy === 'confirm'}
+				>
+					<span aria-hidden="true"><Icon name="telegram" class="h-4 w-4" /></span>
+					<span>Publikasikan ke Portal</span>
+				</button>
+			</div>
 		</div>
-	</div>
-{/if}
 
-<div class="grid grid-cols-1 gap-5 xl:grid-cols-3">
-	<div
-		class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 xl:col-span-2 dark:border-zinc-800 dark:bg-zinc-900"
-	>
+		{#if targetMode === 'unconfigured'}
+			<div
+				class="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
+				role="status"
+			>
+				<span aria-hidden="true" class="mt-0.5 shrink-0 text-amber-700 dark:text-amber-400">
+					<Icon name="info" class="h-4 w-4" />
+				</span>
+				<div>
+					<p class="font-semibold">Variabel lingkungan database portal belum lengkap</p>
+					<p class="mt-0.5 leading-relaxed">
+						Anda tetap dapat membuat akun orang tua dan mengunduh CSV kredensial sekarang. Sebelum
+						menjalankan publikasi daring, isi <code>PORTAL_D1_API_URL</code> dan
+						<code>PORTAL_D1_API_TOKEN</code> (atau <code>PORTAL_D1_DATABASE_ID</code> dan
+						<code>CLOUDFLARE_ACCOUNT_ID</code>) pada pengaturan server.
+					</p>
+				</div>
+			</div>
+		{/if}
+
 		<div
-			class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4 dark:border-zinc-800"
+			class="mt-4 grid grid-cols-2 divide-y divide-slate-200 rounded-xl border border-slate-200/80 bg-slate-50/70 sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-800/40"
 		>
-			<div class="min-w-0 flex-1">
-				<h2 class="text-base font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-					Daftar Akun
-				</h2>
-				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-					Password awal adalah 6 digit terakhir nomor HP. Password yang sudah diganti orang tua
-					tidak akan tertimpa saat publikasi, kecuali setelah reset dari halaman ini.
+			<div class="px-3.5 py-2.5">
+				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-300">Siswa Aktif</div>
+				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
+					{students.length}
+				</div>
+				<div class="truncate text-[11px] text-slate-600 dark:text-zinc-400">
+					{pageData.semester
+						? `${pageData.semester.nama}${pageData.semester.tahunAjaran ? ` · ${pageData.semester.tahunAjaran}` : ''}`
+						: 'Semester belum diatur'}
+				</div>
+			</div>
+			<div class="px-3.5 py-2.5">
+				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-300">
+					Nomor HP Wali Terdata
+				</div>
+				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
+					{pageData.contactCount}
+				</div>
+				<div class="text-[11px] text-slate-600 dark:text-zinc-400">
+					siap dibuatkan akun otomatis
+				</div>
+			</div>
+			<div class="px-3.5 py-2.5">
+				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-300">Akun Orang Tua</div>
+				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
+					{accounts.length}
+				</div>
+				<div class="text-[11px] text-slate-600 tabular-nums dark:text-zinc-400">
+					{totalAktif} aktif{totalBelumPublikasi > 0
+						? ` · ${totalBelumPublikasi} menunggu kirim`
+						: ''}
+				</div>
+			</div>
+			<div class="px-3.5 py-2.5">
+				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-300">Tautan Siswa</div>
+				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
+					{totalLinks}
+				</div>
+				<div class="text-[11px] text-slate-600 dark:text-zinc-400">
+					1 akun dapat memuat kakak-adik
+				</div>
+			</div>
+		</div>
+	</section>
+
+	{#if feedback?.error}
+		<div
+			class="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-950 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200"
+			role="alert"
+		>
+			<span aria-hidden="true" class="mt-0.5 shrink-0 text-rose-600 dark:text-rose-400">
+				<Icon name="error" class="h-4 w-4" />
+			</span>
+			<span>{feedback.error}</span>
+		</div>
+	{/if}
+
+	{#if kredensialBaru}
+		<div
+			class="flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-4 py-3.5 text-xs text-emerald-950 sm:flex-row sm:items-center sm:justify-between dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-200"
+			role="status"
+		>
+			<div class="flex items-start gap-2.5">
+				<span aria-hidden="true" class="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400">
+					<Icon name="key" class="h-4 w-4" />
+				</span>
+				<div>
+					<p class="font-semibold">{kredensialBaru.judul}</p>
+					<p class="mt-0.5">
+						Nomor HP <strong class="font-mono">{kredensialBaru.telepon}</strong> · Kata sandi
+						<strong class="font-mono">{kredensialBaru.password}</strong>
+					</p>
+					<p class="mt-0.5 text-emerald-900 dark:text-emerald-300">{kredensialBaru.catatan}</p>
+				</div>
+			</div>
+			<button
+				type="button"
+				class="inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 dark:border-emerald-800 dark:bg-zinc-900 dark:text-emerald-200 dark:hover:bg-zinc-800"
+				onclick={() =>
+					salinKredensial(kredensialBaru.nama, kredensialBaru.telepon, kredensialBaru.password)}
+			>
+				<span aria-hidden="true"><Icon name="copy" class="h-3.5 w-3.5" /></span>
+				<span>Salin Kredensial</span>
+			</button>
+		</div>
+	{/if}
+
+	{#if infoAksi}
+		<div
+			class="flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs {infoAksi.nada ===
+			'sukses'
+				? 'border-emerald-200 bg-emerald-50/90 text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-200'
+				: 'border-blue-200 bg-blue-50/90 text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200'}"
+			role="status"
+		>
+			<span
+				aria-hidden="true"
+				class="mt-0.5 shrink-0 {infoAksi.nada === 'sukses'
+					? 'text-emerald-700 dark:text-emerald-400'
+					: 'text-blue-700 dark:text-blue-400'}"
+			>
+				<Icon name={infoAksi.nada === 'sukses' ? 'success' : 'info'} class="h-4 w-4" />
+			</span>
+			<div>
+				<p class="font-semibold">{infoAksi.judul}</p>
+				<p class="mt-0.5 tabular-nums">{infoAksi.isi}</p>
+			</div>
+		</div>
+	{/if}
+
+	{#if pageData.contactCount === 0 && accounts.length === 0}
+		<div
+			class="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
+		>
+			<span aria-hidden="true" class="mt-0.5 shrink-0 text-amber-700 dark:text-amber-400">
+				<Icon name="warning" class="h-4 w-4" />
+			</span>
+			<div>
+				<p class="font-semibold">Belum ada nomor HP orang tua atau wali pada data siswa</p>
+				<p class="mt-0.5">
+					Lengkapi kolom kontak orang tua di menu
+					<a
+						class="font-semibold text-blue-700 underline hover:text-blue-800 dark:text-blue-400"
+						href="/master-data/murid">Data Siswa</a
+					>, lalu klik <strong>Buat Otomatis dari Data Wali</strong>, atau tambahkan akun melalui
+					formulir manual.
 				</p>
 			</div>
-			<form method="POST" action="?/generate">
-				<button
-					class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-					type="submit"
-				>
-					<Icon name="users" class="h-3.5 w-3.5" />
-					Buat dari Data Wali
-				</button>
-			</form>
 		</div>
+	{/if}
 
-		<div class="mt-4 overflow-x-auto">
-			<table class="w-full border-collapse text-xs">
-				<thead>
-					<tr
-						class="border-b border-slate-200/80 text-left font-semibold text-slate-500 dark:border-zinc-800 dark:text-zinc-400"
+	<div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+		<section
+			class="rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] xl:col-span-8 dark:border-zinc-800 dark:bg-zinc-900"
+		>
+			<div
+				class="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5 dark:border-zinc-800"
+			>
+				<div class="min-w-0">
+					<h2 class="text-base font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+						Direktori Akun Orang Tua / Wali
+					</h2>
+					<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-300">
+						Orang tua dapat masuk memakai Nomor HP wali atau NIS siswa. Siswa yang belum memiliki
+						nomor HP wali otomatis dibuatkan akun berbasis NIS (sandi awal 6 angka terakhir).
+					</p>
+				</div>
+				<form method="POST" action="?/generate" use:enhance={track('generate')}>
+					<button
+						class="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 active:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+						type="submit"
+						disabled={busy === 'generate'}
 					>
-						<th class="px-2 py-2.5">Orang Tua</th>
-						<th class="px-2 py-2.5">Anak</th>
-						<th class="px-2 py-2.5">Status</th>
-						<th class="px-2 py-2.5">Publikasi</th>
-						<th class="px-2 py-2.5 text-right">Aksi</th>
-					</tr>
-				</thead>
-				<tbody class="divide-y divide-slate-100 dark:divide-zinc-800/80">
-					{#each accounts as account (account.id)}
-						<tr class="transition-colors hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
-							<td class="px-2 py-2.5">
-								<div class="font-semibold text-slate-900 dark:text-zinc-100">{account.nama}</div>
-								<div class="font-mono text-[11px] text-slate-500 dark:text-zinc-400">
-									{account.telepon}
-								</div>
-							</td>
-							<td class="px-2 py-2.5">
-								{#if account.children.length}
-									<ul class="space-y-0.5">
-										{#each account.children as child (child.muridId)}
-											<li class="text-xs text-slate-800 dark:text-zinc-200">
-												{child.nama}
-												<span class="text-slate-400 dark:text-zinc-500">
-													({child.kelas} · {child.hubungan})
-												</span>
-											</li>
-										{/each}
-									</ul>
-								{:else}
-									<span
-										class="inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-									>
-										Belum terhubung
-									</span>
-								{/if}
-							</td>
-							<td class="px-2 py-2.5">
-								<span
-									class="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold {account.isActive
-										? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-										: 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-400'}"
-								>
-									{account.isActive ? 'Aktif' : 'Nonaktif'}
-								</span>
-								{#if account.mustChangePassword}
-									<div class="mt-1 text-[11px] text-slate-400 dark:text-zinc-500">
-										Wajib ganti password
+						{#if busy === 'generate'}
+							<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+							<span>Memproses...</span>
+						{:else}
+							<span aria-hidden="true"><Icon name="users" class="h-3.5 w-3.5" /></span>
+							<span>Buat Otomatis (No HP &amp; NIS)</span>
+						{/if}
+					</button>
+				</form>
+			</div>
+
+			<div class="border-b border-slate-100 px-4 py-3 sm:px-5 dark:border-zinc-800/80">
+				<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+					<div class="sm:col-span-2">
+						<label for="cari-akun-portal" class="sr-only">Cari akun orang tua atau siswa</label>
+						<div
+							class="flex h-9 items-center gap-2 rounded-xl border border-slate-300 bg-white px-2.5 transition-colors focus-within:border-blue-600 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-within:border-blue-400"
+						>
+							<span aria-hidden="true" class="shrink-0 text-slate-600 dark:text-zinc-400">
+								<Icon name="search" class="h-3.5 w-3.5" />
+							</span>
+							<input
+								id="cari-akun-portal"
+								type="search"
+								placeholder="Cari nama wali, nomor HP, atau nama/NIS siswa..."
+								class="min-w-0 flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-600 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
+								value={cariAkun}
+								oninput={(e) => {
+									cariAkun = (e.currentTarget as HTMLInputElement).value;
+									halamanAkun = 1;
+								}}
+							/>
+						</div>
+					</div>
+					<div class="relative">
+						<label for="filter-status-portal" class="sr-only">Filter status akun</label>
+						<select
+							id="filter-status-portal"
+							class="h-9 w-full cursor-pointer appearance-none rounded-xl border border-slate-300 bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+							value={filterStatus}
+							onchange={(e) => {
+								filterStatus = (e.currentTarget as HTMLSelectElement).value as typeof filterStatus;
+								halamanAkun = 1;
+							}}
+						>
+							<option value="semua">Semua status ({accounts.length})</option>
+							<option value="aktif">Aktif ({totalAktif})</option>
+							<option value="nonaktif">Nonaktif ({accounts.length - totalAktif})</option>
+							<option value="belum_publikasi">Menunggu publikasi ({totalBelumPublikasi})</option>
+						</select>
+						<span
+							aria-hidden="true"
+							class="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-slate-600 dark:text-zinc-400"
+						>
+							<Icon name="down" class="h-3.5 w-3.5" />
+						</span>
+					</div>
+				</div>
+			</div>
+
+			<div class="p-4 sm:p-5">
+				{#if akunTersaring.length === 0}
+					<div
+						class="rounded-xl border border-dashed border-slate-300 px-4 py-10 text-center dark:border-zinc-700"
+					>
+						<p class="text-sm font-semibold text-slate-800 dark:text-zinc-200">
+							{accounts.length === 0
+								? 'Belum ada akun orang tua terdaftar'
+								: 'Tidak ada akun yang cocok dengan pencarian'}
+						</p>
+						<p class="mx-auto mt-1 max-w-md text-xs text-slate-600 dark:text-zinc-300">
+							{accounts.length === 0
+								? 'Klik Buat Otomatis dari Data Wali di kanan atas untuk membuat akun dari nomor HP orang tua, atau isi formulir manual.'
+								: 'Ubah kata kunci pencarian atau pilih filter Semua status.'}
+						</p>
+					</div>
+				{:else}
+					<div class="space-y-3 md:hidden">
+						{#each akunHalaman as account (account.id)}
+							<div
+								class="rounded-xl border border-slate-200/85 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900"
+							>
+								<div class="flex items-start justify-between gap-2">
+									<div class="min-w-0">
+										<p class="truncate font-semibold text-slate-900 dark:text-zinc-100">
+											{account.nama}
+										</p>
+										<p class="mt-0.5 font-mono text-xs text-slate-600 dark:text-zinc-300">
+											{account.telepon}
+										</p>
 									</div>
-								{/if}
-							</td>
-							<td class="px-2 py-2.5 text-xs text-slate-600 tabular-nums dark:text-zinc-400">
-								{formatDate(account.lastPublishedAt)}
-							</td>
-							<td class="px-2 py-2.5">
-								<div class="flex flex-wrap justify-end gap-1">
-									<form method="POST" action="?/reset">
-										<input type="hidden" name="id" value={account.id} />
-										<button
-											class="inline-flex h-7 items-center rounded-lg border border-slate-200 bg-slate-50 px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
-											type="submit"
-											onclick={(event) => {
-												if (
-													!confirmAction(`Reset password ${account.nama} ke 6 digit terakhir HP?`)
-												) {
-													event.preventDefault();
-												}
-											}}
+									<span
+										class="inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold {account.isActive
+											? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
+											: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'}"
+									>
+										{account.isActive ? 'Aktif' : 'Nonaktif'}
+									</span>
+								</div>
+
+								<div class="mt-2.5 space-y-1">
+									{#each account.children as child (child.muridId)}
+										<div
+											class="rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 dark:bg-zinc-800/60 dark:text-zinc-200"
 										>
-											Reset
-										</button>
-									</form>
-									<form method="POST" action="?/toggle">
+											<span class="font-medium">{child.nama}</span>
+											<span class="text-slate-600 dark:text-zinc-300">
+												· {child.kelas || 'Tanpa kelas'} · {child.hubungan}
+											</span>
+										</div>
+									{:else}
+										<span
+											class="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+										>
+											Belum ada siswa terhubung
+										</span>
+									{/each}
+								</div>
+
+								<div
+									class="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-zinc-400"
+								>
+									<span>Kirim: {formatDate(account.lastPublishedAt)}</span>
+									{#if account.mustChangePassword}
+										<span>Wajib ganti sandi</span>
+									{/if}
+								</div>
+
+								<div
+									class="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5 dark:border-zinc-800"
+								>
+									<button
+										type="button"
+										class="inline-flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+										onclick={() => (konfirmasi = { jenis: 'reset', akun: account })}
+									>
+										<span aria-hidden="true"><Icon name="key" class="h-3.5 w-3.5" /></span>
+										<span>Atur Ulang</span>
+									</button>
+									<form
+										method="POST"
+										action="?/toggle"
+										class="flex-1"
+										use:enhance={track(`toggle:${account.id}`)}
+									>
 										<input type="hidden" name="id" value={account.id} />
 										<button
-											class="inline-flex h-7 items-center rounded-lg px-2 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
 											type="submit"
+											class="inline-flex min-h-10 w-full cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+											disabled={busy === `toggle:${account.id}`}
 										>
 											{account.isActive ? 'Nonaktifkan' : 'Aktifkan'}
 										</button>
 									</form>
-									<form method="POST" action="?/delete">
-										<input type="hidden" name="id" value={account.id} />
-										<button
-											class="inline-flex h-7 items-center rounded-lg px-2 text-[11px] font-semibold text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
-											type="submit"
-											onclick={(event) => {
-												if (
-													!confirmAction(`Hapus akun ${account.nama}? Tautan anak juga dihapus.`)
-												) {
-													event.preventDefault();
-												}
-											}}
-										>
-											Hapus
-										</button>
-									</form>
+									<button
+										type="button"
+										class="inline-flex min-h-10 cursor-pointer items-center justify-center rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40"
+										onclick={() => (konfirmasi = { jenis: 'hapus', akun: account })}
+										aria-label="Hapus akun {account.nama}"
+									>
+										<span aria-hidden="true"><Icon name="del" class="h-3.5 w-3.5" /></span>
+									</button>
 								</div>
-							</td>
-						</tr>
-					{:else}
-						<tr>
-							<td
-								colspan="5"
-								class="py-8 text-center text-xs italic text-slate-500 dark:text-zinc-400"
+							</div>
+						{/each}
+					</div>
+
+					<div
+						class="hidden overflow-x-auto rounded-xl border border-slate-200/80 md:block dark:border-zinc-800"
+					>
+						<table class="w-full border-collapse text-left text-xs">
+							<thead
+								class="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300"
 							>
-								Belum ada akun. Buat dari data wali atau tambahkan manual.
-							</td>
-						</tr>
+								<tr>
+									<th class="px-3.5 py-2.5">Orang Tua / Wali</th>
+									<th class="px-3.5 py-2.5">Siswa Terhubung</th>
+									<th class="px-3.5 py-2.5">Status</th>
+									<th class="px-3.5 py-2.5">Sinkronisasi</th>
+									<th class="px-3.5 py-2.5 text-right">Aksi</th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-slate-200/70 dark:divide-zinc-800">
+								{#each akunHalaman as account (account.id)}
+									<tr class="transition-colors hover:bg-slate-50/70 dark:hover:bg-zinc-800/40">
+										<td class="px-3.5 py-3 align-top">
+											<div class="font-semibold text-slate-900 dark:text-zinc-100">
+												{account.nama}
+											</div>
+											<div class="mt-0.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
+												{account.telepon}
+											</div>
+										</td>
+										<td class="px-3.5 py-3 align-top">
+											{#if account.children.length > 0}
+												<ul class="space-y-1">
+													{#each account.children as child (child.muridId)}
+														<li class="text-slate-800 dark:text-zinc-200">
+															<span class="font-medium">{child.nama}</span>
+															<span class="text-slate-600 dark:text-zinc-400">
+																({child.kelas || '-'} · {child.hubungan})
+															</span>
+														</li>
+													{/each}
+												</ul>
+											{:else}
+												<span
+													class="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+												>
+													Belum terhubung
+												</span>
+											{/if}
+										</td>
+										<td class="px-3.5 py-3 align-top">
+											<span
+												class="inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold {account.isActive
+													? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
+													: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'}"
+											>
+												{account.isActive ? 'Aktif' : 'Nonaktif'}
+											</span>
+											{#if account.mustChangePassword}
+												<div class="mt-1 text-[11px] text-slate-600 dark:text-zinc-400">
+													Wajib ganti sandi
+												</div>
+											{/if}
+										</td>
+										<td
+											class="px-3.5 py-3 align-top text-slate-600 tabular-nums dark:text-zinc-400"
+										>
+											{formatDate(account.lastPublishedAt)}
+										</td>
+										<td class="px-3.5 py-3 align-top text-right">
+											<div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+												<button
+													type="button"
+													class="inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+													onclick={() => (konfirmasi = { jenis: 'reset', akun: account })}
+												>
+													Atur Ulang Sandi
+												</button>
+												<form
+													method="POST"
+													action="?/toggle"
+													use:enhance={track(`toggle:${account.id}`)}
+												>
+													<input type="hidden" name="id" value={account.id} />
+													<button
+														class="inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+														type="submit"
+														disabled={busy === `toggle:${account.id}`}
+													>
+														{account.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+													</button>
+												</form>
+												<button
+													type="button"
+													class="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-700 transition-colors hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 dark:border-rose-900/60 dark:bg-zinc-900 dark:text-rose-400 dark:hover:bg-rose-950/40"
+													onclick={() => (konfirmasi = { jenis: 'hapus', akun: account })}
+													title="Hapus akun {account.nama}"
+													aria-label="Hapus akun {account.nama}"
+												>
+													<span aria-hidden="true"><Icon name="del" class="h-3.5 w-3.5" /></span>
+												</button>
+											</div>
+										</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+
+					{#if totalHalamanAkun > 1}
+						<div class="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+							<span class="text-slate-600 tabular-nums dark:text-zinc-400">
+								Menampilkan {(halamanEfektif - 1) * PER_HALAMAN + 1} sampai
+								{Math.min(halamanEfektif * PER_HALAMAN, akunTersaring.length)} dari
+								{akunTersaring.length} akun
+							</span>
+							<div class="flex items-center gap-1">
+								<button
+									type="button"
+									class="inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-200 px-2.5 font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+									disabled={halamanEfektif <= 1}
+									onclick={() => (halamanAkun = Math.max(1, halamanEfektif - 1))}
+								>
+									Sebelumnya
+								</button>
+								{#each nomorHalaman as item, idx (`${item}-${idx}`)}
+									{#if item === '…'}
+										<span class="px-1.5 text-slate-600 dark:text-zinc-400">…</span>
+									{:else}
+										<button
+											type="button"
+											class="inline-flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg border px-2 font-semibold tabular-nums transition-colors {item ===
+											halamanEfektif
+												? 'border-blue-600 bg-blue-600 text-white'
+												: 'border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+											onclick={() => (halamanAkun = Number(item))}
+										>
+											{item}
+										</button>
+									{/if}
+								{/each}
+								<button
+									type="button"
+									class="inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-200 px-2.5 font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+									disabled={halamanEfektif >= totalHalamanAkun}
+									onclick={() => (halamanAkun = Math.min(totalHalamanAkun, halamanEfektif + 1))}
+								>
+									Berikutnya
+								</button>
+							</div>
+						</div>
+					{/if}
+				{/if}
+			</div>
+		</section>
+
+		<aside
+			class="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 xl:col-span-4 dark:border-zinc-800 dark:bg-zinc-900"
+		>
+			<h2 class="text-base font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+				Tambah Akun Manual
+			</h2>
+			<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-300">
+				Gunakan formulir ini bila nomor HP orang tua belum tercatat pada master data siswa.
+			</p>
+
+			<form method="POST" action="?/create" class="mt-4 space-y-3.5" use:enhance={track('create')}>
+				<div>
+					<label
+						for="portal-telepon"
+						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-200"
+					>
+						Nomor HP Wali atau NIS Siswa
+					</label>
+					<input
+						id="portal-telepon"
+						class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-600 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
+						name="telepon"
+						type="text"
+						inputmode="numeric"
+						placeholder="Contoh: 081234567890 atau NIS 242521221"
+						required
+					/>
+					<p class="mt-1 text-[11px] text-slate-600 dark:text-zinc-400">
+						Kata sandi awal otomatis memakai 6 angka terakhir dari Nomor HP atau NIS di atas.
+					</p>
+				</div>
+
+				<div>
+					<label
+						for="portal-nama"
+						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-200"
+					>
+						Nama Lengkap Orang Tua / Wali
+					</label>
+					<input
+						id="portal-nama"
+						class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-600 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
+						name="nama"
+						type="text"
+						placeholder="Masukkan nama orang tua atau wali"
+						required
+					/>
+				</div>
+
+				<div class="space-y-2">
+					<div class="flex items-center justify-between">
+						<label
+							for="portal-cari-anak"
+							class="text-xs font-semibold text-slate-700 dark:text-zinc-200"
+						>
+							Hubungkan Siswa
+						</label>
+						<span class="text-[11px] font-medium text-slate-600 tabular-nums dark:text-zinc-400">
+							{selectedIds.length} dipilih
+						</span>
+					</div>
+
+					{#if selectedStudents.length > 0}
+						<div
+							class="flex flex-wrap gap-1.5 rounded-xl border border-blue-200/80 bg-blue-50/70 p-2 dark:border-blue-900/60 dark:bg-blue-950/30"
+						>
+							{#each selectedStudents as item (item.id)}
+								<span
+									class="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[11px] font-medium text-slate-800 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100"
+								>
+									<span class="max-w-36 truncate">{item.nama}</span>
+									<button
+										type="button"
+										class="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-300 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+										onclick={() => toggleStudent(item.id, false)}
+										aria-label="Lepas pilihan {item.nama}"
+									>
+										<span aria-hidden="true"><Icon name="close-sm" class="h-3 w-3" /></span>
+									</button>
+								</span>
+							{/each}
+						</div>
+					{/if}
+
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-1">
+						{#if classOptions.length > 0}
+							<div class="relative">
+								<label for="portal-filter-kelas" class="sr-only">Filter kelas siswa</label>
+								<select
+									id="portal-filter-kelas"
+									class="h-9 w-full cursor-pointer appearance-none rounded-xl border border-slate-300 bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+									bind:value={filterKelasMurid}
+								>
+									<option value="semua">Semua kelas</option>
+									{#each classOptions as kls (kls.id)}
+										<option value={kls.nama}>{kls.nama}</option>
+									{/each}
+								</select>
+								<span
+									aria-hidden="true"
+									class="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-slate-600 dark:text-zinc-400"
+								>
+									<Icon name="down" class="h-3.5 w-3.5" />
+								</span>
+							</div>
+						{/if}
+						<input
+							id="portal-cari-anak"
+							class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-600 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
+							type="search"
+							placeholder="Cari nama atau NIS siswa..."
+							bind:value={queryMurid}
+						/>
+					</div>
+
+					<div
+						class="max-h-60 space-y-0.5 overflow-y-auto rounded-xl border border-slate-200/80 bg-slate-50/75 p-2 dark:border-zinc-800 dark:bg-zinc-800/40"
+					>
+						{#each filteredStudents as student (student.id)}
+							<label
+								class="flex cursor-pointer items-start gap-2.5 rounded-lg p-2 text-xs transition-colors hover:bg-white dark:hover:bg-zinc-800"
+							>
+								<input
+									class="checkbox checkbox-sm mt-0.5 cursor-pointer"
+									type="checkbox"
+									checked={selectedIds.includes(student.id)}
+									onchange={(event) => toggleStudent(student.id, event.currentTarget.checked)}
+								/>
+								<span class="min-w-0">
+									<span class="block truncate font-medium text-slate-900 dark:text-zinc-100">
+										{student.nama}
+									</span>
+									<span class="text-[11px] text-slate-600 dark:text-zinc-300">
+										<span class="font-mono">{student.nis}</span> · {student.kelas || 'Tanpa kelas'}
+									</span>
+								</span>
+							</label>
+						{:else}
+							<p class="p-3 text-center text-xs text-slate-600 dark:text-zinc-300">
+								Tidak ada siswa yang sesuai pencarian.
+							</p>
+						{/each}
+					</div>
+
+					{#each selectedIds as id (id)}
+						<input type="hidden" name="muridIds" value={id} />
 					{/each}
-				</tbody>
-			</table>
-		</div>
-	</div>
+				</div>
 
-	<div
-		class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
-	>
-		<h2 class="text-base font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-			Tambah Akun Manual
-		</h2>
-		<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-			Untuk orang tua yang belum punya nomor HP di data wali murid.
-		</p>
-
-		<form method="POST" action="?/create" class="mt-4 space-y-3">
-			<div>
-				<label
-					for="portal-telepon"
-					class="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300"
+				<button
+					class="inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 active:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+					type="submit"
+					disabled={!selectedIds.length || busy === 'create'}
+					aria-disabled={!selectedIds.length || busy === 'create'}
+					title={!selectedIds.length ? 'Pilih minimal satu siswa terlebih dahulu' : undefined}
 				>
-					Nomor HP
-				</label>
-				<input
-					id="portal-telepon"
-					class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-					name="telepon"
-					type="tel"
-					inputmode="tel"
-					placeholder="08xxxxxxxxxx"
-					required
-				/>
-				<p class="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
-					Boleh diawali 62 atau 8; disimpan sebagai 08...
-				</p>
-			</div>
-
-			<div>
-				<label
-					for="portal-nama"
-					class="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300"
-				>
-					Nama Orang Tua/Wali
-				</label>
-				<input
-					id="portal-nama"
-					class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-					name="nama"
-					type="text"
-					placeholder="Nama lengkap"
-					required
-				/>
-			</div>
-
-			<div>
-				<label
-					for="portal-cari-anak"
-					class="mb-1 block text-xs font-medium text-slate-700 dark:text-zinc-300"
-				>
-					Cari Anak
-				</label>
-				<input
-					id="portal-cari-anak"
-					class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-					type="search"
-					placeholder="Nama, NIS, atau kelas"
-					bind:value={query}
-				/>
-			</div>
+					{#if busy === 'create'}
+						<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+						<span>Menyimpan Akun...</span>
+					{:else}
+						<span aria-hidden="true"><Icon name="plus" class="h-4 w-4" /></span>
+						<span>Simpan Akun Orang Tua</span>
+					{/if}
+				</button>
+			</form>
 
 			<div
-				class="max-h-64 space-y-0.5 overflow-y-auto rounded-xl border border-slate-200/80 bg-slate-50/75 p-2 dark:border-zinc-800 dark:bg-zinc-800/40"
+				class="mt-5 rounded-xl border border-slate-200/75 bg-slate-50/70 p-3.5 text-xs text-slate-600 dark:border-zinc-800 dark:bg-zinc-800/40 dark:text-zinc-300"
 			>
-				{#each filteredStudents as student (student.id)}
-					<label
-						class="flex cursor-pointer items-start gap-2 rounded-lg p-2 text-xs transition-colors hover:bg-white dark:hover:bg-zinc-800"
-					>
-						<input
-							class="checkbox checkbox-sm mt-0.5"
-							type="checkbox"
-							checked={selectedIds.includes(student.id)}
-							onchange={(event) => toggleStudent(student.id, event.currentTarget.checked)}
-						/>
-						<span>
-							<span class="font-medium text-slate-900 dark:text-zinc-100">{student.nama}</span>
-							<span class="text-slate-500 dark:text-zinc-400">
-								· {student.nis} · {student.kelas}
-							</span>
-						</span>
-					</label>
-				{:else}
-					<p class="p-3 text-xs italic text-slate-500 dark:text-zinc-400">
-						Tidak ada murid yang cocok.
-					</p>
-				{/each}
+				<p class="font-semibold text-slate-800 dark:text-zinc-100">Cara kerja publikasi</p>
+				<p class="mt-1 leading-relaxed">
+					Setiap publikasi memperbarui data nilai sumatif, rekap ketidakhadiran, jadwal pelajaran,
+					dan catatan wali kelas pada semester aktif. Akun orang tua yang sudah ada tetap aman.
+				</p>
 			</div>
-			{#each selectedIds as id (id)}
-				<input type="hidden" name="muridIds" value={id} />
-			{/each}
-			<p class="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
-				{selectedIds.length} anak dipilih.
-			</p>
-
-			<button
-				class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-500 dark:hover:bg-blue-600"
-				type="submit"
-				disabled={!selectedIds.length}
-			>
-				<Icon name="plus" class="h-4 w-4" />
-				Buat Akun
-			</button>
-		</form>
-
-		<div class="mt-5 border-t border-slate-100 pt-4 text-xs dark:border-zinc-800">
-			<p class="text-slate-500 dark:text-zinc-400">Publikasi terakhir</p>
-			<p class="mt-0.5 font-semibold text-slate-900 tabular-nums dark:text-zinc-100">
-				{formatDate(pageData.lastPublish)}
-			</p>
-			<a
-				class="mt-2 inline-flex items-center gap-1 font-semibold text-blue-600 hover:underline dark:text-blue-400"
-				href={pageData.portalUrl}
-				target="_blank"
-				rel="noreferrer"
-			>
-				Buka portal publik
-				<Icon name="right" class="h-3.5 w-3.5" />
-			</a>
-		</div>
+		</aside>
 	</div>
 </div>
 
-<div class="mt-6 text-xs text-slate-500 dark:text-zinc-400">
-	Data murid, nilai, presensi, jadwal, dan catatan dikirim ulang setiap publikasi. Akun dan password
-	portal tidak dihapus; hanya akun yang dinonaktifkan di sini yang ikut dinonaktifkan di portal.
-</div>
+{#if konfirmasi}
+	<dialog class="modal-open modal" open aria-labelledby="judul-dialog-konfirmasi">
+		<div
+			class="modal-box max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
+		>
+			<div class="flex items-start justify-between gap-3">
+				<div>
+					<h2
+						id="judul-dialog-konfirmasi"
+						class="text-base font-bold text-slate-900 dark:text-zinc-100"
+					>
+						{#if konfirmasi.jenis === 'publikasi'}
+							Publikasikan Data ke Portal Orang Tua?
+						{:else if konfirmasi.jenis === 'reset'}
+							Atur Ulang Kata Sandi {konfirmasi.akun.nama}?
+						{:else}
+							Hapus Akun {konfirmasi.akun.nama}?
+						{/if}
+					</h2>
+					<p class="mt-1 text-xs leading-relaxed text-slate-600 dark:text-zinc-300">
+						{#if konfirmasi.jenis === 'publikasi'}
+							Data nilai, presensi, jadwal pelajaran, dan catatan wali kelas di portal publik akan
+							diperbarui mengikuti semester aktif saat ini ({totalAktif} akun aktif).
+						{:else if konfirmasi.jenis === 'reset'}
+							Kata sandi akun nomor <strong class="font-mono">{konfirmasi.akun.telepon}</strong>
+							akan dikembalikan ke 6 digit terakhir nomor HP, dan orang tua wajib mengganti sandi saat
+							masuk kembali.
+						{:else}
+							Akun nomor <strong class="font-mono">{konfirmasi.akun.telepon}</strong> beserta
+							{konfirmasi.akun.children.length} tautan siswa akan dihapus dari daftar ini.
+						{/if}
+					</p>
+				</div>
+				<button
+					type="button"
+					class="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+					onclick={tutupKonfirmasi}
+					disabled={busy === 'confirm'}
+					aria-label="Tutup dialog konfirmasi"
+				>
+					<span aria-hidden="true"><Icon name="close" class="h-4 w-4" /></span>
+				</button>
+			</div>
+
+			<form
+				method="POST"
+				action={konfirmasi.jenis === 'publikasi'
+					? '?/publish'
+					: konfirmasi.jenis === 'reset'
+						? '?/reset'
+						: '?/delete'}
+				class="mt-5 flex items-center justify-end gap-2"
+				use:enhance={track('confirm', () => {
+					konfirmasi = null;
+				})}
+			>
+				{#if konfirmasi.jenis !== 'publikasi'}
+					<input type="hidden" name="id" value={konfirmasi.akun.id} />
+				{/if}
+				<button
+					type="button"
+					class="inline-flex min-h-9 cursor-pointer items-center justify-center rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+					onclick={tutupKonfirmasi}
+					disabled={busy === 'confirm'}
+				>
+					Batal
+				</button>
+				<button
+					type="submit"
+					class="inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 {konfirmasi.jenis ===
+					'hapus'
+						? 'bg-rose-600 hover:bg-rose-700'
+						: 'bg-blue-600 hover:bg-blue-700'}"
+					disabled={busy === 'confirm'}
+				>
+					{#if busy === 'confirm'}
+						<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+						<span>Memproses...</span>
+					{:else if konfirmasi.jenis === 'publikasi'}
+						<span aria-hidden="true"><Icon name="telegram" class="h-3.5 w-3.5" /></span>
+						<span>Publikasikan Sekarang</span>
+					{:else if konfirmasi.jenis === 'reset'}
+						<span>Atur Ulang Sandi</span>
+					{:else}
+						<span aria-hidden="true"><Icon name="del" class="h-3.5 w-3.5" /></span>
+						<span>Hapus Akun</span>
+					{/if}
+				</button>
+			</form>
+		</div>
+		<form method="dialog" class="modal-backdrop">
+			<button type="button" onclick={tutupKonfirmasi}>Tutup</button>
+		</form>
+	</dialog>
+{/if}

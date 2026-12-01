@@ -7,6 +7,8 @@
 		open?: boolean;
 		onSuccess?: () => void;
 		adaDataDapodik?: boolean;
+		kelasId?: number | null;
+		kelasLabel?: string | null;
 		groupKey?: string | null;
 		groupLabel?: string | null;
 	}
@@ -15,6 +17,8 @@
 		open = $bindable(false),
 		onSuccess,
 		adaDataDapodik = false,
+		kelasId = null,
+		kelasLabel = null,
 		groupKey = null,
 		groupLabel = null
 	}: Props = $props();
@@ -163,10 +167,16 @@
 					open = false;
 				}}
 			>
-				{#if groupKey}
+				{#if kelasId}
+					<input type="hidden" name="kelasId" value={kelasId} />
+				{:else if groupKey}
 					<input type="hidden" name="groupKey" value={groupKey} />
 				{/if}
-				{#if groupLabel}
+				{#if kelasLabel}
+					<p class="mb-2 text-xs text-slate-600 dark:text-zinc-400">
+						Kelas tujuan: <strong class="text-slate-900 dark:text-zinc-100">{kelasLabel}</strong>
+					</p>
+				{:else if groupLabel}
 					<p class="mb-2 text-xs text-slate-600 dark:text-zinc-400">
 						Target kelompok: <strong class="text-slate-900 dark:text-zinc-100">{groupLabel}</strong>
 					</p>

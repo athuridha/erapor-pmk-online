@@ -2,6 +2,7 @@ import db from '$lib/server/db';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { normMapelName, pilihIndukPembelajaran } from '$lib/server/dapodik';
 import { isSmkJenjang } from '$lib/rapor-kelompok';
+import { compareNamaKelas, parseKelasKelompok } from '$lib/tingkat';
 import {
 	canManageKelasMapel,
 	resolveActionTargetKelas,
@@ -85,12 +86,17 @@ export async function load({ depends, url, parent }) {
 	depends('app:mapel');
 	await ensureMataPelajaranKategoriSchema();
 	const { kelasAktif, daftarKelas, user, sekolah } = await parent();
-	const daftarKelasEntries =
-		(daftarKelas as Array<{ id: number; nama: string; fase?: string | null }> | undefined) ?? [];
+	const daftarKelasEntries = [
+		...((daftarKelas as Array<{ id: number; nama: string; fase?: string | null }> | undefined) ??
+			[])
+	].sort((a, b) => compareNamaKelas(a.nama, b.nama));
 
 	const requestedKey = url.searchParams.get('kelompok')?.trim() || null;
 	const fromQuery = url.searchParams.get('kelas_id');
-	const requestedKelasId = fromQuery ? Number(fromQuery) : null;
+	const requestedKelasId =
+		fromQuery && Number.isInteger(Number(fromQuery)) && Number(fromQuery) > 0
+			? Number(fromQuery)
+			: null;
 
 	const { kelompokList, selectedGroup } = resolvePageKelompok({
 		daftarKelas: daftarKelasEntries,
@@ -99,17 +105,24 @@ export async function load({ depends, url, parent }) {
 		activeKelasId: kelasAktif?.id ?? null
 	});
 
-	const groupKelasIds = selectedGroup?.kelasIds ?? [];
-	const preferredKelasId =
-		kelasAktif?.id && groupKelasIds.includes(kelasAktif.id)
-			? kelasAktif.id
-			: (groupKelasIds[0] ?? null);
-	const kelasId = preferredKelasId;
+	const selectedKelas =
+		(requestedKelasId ? daftarKelasEntries.find((k) => k.id === requestedKelasId) : null) ??
+		(requestedKey && selectedGroup
+			? daftarKelasEntries.find((k) => k.id === selectedGroup.kelasIds[0])
+			: null) ??
+		(kelasAktif?.id ? daftarKelasEntries.find((k) => k.id === kelasAktif.id) : null) ??
+		daftarKelasEntries[0] ??
+		null;
 
-	let mapel = groupKelasIds.length
+	const kelasId = selectedKelas?.id ?? null;
+	const activeGroup = selectedKelas
+		? (kelompokList.find((g) => g.kelasIds.includes(selectedKelas.id)) ?? selectedGroup)
+		: selectedGroup;
+
+	let mapel = kelasId
 		? await db.query.tableMataPelajaran.findMany({
 				where: and(
-					inArray(tableMataPelajaran.kelasId, groupKelasIds),
+					eq(tableMataPelajaran.kelasId, kelasId),
 					eq(tableMataPelajaran.kategori, 'intrakurikuler')
 				)
 			})
@@ -126,14 +139,18 @@ export async function load({ depends, url, parent }) {
 	if (needsMapelFilter(u, kelasId)) {
 		if (u.id) {
 			try {
-				const akses = await getAksesMapelUser({
-					id: u.id,
-					pegawaiId: u.pegawaiId,
-					mataPelajaranId: u.mataPelajaranId
-				});
+				const akses = await getAksesMapelUser(
+					{
+						id: u.id,
+						pegawaiId: u.pegawaiId,
+						mataPelajaranId: u.mataPelajaranId
+					},
+					kelasId
+				);
 				mapel = mapel.filter(
 					(m) =>
 						akses.ids.has(m.id) ||
+						akses.names.has(normMapelName(m.nama)) ||
 						(m.pengampuId != null && u.pegawaiId != null && m.pengampuId === u.pegawaiId)
 				);
 			} catch (err) {
@@ -156,34 +173,9 @@ export async function load({ depends, url, parent }) {
 		}
 	}
 
-	// Representative deduplication across parallel classes in this grade+major group.
-	const sortedRaw = [...mapel].sort((a, b) => {
-		const aPrimary = a.kelasId === preferredKelasId ? 0 : 1;
-		const bPrimary = b.kelasId === preferredKelasId ? 0 : 1;
-		return aPrimary - bPrimary || a.id - b.id;
-	});
-
-	const seenNormNames = new Set<string>();
-	const kelasIdsByNormName = new Map<string, Set<number>>();
-	const repMapel: typeof mapel = [];
-	const repByKelas = new Map<string, typeof mapel>();
-	for (const item of sortedRaw) {
-		if (AGAMA_VARIANT_NAME_SET.has(item.nama) || PKS_VARIANT_NAME_SET.has(item.nama)) continue;
-		const norm = normMapelName(item.nama);
-		let kSet = kelasIdsByNormName.get(norm);
-		if (!kSet) {
-			kSet = new Set<number>();
-			kelasIdsByNormName.set(norm, kSet);
-		}
-		kSet.add(item.kelasId);
-		const existingGroup = repByKelas.get(norm) ?? [];
-		existingGroup.push(item);
-		repByKelas.set(norm, existingGroup);
-		if (!seenNormNames.has(norm)) {
-			seenNormNames.add(norm);
-			repMapel.push(item);
-		}
-	}
+	const repMapel = mapel.filter(
+		(item) => !AGAMA_VARIANT_NAME_SET.has(item.nama) && !PKS_VARIANT_NAME_SET.has(item.nama)
+	);
 
 	// Build agama & PKS parent-to-variant maps anchored on the representative class.
 	const agamaParentToVariantMap = new Map<number, number>();
@@ -291,12 +283,10 @@ export async function load({ depends, url, parent }) {
 			: pksParentToVariantMap.has(item.id)
 				? pksParentToVariantMap.get(item.id)
 				: item.id;
-		const norm = normMapelName(item.nama);
 		return {
 			...item,
 			tpCount: tpCountByMapelId.get(editTpMapelId ?? item.id) ?? 0,
-			editTpMapelId,
-			kelasTersediaCount: kelasIdsByNormName.get(norm)?.size ?? 1
+			editTpMapelId
 		};
 	});
 
@@ -346,15 +336,8 @@ export async function load({ depends, url, parent }) {
 		);
 	});
 
-	let canManageGroup = isAdminUser(u);
-	if (!canManageGroup && groupKelasIds.length > 0) {
-		for (const gKelasId of groupKelasIds) {
-			if (await canManageKelasMapel(u, gKelasId)) {
-				canManageGroup = true;
-				break;
-			}
-		}
-	}
+	const canManageGroup =
+		isAdminUser(u) || (kelasId ? await canManageKelasMapel(u, kelasId) : false);
 
 	const [referensiDapodik, pembelajaranDapodik] = await Promise.all([
 		db.query.tableDapodikMataPelajaran.findFirst({ columns: { mataPelajaranId: true } }),
@@ -364,11 +347,14 @@ export async function load({ depends, url, parent }) {
 
 	return {
 		kelasId,
+		daftarKelas: daftarKelasEntries,
+		selectedKelas,
+		selectedKelasInfo: selectedKelas ? parseKelasKelompok(selectedKelas.nama) : null,
 		mapel: { daftarMapel },
 		adaDataDapodik,
 		kelompokList,
-		selectedGroupKey: selectedGroup?.key ?? null,
-		selectedGroup,
+		selectedGroupKey: activeGroup?.key ?? null,
+		selectedGroup: activeGroup,
 		canManageGroup,
 		isSmk: isSmkJenjang(
 			(sekolah as { jenjangVariant?: string | null } | null)?.jenjangVariant,
@@ -404,12 +390,14 @@ export const actions = {
 		if (!sekolahId) return fail(400, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
 
 		const formData = await request.formData();
+		const formKelasId = Number(formData.get('kelasId') ?? '') || null;
 		const groupKey = String(formData.get('groupKey') ?? '').trim() || null;
 		const { selectedGroup, targetKelasIds, manageableKelasIds } = await resolveActionTargetKelas({
 			sekolahId,
 			user,
 			cookies,
-			groupKey
+			groupKey,
+			kelasId: formKelasId
 		});
 		if (!targetKelasIds.length) {
 			return fail(400, { fail: 'Pilih kelompok kelas atau kelas aktif terlebih dahulu.' });
@@ -845,12 +833,14 @@ export const actions = {
 		if (!sekolahId) return fail(400, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
 
 		const formData = await request.formData();
+		const formKelasId = Number(formData.get('kelasId') ?? '') || null;
 		const groupKey = String(formData.get('groupKey') ?? '').trim() || null;
 		const { selectedGroup, targetKelasIds, manageableKelasIds } = await resolveActionTargetKelas({
 			sekolahId,
 			user,
 			cookies,
-			groupKey
+			groupKey,
+			kelasId: formKelasId
 		});
 		if (!targetKelasIds.length) {
 			return fail(400, { fail: 'Pilih kelompok kelas atau kelas aktif terlebih dahulu.' });
@@ -879,12 +869,14 @@ export const actions = {
 		if (!sekolahId) return fail(400, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
 
 		const formData = await request.formData();
+		const formKelasId = Number(formData.get('kelasId') ?? '') || null;
 		const groupKey = String(formData.get('groupKey') ?? '').trim() || null;
 		const { selectedGroup, targetKelasIds, manageableKelasIds } = await resolveActionTargetKelas({
 			sekolahId,
 			user,
 			cookies,
-			groupKey
+			groupKey,
+			kelasId: formKelasId
 		});
 		if (!targetKelasIds.length) {
 			return fail(400, { fail: 'Pilih kelompok kelas atau kelas aktif terlebih dahulu.' });
@@ -911,16 +903,18 @@ export const actions = {
 		if (!sekolahId) return fail(400, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
 
 		const formData = await request.formData();
+		const formKelasId = Number(formData.get('kelasId') ?? '') || null;
 		const groupKey = String(formData.get('groupKey') ?? '').trim() || null;
 
 		let targetKelasIds: number[] = [];
 		let selectedLabel: string | null = null;
-		if (groupKey) {
+		if (formKelasId || groupKey) {
 			const resolved = await resolveActionTargetKelas({
 				sekolahId,
 				user,
 				cookies,
-				groupKey
+				groupKey,
+				kelasId: formKelasId
 			});
 			if (!resolved.targetKelasIds.length) {
 				return fail(400, { fail: 'Kelompok kelas tidak ditemukan.' });

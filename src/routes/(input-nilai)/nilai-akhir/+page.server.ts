@@ -12,6 +12,7 @@ import {
 } from '$lib/server/db/schema';
 import { sanitizeDimensionList } from '$lib/kokurikuler';
 import { relevanMapelUntukMurid } from '$lib/server/mapel-picker';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray, or } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
@@ -99,7 +100,11 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 
 	const muridRecords = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true, agama: true },
-		where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasAktif.id)),
+		where: and(
+			eq(tableMurid.sekolahId, sekolahId),
+			eq(tableMurid.kelasId, kelasAktif.id),
+			muridAktifDiKelas()
+		),
 		orderBy: asc(tableMurid.nama)
 	});
 

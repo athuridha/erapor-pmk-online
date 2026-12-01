@@ -95,7 +95,8 @@ export async function loadEkstrakurikulerAnggota(params: {
 					and(
 						eq(tableMurid.sekolahId, sekolahId),
 						inArray(tableMurid.kelasId, kelasIds),
-						eq(tableMurid.status, 'aktif')
+						eq(tableMurid.status, 'aktif'),
+						eq(tableMurid.belumAdaKelas, false)
 					)
 				)
 				.orderBy(asc(tableKelas.nama), asc(tableMurid.nama))
@@ -301,7 +302,8 @@ export async function resolveEkstrakurikulerPeserta(params: {
 		.where(
 			and(
 				eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikuler.id),
-				eq(tableMurid.status, 'aktif')
+				eq(tableMurid.status, 'aktif'),
+				eq(tableMurid.belumAdaKelas, false)
 			)
 		)
 		.orderBy(asc(tableKelas.nama), asc(tableMurid.nama));
@@ -320,7 +322,13 @@ export async function resolveEkstrakurikulerPeserta(params: {
 			})
 			.from(tableMurid)
 			.innerJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
-			.where(and(eq(tableMurid.kelasId, ekstrakurikuler.kelasId), eq(tableMurid.status, 'aktif')))
+			.where(
+				and(
+					eq(tableMurid.kelasId, ekstrakurikuler.kelasId),
+					eq(tableMurid.status, 'aktif'),
+					eq(tableMurid.belumAdaKelas, false)
+				)
+			)
 			.orderBy(asc(tableMurid.nama));
 		return fallback;
 	}
@@ -333,7 +341,11 @@ export async function resolveEkstrakurikulerPeserta(params: {
 
 	const classRows = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true },
-		where: and(eq(tableMurid.kelasId, kelasId), eq(tableMurid.status, 'aktif')),
+		where: and(
+			eq(tableMurid.kelasId, kelasId),
+			eq(tableMurid.status, 'aktif'),
+			eq(tableMurid.belumAdaKelas, false)
+		),
 		orderBy: asc(tableMurid.nama)
 	});
 	return classRows.map((r) => ({ id: r.id, nama: r.nama, kelasNama: null }));

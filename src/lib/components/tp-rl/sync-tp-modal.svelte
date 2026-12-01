@@ -2,9 +2,11 @@
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import type { MapelKelasDiampu } from '$lib/server/mapel-tp';
+	import { compareNamaKelas } from '$lib/tingkat';
 
 	interface Props {
 		isOpen: boolean;
+		currentMapelId: number;
 		mapelNama: string;
 		mapelKelasNama: string;
 		tpCount: number;
@@ -15,6 +17,7 @@
 
 	let {
 		isOpen = false,
+		currentMapelId,
 		mapelNama,
 		mapelKelasNama,
 		tpCount,
@@ -23,25 +26,59 @@
 		onSuccess
 	}: Props = $props();
 
+	let sourceMapelId = $state<number>(0);
 	let selectedIds = $state<number[]>([]);
 	let mode = $state<'replace' | 'merge'>('replace');
 	let submitting = $state(false);
 
-	// Inisialisasi: otomatis centang semua kelas diampu lain saat modal terbuka
-	$effect(() => {
-		if (isOpen) {
-			selectedIds = kelasDiampuLain.map((k) => k.mapelId);
-			submitting = false;
+	const semuaKelas = $derived.by(() => {
+		const rows: Array<{ mapelId: number; kelasNama: string; tpCount: number }> = [
+			{ mapelId: currentMapelId, kelasNama: mapelKelasNama, tpCount }
+		];
+		for (const item of kelasDiampuLain) {
+			if (item.mapelId === currentMapelId) continue;
+			rows.push({
+				mapelId: item.mapelId,
+				kelasNama: item.kelasNama,
+				tpCount: item.tpCount
+			});
 		}
+		return rows.sort((a, b) => compareNamaKelas(a.kelasNama, b.kelasNama));
 	});
 
+	const sourceCandidates = $derived(semuaKelas.filter((k) => k.tpCount > 0));
+	const activeSource = $derived(
+		semuaKelas.find((k) => k.mapelId === sourceMapelId) ?? sourceCandidates[0] ?? semuaKelas[0]
+	);
+	const targetOptions = $derived(
+		semuaKelas.filter((k) => k.mapelId !== (activeSource?.mapelId ?? currentMapelId))
+	);
+
+	// Saat modal dibuka: pilih kelas aktif bila punya TP, atau otomatis pilih kelas lain yang sudah punya TP.
+	let prevOpen = false;
+	$effect(() => {
+		if (isOpen && !prevOpen) {
+			const preferredSource =
+				tpCount > 0 ? currentMapelId : (sourceCandidates[0]?.mapelId ?? currentMapelId);
+			sourceMapelId = preferredSource;
+			selectedIds = semuaKelas.filter((k) => k.mapelId !== preferredSource).map((k) => k.mapelId);
+			submitting = false;
+		}
+		prevOpen = isOpen;
+	});
+
+	function handleSourceChange(nextSourceId: number) {
+		sourceMapelId = nextSourceId;
+		selectedIds = semuaKelas.filter((k) => k.mapelId !== nextSourceId).map((k) => k.mapelId);
+	}
+
 	const allSelected = $derived(
-		kelasDiampuLain.length > 0 && selectedIds.length === kelasDiampuLain.length
+		targetOptions.length > 0 && selectedIds.length === targetOptions.length
 	);
 
 	function toggleSelectAll(checked: boolean) {
 		if (checked) {
-			selectedIds = kelasDiampuLain.map((k) => k.mapelId);
+			selectedIds = targetOptions.map((k) => k.mapelId);
 		} else {
 			selectedIds = [];
 		}
@@ -69,11 +106,10 @@
 						class="flex items-center gap-2 text-base font-semibold tracking-tight text-slate-900 dark:text-zinc-100"
 					>
 						<Icon name="repeat" class="h-4 w-4 text-blue-600 dark:text-blue-400" />
-						Sinkronkan TP ke Semua Kelas
+						Clone / Sinkronkan TP Antar Kelas
 					</h3>
 					<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-						Salin seluruh Tujuan Pembelajaran <strong>{mapelNama}</strong> dari kelas sumber ke kelas
-						lain yang Anda ampu.
+						Salin penuh Tujuan Pembelajaran <strong>{mapelNama}</strong> dari kelas sumber ke kelas lainnya.
 					</p>
 				</div>
 				<button
@@ -88,27 +124,22 @@
 			</div>
 
 			<div class="mt-4 space-y-4">
-				<!-- Info Sumber -->
-				<div
-					class="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-800/50"
-				>
-					<div>
-						<span class="text-slate-500 dark:text-zinc-400">Kelas Sumber:</span>
-						<strong class="ml-1 text-slate-900 dark:text-zinc-100">{mapelKelasNama}</strong>
-					</div>
-					<span
-						class="inline-flex items-center rounded-full border border-blue-200/80 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
+				{#if sourceCandidates.length === 0}
+					<div
+						class="flex items-center gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
 					>
-						{tpCount} Tujuan Pembelajaran
-					</span>
-				</div>
-
-				{#if kelasDiampuLain.length === 0}
+						<Icon name="info" class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+						<span
+							>Belum ada kelas yang memiliki Tujuan Pembelajaran untuk mata pelajaran ini. Buat TP
+							terlebih dahulu pada salah satu kelas.</span
+						>
+					</div>
+				{:else if targetOptions.length === 0}
 					<div
 						class="flex items-center gap-2.5 rounded-xl border border-blue-200/80 bg-blue-50/80 px-3.5 py-2.5 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200"
 					>
 						<Icon name="info" class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-						<span>Tidak ditemukan kelas lain yang Anda ampu untuk mata pelajaran ini.</span>
+						<span>Tidak ditemukan kelas tujuan lain untuk mata pelajaran ini.</span>
 					</div>
 				{:else}
 					<FormEnhance
@@ -118,107 +149,155 @@
 						onsuccess={({ data }) => onSuccess(data)}
 						submitStateChange={(val) => (submitting = val)}
 					>
-						<!-- Opsi Pilihan Kelas Tujuan -->
-						<div class="space-y-2">
-							<div class="flex items-center justify-between">
-								<span class="text-xs font-semibold text-slate-800 dark:text-zinc-200">
-									Pilih Kelas Tujuan ({selectedIds.length} dari {kelasDiampuLain.length} kelas):
-								</span>
-								<button
-									type="button"
-									class="rounded-lg px-2 py-1 text-[11px] font-medium text-blue-600 transition-colors hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
-									onclick={() => toggleSelectAll(!allSelected)}
-								>
-									{allSelected ? 'Hapus Pilihan' : 'Pilih Semua'}
-								</button>
-							</div>
+						<input
+							type="hidden"
+							name="sourceMapelId"
+							value={activeSource?.mapelId ?? currentMapelId}
+						/>
+						{#each selectedIds as targetId (targetId)}
+							<input type="hidden" name="targetMapelIds" value={targetId} />
+						{/each}
+						<input type="hidden" name="mode" value={mode} />
 
-							<div
-								class="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200/80 bg-slate-50/40 p-2 dark:border-zinc-800 dark:bg-zinc-900/50"
-							>
-								{#each kelasDiampuLain as target (target.mapelId)}
-									{@const isChecked = selectedIds.includes(target.mapelId)}
-									<label
-										class="flex cursor-pointer items-center justify-between rounded-lg border p-2 transition-colors {isChecked
-											? 'border-blue-200 bg-blue-50/75 dark:border-blue-900/60 dark:bg-blue-950/35'
-											: 'border-transparent hover:bg-slate-100/70 dark:hover:bg-zinc-800/60'}"
+						<div class="space-y-4">
+							<!-- Pilihan Kelas Sumber -->
+							<div class="space-y-1.5">
+								<label
+									for="sync-source-select"
+									class="block text-xs font-semibold text-slate-800 dark:text-zinc-200"
+								>
+									Kelas Sumber (TP yang akan disalin):
+								</label>
+								<div class="relative flex items-center">
+									<select
+										id="sync-source-select"
+										class="h-9 w-full cursor-pointer appearance-none rounded-xl border border-slate-300 bg-white pr-8 pl-3 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+										value={String(activeSource?.mapelId ?? currentMapelId)}
+										onchange={(e) =>
+											handleSourceChange(Number((e.currentTarget as HTMLSelectElement).value))}
 									>
-										<div class="flex items-center gap-2.5">
-											<input
-												type="checkbox"
-												name="targetMapelIds"
-												value={target.mapelId}
-												checked={isChecked}
-												onchange={() => toggleId(target.mapelId)}
-												class="checkbox checkbox-sm rounded border-[#7e8b9b] checked:border-blue-600 checked:bg-blue-600 checked:text-white dark:border-zinc-600"
-											/>
-											<span class="text-xs font-semibold text-slate-800 dark:text-zinc-100">
-												{target.kelasNama}
-											</span>
-										</div>
-										<span class="text-[11px]">
-											{#if target.tpCount > 0}
-												<span class="font-medium text-emerald-600 dark:text-emerald-400"
-													>{target.tpCount} TP ada</span
-												>
-											{:else}
-												<span class="text-slate-400 dark:text-zinc-500">Belum ada TP</span>
-											{/if}
-										</span>
-									</label>
-								{/each}
+										{#each sourceCandidates as src (src.mapelId)}
+											<option value={String(src.mapelId)}>
+												{src.kelasNama} ({src.tpCount} Tujuan Pembelajaran){src.mapelId ===
+												currentMapelId
+													? ' - Kelas dibuka'
+													: ''}
+											</option>
+										{/each}
+									</select>
+									<span
+										aria-hidden="true"
+										class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+									>
+										<Icon name="down" class="h-3.5 w-3.5" />
+									</span>
+								</div>
 							</div>
-						</div>
 
-						<!-- Opsi Mode Sinkronisasi -->
-						<div class="space-y-2 border-t border-slate-200/70 pt-3 dark:border-zinc-800">
-							<span class="block text-xs font-semibold text-slate-800 dark:text-zinc-200"
-								>Metode Sinkronisasi:</span
-							>
-							<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-								<label
-									class="flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 text-xs transition-colors {mode ===
-									'replace'
-										? 'border-blue-500 bg-blue-50/75 text-blue-900 dark:border-blue-600 dark:bg-blue-950/40 dark:text-blue-200'
-										: 'border-slate-200/80 text-slate-700 hover:bg-slate-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800/50'}"
-								>
-									<input
-										type="radio"
-										name="mode"
-										value="replace"
-										checked={mode === 'replace'}
-										onchange={() => (mode = 'replace')}
-										class="radio radio-xs mt-0.5 border-[#7e8b9b] text-blue-600 checked:border-blue-600 checked:bg-blue-600 dark:border-zinc-600"
-									/>
-									<div>
-										<div class="font-semibold">Timpa / Gantikan</div>
-										<div class="mt-0.5 text-[11px] leading-snug font-normal opacity-80">
-											Ganti seluruh TP kelas tujuan agar identik dengan kelas ini.
-										</div>
-									</div>
-								</label>
+							<!-- Pilihan Kelas Tujuan -->
+							<div class="space-y-2">
+								<div class="flex items-center justify-between">
+									<span class="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+										Pilih Kelas Tujuan ({selectedIds.length} dari {targetOptions.length} kelas):
+									</span>
+									<button
+										type="button"
+										class="rounded-lg px-2 py-1 text-[11px] font-medium text-blue-600 transition-colors hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
+										onclick={() => toggleSelectAll(!allSelected)}
+									>
+										{allSelected ? 'Hapus Pilihan' : 'Pilih Semua'}
+									</button>
+								</div>
 
-								<label
-									class="flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 text-xs transition-colors {mode ===
-									'merge'
-										? 'border-blue-500 bg-blue-50/75 text-blue-900 dark:border-blue-600 dark:bg-blue-950/40 dark:text-blue-200'
-										: 'border-slate-200/80 text-slate-700 hover:bg-slate-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800/50'}"
+								<div
+									class="max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200/80 bg-slate-50/40 p-2 dark:border-zinc-800 dark:bg-zinc-900/50"
 								>
-									<input
-										type="radio"
-										name="mode"
-										value="merge"
-										checked={mode === 'merge'}
-										onchange={() => (mode = 'merge')}
-										class="radio radio-xs mt-0.5 border-[#7e8b9b] text-blue-600 checked:border-blue-600 checked:bg-blue-600 dark:border-zinc-600"
-									/>
-									<div>
-										<div class="font-semibold">Gabungkan</div>
-										<div class="mt-0.5 text-[11px] leading-snug font-normal opacity-80">
-											Hanya tambahkan TP yang belum ada di kelas tujuan.
+									{#each targetOptions as target (target.mapelId)}
+										{@const isChecked = selectedIds.includes(target.mapelId)}
+										<label
+											class="flex cursor-pointer items-center justify-between rounded-lg border p-2 transition-colors {isChecked
+												? 'border-blue-200 bg-blue-50/75 dark:border-blue-900/60 dark:bg-blue-950/35'
+												: 'border-transparent hover:bg-slate-100/70 dark:hover:bg-zinc-800/60'}"
+										>
+											<div class="flex items-center gap-2.5">
+												<input
+													type="checkbox"
+													checked={isChecked}
+													onchange={() => toggleId(target.mapelId)}
+													class="checkbox checkbox-sm rounded border-[#7e8b9b] checked:border-blue-600 checked:bg-blue-600 checked:text-white dark:border-zinc-600"
+												/>
+												<span class="text-xs font-semibold text-slate-800 dark:text-zinc-100">
+													{target.kelasNama}
+													{#if target.mapelId === currentMapelId}
+														<span
+															class="ml-1 text-[10px] font-normal text-blue-600 dark:text-blue-400"
+															>(Kelas dibuka)</span
+														>
+													{/if}
+												</span>
+											</div>
+											<span class="text-[11px]">
+												{#if target.tpCount > 0}
+													<span class="font-medium text-emerald-600 dark:text-emerald-400"
+														>{target.tpCount} TP ada</span
+													>
+												{:else}
+													<span class="text-slate-400 dark:text-zinc-500">Belum ada TP</span>
+												{/if}
+											</span>
+										</label>
+									{/each}
+								</div>
+							</div>
+
+							<!-- Metode Sinkronisasi -->
+							<div class="space-y-2 border-t border-slate-200/70 pt-3 dark:border-zinc-800">
+								<span class="block text-xs font-semibold text-slate-800 dark:text-zinc-200"
+									>Metode Clone:</span
+								>
+								<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+									<label
+										class="flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 text-xs transition-colors {mode ===
+										'replace'
+											? 'border-blue-500 bg-blue-50/75 text-blue-900 dark:border-blue-600 dark:bg-blue-950/40 dark:text-blue-200'
+											: 'border-slate-200/80 text-slate-700 hover:bg-slate-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800/50'}"
+									>
+										<input
+											type="radio"
+											value="replace"
+											checked={mode === 'replace'}
+											onchange={() => (mode = 'replace')}
+											class="radio radio-xs mt-0.5 border-[#7e8b9b] text-blue-600 checked:border-blue-600 checked:bg-blue-600 dark:border-zinc-600"
+										/>
+										<div>
+											<div class="font-semibold">Clone Penuh (Timpa)</div>
+											<div class="mt-0.5 text-[11px] leading-snug font-normal opacity-80">
+												Samakan seluruh isi, urutan, teknik, dan bobot TP dengan kelas sumber.
+											</div>
 										</div>
-									</div>
-								</label>
+									</label>
+
+									<label
+										class="flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 text-xs transition-colors {mode ===
+										'merge'
+											? 'border-blue-500 bg-blue-50/75 text-blue-900 dark:border-blue-600 dark:bg-blue-950/40 dark:text-blue-200'
+											: 'border-slate-200/80 text-slate-700 hover:bg-slate-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-800/50'}"
+									>
+										<input
+											type="radio"
+											value="merge"
+											checked={mode === 'merge'}
+											onchange={() => (mode = 'merge')}
+											class="radio radio-xs mt-0.5 border-[#7e8b9b] text-blue-600 checked:border-blue-600 checked:bg-blue-600 dark:border-zinc-600"
+										/>
+										<div>
+											<div class="font-semibold">Gabungkan</div>
+											<div class="mt-0.5 text-[11px] leading-snug font-normal opacity-80">
+												Tambahkan TP yang belum ada tanpa menghapus TP ekstra di kelas tujuan.
+											</div>
+										</div>
+									</label>
+								</div>
 							</div>
 						</div>
 					</FormEnhance>
@@ -240,14 +319,17 @@
 					type="submit"
 					form="form-sync-tp"
 					class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-medium text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-					disabled={submitting || selectedIds.length === 0 || tpCount === 0}
+					disabled={submitting ||
+						selectedIds.length === 0 ||
+						sourceCandidates.length === 0 ||
+						(activeSource?.tpCount ?? 0) === 0}
 				>
 					{#if submitting}
 						<span class="loading loading-spinner loading-xs"></span>
 						<span>Menyinkronkan…</span>
 					{:else}
 						<Icon name="repeat" class="h-3.5 w-3.5" />
-						<span>Sinkronkan ke {selectedIds.length} Kelas</span>
+						<span>Clone ke {selectedIds.length} Kelas</span>
 					{/if}
 				</button>
 			</div>

@@ -11,6 +11,7 @@ import {
 	tableAsesmenEkstrakurikuler
 } from '$lib/server/db/schema';
 import { canAccessKelas } from '$lib/server/kelas-akses';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { isKeluargaAgama, isKeluargaPks } from '$lib/server/mapel-picker';
 import { konfigurasiNilaiDariSekolah, nilaiSumatifEfektif } from '$lib/server/nilai-sumatif';
 import { sanitizeDimensionList } from '$lib/kokurikuler';
@@ -126,7 +127,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	try {
 		if (kelasIdNum) {
 			const mrd = await db.query.tableMurid.findMany({
-				where: eq(tableMurid.kelasId, kelasIdNum),
+				where: and(eq(tableMurid.kelasId, kelasIdNum), muridAktifDiKelas()),
 				columns: { id: true, nama: true, agama: true },
 				orderBy: [asc(tableMurid.nama)]
 			});

@@ -1280,9 +1280,30 @@ export async function hapusMasterData(
 			const [{ n } = { n: 0 }] = await db
 				.select({ n: count() })
 				.from(tableMurid)
-				.where(eq(tableMurid.kelasId, id));
+				.where(and(eq(tableMurid.kelasId, id), eq(tableMurid.belumAdaKelas, false)));
 			if (n > 0) {
 				return { fail: `Kelas masih memiliki ${n} murid. Pindahkan muridnya lebih dulu.` };
+			}
+			const [{ n: nBelumAdaKelas } = { n: 0 }] = await db
+				.select({ n: count() })
+				.from(tableMurid)
+				.where(and(eq(tableMurid.kelasId, id), eq(tableMurid.belumAdaKelas, true)));
+			if (nBelumAdaKelas > 0) {
+				const [penggantiMurid] = await db
+					.select({ id: tableKelas.id })
+					.from(tableKelas)
+					.where(and(eq(tableKelas.sekolahId, sekolahId), ne(tableKelas.id, id)))
+					.orderBy(asc(tableKelas.nama))
+					.limit(1);
+				if (!penggantiMurid) {
+					return {
+						fail: 'Kelas tidak bisa dihapus karena masih menjadi acuan siswa yang belum memiliki kelas.'
+					};
+				}
+				await db
+					.update(tableMurid)
+					.set({ kelasId: penggantiMurid.id })
+					.where(and(eq(tableMurid.kelasId, id), eq(tableMurid.belumAdaKelas, true)));
 			}
 			const [{ n: nMapel } = { n: 0 }] = await db
 				.select({ n: count() })

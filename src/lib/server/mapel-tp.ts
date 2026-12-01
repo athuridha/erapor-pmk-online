@@ -1,14 +1,24 @@
 import db from '$lib/server/db';
+import { insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import {
-	tableMataPelajaran,
-	tableTujuanPembelajaran,
-	tableKelas,
 	tableAsesmenFormatif,
 	tableAsesmenSumatifTujuan,
-	tableJurnalMengajar
+	tableAuthUserKelas,
+	tableJurnalMengajar,
+	tableKelas,
+	tableMataPelajaran,
+	tableTujuanPembelajaran
 } from '$lib/server/db/schema';
-import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
+import { normMapelName } from '$lib/server/dapodik';
+import { kelasKontenSet } from '$lib/server/kelas-akses';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
+import { ensureAgamaMapelForClasses } from '$lib/server/mapel-agama';
+import { ensurePksMapelForClasses } from '$lib/server/mapel-pks';
+import { planTpSync, tpEntryKey } from '$lib/server/tp-sync-plan';
+import { agamaMapelNames, pksMapelNames } from '$lib/statics';
+import { compareNamaKelas } from '$lib/tingkat';
+import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
+import { isAdminUser } from '../../routes/pengguna/permissions';
 
 export type MapelKelasDiampu = {
 	mapelId: number;
@@ -17,9 +27,12 @@ export type MapelKelasDiampu = {
 	tpCount: number;
 };
 
+const AGAMA_NAME_SET = new Set<string>(agamaMapelNames);
+const PKS_NAME_SET = new Set<string>(pksMapelNames);
+
 /**
- * Mencari seluruh kelas lain yang diampu oleh guru (atau tersedia untuk admin)
- * yang memiliki mata pelajaran yang sama (nama sama).
+ * Mencari seluruh kelas lain pada semester yang sama yang diampu guru (atau
+ * seluruh kelas di sekolah untuk admin/kepala sekolah) dengan mata pelajaran sama.
  */
 export async function getKelasDiampuLainForMapel(
 	mapelId: number,
@@ -29,6 +42,8 @@ export async function getKelasDiampuLainForMapel(
 				type?: string;
 				pegawaiId?: number | null;
 				mataPelajaranId?: number | null;
+				kelasId?: number | null;
+				permissions?: string[] | null;
 		  }
 		| null
 		| undefined,
@@ -36,13 +51,57 @@ export async function getKelasDiampuLainForMapel(
 ): Promise<MapelKelasDiampu[]> {
 	const current = await db.query.tableMataPelajaran.findFirst({
 		where: eq(tableMataPelajaran.id, mapelId),
-		columns: { id: true, nama: true, kelasId: true, kategori: true }
+		columns: { id: true, nama: true, kelasId: true, kategori: true },
+		with: { kelas: { columns: { id: true, sekolahId: true, semesterId: true } } }
 	});
-	if (!current || !current.nama) return [];
+	if (!current || !current.nama || !current.kelas) return [];
 
-	const normalizedCurrentNama = current.nama.trim().toLowerCase();
+	const effectiveSekolahId = sekolahId ?? current.kelas.sekolahId;
+	const semesterId = current.kelas.semesterId;
+	const targetNorm = normMapelName(current.nama);
+	if (!targetNorm) return [];
 
-	// Ambil semua mapel intrakurikuler lain di sekolah yang sama
+	const adminMode = isAdminUser(user ?? undefined);
+	let allowedKelasIds: Set<number> | null = null;
+
+	if (!adminMode) {
+		if (!user?.id) return [];
+		allowedKelasIds = await kelasKontenSet(user, effectiveSekolahId, semesterId);
+		if (user.kelasId) allowedKelasIds.add(user.kelasId);
+		const canUseExplicitKelas =
+			user.type === 'user' ||
+			(Array.isArray(user.permissions) && user.permissions.includes('kelas_pindah'));
+		if (canUseExplicitKelas) {
+			const explicitRows = await db.query.tableAuthUserKelas.findMany({
+				columns: { kelasId: true },
+				where: eq(tableAuthUserKelas.authUserId, user.id)
+			});
+			for (const r of explicitRows) allowedKelasIds.add(r.kelasId);
+		}
+	}
+
+	// Pastikan varian Agama/PKS sudah tersedia di kelas sasaran sebelum mencocokkan nama.
+	if (AGAMA_NAME_SET.has(current.nama) || PKS_NAME_SET.has(current.nama)) {
+		const semesterKelasRows = await db.query.tableKelas.findMany({
+			columns: { id: true },
+			where: and(
+				eq(tableKelas.sekolahId, effectiveSekolahId),
+				eq(tableKelas.semesterId, semesterId),
+				ne(tableKelas.id, current.kelasId)
+			)
+		});
+		const candidateKelasIds = semesterKelasRows
+			.map((k) => k.id)
+			.filter((id) => (allowedKelasIds ? allowedKelasIds.has(id) : true));
+		if (candidateKelasIds.length > 0) {
+			if (AGAMA_NAME_SET.has(current.nama)) {
+				await ensureAgamaMapelForClasses(candidateKelasIds);
+			} else {
+				await ensurePksMapelForClasses(candidateKelasIds);
+			}
+		}
+	}
+
 	const otherMapels = await db
 		.select({
 			id: tableMataPelajaran.id,
@@ -56,21 +115,18 @@ export async function getKelasDiampuLainForMapel(
 		.where(
 			and(
 				ne(tableMataPelajaran.id, current.id),
+				ne(tableMataPelajaran.kelasId, current.kelasId),
 				eq(tableMataPelajaran.kategori, 'intrakurikuler'),
-				sekolahId ? eq(tableKelas.sekolahId, sekolahId) : undefined
+				eq(tableKelas.sekolahId, effectiveSekolahId),
+				eq(tableKelas.semesterId, semesterId)
 			)
 		);
 
-	// Filter yang namanya sama
-	const sameNameMapels = otherMapels.filter(
-		(m) => (m.nama ?? '').trim().toLowerCase() === normalizedCurrentNama
-	);
+	const sameNameMapels = otherMapels.filter((m) => normMapelName(m.nama) === targetNorm);
 	if (!sameNameMapels.length) return [];
 
-	// Filter hak akses guru jika bukan admin/kepala sekolah
 	let allowedMapels = sameNameMapels;
-	const isTeacher = user && user.type !== 'admin' && user.type !== 'kepala_sekolah';
-	if (isTeacher && user.id) {
+	if (!adminMode && user?.id) {
 		const akses = await getAksesMapelUser({
 			id: user.id,
 			pegawaiId: user.pegawaiId,
@@ -79,39 +135,60 @@ export async function getKelasDiampuLainForMapel(
 		allowedMapels = sameNameMapels.filter(
 			(m) =>
 				akses.ids.has(m.id) ||
-				(m.pengampuId != null && user.pegawaiId != null && m.pengampuId === user.pegawaiId)
+				(m.pengampuId != null && user.pegawaiId != null && m.pengampuId === user.pegawaiId) ||
+				(akses.names.has(targetNorm) && Boolean(allowedKelasIds?.has(m.kelasId)))
 		);
 	}
 
 	if (!allowedMapels.length) return [];
 
-	// Hitung TP yang sudah ada pada masing-masing mapel tujuan
-	const mapelIds = allowedMapels.map((m) => m.id);
-	const tpCounts = await db
-		.select({
-			mapelId: tableTujuanPembelajaran.mataPelajaranId,
-			total: count()
-		})
-		.from(tableTujuanPembelajaran)
-		.where(inArray(tableTujuanPembelajaran.mataPelajaranId, mapelIds))
-		.groupBy(tableTujuanPembelajaran.mataPelajaranId);
+	// Satu baris mapel per kelas tujuan agar tidak terjadi duplikasi saat sinkronisasi.
+	const byKelasId = new Map<number, (typeof allowedMapels)[number]>();
+	for (const m of allowedMapels) {
+		const prev = byKelasId.get(m.kelasId);
+		if (!prev) {
+			byKelasId.set(m.kelasId, m);
+			continue;
+		}
+		const prevOwned = user?.pegawaiId != null && prev.pengampuId === user.pegawaiId;
+		const nextOwned = user?.pegawaiId != null && m.pengampuId === user.pegawaiId;
+		if ((!prevOwned && nextOwned) || (prevOwned === nextOwned && m.id < prev.id)) {
+			byKelasId.set(m.kelasId, m);
+		}
+	}
+	const dedupedMapels = [...byKelasId.values()];
+
+	const mapelIds = dedupedMapels.map((m) => m.id);
+	const tpCounts = await queryInChunks(mapelIds, (part) =>
+		db
+			.select({
+				mapelId: tableTujuanPembelajaran.mataPelajaranId,
+				total: count()
+			})
+			.from(tableTujuanPembelajaran)
+			.where(inArray(tableTujuanPembelajaran.mataPelajaranId, part))
+			.groupBy(tableTujuanPembelajaran.mataPelajaranId)
+	);
 
 	const tpCountMap = new Map<number, number>();
 	for (const row of tpCounts) {
 		tpCountMap.set(row.mapelId, Number(row.total));
 	}
 
-	return allowedMapels.map((m) => ({
-		mapelId: m.id,
-		kelasId: m.kelasId,
-		kelasNama: m.kelasNama,
-		tpCount: tpCountMap.get(m.id) ?? 0
-	}));
+	return dedupedMapels
+		.map((m) => ({
+			mapelId: m.id,
+			kelasId: m.kelasId,
+			kelasNama: m.kelasNama,
+			tpCount: tpCountMap.get(m.id) ?? 0
+		}))
+		.sort((a, b) => compareNamaKelas(a.kelasNama, b.kelasNama));
 }
 
 /**
  * Menyalin/mensinkronkan seluruh Tujuan Pembelajaran dari satu mapel sumber
- * ke satu atau beberapa mapel tujuan.
+ * ke satu atau beberapa mapel tujuan secara batch (aman terhadap batas 100
+ * parameter Cloudflare D1 dan menjaga FK penilaian siswa).
  */
 export async function syncTujuanPembelajaran({
 	sourceMapelId,
@@ -127,7 +204,12 @@ export async function syncTujuanPembelajaran({
 	tpCount: number;
 	message: string;
 }> {
-	if (!targetMapelIds.length) {
+	const uniqueTargetIds = [
+		...new Set(
+			targetMapelIds.filter((id) => Number.isInteger(id) && id > 0 && id !== sourceMapelId)
+		)
+	];
+	if (!uniqueTargetIds.length) {
 		return {
 			success: false,
 			syncedKelasCount: 0,
@@ -138,7 +220,7 @@ export async function syncTujuanPembelajaran({
 
 	const sourceTPs = await db.query.tableTujuanPembelajaran.findMany({
 		where: eq(tableTujuanPembelajaran.mataPelajaranId, sourceMapelId),
-		orderBy: [asc(tableTujuanPembelajaran.id)]
+		orderBy: [asc(tableTujuanPembelajaran.createdAt), asc(tableTujuanPembelajaran.id)]
 	});
 
 	if (!sourceTPs.length) {
@@ -150,121 +232,160 @@ export async function syncTujuanPembelajaran({
 		};
 	}
 
-	let syncedCount = 0;
+	const existingAll = await queryInChunks(uniqueTargetIds, (part) =>
+		db.query.tableTujuanPembelajaran.findMany({
+			where: inArray(tableTujuanPembelajaran.mataPelajaranId, part),
+			orderBy: [asc(tableTujuanPembelajaran.createdAt), asc(tableTujuanPembelajaran.id)]
+		})
+	);
+
+	const existingByMapel = new Map<number, typeof existingAll>();
+	for (const row of existingAll) {
+		const list = existingByMapel.get(row.mataPelajaranId) ?? [];
+		list.push(row);
+		existingByMapel.set(row.mataPelajaranId, list);
+	}
+
+	const usedTpIds = new Set<number>();
+	const allExistingIds = existingAll.map((r) => r.id);
+	if (allExistingIds.length > 0) {
+		const [fmtList, sumList, jrnList] = await Promise.all([
+			queryInChunks(allExistingIds, (part) =>
+				db
+					.select({ id: tableAsesmenFormatif.tujuanPembelajaranId })
+					.from(tableAsesmenFormatif)
+					.where(inArray(tableAsesmenFormatif.tujuanPembelajaranId, part))
+			),
+			queryInChunks(allExistingIds, (part) =>
+				db
+					.select({ id: tableAsesmenSumatifTujuan.tujuanPembelajaranId })
+					.from(tableAsesmenSumatifTujuan)
+					.where(inArray(tableAsesmenSumatifTujuan.tujuanPembelajaranId, part))
+			),
+			queryInChunks(allExistingIds, (part) =>
+				db
+					.select({ id: tableJurnalMengajar.tujuanPembelajaranId })
+					.from(tableJurnalMengajar)
+					.where(inArray(tableJurnalMengajar.tujuanPembelajaranId, part))
+			)
+		]);
+		for (const r of fmtList) if (r.id) usedTpIds.add(r.id);
+		for (const r of sumList) if (r.id) usedTpIds.add(r.id);
+		for (const r of jrnList) if (r.id) usedTpIds.add(r.id);
+	}
+
+	const allToUpdate: Array<{
+		id: number;
+		values: {
+			lingkupMateri: string;
+			deskripsi: string;
+			bobot: number;
+			teknikPenilaianId: number | null;
+			jenisAsesmen: 'formatif' | 'sumatif' | 'as';
+			createdAt: string;
+		};
+	}> = [];
+	const allToInsert: Array<{
+		mataPelajaranId: number;
+		lingkupMateri: string;
+		deskripsi: string;
+		bobot: number;
+		teknikPenilaianId: number | null;
+		jenisAsesmen: 'formatif' | 'sumatif' | 'as';
+		createdAt: string;
+	}> = [];
+	const allToDeleteIds: number[] = [];
+	const baseEpochMs = Date.now();
+
+	for (const targetId of uniqueTargetIds) {
+		const plan = planTpSync({
+			sourceTPs,
+			existingTargetTPs: existingByMapel.get(targetId) ?? [],
+			usedTpIds,
+			mode,
+			baseEpochMs
+		});
+		allToUpdate.push(...plan.toUpdate);
+		for (const ins of plan.toInsert) {
+			allToInsert.push({ mataPelajaranId: targetId, ...ins });
+		}
+		allToDeleteIds.push(...plan.toDeleteIds);
+	}
 
 	await db.transaction(async (tx) => {
-		for (const targetId of targetMapelIds) {
-			const existingTargetTPs = await tx.query.tableTujuanPembelajaran.findMany({
-				where: eq(tableTujuanPembelajaran.mataPelajaranId, targetId)
-			});
+		if (allToDeleteIds.length > 0) {
+			await runInChunks(allToDeleteIds, (part) =>
+				tx
+					.update(tableJurnalMengajar)
+					.set({ tujuanPembelajaranId: null })
+					.where(inArray(tableJurnalMengajar.tujuanPembelajaranId, part))
+			);
+			await runInChunks(allToDeleteIds, (part) =>
+				tx.delete(tableTujuanPembelajaran).where(inArray(tableTujuanPembelajaran.id, part))
+			);
+		}
 
-			const targetByKey = new Map<string, (typeof existingTargetTPs)[number]>();
-			for (const t of existingTargetTPs) {
-				const key = `${t.lingkupMateri.trim().toLowerCase()}::${t.deskripsi.trim().toLowerCase()}`;
-				targetByKey.set(key, t);
-			}
+		for (const item of allToUpdate) {
+			await tx
+				.update(tableTujuanPembelajaran)
+				.set(item.values)
+				.where(eq(tableTujuanPembelajaran.id, item.id));
+		}
 
-			// Ambil ID TP yang sudah terpakai di penilaian agar tidak dihapus sembarangan
-			const existingTargetIds = existingTargetTPs.map((t) => t.id);
-			const usedTpIds = new Set<number>();
-			if (existingTargetIds.length > 0) {
-				const [fmtList, sumList, jrnList] = await Promise.all([
-					tx
-						.select({ id: tableAsesmenFormatif.tujuanPembelajaranId })
-						.from(tableAsesmenFormatif)
-						.where(inArray(tableAsesmenFormatif.tujuanPembelajaranId, existingTargetIds)),
-					tx
-						.select({ id: tableAsesmenSumatifTujuan.tujuanPembelajaranId })
-						.from(tableAsesmenSumatifTujuan)
-						.where(inArray(tableAsesmenSumatifTujuan.tujuanPembelajaranId, existingTargetIds)),
-					tx
-						.select({ id: tableJurnalMengajar.tujuanPembelajaranId })
-						.from(tableJurnalMengajar)
-						.where(inArray(tableJurnalMengajar.tujuanPembelajaranId, existingTargetIds))
-				]);
-				for (const r of fmtList) if (r.id) usedTpIds.add(r.id);
-				for (const r of sumList) if (r.id) usedTpIds.add(r.id);
-				for (const r of jrnList) if (r.id) usedTpIds.add(r.id);
-			}
-
-			const matchedTargetIds = new Set<number>();
-			const toInsert: Array<{
-				mataPelajaranId: number;
-				lingkupMateri: string;
-				deskripsi: string;
-				bobot: number;
-				teknikPenilaianId: number | null;
-				jenisAsesmen: 'formatif' | 'sumatif' | 'as';
-			}> = [];
-
-			for (const src of sourceTPs) {
-				const srcJenis =
-					src.jenisAsesmen === 'sumatif' || src.jenisAsesmen === 'as'
-						? src.jenisAsesmen
-						: 'formatif';
-				const key = `${src.lingkupMateri.trim().toLowerCase()}::${src.deskripsi.trim().toLowerCase()}`;
-				const existing = targetByKey.get(key);
-				if (existing) {
-					matchedTargetIds.add(existing.id);
-					const existingJenis =
-						existing.jenisAsesmen === 'sumatif' || existing.jenisAsesmen === 'as'
-							? existing.jenisAsesmen
-							: 'formatif';
-					// Perbarui bobot, teknik penilaian, dan jenis asesmen agar sinkron
-					if (
-						existing.bobot !== src.bobot ||
-						existing.teknikPenilaianId !== src.teknikPenilaianId ||
-						existing.lingkupMateri !== src.lingkupMateri ||
-						existing.deskripsi !== src.deskripsi ||
-						existingJenis !== srcJenis
-					) {
-						await tx
-							.update(tableTujuanPembelajaran)
-							.set({
-								bobot: src.bobot,
-								teknikPenilaianId: src.teknikPenilaianId,
-								lingkupMateri: src.lingkupMateri,
-								deskripsi: src.deskripsi,
-								jenisAsesmen: srcJenis
-							})
-							.where(eq(tableTujuanPembelajaran.id, existing.id));
-					}
-				} else {
-					toInsert.push({
-						mataPelajaranId: targetId,
-						lingkupMateri: src.lingkupMateri,
-						deskripsi: src.deskripsi,
-						bobot: src.bobot,
-						teknikPenilaianId: src.teknikPenilaianId,
-						jenisAsesmen: srcJenis
-					});
-				}
-			}
-
-			if (toInsert.length > 0) {
-				await tx.insert(tableTujuanPembelajaran).values(toInsert);
-			}
-
-			// Pada mode replace, hapus TP lama di target yang tidak ada di sumber (selama belum dipakai nilai)
-			if (mode === 'replace') {
-				const toDeleteIds = existingTargetTPs
-					.filter((t) => !matchedTargetIds.has(t.id) && !usedTpIds.has(t.id))
-					.map((t) => t.id);
-				if (toDeleteIds.length > 0) {
-					await tx
-						.delete(tableTujuanPembelajaran)
-						.where(inArray(tableTujuanPembelajaran.id, toDeleteIds));
-				}
-			}
-
-			syncedCount++;
+		if (allToInsert.length > 0) {
+			await insertInChunks(allToInsert, 7, (part) =>
+				tx.insert(tableTujuanPembelajaran).values(part)
+			);
 		}
 	});
 
 	return {
 		success: true,
-		syncedKelasCount: syncedCount,
+		syncedKelasCount: uniqueTargetIds.length,
 		tpCount: sourceTPs.length,
-		message: `Berhasil mensinkronkan ${sourceTPs.length} Tujuan Pembelajaran ke ${syncedCount} kelas tujuan.`
+		message: `Berhasil mensinkronkan ${sourceTPs.length} Tujuan Pembelajaran ke ${uniqueTargetIds.length} kelas tujuan.`
 	};
+}
+
+/**
+ * Menghapus butir TP dengan pasangan (lingkupMateri, deskripsi) yang sama pada
+ * kelas-kelas tujuan saat pengguna memilih hapus lintas kelas.
+ */
+export async function deleteMatchingTpAcrossTargets({
+	deletedRows,
+	targetMapelIds
+}: {
+	deletedRows: Array<{ lingkupMateri: string; deskripsi: string }>;
+	targetMapelIds: number[];
+}): Promise<number[]> {
+	const uniqueTargetIds = [
+		...new Set(targetMapelIds.filter((id) => Number.isInteger(id) && id > 0))
+	];
+	if (!deletedRows.length || !uniqueTargetIds.length) return [];
+
+	const keySet = new Set(deletedRows.map((r) => tpEntryKey(r.lingkupMateri, r.deskripsi)));
+	const existingAll = await queryInChunks(uniqueTargetIds, (part) =>
+		db.query.tableTujuanPembelajaran.findMany({
+			columns: { id: true, mataPelajaranId: true, lingkupMateri: true, deskripsi: true },
+			where: inArray(tableTujuanPembelajaran.mataPelajaranId, part)
+		})
+	);
+
+	const matched = existingAll.filter((r) => keySet.has(tpEntryKey(r.lingkupMateri, r.deskripsi)));
+	if (!matched.length) return [];
+
+	const idsToDelete = matched.map((r) => r.id);
+	await db.transaction(async (tx) => {
+		await runInChunks(idsToDelete, (part) =>
+			tx
+				.update(tableJurnalMengajar)
+				.set({ tujuanPembelajaranId: null })
+				.where(inArray(tableJurnalMengajar.tujuanPembelajaranId, part))
+		);
+		await runInChunks(idsToDelete, (part) =>
+			tx.delete(tableTujuanPembelajaran).where(inArray(tableTujuanPembelajaran.id, part))
+		);
+	});
+
+	return [...new Set(matched.map((r) => r.mataPelajaranId))];
 }

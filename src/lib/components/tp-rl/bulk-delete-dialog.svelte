@@ -5,11 +5,12 @@
 
 	interface Props {
 		groups: SelectedGroupState[];
+		kelasDiampuLain?: Array<{ mapelId: number; kelasNama: string }>;
 		onCancel: () => void;
 		onSuccess: () => void;
 	}
 
-	let { groups, onCancel, onSuccess }: Props = $props();
+	let { groups, kelasDiampuLain = [], onCancel, onSuccess }: Props = $props();
 
 	const idsToDelete = $derived(groups.flatMap((group) => group.ids));
 	const totalLingkup = $derived(groups.length);
@@ -61,6 +62,22 @@
 					>{totalTujuan}</strong
 				>
 			</p>
+			{#if kelasDiampuLain.length > 0}
+				<label
+					class="mt-3 flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-800/60"
+				>
+					<input
+						type="checkbox"
+						name="terapkanSemuaKelas"
+						value="1"
+						checked
+						class="checkbox checkbox-xs cursor-pointer rounded border-slate-300 checked:border-blue-600 checked:bg-blue-600 checked:text-white dark:border-zinc-600"
+					/>
+					<span class="font-medium text-slate-800 dark:text-zinc-200">
+						Hapus juga butir TP yang sama pada <strong>{kelasDiampuLain.length} kelas lain</strong>
+					</span>
+				</label>
+			{/if}
 		</FormEnhance>
 
 		<div class="mt-5 flex items-center justify-end gap-2">

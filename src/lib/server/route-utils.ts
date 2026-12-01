@@ -106,6 +106,10 @@ export async function getKelasContextForUser(
 	return { hasAccess: false };
 }
 
+export function muridAktifDiKelas() {
+	return and(inArray(tableMurid.status, ['aktif', 'lulus']), eq(tableMurid.belumAdaKelas, false))!;
+}
+
 export async function fetchMuridList(
 	sekolahId: number | null,
 	kelasId: string | null,
@@ -120,7 +124,8 @@ export async function fetchMuridList(
 		}>;
 	const filter = and(
 		eq(tableMurid.sekolahId, sekolahId),
-		kelasId ? eq(tableMurid.kelasId, Number(kelasId)) : inArray(tableMurid.kelasId, kelasIds)
+		kelasId ? eq(tableMurid.kelasId, Number(kelasId)) : inArray(tableMurid.kelasId, kelasIds),
+		muridAktifDiKelas()
 	);
 	return db.query.tableMurid.findMany({
 		columns: {

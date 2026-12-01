@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { deserialize } from '$app/forms';
 	import { goto, invalidate } from '$app/navigation';
 	import Icon from '$lib/components/icon.svelte';
 	import BobotInfoAlert from '$lib/components/tp-rl/bobot-info-alert.svelte';
@@ -185,6 +186,7 @@
 
 	const BOBOT_TOTAL = 100;
 	let isEditingBobot = $state(false);
+	let syncBobotSemuaKelas = $state(true);
 	let bobotState = $state<Record<string, GroupBobotState>>({});
 	let bobotStateBeforeEditing = $state<Record<string, GroupBobotState> | null>(null);
 	let bobotDrafts = $state<Record<string, string>>({});
@@ -909,21 +911,29 @@
 			const sanitized = sanitizeBobotValue(entry.value);
 			formData.append(`bobot[${key}]`, String(sanitized));
 		}
+		if (syncBobotSemuaKelas && kelasDiampuLain.length > 0) {
+			formData.append('terapkanSemuaKelas', '1');
+		}
 
 		try {
 			const response = await fetch('?/savebobot', {
 				method: 'POST',
+				headers: { 'x-sveltekit-action': 'true' },
 				body: formData
 			});
+			const parsed = deserialize(await response.text());
 
-			if (!response.ok) {
-				const errorData = await response.json().catch(() => ({}));
-				const errorMsg = errorData?.fail || 'Gagal menyimpan bobot ke server.';
-				toast(errorMsg, 'error');
+			if (parsed.type === 'failure') {
+				const failMsg = (parsed.data as { fail?: string } | undefined)?.fail;
+				toast(failMsg || 'Gagal menyimpan bobot ke server.', 'error');
+				return;
+			}
+			if (parsed.type !== 'success') {
+				toast('Gagal menyimpan bobot ke server.', 'error');
 				return;
 			}
 
-			const resultData = await response.json().catch(() => ({}));
+			const resultData = (parsed.data ?? {}) as { message?: string };
 
 			const next: Record<string, GroupBobotState> = {};
 			for (const [key, entry] of Object.entries(bobotState)) {
@@ -961,9 +971,14 @@
 	class="w-full rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
 >
 	<Header
+		currentMapelId={data.mapel.id}
 		{mapelDisplayName}
 		mapelKelasNama={data.mapel.kelas.nama}
 		{kelasAktifLabel}
+		lingkupCount={groupedTujuanPembelajaran.length}
+		tpCount={groupedTujuanPembelajaran.reduce((sum, g) => sum + g.items.length, 0)}
+		totalBobot={computeTotalBobot(bobotState)}
+		selectedCount={selectedGroupList.length}
 		{importTooltip}
 		{isImportDisabled}
 		onOpenImport={openImportDialog}
@@ -974,7 +989,8 @@
 		onAgamaChange={handleAgamaChange}
 		onAgamaElementMounted={(el: HTMLSelectElement) => (agamaSelectElement = el)}
 		{isAgamaSelectLocked}
-		onBack={() => history.back()}
+		onBack={() => goto(`/intrakurikuler?kelas_id=${data.mapel.kelasId}`)}
+		onSelectKelasMapel={(targetMapelId: number) => goto(`/intrakurikuler/${targetMapelId}/tp-rl`)}
 		{handlePrimaryActionClick}
 		{isTambahTpDisabled}
 		{tambahTpTooltip}
@@ -1002,34 +1018,53 @@
 			<span>Pilih agama terlebih dahulu sebelum menambahkan tujuan pembelajaran.</span>
 		</div>
 	{/if}
+	{#if isEditingBobot && kelasDiampuLain.length > 0}
+		<label
+			class="mb-3 flex cursor-pointer items-center gap-2 rounded-xl border border-blue-200/80 bg-blue-50/70 px-3.5 py-2.5 text-xs dark:border-blue-900/60 dark:bg-blue-950/35"
+		>
+			<input
+				type="checkbox"
+				bind:checked={syncBobotSemuaKelas}
+				class="checkbox checkbox-xs cursor-pointer rounded border-slate-300 checked:border-blue-600 checked:bg-blue-600 checked:text-white dark:border-zinc-600"
+			/>
+			<span class="font-semibold text-slate-800 dark:text-zinc-100">
+				Terapkan bobot ini juga ke <strong>{kelasDiampuLain.length} kelas lain</strong>
+				<span class="font-normal text-slate-600 dark:text-zinc-400">
+					({kelasDiampuLain.map((k) => k.kelasNama).join(', ')})
+				</span>
+			</span>
+		</label>
+	{/if}
 	<div
-		class="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+		class="overflow-x-auto rounded-xl border border-slate-200/85 bg-white dark:border-zinc-800 dark:bg-zinc-900"
 	>
-		<table class="w-full border-collapse text-xs">
+		<table class="w-full border-collapse text-left text-xs">
 			<thead>
 				<tr
-					class="border-b border-slate-200 bg-slate-50 text-left font-semibold text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300"
+					class="border-b border-slate-200 bg-slate-50/90 font-semibold text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300"
 				>
-					<th style="width: 48px; min-width: 40px;" class="px-3 py-2.5">
-						<input
-							type="checkbox"
-							class="checkbox checkbox-sm"
-							aria-label="Pilih semua lingkup materi"
-							bind:this={selectAllCheckbox}
-							checked={allSelected}
-							onchange={(event) =>
-								handleSelectAllChange((event.currentTarget as HTMLInputElement).checked)}
-							disabled={selectableGroups.length === 0 || isInteractionLocked}
-						/>
+					<th class="w-12 px-3.5 py-3 text-center">
+						<div class="flex h-5 items-center justify-center">
+							<input
+								type="checkbox"
+								class="checkbox checkbox-sm cursor-pointer rounded border-slate-300 checked:border-blue-600 checked:bg-blue-600 checked:text-white disabled:cursor-not-allowed dark:border-zinc-600"
+								aria-label="Pilih semua lingkup materi"
+								bind:this={selectAllCheckbox}
+								checked={allSelected}
+								onchange={(event) =>
+									handleSelectAllChange((event.currentTarget as HTMLInputElement).checked)}
+								disabled={selectableGroups.length === 0 || isInteractionLocked}
+							/>
+						</div>
 					</th>
-					<th style="width: 50px; min-width: 40px;" class="px-3 py-2.5">No</th>
-					<th style="width: 30%;" class="px-3 py-2.5">Lingkup Materi</th>
-					<th style="width: 13%;" class="px-3 py-2.5">Bobot</th>
-					<th style="width: 60%;" class="px-3 py-2.5">Tujuan Pembelajaran</th>
-					<th class="px-3 py-2.5">Aksi</th>
+					<th class="w-12 px-2.5 py-3 text-center">No</th>
+					<th class="w-[22%] min-w-44 px-3.5 py-3">Lingkup Materi</th>
+					<th class="w-28 px-3.5 py-3 whitespace-nowrap">Bobot</th>
+					<th class="min-w-72 px-3.5 py-3">Tujuan Pembelajaran</th>
+					<th class="w-24 px-3.5 py-3 text-right whitespace-nowrap">Aksi</th>
 				</tr>
 			</thead>
-			<tbody class="divide-y divide-slate-200 dark:divide-zinc-800">
+			<tbody class="divide-y divide-slate-200/80 dark:divide-zinc-800">
 				{#if groupForm && groupForm.mode === 'create'}
 					{@const currentForm = groupForm}
 					<GroupFormRow
@@ -1063,6 +1098,7 @@
 								onSubmitSuccess={handleFormSuccess}
 								onFormRegistered={handleFormRegistered}
 								onSubmittingChange={handleFormSubmittingChange}
+								{kelasDiampuLain}
 							/>
 						{:else}
 							<GroupDisplayRow
@@ -1083,8 +1119,14 @@
 					{/each}
 				{:else if !(groupForm && groupForm.mode === 'create')}
 					<tr>
-						<td class="p-8 text-center text-xs italic text-slate-500 dark:text-zinc-400" colspan="6">
-							Belum ada data
+						<td class="px-6 py-12 text-center" colspan="6">
+							<p class="text-sm font-semibold text-slate-800 dark:text-zinc-200">
+								Belum ada lingkup materi dan tujuan pembelajaran
+							</p>
+							<p class="mx-auto mt-1 max-w-md text-xs text-slate-600 dark:text-zinc-400">
+								Klik <strong>Tambah TP</strong>, <strong>Impor TP</strong>, atau
+								<strong>Generate</strong> di bagian atas untuk mulai menyusun tujuan pembelajaran.
+							</p>
 						</td>
 					</tr>
 				{/if}
@@ -1094,7 +1136,7 @@
 </div>
 
 {#if importDialogOpen}
-	<ImportDialog onCancel={handleImportCancel} onSuccess={handleImportSuccess} />
+	<ImportDialog {kelasDiampuLain} onCancel={handleImportCancel} onSuccess={handleImportSuccess} />
 {/if}
 
 {#if generateDialogOpen}
@@ -1102,6 +1144,7 @@
 		mapelId={data.mapel.id}
 		mapelName={mapelDisplayName}
 		kelasLabel={kelasAktifLabel ?? data.mapel.kelas.nama}
+		{kelasDiampuLain}
 		onCancel={handleGenerateCancel}
 		onSuccess={handleGenerateSuccess}
 	/>
@@ -1119,6 +1162,7 @@
 {#if bulkDeleteDialog}
 	<BulkDeleteDialog
 		groups={bulkDeleteDialog.groups}
+		{kelasDiampuLain}
 		onCancel={closeBulkDeleteDialog}
 		onSuccess={handleBulkDeleteSuccess}
 	/>
@@ -1128,6 +1172,7 @@
 	<DeleteGroupDialog
 		lingkupMateri={deleteGroup.lingkupMateri}
 		ids={deleteGroup.ids}
+		{kelasDiampuLain}
 		onCancel={closeDeleteDialog}
 		onSuccess={handleDeleteGroupSuccess}
 	/>
@@ -1135,6 +1180,7 @@
 
 <SyncTpModal
 	isOpen={syncModalOpen}
+	currentMapelId={data.mapel.id}
 	mapelNama={data.mapel.nama}
 	mapelKelasNama={data.mapel.kelas?.nama ?? ''}
 	tpCount={data.tujuanPembelajaran?.length ?? 0}

@@ -40,7 +40,7 @@ export async function pindahkanMuridKelas(opts: {
 
 	const muridList = await queryInChunks(muridIds, (ids) =>
 		db.query.tableMurid.findMany({
-			columns: { id: true, nama: true, kelasId: true, semesterId: true },
+			columns: { id: true, nama: true, kelasId: true, semesterId: true, belumAdaKelas: true },
 			where: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids))
 		})
 	);
@@ -55,7 +55,9 @@ export async function pindahkanMuridKelas(opts: {
 		};
 	}
 
-	const akanPindah = muridList.filter((murid) => murid.kelasId !== kelasTujuan.id);
+	const akanPindah = muridList.filter(
+		(murid) => murid.belumAdaKelas || murid.kelasId !== kelasTujuan.id
+	);
 	if (!akanPindah.length) {
 		return { message: `Semua murid sudah berada di kelas ${kelasTujuan.nama}` };
 	}
@@ -65,7 +67,11 @@ export async function pindahkanMuridKelas(opts: {
 		(ids) =>
 			db
 				.update(tableMurid)
-				.set({ kelasId: kelasTujuan.id, updatedAt: new Date().toISOString() })
+				.set({
+					kelasId: kelasTujuan.id,
+					belumAdaKelas: false,
+					updatedAt: new Date().toISOString()
+				})
 				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
 	);
 

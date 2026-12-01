@@ -29,6 +29,11 @@ export async function ensureMuridArsipSchema() {
 	if (!(await columnExists('murid', 'alasan_keluar'))) {
 		await db.$client.execute(`ALTER TABLE "murid" ADD COLUMN "alasan_keluar" text`);
 	}
+	if (!(await columnExists('murid', 'belum_ada_kelas'))) {
+		await db.$client.execute(
+			`ALTER TABLE "murid" ADD COLUMN "belum_ada_kelas" integer NOT NULL DEFAULT 0`
+		);
+	}
 
 	await ensureSchema('murid_arsip', [
 		`CREATE TABLE IF NOT EXISTS "murid_lampiran" (

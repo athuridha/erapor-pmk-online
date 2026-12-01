@@ -1,6 +1,7 @@
 import db from '$lib/server/db';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
 import { queryInChunks, chunk } from '$lib/server/db/chunk';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import {
 	tableAsesmenSumatif,
 	tableAsesmenSumatifTujuan,
@@ -461,6 +462,7 @@ export async function load({ parent, url, depends, locals }) {
 
 	const muridFilter = and(
 		eq(tableMurid.kelasId, kelasKontenAktif.id),
+		muridAktifDiKelas(),
 		search ? sql`${tableMurid.nama} LIKE ${'%' + search + '%'} COLLATE NOCASE` : undefined
 	);
 
@@ -666,6 +668,25 @@ export async function load({ parent, url, depends, locals }) {
 		return selectedMapelRecord?.id ?? null;
 	};
 
+	const tujuanColsByMapel = new Map<
+		number,
+		{
+			formatif: Array<{ id: number; bobot: number }>;
+			sumatif: Array<{ id: number; bobot: number }>;
+			as: Array<{ id: number; bobot: number }>;
+		}
+	>();
+	for (const t of tujuanList) {
+		let bucket = tujuanColsByMapel.get(t.mataPelajaranId);
+		if (!bucket) {
+			bucket = { formatif: [], sumatif: [], as: [] };
+			tujuanColsByMapel.set(t.mataPelajaranId, bucket);
+		}
+		bucket[t.jenisAsesmen].push({ id: t.id, bobot: t.bobot });
+	}
+
+	let needsDbRecalc = false;
+
 	const daftarMurid: MuridRow[] = muridRecords.map((murid, index) => {
 		const targetMapelId = pickMapelIdForMurid(murid.agama);
 		const agamaLabel =
@@ -712,28 +733,55 @@ export async function load({ parent, url, depends, locals }) {
 			};
 		}
 
+		const muridTpScores = tpScoresByMurid.get(murid.id) ?? {};
+		const mapelCols = targetMapelId
+			? (tujuanColsByMapel.get(targetMapelId) ?? { formatif: [], sumatif: [], as: [] })
+			: { formatif: [], sumatif: [], as: [] };
+
+		const effectiveNaLingkup =
+			mapelCols.formatif.length > 0
+				? hitungRataBerbobot(
+						mapelCols.formatif.map((c) => ({ nilai: muridTpScores[c.id], bobot: c.bobot }))
+					)
+				: null;
+		const effectiveSts =
+			mapelCols.sumatif.length > 0
+				? hitungRataBerbobot(
+						mapelCols.sumatif.map((c) => ({ nilai: muridTpScores[c.id], bobot: c.bobot }))
+					)
+				: (sumatif?.sts ?? null);
+		const effectiveSas =
+			mapelCols.as.length > 0
+				? hitungRataBerbobot(
+						mapelCols.as.map((c) => ({ nilai: muridTpScores[c.id], bobot: c.bobot }))
+					)
+				: (sumatif?.sas ?? null);
+
+		if (
+			sumatif &&
+			((sumatif.naLingkup ?? null) !== effectiveNaLingkup ||
+				(sumatif.sts ?? null) !== effectiveSts ||
+				(sumatif.sas ?? null) !== effectiveSas)
+		) {
+			needsDbRecalc = true;
+		}
+
 		const studentMapel = targetMapelId ? mapelById.get(targetMapelId) : primaryMapel;
 		const studentBobot = bobotMapelEfektif(studentMapel, konfigurasiSekolah);
-		const computedAsli =
-			hitungNilaiAkhirSumatif(
-				{
-					naLingkup: sumatif?.naLingkup ?? null,
-					sts: sumatif?.sts ?? null,
-					sas: sumatif?.sas ?? null
-				},
-				studentBobot.bobotAkhir
-			) ??
-			sumatif?.nilaiAkhirAsli ??
-			null;
+		const computedAsli = hitungNilaiAkhirSumatif(
+			{
+				naLingkup: effectiveNaLingkup,
+				sts: effectiveSts,
+				sas: effectiveSas
+			},
+			studentBobot.bobotAkhir
+		);
 		const revisi = sumatif?.nilaiRevisi ?? null;
-		const efektifAkhir = nilaiEfektifAkhir(computedAsli, revisi) ?? sumatif?.nilaiAkhir ?? null;
-		const computedRts =
-			hitungNilaiAkhirRts(
-				{ naLingkup: sumatif?.naLingkup ?? null, sts: sumatif?.sts ?? null },
-				studentBobot.bobotRts
-			) ??
-			sumatif?.nilaiAkhirRts ??
-			null;
+		const efektifAkhir = nilaiEfektifAkhir(computedAsli, revisi);
+		const computedRts = hitungNilaiAkhirRts(
+			{ naLingkup: effectiveNaLingkup, sts: effectiveSts },
+			studentBobot.bobotRts
+		);
 
 		return {
 			id: murid.id,
@@ -745,17 +793,21 @@ export async function load({ parent, url, depends, locals }) {
 			nilaiAkhirAsli: formatScore(computedAsli),
 			nilaiRevisi: formatScore(revisi),
 			nilaiAkhir: formatScore(efektifAkhir),
-			naLingkup: formatScore(sumatif?.naLingkup),
-			sts: formatScore(sumatif?.sts),
-			sas: formatScore(sumatif?.sas),
+			naLingkup: formatScore(effectiveNaLingkup),
+			sts: formatScore(effectiveSts),
+			sas: formatScore(effectiveSas),
 			nilaiHref:
 				targetMapelId && canAccess
 					? `/asesmen-sumatif/formulir-asesmen?kelas=${kelasKontenAktif.id}&murid_id=${murid.id}&mapel_id=${targetMapelId}`
 					: null,
 			canNilai: Boolean(canAccess),
-			tpScores: tpScoresByMurid.get(murid.id) ?? {}
+			tpScores: muridTpScores
 		};
 	});
+
+	if (needsDbRecalc && relevantMapelIds.length > 0) {
+		await recalcMapelSumatifScores(relevantMapelIds, locals.sekolah ?? null);
+	}
 
 	return {
 		meta,
@@ -895,30 +947,6 @@ export const actions = {
 			: [];
 		const muridKelasById = new Map(validMuridRows.map((m) => [m.id, m.kelasId]));
 
-		const existingSumatifRows =
-			uniqueMuridIds.length && uniqueMapelIds.length
-				? await queryInChunks(uniqueMuridIds, (mIds) =>
-						db
-							.select({
-								muridId: tableAsesmenSumatif.muridId,
-								mataPelajaranId: tableAsesmenSumatif.mataPelajaranId,
-								naLingkup: tableAsesmenSumatif.naLingkup,
-								sts: tableAsesmenSumatif.sts,
-								sas: tableAsesmenSumatif.sas
-							})
-							.from(tableAsesmenSumatif)
-							.where(
-								and(
-									inArray(tableAsesmenSumatif.muridId, mIds),
-									inArray(tableAsesmenSumatif.mataPelajaranId, uniqueMapelIds)
-								)
-							)
-					)
-				: [];
-		const existingByKey = new Map(
-			existingSumatifRows.map((r) => [`${r.muridId}|${r.mataPelajaranId}`, r])
-		);
-
 		const nowIso = new Date().toISOString();
 
 		for (const row of rows) {
@@ -943,7 +971,6 @@ export const actions = {
 				sumatif: [],
 				as: []
 			};
-			const existing = existingByKey.get(`${muridId}|${mapelId}`);
 			const parsedScores = new Map<number, number>();
 
 			if (row.tpScores && typeof row.tpScores === 'object') {
@@ -993,7 +1020,7 @@ export const actions = {
 					? hitungRataBerbobot(
 							cols.formatif.map((c) => ({ nilai: parsedScores.get(c.id), bobot: c.bobot }))
 						)
-					: (existing?.naLingkup ?? null);
+					: null;
 
 			const sts =
 				cols.sumatif.length > 0

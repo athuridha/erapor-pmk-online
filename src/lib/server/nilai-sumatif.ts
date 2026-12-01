@@ -365,7 +365,7 @@ export async function recalcMapelSumatifScores(
 				? hitungRataBerbobot(
 						cols.formatif.map((c) => ({ nilai: studentScores.get(c.id), bobot: c.bobot }))
 					)
-				: (rec.naLingkup ?? null);
+				: null;
 		const sts =
 			cols.sumatif.length > 0
 				? hitungRataBerbobot(

@@ -20,6 +20,7 @@ import {
 import { isValidDate } from '$lib/server/absen/utils';
 import { isAdminUser, isAuthorizedUser } from '../../../../pengguna/permissions';
 import { pindahkanMuridKelas } from '$lib/server/murid-pindah-kelas';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import type { PageServerLoad } from './$types';
 
 const REQUIRED_PERMISSION: UserPermission = 'overview_semua_kelas';
@@ -60,7 +61,11 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 	});
 
 	const muridRows = await db.query.tableMurid.findMany({
-		where: and(eq(tableMurid.kelasId, kelasId), eq(tableMurid.semesterId, kelas.semesterId)),
+		where: and(
+			eq(tableMurid.kelasId, kelasId),
+			eq(tableMurid.semesterId, kelas.semesterId),
+			muridAktifDiKelas()
+		),
 		columns: {
 			id: true,
 			nis: true,

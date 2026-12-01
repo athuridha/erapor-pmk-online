@@ -1,5 +1,5 @@
 import { error, fail } from '@sveltejs/kit';
-import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import {
@@ -11,8 +11,17 @@ import {
 	tableWaliMurid
 } from '$lib/server/db/schema';
 import { ensurePortalOrangtuaSchema } from '$lib/server/db/ensure-portal-orangtua';
-import { defaultPortalPassword, hashPortalPassword, normalizePhone } from '$lib/server/portal-auth';
-import { publishPortalToD1 } from '$lib/server/portal-publish';
+import {
+	defaultPortalPassword,
+	hashPortalPassword,
+	normalizePhone,
+	normalizePortalIdentifier
+} from '$lib/server/portal-auth';
+import {
+	getPortalTargetMode,
+	isPortalD1Configured,
+	publishPortalToD1
+} from '$lib/server/portal-publish';
 import { authority } from '../pengguna/utils.server';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -36,7 +45,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		(await db.query.tableSemester.findFirst({ where: eq(tableSemester.isAktif, true) })) ??
 		(await db.query.tableSemester.findFirst({ orderBy: (table, { desc }) => [desc(table.id)] }));
 
-	const [classRows, studentRows, accountRows, contactCount, semesterRows] = await Promise.all([
+	const [classRows, studentRows, accountRows, semesterRows] = await Promise.all([
 		semester
 			? db.query.tableKelas.findMany({
 					where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semester.id)),
@@ -53,12 +62,35 @@ export const load: PageServerLoad = async ({ locals }) => {
 			where: eq(tablePortalOrangtua.sekolahId, sekolahId),
 			orderBy: (table, { desc }) => [desc(table.id)]
 		}),
-		db
-			.select({ count: sql<number>`count(*)` })
-			.from(tableWaliMurid)
-			.where(and(isNotNull(tableWaliMurid.kontak), ne(tableWaliMurid.kontak, ''))),
 		db.query.tableSemester.findMany()
 	]);
+
+	const waliIds = [
+		...new Set(
+			studentRows
+				.flatMap((row) => [row.ibuId, row.ayahId, row.waliId])
+				.filter((id): id is number => id != null)
+		)
+	];
+	const waliWithPhoneRows = waliIds.length
+		? await queryInChunks(waliIds, (ids) =>
+				db
+					.select({ id: tableWaliMurid.id, kontak: tableWaliMurid.kontak })
+					.from(tableWaliMurid)
+					.where(
+						and(
+							inArray(tableWaliMurid.id, ids),
+							isNotNull(tableWaliMurid.kontak),
+							ne(tableWaliMurid.kontak, '')
+						)
+					)
+			)
+		: [];
+	const uniqueValidPhones = new Set(
+		waliWithPhoneRows
+			.map((row) => normalizePhone(row.kontak))
+			.filter((phone): phone is string => Boolean(phone))
+	);
 
 	const classMap = new Map(classRows.map((row) => [row.id, row.nama]));
 	const accountIds = accountRows.map((row) => row.id);
@@ -71,7 +103,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 						hubungan: tablePortalOrangtuaMurid.hubungan,
 						muridNama: tableMurid.nama,
 						nis: tableMurid.nis,
-						kelasId: tableMurid.kelasId
+						kelasId: tableMurid.kelasId,
+						belumAdaKelas: tableMurid.belumAdaKelas
 					})
 					.from(tablePortalOrangtuaMurid)
 					.innerJoin(tableMurid, eq(tablePortalOrangtuaMurid.muridId, tableMurid.id))
@@ -89,7 +122,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			muridId: row.muridId,
 			nama: row.muridNama,
 			nis: row.nis,
-			kelas: classMap.get(row.kelasId) ?? '',
+			kelas: row.belumAdaKelas ? 'Belum Ada Kelas' : (classMap.get(row.kelasId) ?? ''),
 			hubungan: row.hubungan
 		});
 		childrenByAccount.set(row.orangtuaId, list);
@@ -130,9 +163,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 					tahunAjaran: semesterRows.find((row) => row.id === semester.tahunAjaranId)?.nama ?? ''
 				}
 			: null,
-		contactCount: contactCount[0]?.count ?? 0,
+		contactCount: uniqueValidPhones.size,
 		lastPublish: lastPublish ?? null,
-		portalUrl: process.env.PORTAL_URL?.trim() || 'https://erapor-portal.pages.dev'
+		portalTarget: getPortalTargetMode(),
+		isD1Configured: isPortalD1Configured(),
+		portalUrl: process.env.PORTAL_URL?.trim() || 'https://portal-pmk.vercel.app'
 	};
 };
 
@@ -153,7 +188,7 @@ export const actions: Actions = {
 
 			const students = await db.query.tableMurid.findMany({
 				where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.semesterId, semester.id)),
-				columns: { id: true, nama: true, ibuId: true, ayahId: true, waliId: true }
+				columns: { id: true, nis: true, nama: true, ibuId: true, ayahId: true, waliId: true }
 			});
 			const waliIds = [
 				...new Set(
@@ -177,11 +212,13 @@ export const actions: Actions = {
 					['ayah', student.ayahId],
 					['wali', student.waliId]
 				];
+				let hasPhoneAccount = false;
 				for (const [hubungan, waliId] of relations) {
 					if (!waliId) continue;
 					const wali = waliMap.get(waliId);
 					const telepon = normalizePhone(wali?.kontak);
 					if (!wali || !telepon) continue;
+					hasPhoneAccount = true;
 					const group = groups.get(telepon) ?? { nama: wali.nama, links: [] };
 					if (hubungan === 'ibu') group.nama = wali.nama;
 					if (!group.links.some((link) => link.muridId === student.id)) {
@@ -189,12 +226,31 @@ export const actions: Actions = {
 					}
 					groups.set(telepon, group);
 				}
+
+				// Siswa tanpa nomor HP wali dibuatkan akun berbasis NIS agar orang tua tetap dapat masuk dengan NIS.
+				if (!hasPhoneAccount) {
+					const nisKey = normalizePortalIdentifier(student.nis);
+					if (!nisKey) continue;
+					const ibu = student.ibuId ? waliMap.get(student.ibuId) : undefined;
+					const ayah = student.ayahId ? waliMap.get(student.ayahId) : undefined;
+					const wali = student.waliId ? waliMap.get(student.waliId) : undefined;
+					const namaWali =
+						ibu?.nama?.trim() ||
+						ayah?.nama?.trim() ||
+						wali?.nama?.trim() ||
+						`Orang Tua ${student.nama}`;
+					const hubungan: 'ibu' | 'ayah' | 'wali' = ibu ? 'ibu' : ayah ? 'ayah' : 'wali';
+					const group = groups.get(nisKey) ?? { nama: namaWali, links: [] };
+					if (!group.links.some((link) => link.muridId === student.id)) {
+						group.links.push({ muridId: student.id, hubungan });
+					}
+					groups.set(nisKey, group);
+				}
 			}
 
 			if (groups.size === 0) {
 				return fail(400, {
-					error:
-						'Tidak ada nomor HP wali murid yang bisa dipakai. Isi kolom kontak orang tua/wali di menu Murid terlebih dahulu.'
+					error: 'Belum ada data siswa ber-NIS atau nomor HP wali pada semester aktif.'
 				});
 			}
 
@@ -322,7 +378,7 @@ export const actions: Actions = {
 		await ensurePortalOrangtuaSchema();
 		const sekolahId = activeContext(locals);
 		const form = await request.formData();
-		const telepon = normalizePhone(form.get('telepon')?.toString() ?? '');
+		const telepon = normalizePortalIdentifier(form.get('telepon')?.toString() ?? '');
 		const nama = form.get('nama')?.toString().trim() ?? '';
 		const muridIds = [
 			...new Set(
@@ -333,7 +389,7 @@ export const actions: Actions = {
 			)
 		];
 
-		if (!telepon) return fail(400, { error: 'Nomor HP tidak valid.' });
+		if (!telepon) return fail(400, { error: 'Masukkan nomor HP atau NIS yang valid.' });
 		if (nama.length < 2) return fail(400, { error: 'Nama orang tua/wali minimal 2 karakter.' });
 		if (muridIds.length === 0) return fail(400, { error: 'Pilih minimal satu anak.' });
 
@@ -344,7 +400,9 @@ export const actions: Actions = {
 			)
 		});
 		if (existing) {
-			return fail(400, { error: 'Nomor HP ini sudah punya akun. Gunakan tombol reset password.' });
+			return fail(400, {
+				error: 'Nomor HP ini sudah terdaftar. Gunakan fitur Atur Ulang Sandi pada daftar akun.'
+			});
 		}
 
 		const students = await queryInChunks(muridIds, (ids) =>

@@ -8,6 +8,7 @@ import {
 	type SemesterColumn
 } from '$lib/admin/rekap.server';
 import { chunk } from '$lib/server/db/chunk';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
 import {
 	tableAsesmenSumatif,
@@ -478,7 +479,11 @@ export async function buildLeggerMurid(params: {
 			agama: true,
 			status: true
 		},
-		where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId)),
+		where: and(
+			eq(tableMurid.sekolahId, sekolahId),
+			eq(tableMurid.kelasId, kelasId),
+			muridAktifDiKelas()
+		),
 		orderBy: asc(tableMurid.nama)
 	});
 
@@ -917,7 +922,11 @@ export async function buildLeggerKelas(params: {
 				agama: true,
 				status: true
 			},
-			where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId)),
+			where: and(
+				eq(tableMurid.sekolahId, sekolahId),
+				eq(tableMurid.kelasId, kelasId),
+				muridAktifDiKelas()
+			),
 			orderBy: asc(tableMurid.nama)
 		}),
 		db.query.tableMataPelajaran.findMany({

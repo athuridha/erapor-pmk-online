@@ -2,6 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 
 import db from '$lib/server/db';
 import { queryInChunks } from '$lib/server/db/chunk';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
 import {
 	tableAsesmenSumatif,
@@ -95,8 +96,12 @@ export async function getRingkasanKelas(
 	const kelasIds = kelasRows.map((kelas) => kelas.id);
 
 	const muridWhere = semesterId
-		? and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.semesterId, semesterId))
-		: eq(tableMurid.sekolahId, sekolahId);
+		? and(
+				eq(tableMurid.sekolahId, sekolahId),
+				eq(tableMurid.semesterId, semesterId),
+				muridAktifDiKelas()
+			)
+		: and(eq(tableMurid.sekolahId, sekolahId), muridAktifDiKelas());
 	const muridRows = await db.query.tableMurid.findMany({
 		where: muridWhere,
 		columns: { id: true, kelasId: true, semesterId: true, jenisKelamin: true }

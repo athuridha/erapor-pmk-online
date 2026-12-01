@@ -5,6 +5,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { parseTingkat, lastGradeOfFase, isGraduatingFase, isGraduatingGrade } from '$lib/tingkat';
 import { isWaliKelasAccount } from '$lib/server/kelas-akses';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { isAdminUser } from '../../pengguna/permissions';
 
 const PER_PAGE = 20;
@@ -72,7 +73,8 @@ export async function load({ parent, locals, url, depends }) {
 
 	const baseFilter = and(
 		eq(tableMurid.sekolahId, sekolahId),
-		eq(tableMurid.kelasId, kelasAktif.id)
+		eq(tableMurid.kelasId, kelasAktif.id),
+		muridAktifDiKelas()
 	);
 
 	const searchFilter = search

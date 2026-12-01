@@ -6,14 +6,26 @@ const KEY_BYTES = 32;
 export function normalizePhone(value: string | null | undefined): string | null {
 	if (!value) return null;
 	let digits = value.replace(/[^\d]/g, '');
-	if (digits.startsWith('62')) digits = '0' + digits.slice(2);
-	else if (digits.startsWith('8')) digits = '0' + digits;
-	if (digits.length < 9 || digits.length > 15) return null;
+	if (digits.startsWith('628')) digits = '0' + digits.slice(2);
+	else if (digits.startsWith('8') && digits.length >= 9 && digits.length <= 14)
+		digits = '0' + digits;
+	if (!/^08\d{7,13}$/.test(digits)) return null;
 	return digits;
 }
 
-export function defaultPortalPassword(phone: string): string {
-	return phone.slice(-6);
+export function normalizePortalIdentifier(value: string | null | undefined): string | null {
+	if (!value) return null;
+	const asPhone = normalizePhone(value);
+	if (asPhone) return asPhone;
+	const digits = value.trim().replace(/[^\dA-Za-z]/g, '');
+	if (digits.length < 4 || digits.length > 20) return null;
+	return digits;
+}
+
+export function defaultPortalPassword(identifier: string): string {
+	const digits = identifier.replace(/[^\d]/g, '');
+	if (digits.length >= 6) return digits.slice(-6);
+	return identifier.trim().slice(-6);
 }
 
 export function hashPortalPassword(
@@ -38,4 +50,11 @@ export function verifyPortalPassword(
 	} catch {
 		return false;
 	}
+}
+
+export function csvCell(value: string | number | null | undefined): string {
+	const raw = value == null ? '' : String(value);
+	// Prefix formula triggers so spreadsheet apps never evaluate user-supplied names as formulas.
+	const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+	return `"${safe.replaceAll('"', '""')}"`;
 }

@@ -54,7 +54,8 @@ export async function insertInChunks<T>(
 	columnsPerRow: number,
 	run: (part: T[]) => Promise<unknown>
 ): Promise<void> {
-	const safeCols = Math.max(1, Math.floor(columnsPerRow));
+	// Tambah ruang untuk kolom audit/default Drizzle (createdAt, updatedAt, dsb.) agar selalu < 100 parameter D1.
+	const safeCols = Math.max(1, Math.floor(columnsPerRow) + 4);
 	const batchSize = Math.max(1, Math.floor(IN_CHUNK_SIZE / safeCols));
 	for (const part of chunk(items, batchSize)) {
 		await run(part);

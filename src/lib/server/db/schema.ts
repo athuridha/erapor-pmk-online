@@ -396,6 +396,9 @@ export const tableMurid = sqliteTable(
 		status: text({ enum: ['aktif', 'lulus', 'pindah', 'keluar'] })
 			.default('aktif')
 			.notNull(),
+		// Menandai murid yang sudah diinput operator tetapi belum ditempatkan ke kelas mana pun
+		// (atau dilepas dari kelas), sementara kelas_id tetap memegang kelas acuan agar FK NOT NULL aman.
+		belumAdaKelas: int({ mode: 'boolean' }).default(false).notNull(),
 		tanggalLulus: text(),
 		tanggalKeluar: text(),
 		alasanKeluar: text(),

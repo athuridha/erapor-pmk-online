@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
 import {
 	tableMurid,
 	tableKetidakhadiranHarian,
@@ -45,7 +46,11 @@ export async function loadBulanan(params: {
 		jenisPresensi === 'wali_kelas_saja' && tipePresensi === 'masuk_pulang';
 	const isTiapMapel = jenisPresensi === 'tiap_mapel';
 
-	const baseFilter = and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId));
+	const baseFilter = and(
+		eq(tableMurid.sekolahId, sekolahId),
+		eq(tableMurid.kelasId, kelasId),
+		muridAktifDiKelas()
+	);
 	const searchFilter = search
 		? and(baseFilter, sql`${tableMurid.nama} LIKE ${'%' + search + '%'} COLLATE NOCASE`)
 		: baseFilter;

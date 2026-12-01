@@ -1,8 +1,9 @@
 import db from '$lib/server/db/index.js';
 import { tableKelas, tableMurid } from '$lib/server/db/schema.js';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { buildKelasContext } from '$lib/server/route-utils';
+import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { pindahkanMuridKelas } from '$lib/server/murid-pindah-kelas';
 import { isAdminUser } from '../../../pengguna/permissions';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
@@ -73,18 +74,36 @@ export async function load({ locals, url, depends, parent }) {
 	const jkFilterValue = jkParam === 'L' || jkParam === 'P' ? jkParam : null;
 	const statusParam = url.searchParams.get('status') || 'aktif';
 	const statusFilter =
-		statusParam && statusParam !== 'semua'
-			? eq(tableMurid.status, statusParam as 'aktif' | 'lulus' | 'pindah' | 'keluar')
-			: undefined;
+		statusParam === 'belum_kelas'
+			? eq(tableMurid.belumAdaKelas, true)
+			: statusParam && statusParam !== 'semua'
+				? eq(tableMurid.status, statusParam as 'aktif' | 'lulus' | 'pindah' | 'keluar')
+				: undefined;
 
-	if (!sekolahId || !kelasIds.length) {
+	const adminMode = isAdminUser(locals.user ?? undefined);
+	const kelasParamRaw = url.searchParams.get('kelas_id');
+	const pilihBelumKelas = adminMode && (kelasParamRaw === 'belum' || statusParam === 'belum_kelas');
+	const effectiveKelasId = kelasParamRaw === 'belum' && adminMode ? 'belum' : kelasId;
+	const waliSet =
+		sekolahId && !adminMode
+			? await managedWaliKelasIdSet(locals.user, sekolahId)
+			: new Set<number>();
+	const activeSemesterId = academicContext?.activeSemesterId ?? null;
+	const kelasKelolaMasuk = adminMode
+		? kelasTujuan.filter((k) => !activeSemesterId || k.semesterId === activeSemesterId)
+		: kelasTujuan.filter((k) => waliSet.has(k.id));
+	const waliKelasIds = [...waliSet];
+
+	if (!sekolahId || (!kelasIds.length && !pilihBelumKelas)) {
 		return {
 			daftarMurid: [],
 			academicContext,
 			kelasTujuan,
-			statusCounts: { aktif: 0, keluar: 0, pindah: 0, lulus: 0, semua: 0 },
+			kelasKelolaMasuk,
+			waliKelasIds,
+			statusCounts: { aktif: 0, belum_kelas: 0, keluar: 0, pindah: 0, lulus: 0, semua: 0 },
 			page: {
-				kelasId,
+				kelasId: effectiveKelasId,
 				search,
 				status: statusParam,
 				jk: null,
@@ -96,10 +115,34 @@ export async function load({ locals, url, depends, parent }) {
 		};
 	}
 
-	const baseClassFilter = and(
-		eq(tableMurid.sekolahId, sekolahId),
-		kelasId ? eq(tableMurid.kelasId, +kelasId) : inArray(tableMurid.kelasId, kelasIds)
-	);
+	const baseClassFilter = pilihBelumKelas
+		? and(
+				eq(tableMurid.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+				eq(tableMurid.belumAdaKelas, true)
+			)
+		: kelasId
+			? and(
+					eq(tableMurid.sekolahId, sekolahId),
+					eq(tableMurid.kelasId, +kelasId),
+					eq(tableMurid.belumAdaKelas, false)
+				)
+			: adminMode
+				? and(
+						eq(tableMurid.sekolahId, sekolahId),
+						or(
+							and(inArray(tableMurid.kelasId, kelasIds), eq(tableMurid.belumAdaKelas, false)),
+							and(
+								activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+								eq(tableMurid.belumAdaKelas, true)
+							)
+						)
+					)
+				: and(
+						eq(tableMurid.sekolahId, sekolahId),
+						inArray(tableMurid.kelasId, kelasIds),
+						eq(tableMurid.belumAdaKelas, false)
+					);
 
 	const filter = and(
 		baseClassFilter,
@@ -108,19 +151,37 @@ export async function load({ locals, url, depends, parent }) {
 		jkFilterValue ? eq(tableMurid.jenisKelamin, jkFilterValue) : undefined
 	);
 
-	const [statusCountsRaw, [{ totalItems }]] = await Promise.all([
+	const [statusCountsRaw, belumKelasCountRows, [{ totalItems }]] = await Promise.all([
 		db
 			.select({ status: tableMurid.status, count: sql<number>`count(*)` })
 			.from(tableMurid)
 			.where(baseClassFilter)
 			.groupBy(tableMurid.status),
+		adminMode
+			? db
+					.select({ count: sql<number>`count(*)` })
+					.from(tableMurid)
+					.where(
+						and(
+							eq(tableMurid.sekolahId, sekolahId),
+							activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+							eq(tableMurid.belumAdaKelas, true)
+						)
+					)
+			: Promise.resolve([{ count: 0 }]),
 		db
 			.select({ totalItems: sql<number>`count(*)` })
 			.from(tableMurid)
 			.where(filter)
 	]);
 
-	const countsMap: Record<string, number> = { aktif: 0, keluar: 0, pindah: 0, lulus: 0 };
+	const countsMap: Record<string, number> = {
+		aktif: 0,
+		belum_kelas: belumKelasCountRows[0]?.count ?? 0,
+		keluar: 0,
+		pindah: 0,
+		lulus: 0
+	};
 	let totalSemua = 0;
 	for (const row of statusCountsRaw) {
 		const s = row.status ?? 'aktif';
@@ -145,6 +206,7 @@ export async function load({ locals, url, depends, parent }) {
 			tempatLahir: true,
 			tanggalLahir: true,
 			status: true,
+			belumAdaKelas: true,
 			tanggalKeluar: true,
 			alasanKeluar: true
 		},
@@ -173,9 +235,11 @@ export async function load({ locals, url, depends, parent }) {
 		daftarMurid,
 		academicContext,
 		kelasTujuan,
+		kelasKelolaMasuk,
+		waliKelasIds,
 		statusCounts: countsMap,
 		page: {
-			kelasId,
+			kelasId: effectiveKelasId,
 			search,
 			status: statusParam,
 			jk: jkFilterValue,
@@ -294,13 +358,21 @@ export const actions = {
 					id: tableMurid.id,
 					nama: tableMurid.nama,
 					kelasId: tableMurid.kelasId,
+					belumAdaKelas: tableMurid.belumAdaKelas,
 					semesterId: tableMurid.semesterId
 				})
 				.from(tableMurid)
 				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
 		);
 
-		const kelasAsalIds = [...new Set(muridRows.map((row) => row.kelasId).filter(Boolean))];
+		const kelasAsalIds = [
+			...new Set(
+				muridRows
+					.filter((row) => !row.belumAdaKelas)
+					.map((row) => row.kelasId)
+					.filter(Boolean)
+			)
+		];
 		const kelasAsal = kelasAsalIds.length
 			? await queryInChunks(kelasAsalIds as number[], async (ids) =>
 					db
@@ -317,8 +389,8 @@ export const actions = {
 		const now = new Date().toISOString();
 
 		for (const murid of muridRows) {
-			const faseAsal = faseKeAngka(faseAsalMap.get(murid.kelasId));
-			if (murid.kelasId === kelasTujuan.id) {
+			const faseAsal = murid.belumAdaKelas ? null : faseKeAngka(faseAsalMap.get(murid.kelasId));
+			if (!murid.belumAdaKelas && murid.kelasId === kelasTujuan.id) {
 				gagal.push({ nama: murid.nama, alasan: 'sudah di kelas tujuan' });
 				continue;
 			}
@@ -335,6 +407,7 @@ export const actions = {
 					.set({
 						kelasId: kelasTujuan.id,
 						semesterId: kelasTujuan.semesterId,
+						belumAdaKelas: false,
 						updatedAt: now
 					})
 					.where(and(eq(tableMurid.id, murid.id), eq(tableMurid.sekolahId, sekolahId)));
@@ -347,7 +420,7 @@ export const actions = {
 
 		const takDitemukan = muridIds.length - muridRows.length;
 		const sisaPesan = [
-			gagal.length ? `${gagal.length} gagal (contoh: ${gagal[0].nama} — ${gagal[0].alasan})` : '',
+			gagal.length ? `${gagal.length} gagal (contoh: ${gagal[0].nama}, ${gagal[0].alasan})` : '',
 			takDitemukan ? `${takDitemukan} tidak ditemukan` : ''
 		]
 			.filter(Boolean)
@@ -355,7 +428,7 @@ export const actions = {
 
 		if (!berhasil) {
 			return fail(400, {
-				fail: `Kenaikan kelas gagal${sisaPesan ? ` — ${sisaPesan}` : ''}.`
+				fail: `Kenaikan kelas gagal${sisaPesan ? `: ${sisaPesan}` : ''}.`
 			});
 		}
 		return {
@@ -368,12 +441,20 @@ export const actions = {
 	async keluarkanMurid({ request, locals }) {
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) return fail(401, { fail: 'Sekolah tidak ditemukan' });
-		if (!isAdminUser(locals.user ?? undefined)) {
+		const adminMode = isAdminUser(locals.user ?? undefined);
+		const waliSet = adminMode
+			? new Set<number>()
+			: await managedWaliKelasIdSet(locals.user, sekolahId);
+		if (!adminMode && waliSet.size === 0) {
 			return fail(403, { fail: 'Anda tidak memiliki izin mengelola murid' });
 		}
 
 		const formData = await request.formData();
 		const muridId = Number(formData.get('muridId'));
+		const modeKeluarkan =
+			formData.get('modeKeluarkan')?.toString() === 'keluar_sekolah'
+				? 'keluar_sekolah'
+				: 'lepas_kelas';
 		const tanggalKeluar =
 			formData.get('tanggalKeluar')?.toString() || new Date().toISOString().split('T')[0];
 		const alasanKeluar =
@@ -383,12 +464,40 @@ export const actions = {
 			return fail(400, { fail: 'Data murid tidak valid' });
 		}
 
+		const targetMurid = await db.query.tableMurid.findFirst({
+			columns: { id: true, kelasId: true, belumAdaKelas: true },
+			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+		});
+		if (!targetMurid) {
+			return fail(404, { fail: 'Data murid tidak ditemukan' });
+		}
+		if (!adminMode && (targetMurid.belumAdaKelas || !waliSet.has(targetMurid.kelasId))) {
+			return fail(403, { fail: 'Anda hanya dapat mengeluarkan murid di kelas perwalian Anda' });
+		}
+
+		const now = new Date().toISOString();
+		if (modeKeluarkan === 'lepas_kelas') {
+			await db
+				.update(tableMurid)
+				.set({
+					belumAdaKelas: true,
+					status: 'aktif',
+					tanggalKeluar: null,
+					alasanKeluar: null,
+					updatedAt: now
+				})
+				.where(and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId)));
+
+			return { message: 'Murid berhasil dikeluarkan dari kelas ini.' };
+		}
+
 		await db
 			.update(tableMurid)
 			.set({
 				status: 'keluar',
 				tanggalKeluar,
-				alasanKeluar
+				alasanKeluar,
+				updatedAt: now
 			})
 			.where(and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId)));
 
@@ -398,7 +507,11 @@ export const actions = {
 	async aktifkanMurid({ request, locals }) {
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) return fail(401, { fail: 'Sekolah tidak ditemukan' });
-		if (!isAdminUser(locals.user ?? undefined)) {
+		const adminMode = isAdminUser(locals.user ?? undefined);
+		const waliSet = adminMode
+			? new Set<number>()
+			: await managedWaliKelasIdSet(locals.user, sekolahId);
+		if (!adminMode && waliSet.size === 0) {
 			return fail(403, { fail: 'Anda tidak memiliki izin mengelola murid' });
 		}
 
@@ -408,12 +521,24 @@ export const actions = {
 			return fail(400, { fail: 'Data murid tidak valid' });
 		}
 
+		const targetMurid = await db.query.tableMurid.findFirst({
+			columns: { id: true, kelasId: true, belumAdaKelas: true },
+			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+		});
+		if (!targetMurid) {
+			return fail(404, { fail: 'Data murid tidak ditemukan' });
+		}
+		if (!adminMode && (targetMurid.belumAdaKelas || !waliSet.has(targetMurid.kelasId))) {
+			return fail(403, { fail: 'Anda hanya dapat mengaktifkan murid di kelas perwalian Anda' });
+		}
+
 		await db
 			.update(tableMurid)
 			.set({
 				status: 'aktif',
 				tanggalKeluar: null,
-				alasanKeluar: null
+				alasanKeluar: null,
+				updatedAt: new Date().toISOString()
 			})
 			.where(and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId)));
 
@@ -423,7 +548,11 @@ export const actions = {
 	async keluarkanBulk({ request, locals }) {
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) return fail(401, { fail: 'Sekolah tidak ditemukan' });
-		if (!isAdminUser(locals.user ?? undefined)) {
+		const adminMode = isAdminUser(locals.user ?? undefined);
+		const waliSet = adminMode
+			? new Set<number>()
+			: await managedWaliKelasIdSet(locals.user, sekolahId);
+		if (!adminMode && waliSet.size === 0) {
 			return fail(403, { fail: 'Anda tidak memiliki izin mengelola murid' });
 		}
 
@@ -433,29 +562,129 @@ export const actions = {
 			return fail(400, { fail: 'Pilih minimal satu murid' });
 		}
 
+		const modeKeluarkan =
+			formData.get('modeKeluarkan')?.toString() === 'keluar_sekolah'
+				? 'keluar_sekolah'
+				: 'lepas_kelas';
 		const tanggalKeluar =
 			formData.get('tanggalKeluar')?.toString() || new Date().toISOString().split('T')[0];
 		const alasanKeluar =
 			formData.get('alasanKeluar')?.toString()?.trim() || 'Dikeluarkan oleh pihak sekolah';
 
+		const waliIdsArr = [...waliSet];
+		const now = new Date().toISOString();
 		let diubah = 0;
 		await runInChunks(muridIds, async (ids) => {
 			const rows = await db
 				.update(tableMurid)
-				.set({
-					status: 'keluar',
-					tanggalKeluar,
-					alasanKeluar
-				})
-				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
+				.set(
+					modeKeluarkan === 'lepas_kelas'
+						? {
+								belumAdaKelas: true,
+								status: 'aktif',
+								tanggalKeluar: null,
+								alasanKeluar: null,
+								updatedAt: now
+							}
+						: {
+								status: 'keluar',
+								tanggalKeluar,
+								alasanKeluar,
+								updatedAt: now
+							}
+				)
+				.where(
+					and(
+						eq(tableMurid.sekolahId, sekolahId),
+						inArray(tableMurid.id, ids),
+						!adminMode
+							? and(inArray(tableMurid.kelasId, waliIdsArr), eq(tableMurid.belumAdaKelas, false))
+							: undefined
+					)
+				)
 				.returning({ id: tableMurid.id });
 			diubah += rows.length;
 		});
 
-		if (!diubah) return fail(400, { fail: 'Tidak ada murid yang dikeluarkan.' });
+		if (!diubah) return fail(400, { fail: 'Tidak ada murid yang dapat dikeluarkan.' });
 		const dilewati = muridIds.length - diubah;
+		const sasaranLabel = modeKeluarkan === 'lepas_kelas' ? 'dari kelas' : 'dari sekolah';
 		return {
-			message: `${diubah} murid berhasil dikeluarkan${dilewati ? `, ${dilewati} dilewati` : ''}.`
+			message: `${diubah} murid berhasil dikeluarkan ${sasaranLabel}${dilewati ? `, ${dilewati} dilewati` : ''}.`
+		};
+	},
+
+	async masukkanMurid({ request, locals }) {
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) return fail(401, { fail: 'Sekolah tidak ditemukan' });
+		const adminMode = isAdminUser(locals.user ?? undefined);
+		const waliSet = adminMode
+			? new Set<number>()
+			: await managedWaliKelasIdSet(locals.user, sekolahId);
+		if (!adminMode && waliSet.size === 0) {
+			return fail(403, { fail: 'Anda tidak memiliki izin memasukkan murid ke kelas' });
+		}
+
+		const formData = await request.formData();
+		const muridIds = parseMuridIds(formData);
+		const kelasId = Number(formData.get('kelasId'));
+		if (!muridIds.length) {
+			return fail(400, { fail: 'Pilih minimal satu murid untuk dimasukkan ke kelas.' });
+		}
+		if (!Number.isInteger(kelasId) || kelasId <= 0) {
+			return fail(400, { fail: 'Pilih kelas tujuan terlebih dahulu.' });
+		}
+		if (!adminMode && !waliSet.has(kelasId)) {
+			return fail(403, { fail: 'Anda hanya dapat memasukkan murid ke kelas perwalian Anda.' });
+		}
+
+		const kelasTujuan = await db.query.tableKelas.findFirst({
+			columns: { id: true, nama: true, semesterId: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasTujuan) {
+			return fail(404, { fail: 'Kelas tujuan tidak ditemukan di sekolah ini.' });
+		}
+
+		const kandidatRows = await queryInChunks(muridIds, (ids) =>
+			db.query.tableMurid.findMany({
+				columns: { id: true, semesterId: true },
+				where: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids))
+			})
+		);
+		const validIds = kandidatRows
+			.filter((r) => r.semesterId === kelasTujuan.semesterId)
+			.map((r) => r.id);
+
+		if (!validIds.length) {
+			return fail(400, {
+				fail: 'Murid yang dipilih tidak berada pada semester yang sama dengan kelas tujuan.'
+			});
+		}
+
+		const now = new Date().toISOString();
+		let dimasukkan = 0;
+		await runInChunks(validIds, async (ids) => {
+			const rows = await db
+				.update(tableMurid)
+				.set({
+					kelasId: kelasTujuan.id,
+					belumAdaKelas: false,
+					status: 'aktif',
+					tanggalKeluar: null,
+					alasanKeluar: null,
+					updatedAt: now
+				})
+				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
+				.returning({ id: tableMurid.id });
+			dimasukkan += rows.length;
+		});
+
+		const dilewati = muridIds.length - dimasukkan;
+		return {
+			message: `${dimasukkan} murid berhasil dimasukkan ke kelas ${kelasTujuan.nama}${
+				dilewati ? `, ${dilewati} dilewati` : ''
+			}.`
 		};
 	}
 };
