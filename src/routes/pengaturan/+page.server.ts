@@ -242,7 +242,9 @@ export const actions: Actions = {
 		}
 
 		const form = await request.formData();
-		const apiKey = String(form.get('apiKey') ?? '').trim();
+		const stored = await getStoredAiSettings();
+		const inputKey = String(form.get('apiKey') ?? '').trim();
+		const apiKey = inputKey || stored?.apiKey || '';
 		if (!apiKey) {
 			return fail(400, { message: 'Kunci API wajib diisi.' });
 		}
@@ -257,7 +259,7 @@ export const actions: Actions = {
 		}
 
 		await saveAiSettings(apiKey, model, baseUrl);
-		return { message: 'Kunci API berhasil disimpan.' };
+		return { message: 'Setelan integrasi AI berhasil disimpan.' };
 	},
 	'clear-gemini-key': async ({ locals }) => {
 		if (!isFullAdmin(locals.user)) {

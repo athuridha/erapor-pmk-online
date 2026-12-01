@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { getAiSettings } from '$lib/server/ai';
+import { readAiResponseJson } from '$lib/server/ai-http';
 import { isFullAdmin } from '../../../pengguna/permissions';
 
 const TIMEOUT_MS = 20_000;
@@ -56,7 +57,7 @@ export const POST = async ({ request, locals }) => {
 			headers,
 			signal: AbortSignal.timeout(TIMEOUT_MS)
 		});
-		const payload = (await response.json().catch(() => null)) as {
+		const payload = (await readAiResponseJson(response).catch(() => null)) as {
 			models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
 			data?: Array<{ id?: string }>;
 		} | null;

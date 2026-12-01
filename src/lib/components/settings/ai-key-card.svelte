@@ -38,7 +38,9 @@
 	let aiModel = $state(data.model);
 	// svelte-ignore state_referenced_locally
 	let aiBaseUrl = $state(data.baseUrl);
-	const bisaMuatModel = $derived(apiKeyInput.trim().length > 0 && aiBaseUrl.trim().length > 0);
+	const bisaMuatModel = $derived(
+		(apiKeyInput.trim().length > 0 || data.keySet) && aiBaseUrl.trim().length > 0
+	);
 
 	function resetModels() {
 		models = [];
@@ -76,8 +78,8 @@
 >
 	<FormEnhance
 		action={saveAction}
-		onsuccess={({ form }) => {
-			form.reset();
+		onsuccess={() => {
+			apiKeyInput = '';
 		}}
 	>
 		{#snippet children({ submitting, invalid })}
@@ -137,9 +139,11 @@
 							id="{idPrefix}ApiKey"
 							name="apiKey"
 							class="validator h-full w-full bg-transparent px-2.5 text-xs text-slate-900 placeholder:text-slate-500 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
-							required
-							minlength={10}
-							placeholder="AIzaSy… / sk-… / ds-…"
+							required={!data.keySet}
+							minlength={data.keySet ? undefined : 10}
+							placeholder={data.keySet
+								? 'Kosongkan bila tidak ingin mengganti kunci aktif'
+								: 'AIzaSy… / sk-… / ds-…'}
 							autocomplete="off"
 							bind:value={apiKeyInput}
 							oninput={resetModels}
@@ -180,37 +184,30 @@
 								Muat model
 							</button>
 						</span>
+						<input
+							class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+							type="text"
+							name="model"
+							bind:value={aiModel}
+							placeholder="Ketik atau pilih model (mis. bansos/mimo-v2.6-flash-free)"
+							list="{idPrefix}-model-list"
+							required={!isPersonal}
+						/>
 						{#if models.length}
-							<input
-								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								type="text"
-								name="model"
-								bind:value={aiModel}
-								placeholder="Pilih model"
-								list="{idPrefix}-model-list"
-								required
-							/>
 							<datalist id="{idPrefix}-model-list">
 								{#each models as model (model)}
 									<option value={model}></option>
 								{/each}
 							</datalist>
-						{:else}
-							<input type="hidden" name="model" value={aiModel} />
-							<div
-								class="flex h-9 w-full items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-500 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-400"
-							>
-								{aiModel || 'Isi kunci API dan base URL, lalu muat model'}
-							</div>
 						{/if}
 						<span class="text-xs text-slate-500 dark:text-zinc-400">
 							{modelsError
 								? modelsError
-								: isPersonal
-									? 'Kosongkan untuk mengikuti model setelan sekolah.'
-									: bisaMuatModel
-										? 'Klik "Muat dari base URL" untuk mengambil daftar model.'
-										: 'Isi kunci API dan base URL terlebih dahulu, lalu muat model.'}
+								: models.length
+									? `${models.length} model berhasil dimuat. Ketik untuk mencari atau isi manual.`
+									: isPersonal
+										? 'Kosongkan untuk mengikuti model setelan sekolah.'
+										: 'Bisa diketik langsung atau klik "Muat model" dari Base URL.'}
 						</span>
 					</label>
 

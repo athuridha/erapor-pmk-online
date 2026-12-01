@@ -1,4 +1,5 @@
 import { jsonrepair } from 'jsonrepair';
+import { readAiResponseJson } from '$lib/server/ai-http';
 
 export type RpmGenerateInput = {
 	apiKey: string;
@@ -336,7 +337,7 @@ async function requestAiText(
 		let detail = '';
 		let rawHint = '';
 		try {
-			const body = await response.json();
+			const body = (await readAiResponseJson(response)) as { error?: { message?: string } };
 			detail = (body?.error?.message ?? '') as string;
 			if (typeof body === 'object' && body !== null) {
 				rawHint = JSON.stringify(body).slice(0, 800);
@@ -381,12 +382,7 @@ async function requestAiText(
 		);
 	}
 
-	let data: unknown;
-	try {
-		data = await response.json();
-	} catch {
-		throw new Error('Gagal membaca respons AI.');
-	}
+	const data = await readAiResponseJson(response);
 
 	let text: string;
 	if (isGeminiNative) {
@@ -415,6 +411,7 @@ function parseGeneratedPayload(
 	nTP = 0
 ): RpmGenerated {
 	const cleaned = text
+		.replace(/<think>[\s\S]*?<\/think>/gi, '')
 		.trim()
 		.replace(/^```(?:json)?/i, '')
 		.replace(/```$/, '')

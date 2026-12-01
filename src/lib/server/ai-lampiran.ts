@@ -1,4 +1,5 @@
 import { jsonrepair } from 'jsonrepair';
+import { readAiResponseJson } from '$lib/server/ai-http';
 
 export type LampiranInput = {
 	apiKey: string;
@@ -247,7 +248,7 @@ async function requestAiText(
 	if (!response.ok) {
 		let detail = '';
 		try {
-			const body = await response.json();
+			const body = (await readAiResponseJson(response)) as { error?: { message?: string } };
 			detail = (body?.error?.message ?? '') as string;
 		} catch {
 			// ignore
@@ -267,12 +268,7 @@ async function requestAiText(
 		);
 	}
 
-	let data: unknown;
-	try {
-		data = await response.json();
-	} catch {
-		throw new Error('Gagal membaca respons AI.');
-	}
+	const data = await readAiResponseJson(response);
 
 	let text: string;
 	if (isGeminiNative) {
@@ -350,6 +346,7 @@ export function normalizeAsesmen(value: unknown): AsesmenLampiran {
 
 function parseLampiranPayload(text: string): LampiranGenerated {
 	const cleaned = text
+		.replace(/<think>[\s\S]*?<\/think>/gi, '')
 		.trim()
 		.replace(/^```(?:json)?/i, '')
 		.replace(/```$/, '')

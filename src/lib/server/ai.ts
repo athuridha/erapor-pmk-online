@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { parseJsonFromModelText, readAiResponseJson } from '$lib/server/ai-http';
 import { tableAiSettings } from '$lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 import { isIP } from 'node:net';
@@ -100,39 +101,57 @@ function normalizeGeneratedText(value: string): string {
 	return text;
 }
 
-function parseGeneratedPayload(text: string): GeneratedGroup[] {
-	const cleaned = text
-		.trim()
-		.replace(/^```(?:json)?/i, '')
-		.replace(/```$/, '')
-		.trim();
+export function parseGeneratedTpPayload(text: string): GeneratedGroup[] {
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(cleaned);
+		parsed = parseJsonFromModelText(text);
 	} catch {
 		throw new Error('AI mengembalikan format yang tidak valid.');
 	}
 
 	const groups: GeneratedGroup[] = [];
+	const root = (parsed ?? {}) as {
+		lingkupMateri?: unknown;
+		groups?: unknown;
+		data?: unknown;
+	};
 	const rawGroups = Array.isArray(parsed)
 		? parsed
-		: (parsed as { lingkupMateri?: unknown }).lingkupMateri;
+		: Array.isArray(root.lingkupMateri)
+			? root.lingkupMateri
+			: Array.isArray(root.groups)
+				? root.groups
+				: Array.isArray(root.data)
+					? root.data
+					: null;
 	if (!Array.isArray(rawGroups) || rawGroups.length === 0) {
 		throw new Error('AI tidak menghasilkan lingkup materi.');
 	}
 
 	for (const rawGroup of rawGroups) {
+		if (!rawGroup || typeof rawGroup !== 'object') continue;
 		const obj = rawGroup as {
 			nama?: unknown;
 			lingkupMateri?: unknown;
+			materi?: unknown;
 			tujuanPembelajaran?: unknown;
+			deskripsi?: unknown;
+			tp?: unknown;
 		};
-		const name = typeof obj.nama === 'string' ? obj.nama.trim() : '';
-		const nameAlt = typeof obj.lingkupMateri === 'string' ? obj.lingkupMateri.trim() : '';
-		const lingkupMateri = name || nameAlt;
+		const lingkupMateri =
+			(typeof obj.nama === 'string' && obj.nama.trim()) ||
+			(typeof obj.lingkupMateri === 'string' && obj.lingkupMateri.trim()) ||
+			(typeof obj.materi === 'string' && obj.materi.trim()) ||
+			'';
 		if (!lingkupMateri) continue;
 
-		const rawTps = Array.isArray(obj.tujuanPembelajaran) ? obj.tujuanPembelajaran : [];
+		const rawTps = Array.isArray(obj.tujuanPembelajaran)
+			? obj.tujuanPembelajaran
+			: Array.isArray(obj.deskripsi)
+				? obj.deskripsi
+				: Array.isArray(obj.tp)
+					? obj.tp
+					: [];
 		const deskripsi = rawTps
 			.map((tp) => (typeof tp === 'string' ? normalizeGeneratedText(tp) : ''))
 			.filter((tp) => tp.length > 0);
@@ -251,19 +270,25 @@ Jawab HANYA dengan JSON tanpa teks lain, dengan format:
 			});
 		} else {
 			const endpoint = `${base}/chat/completions`;
-			response = await fetch(endpoint, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					Authorization: `Bearer ${apiKey}`
-				},
-				signal: controller.signal,
-				body: JSON.stringify({
-					model,
-					messages: [{ role: 'user', content: userPrompt }],
-					response_format: { type: 'json_object', schema: responseSchema }
-				})
-			});
+			const doFetch = (useJsonObject: boolean) =>
+				fetch(endpoint, {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+						Authorization: `Bearer ${apiKey}`
+					},
+					signal: controller.signal,
+					body: JSON.stringify({
+						model,
+						messages: [{ role: 'user', content: userPrompt }],
+						...(useJsonObject ? { response_format: { type: 'json_object' } } : {})
+					})
+				});
+
+			response = await doFetch(true);
+			if (response.status === 400 || response.status >= 500) {
+				response = await doFetch(false);
+			}
 		}
 	} catch (err) {
 		clearTimeout(timeout);
@@ -280,20 +305,34 @@ Jawab HANYA dengan JSON tanpa teks lain, dengan format:
 	if (!response.ok) {
 		let detail = '';
 		try {
-			const body = await response.json();
-			detail = (body?.error?.message ?? '') as string;
+			const body = (await readAiResponseJson(response)) as {
+				error?: { message?: string } | string;
+				message?: string;
+			};
+			detail =
+				typeof body?.error === 'string'
+					? body.error
+					: (body?.error?.message ?? body?.message ?? '');
 		} catch {
 			// ignore body parse errors
 		}
-		if (response.status === 400 || response.status === 403) {
+		if (response.status === 401 || response.status === 403) {
 			throw new Error(
-				'Kunci API tidak valid atau kuota tidak mencukupi. Periksa kembali di halaman Pengaturan.'
+				detail ||
+					'Kunci API tidak valid atau kuota tidak mencukupi. Periksa kembali di halaman Pengaturan.'
+			);
+		}
+		if (response.status === 400) {
+			throw new Error(
+				detail ||
+					'Permintaan AI ditolak oleh penyedia. Periksa nama model dan Base URL di Pengaturan.'
 			);
 		}
 		if (response.status === 429) {
 			throw Object.assign(
 				new Error(
-					'Kuota API sedang habis atau terlalu banyak permintaan. Coba lagi beberapa saat.'
+					detail ||
+						'Kuota API sedang habis atau terlalu banyak permintaan. Coba lagi beberapa saat.'
 				),
 				{ status: 429 }
 			);
@@ -306,12 +345,7 @@ Jawab HANYA dengan JSON tanpa teks lain, dengan format:
 		);
 	}
 
-	let data: unknown;
-	try {
-		data = await response.json();
-	} catch {
-		throw new Error('Gagal membaca respons AI.');
-	}
+	const data = await readAiResponseJson(response);
 
 	let text: string;
 	if (isGeminiNative) {
@@ -321,16 +355,17 @@ Jawab HANYA dengan JSON tanpa teks lain, dengan format:
 		text = geminiData.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
 	} else {
 		const chatData = data as {
-			choices?: Array<{ message?: { content?: string } }>;
+			choices?: Array<{ message?: { content?: string | null; reasoning?: string | null } }>;
 		};
-		text = chatData.choices?.[0]?.message?.content ?? '';
+		const msg = chatData.choices?.[0]?.message;
+		text = (msg?.content ?? '').trim() || (msg?.reasoning ?? '');
 	}
 
 	if (!text.trim()) {
 		throw new Error('AI tidak mengembalikan hasil apapun.');
 	}
 
-	return parseGeneratedPayload(text);
+	return parseGeneratedTpPayload(text);
 }
 
 function resolveBaseUrl(baseUrl: string | null): string {
