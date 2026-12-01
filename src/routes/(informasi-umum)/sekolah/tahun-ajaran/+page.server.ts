@@ -4,6 +4,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { authority } from '../../../pengguna/utils.server';
+import { isFullAdmin } from '../../../pengguna/permissions';
 
 const meta: PageMeta = {
 	title: 'Tahun Ajaran',
@@ -45,11 +46,19 @@ async function getTahunAjaran(sekolahId: number): Promise<TahunAjaranWithMeta[]>
 
 export const load: PageServerLoad = async ({ locals, url }) => {
 	authority('informasi_umum_sekolah');
+	const fullAdmin = isFullAdmin(locals.user);
 
-	const sekolahList = await db.query.tableSekolah.findMany({
-		columns: { id: true, nama: true },
-		orderBy: [desc(tableSekolah.id)]
-	});
+	const sekolahList =
+		!fullAdmin && !locals.user?.sekolahId
+			? []
+			: await db.query.tableSekolah.findMany({
+					where:
+						!fullAdmin && locals.user?.sekolahId
+							? eq(tableSekolah.id, locals.user.sekolahId)
+							: undefined,
+					columns: { id: true, nama: true },
+					orderBy: [desc(tableSekolah.id)]
+				});
 
 	if (sekolahList.length === 0) {
 		throw redirect(303, '/sekolah/form?init');
@@ -57,7 +66,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const requestedId = Number(url.searchParams.get('sekolahId'));
 	const validRequested =
-		Number.isFinite(requestedId) && sekolahList.some((item) => item.id === requestedId);
+		fullAdmin && Number.isFinite(requestedId) && sekolahList.some((item) => item.id === requestedId);
 
 	const fallbackId =
 		locals.sekolah?.id && sekolahList.some((item) => item.id === locals.sekolah?.id)
@@ -90,7 +99,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 };
 
 export const actions: Actions = {
-	create: async ({ request }) => {
+	create: async ({ request, locals }) => {
 		authority('informasi_umum_sekolah');
 
 		const formData = await request.formData();
@@ -99,6 +108,9 @@ export const actions: Actions = {
 
 		if (!sekolahId || Number.isNaN(sekolahId)) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu.' });
+		}
+		if (!isFullAdmin(locals.user) && (!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)) {
+			return fail(403, { fail: 'Anda hanya dapat mengelola tahun ajaran sekolah aktif Anda.' });
 		}
 
 		if (!nama) {
@@ -143,7 +155,7 @@ export const actions: Actions = {
 			tahunAjaran: await getTahunAjaran(sekolahId)
 		};
 	},
-	update: async ({ request }) => {
+	update: async ({ request, locals }) => {
 		authority('informasi_umum_sekolah');
 
 		const formData = await request.formData();
@@ -153,6 +165,9 @@ export const actions: Actions = {
 
 		if (!sekolahId || Number.isNaN(sekolahId)) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu.' });
+		}
+		if (!isFullAdmin(locals.user) && (!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)) {
+			return fail(403, { fail: 'Anda hanya dapat mengelola tahun ajaran sekolah aktif Anda.' });
 		}
 
 		if (!tahunAjaranId || Number.isNaN(tahunAjaranId)) {
@@ -178,7 +193,7 @@ export const actions: Actions = {
 			tahunAjaran: await getTahunAjaran(sekolahId)
 		};
 	},
-	delete: async ({ request }) => {
+	delete: async ({ request, locals }) => {
 		authority('informasi_umum_sekolah');
 
 		const formData = await request.formData();
@@ -188,6 +203,9 @@ export const actions: Actions = {
 
 		if (!sekolahId || Number.isNaN(sekolahId)) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu.' });
+		}
+		if (!isFullAdmin(locals.user) && (!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)) {
+			return fail(403, { fail: 'Anda hanya dapat mengelola tahun ajaran sekolah aktif Anda.' });
 		}
 
 		if (!ids.length) {

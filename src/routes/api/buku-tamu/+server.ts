@@ -1,7 +1,7 @@
 import { ensureBukuTamuSchema } from '$lib/server/db/ensure-buku-tamu';
 import { tableBukuTamu, tableTahunAjaran, tableSemester } from '$lib/server/db/schema';
 import db from '$lib/server/db';
-import { eq, desc } from 'drizzle-orm';
+import { and, eq, desc } from 'drizzle-orm';
 import { error, json } from '@sveltejs/kit';
 import { deleteSignatureFile, saveSignatureFile } from '$lib/server/ttd';
 import { isBukuTamuUnlocked, resolveBukuTamuSekolahId } from '$lib/server/buku-tamu-pass';
@@ -100,6 +100,10 @@ export const DELETE = (async ({ url, locals }) => {
 	if (!locals.user || !isAdminUser(locals.user)) {
 		throw error(403, { message: 'Hanya admin yang dapat menghapus data' });
 	}
+	const sekolahId = locals.sekolah?.id;
+	if (!sekolahId) {
+		throw error(401, { message: 'Sekolah aktif tidak ditemukan' });
+	}
 
 	await ensureBukuTamuSchema();
 
@@ -110,11 +114,16 @@ export const DELETE = (async ({ url, locals }) => {
 	}
 
 	const existing = await db.query.tableBukuTamu.findFirst({
-		columns: { tandaTangan: true },
-		where: eq(tableBukuTamu.id, id)
+		columns: { id: true, tandaTangan: true },
+		where: and(eq(tableBukuTamu.id, id), eq(tableBukuTamu.sekolahId, sekolahId))
 	});
+	if (!existing) {
+		throw error(404, { message: 'Data tamu tidak ditemukan' });
+	}
 
-	await db.delete(tableBukuTamu).where(eq(tableBukuTamu.id, id));
+	await db
+		.delete(tableBukuTamu)
+		.where(and(eq(tableBukuTamu.id, id), eq(tableBukuTamu.sekolahId, sekolahId)));
 
 	// Legacy data-URL values are skipped by deleteSignatureFile (invalid rel path).
 	if (existing?.tandaTangan) {

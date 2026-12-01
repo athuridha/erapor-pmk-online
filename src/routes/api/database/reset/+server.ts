@@ -1,20 +1,20 @@
 import { error, json } from '@sveltejs/kit';
 import { copyFile, mkdir, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import db from '$lib/server/db';
-import { closeDbClient, reloadDbClient } from '$lib/server/db';
+import db, { closeDbClient, isD1Runtime, reloadDbClient } from '$lib/server/db';
 import { resolveDatabasePath } from '$lib/server/db-url';
 import { runStartupEnsures, resetStartupEnsures } from '$lib/server/db/ensure-bootstrap';
 import { cookieNames } from '$lib/utils';
 import { resolveSession, verifyUserPassword } from '$lib/server/auth';
-import { isAdminUser } from '../../../pengguna/permissions';
+import { isFullAdmin } from '../../../pengguna/permissions';
+import { isVercel } from '$lib/server/vercel-env';
 
 function delay(ms: number): Promise<void> {
 	return new Promise((r) => setTimeout(r, ms));
 }
 
 export async function POST({ request, cookies }) {
-	// Verify the caller is an admin/kepala_sekolah before touching anything.
+	// Verify the caller is a global full admin before touching anything.
 	const existingToken = cookies?.get?.(cookieNames.AUTH_SESSION);
 	if (!existingToken) {
 		console.warn('[database-reset] tidak ada cookie sesi pada permintaan');
@@ -24,9 +24,16 @@ export async function POST({ request, cookies }) {
 		console.warn('[database-reset] gagal memverifikasi sesi', e);
 		return null;
 	});
-	if (!resolved || !resolved.user || !isAdminUser(resolved.user)) {
+	if (!resolved || !resolved.user || !isFullAdmin(resolved.user)) {
 		console.warn('[database-reset] user tidak memiliki izin admin');
 		throw error(403, 'Akses ditolak');
+	}
+
+	if (isD1Runtime() || isVercel()) {
+		throw error(
+			400,
+			'Fitur backup/impor/reset SQLite lokal dinonaktifkan saat menggunakan database Cloudflare D1. Kelola cadangan melalui Cloudflare D1.'
+		);
 	}
 
 	// Require the caller's current password as confirmation. Must be verified
@@ -54,7 +61,7 @@ export async function POST({ request, cookies }) {
 
 	// ── Step 2: Backup the database file (best-effort, path may differ) ──
 	const dbPath = resolveDatabasePath();
-	let backupPath: string | null = null;
+	let backupPath: string | null;
 	try {
 		const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
 		const dbDir = dirname(dbPath);
@@ -68,7 +75,7 @@ export async function POST({ request, cookies }) {
 		// other backup failure (disk full, permission denied, lock) is treated
 		// as fatal: proceeding would wipe user data with no recovery path.
 		if (code === 'ENOENT') {
-			// nothing backed up (file missing) — backupPath stays null
+			backupPath = null;
 		} else {
 			console.error('[database-reset] backup gagal, reset dibatalkan', cause);
 			await reloadDbClient().catch(() => {});

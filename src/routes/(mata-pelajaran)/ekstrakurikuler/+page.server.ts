@@ -4,7 +4,7 @@ import {
 	getEkstrakurikulerMemberCounts,
 	saveEkstrakurikulerAnggota
 } from '$lib/server/ekstrakurikuler-anggota';
-import { isWaliOfKelas, isWaliKelasAccount, ownedKelasIdSet } from '$lib/server/kelas-akses';
+import { canAccessKelas, ownedKelasIdSet } from '$lib/server/kelas-akses';
 import {
 	tableAuthUser,
 	tableEkstrakurikuler,
@@ -88,15 +88,20 @@ export async function load({ depends, parent, locals }) {
 				throw error;
 			}
 		}
-	} else if (kelasId) {
+	} else if (kelasId && sekolahId) {
 		try {
-			ekstrakurikulerRaw = await db.query.tableEkstrakurikuler.findMany({
-				where: or(
-					eq(tableEkstrakurikuler.kelasId, kelasId),
-					eq(tableEkstrakurikuler.semuaKelas, 1)
-				),
-				orderBy: asc(tableEkstrakurikuler.createdAt)
-			});
+			const rows = await db
+				.select({ ekstra: tableEkstrakurikuler })
+				.from(tableEkstrakurikuler)
+				.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+				.where(
+					and(
+						eq(tableKelas.sekolahId, sekolahId),
+						or(eq(tableEkstrakurikuler.kelasId, kelasId), eq(tableEkstrakurikuler.semuaKelas, 1))
+					)
+				)
+				.orderBy(asc(tableEkstrakurikuler.createdAt));
+			ekstrakurikulerRaw = rows.map((r) => r.ekstra);
 		} catch (error) {
 			if (isTableMissingError(error)) {
 				tableReady = false;
@@ -294,22 +299,23 @@ export const actions = {
 			return fail(400, { fail: 'Kelas tidak valid' });
 		}
 
-		// Server-side permission: wali kelas (termasuk guru merangkap wali)
-		// may only add for their own kelas
-		if (locals?.user && (await isWaliKelasAccount(locals.user))) {
-			const u = locals.user as { pegawaiId?: number | null };
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) {
+			return fail(401, { fail: 'Sekolah aktif tidak ditemukan' });
+		}
+		const kelasOwned = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasOwned) {
+			return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif' });
+		}
 
-			const owned = u.pegawaiId
-				? await db.query.tableKelas.findFirst({
-						columns: { id: true },
-						where: and(eq(tableKelas.id, kelasId), eq(tableKelas.waliKelasId, u.pegawaiId))
-					})
-				: null;
-			if (!owned) {
-				return fail(403, {
-					fail: 'Anda tidak memiliki izin untuk menambah ekstrakurikuler di kelas ini.'
-				});
-			}
+		// Server-side permission: non-admin hanya boleh menambah di kelas yang diampu/diwali
+		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
+			return fail(403, {
+				fail: 'Anda tidak memiliki izin untuk menambah ekstrakurikuler di kelas ini.'
+			});
 		}
 
 		try {
@@ -380,8 +386,13 @@ export const actions = {
 			...(pembinaNama !== undefined ? { pembinaNama } : {})
 		};
 
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) {
+			return fail(401, { fail: 'Sekolah aktif tidak ditemukan' });
+		}
+
 		// Tanpa kelasId (mode Semua Kelas): hanya admin/kepala sekolah, dan hanya
-		// baris ekstrakurikuler umum yang boleh diubah.
+		// baris ekstrakurikuler umum milik sekolah aktif yang boleh diubah.
 		if (!kelasIdRaw) {
 			if (!isAdminUser(locals.user ?? undefined)) {
 				return fail(403, { fail: 'Pilih kelas terlebih dahulu.' });
@@ -390,6 +401,21 @@ export const actions = {
 				return fail(400, { fail: 'Nama ekstrakurikuler wajib diisi' });
 			}
 			try {
+				const ownedUmum = await db
+					.select({ id: tableEkstrakurikuler.id })
+					.from(tableEkstrakurikuler)
+					.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+					.where(
+						and(
+							eq(tableEkstrakurikuler.id, id),
+							eq(tableEkstrakurikuler.semuaKelas, 1),
+							eq(tableKelas.sekolahId, sekolahId)
+						)
+					)
+					.limit(1);
+				if (!ownedUmum.length) {
+					return fail(404, { fail: 'Ekstrakurikuler tidak ditemukan atau sudah dihapus' });
+				}
 				const updated = await db
 					.update(tableEkstrakurikuler)
 					.set(updatePatch)
@@ -414,11 +440,16 @@ export const actions = {
 		if (!Number.isInteger(kelasId)) {
 			return fail(400, { fail: 'Kelas tidak valid' });
 		}
+		const kelasOwned = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasOwned) {
+			return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif' });
+		}
 
-		// Server-side permission: wali_kelas (termasuk guru merangkap wali)
-		// may only update for their own kelas
-		const updateUser = locals.user as { type?: string; pegawaiId?: number | null } | null;
-		if ((await isWaliKelasAccount(updateUser)) && !(await isWaliOfKelas(updateUser, kelasId))) {
+		const adminUpdate = isAdminUser(locals.user ?? undefined);
+		if (!adminUpdate && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
 			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah di kelas ini.' });
 		}
 
@@ -427,14 +458,26 @@ export const actions = {
 		}
 
 		try {
+			const schoolKelasIds = (
+				await db
+					.select({ id: tableKelas.id })
+					.from(tableKelas)
+					.where(eq(tableKelas.sekolahId, sekolahId))
+			).map((k) => k.id);
 			const updated = await db
 				.update(tableEkstrakurikuler)
 				.set(updatePatch)
 				.where(
-					or(
-						and(eq(tableEkstrakurikuler.id, id), eq(tableEkstrakurikuler.kelasId, kelasId)),
-						and(eq(tableEkstrakurikuler.id, id), eq(tableEkstrakurikuler.semuaKelas, 1))
-					)
+					adminUpdate && schoolKelasIds.length
+						? or(
+								and(eq(tableEkstrakurikuler.id, id), eq(tableEkstrakurikuler.kelasId, kelasId)),
+								and(
+									eq(tableEkstrakurikuler.id, id),
+									eq(tableEkstrakurikuler.semuaKelas, 1),
+									inArray(tableEkstrakurikuler.kelasId, schoolKelasIds)
+								)
+							)
+						: and(eq(tableEkstrakurikuler.id, id), eq(tableEkstrakurikuler.kelasId, kelasId))
 				)
 				.returning({ id: tableEkstrakurikuler.id });
 
@@ -509,16 +552,15 @@ export const actions = {
 				});
 			}
 
-			// wali kelas (termasuk guru merangkap wali) hanya boleh menghapus
-			// data di kelas yang dia wali
-			const deleteUser = locals.user as { type?: string; pegawaiId?: number | null } | null;
-			if (!admin && (await isWaliKelasAccount(deleteUser))) {
-				const ownedIds = await ownedKelasIdSet(deleteUser);
+			// Non-admin hanya boleh menghapus data di kelas yang diampu/diwali
+			if (!admin) {
 				const rowsOwned = rows.filter((row) => bolehHapus.includes(row.id));
-				if (rowsOwned.some((r) => !ownedIds.has(r.kelasId))) {
-					return fail(403, {
-						fail: 'Anda tidak memiliki izin untuk menghapus di kelas ini.'
-					});
+				for (const r of rowsOwned) {
+					if (!sekolahId || !(await canAccessKelas(locals.user, sekolahId, r.kelasId))) {
+						return fail(403, {
+							fail: 'Anda tidak memiliki izin untuk menghapus di kelas ini.'
+						});
+					}
 				}
 			}
 			await db.delete(tableEkstrakurikuler).where(inArray(tableEkstrakurikuler.id, bolehHapus));
@@ -545,17 +587,24 @@ export const actions = {
 		if (lingkupUmum && !admin) {
 			return fail(400, { fail: 'Pilih kelas aktif terlebih dahulu.' });
 		}
-		if (
-			kelasId &&
-			(await isWaliKelasAccount(importUser)) &&
-			!(await isWaliOfKelas(importUser, kelasId))
-		) {
-			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengimpor di kelas ini.' });
-		}
-
 		const sekolahId = locals.sekolah?.id ?? null;
 		if (!sekolahId) {
 			return fail(400, { fail: 'Sekolah aktif tidak ditemukan' });
+		}
+		if (!locals.user || locals.user.type === 'pembina_eskul') {
+			return fail(403, { fail: 'Pembina eskul eksternal tidak dapat mengimpor ekstrakurikuler.' });
+		}
+		if (kelasId) {
+			const kelasOwned = await db.query.tableKelas.findFirst({
+				columns: { id: true },
+				where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			});
+			if (!kelasOwned) {
+				return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif.' });
+			}
+			if (!admin && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
+				return fail(403, { fail: 'Anda tidak memiliki izin untuk mengimpor di kelas ini.' });
+			}
 		}
 
 		const MAX_IMPORT_FILE_SIZE = 2 * 1024 * 1024; // 2MB

@@ -2,7 +2,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
-	import { searchQueryMarker, signatureDisplaySrc } from '$lib/utils';
+	import { escapeHtml, searchQueryMarker, signatureDisplaySrc } from '$lib/utils';
 	import { onDestroy } from 'svelte';
 	import { showModal } from '$lib/components/global-modal.svelte';
 	import BukuTamuDetailBody from '$lib/components/buku-tamu/buku-tamu-detail-body.svelte';
@@ -150,7 +150,7 @@
 	async function handleDelete(tamu: BukuTamuRow) {
 		showModal({
 			title: 'Hapus Data Tamu',
-			body: `Hapus data tamu <strong>${tamu.nama}</strong>? Tindakan ini tidak dapat dibatalkan.`,
+			body: `Hapus data tamu <strong>${escapeHtml(tamu.nama)}</strong>? Tindakan ini tidak dapat dibatalkan.`,
 			dismissible: false,
 			onPositive: {
 				label: 'Hapus',

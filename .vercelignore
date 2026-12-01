@@ -1,5 +1,14 @@
 .agents
 .claude
+.env
+.env.*
+data/
+build/
+dist/
+scripts/playmp3.exe
+dev-test.log
+dev-test-err.log
+scratch/
 strix_runs
 .tmp-*
 lint-audit.log

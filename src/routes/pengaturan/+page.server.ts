@@ -5,7 +5,8 @@ import {
 	updateUserPassword,
 	verifyUserPassword
 } from '$lib/server/auth';
-import db from '$lib/server/db';
+import db, { isD1Runtime } from '$lib/server/db';
+import { isVercel } from '$lib/server/vercel-env';
 import { tableAuthUser } from '$lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 import { getAppVersion } from '$lib/server/app-info';
@@ -31,6 +32,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 
 	const isAdmin = isFullAdmin(locals.user);
 	const isAdminOrKepalaSekolah = isAdminUser(locals.user);
+	const isCloudD1 = isD1Runtime() || isVercel();
 
 	const forcePasswordChange =
 		url.searchParams.get('force') === '1' || Boolean(locals.user?.mustChangePassword);
@@ -48,7 +50,8 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 		// Server-side role flags: admin-only cards below must never render for a
 		// non-admin account even if client state is stale (B7).
 		canManageUsers: isAdminOrKepalaSekolah,
-		canManageDatabase: isAdminOrKepalaSekolah,
+		canManageDatabase: isAdmin,
+		isCloudD1,
 		canManageBukuTamu: isAdminOrKepalaSekolah,
 		canManageAi: isAdmin,
 		canCheckUpdate: isAuthorizedUser(['app_check_update'], locals.user),
@@ -133,7 +136,7 @@ export const actions: Actions = {
 
 		return { message: 'Kata sandi berhasil diperbarui.' };
 	},
-	'change-admin-username': async ({ request, locals }) => {
+	'change-admin-username': async ({ request, locals, cookies, getClientAddress }) => {
 		const logContext = { userId: locals.user?.id };
 		if (!locals.user) {
 			console.warn('[change-admin-username] user missing', logContext);
@@ -178,6 +181,14 @@ export const actions: Actions = {
 			.update(tableAuthUser)
 			.set({ username: newUsername, usernameNormalized: normalized, updatedAt: now })
 			.where(eq(tableAuthUser.id, locals.user.id));
+
+		await deleteSessionsForUser(locals.user.id);
+		const session = await createSession(locals.user.id, {
+			userAgent: request.headers.get('user-agent'),
+			ipAddress: getClientAddress()
+		});
+		const secure = locals.requestIsSecure ?? false;
+		applySessionCookie(cookies, session.token, session.expiresAt, secure);
 
 		return { message: 'Username berhasil diperbarui.' };
 	},

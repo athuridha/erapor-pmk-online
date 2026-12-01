@@ -5,10 +5,20 @@ import {
 	type DimensiProfilLulusanKey
 } from '$lib/statics';
 import { writeAoaToBuffer } from '$lib/utils/excel.js';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { cookieNames } from '$lib/utils';
+import { canAccessKelas } from '$lib/server/kelas-akses';
+import { isAdminUser } from '../../../pengguna/permissions';
 
-export async function GET({ cookies, url }) {
+export async function GET({ cookies, url, locals }) {
+	if (!locals.user) {
+		return new Response(JSON.stringify({ fail: 'Silakan login terlebih dahulu.' }), { status: 401 });
+	}
+	const sekolahId = locals.sekolah?.id ?? null;
+	if (!sekolahId) {
+		return new Response(JSON.stringify({ fail: 'Sekolah aktif tidak ditemukan.' }), { status: 401 });
+	}
+
 	const kelasIdParam = Number(url.searchParams.get('kelas_id'));
 	const kelasIdCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID) || null;
 	const kelasId =
@@ -20,6 +30,21 @@ export async function GET({ cookies, url }) {
 	if (!kelasId || !Number.isFinite(kelasId)) {
 		return new Response(JSON.stringify({ fail: 'Pilih satu kelas terlebih dahulu.' }), {
 			status: 400
+		});
+	}
+
+	const kelasRow = await db.query.tableKelas.findFirst({
+		columns: { id: true, nama: true },
+		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+	});
+	if (!kelasRow) {
+		return new Response(JSON.stringify({ fail: 'Kelas tidak ditemukan di sekolah aktif.' }), {
+			status: 404
+		});
+	}
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
+		return new Response(JSON.stringify({ fail: 'Anda tidak berwenang mengekspor kelas ini.' }), {
+			status: 403
 		});
 	}
 
@@ -41,16 +66,7 @@ export async function GET({ cookies, url }) {
 
 	const buffer = await writeAoaToBuffer(rows);
 
-	let kelasLabel = `kelas-${kelasId}`;
-	try {
-		const kelasRow = await db.query.tableKelas.findFirst({
-			columns: { nama: true },
-			where: eq(tableKelas.id, kelasId)
-		});
-		if (kelasRow?.nama) kelasLabel = kelasRow.nama;
-	} catch {
-		// ignore and fallback to kelasId
-	}
+	const kelasLabel = kelasRow.nama || `kelas-${kelasId}`;
 	const safeLabel = kelasLabel
 		.replace(/[\\/:*?"<>|]+/g, '')
 		.replace(/\s+/g, '')

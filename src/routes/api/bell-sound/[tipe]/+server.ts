@@ -7,6 +7,7 @@ import { soundsDir } from '$lib/server/data-dirs';
 import { error } from '@sveltejs/kit';
 import { eq, and } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
+import { isAdminUser } from '../../../pengguna/permissions';
 
 const allowedTypes = [
 	'upacara',
@@ -18,13 +19,20 @@ const allowedTypes = [
 	'pulang'
 ];
 
+function isValidMp3(buf: Buffer): boolean {
+	if (buf.length < 3) return false;
+	const hasId3 = buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33;
+	const hasFrameSync = buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0;
+	return hasId3 || hasFrameSync;
+}
+
 function filePath(dir: string, sekolahId: number, tipe: string) {
 	return path.join(dir, `${sekolahId}_${tipe}.mp3`);
 }
 
 export const GET: RequestHandler = async ({ params, locals }) => {
 	const sekolahId = locals.sekolah?.id;
-	if (!sekolahId) error(401, 'Sekolah tidak ditemukan');
+	if (!locals.user || !sekolahId) error(401, 'Sekolah tidak ditemukan');
 
 	const tipe = params.tipe;
 	if (!allowedTypes.includes(tipe)) error(400, 'Tipe sound tidak valid');
@@ -39,13 +47,15 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 
 	const dir = soundsDir();
 	const fPath = filePath(dir, sekolahId, tipe);
+	const safeName = (sound.fileName || `${tipe}.mp3`).replace(/[^\w.\- ]+/g, '_');
 
 	try {
 		const data = await fs.readFile(fPath);
-		return new Response(data, {
+		return new Response(new Uint8Array(data), {
 			headers: {
-				'Content-Type': sound.mimeType,
-				'Content-Disposition': `inline; filename="${sound.fileName}"`
+				'Content-Type': 'audio/mpeg',
+				'Content-Disposition': `inline; filename="${safeName}"`,
+				'X-Content-Type-Options': 'nosniff'
 			}
 		});
 	} catch {
@@ -55,9 +65,9 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 
 export const POST: RequestHandler = async ({ params, request, locals }) => {
 	const sekolahId = locals.sekolah?.id;
-	if (!sekolahId) error(401, 'Sekolah tidak ditemukan');
+	if (!locals.user || !sekolahId) error(401, 'Sekolah tidak ditemukan');
 
-	if (locals.user?.type === 'user' || locals.user?.type === 'wali_asuh') {
+	if (!isAdminUser(locals.user)) {
 		error(403, 'Anda tidak memiliki izin');
 	}
 
@@ -76,7 +86,11 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (file.size > maxSize) error(400, 'Ukuran file maksimal 2MB');
 
 	const buffer = Buffer.from(await file.arrayBuffer());
+	if (!isValidMp3(buffer)) {
+		error(400, 'Isi file bukan MP3 yang valid');
+	}
 
+	const safeName = file.name.replace(/[^\w.\- ]+/g, '_') || `${tipe}.mp3`;
 	const dir = soundsDir();
 	await fs.mkdir(dir, { recursive: true });
 
@@ -89,15 +103,15 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		.values({
 			sekolahId,
 			tipe,
-			fileName: file.name,
-			mimeType: file.type || 'audio/mpeg',
+			fileName: safeName,
+			mimeType: 'audio/mpeg',
 			updatedAt: new Date().toISOString()
 		})
 		.onConflictDoUpdate({
 			target: [tableBellSounds.sekolahId, tableBellSounds.tipe],
 			set: {
-				fileName: file.name,
-				mimeType: file.type || 'audio/mpeg',
+				fileName: safeName,
+				mimeType: 'audio/mpeg',
 				updatedAt: new Date().toISOString()
 			}
 		});
@@ -109,9 +123,9 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 
 export const DELETE: RequestHandler = async ({ params, locals }) => {
 	const sekolahId = locals.sekolah?.id;
-	if (!sekolahId) error(401, 'Sekolah tidak ditemukan');
+	if (!locals.user || !sekolahId) error(401, 'Sekolah tidak ditemukan');
 
-	if (locals.user?.type === 'user' || locals.user?.type === 'wali_asuh') {
+	if (!isAdminUser(locals.user)) {
 		error(403, 'Anda tidak memiliki izin');
 	}
 

@@ -118,7 +118,7 @@ function projekHTML(projek: RaporP5PrintData['projek'][number]): string {
 function ttdImg(urls: (string | null | undefined)[]): string {
 	return urls
 		.filter((src): src is string => Boolean(src))
-		.map((src) => `<img class="ttd-img" src="${src}" alt="" />`)
+		.map((src) => `<img class="ttd-img" src="${escHtml(src)}" alt="" />`)
 		.join('');
 }
 
@@ -144,7 +144,7 @@ function pengesahanHTML(data: RaporP5PrintData): string {
 		<div class="pengesahan-text">Pengesahan Laporan Hasil Projek Penguatan Profil Pelajar Pancasila (P5)</div>
 		<div class="pengesahan-flex">
 			<div class="ttd-block">
-				<div class="ttd-role">${data.ttd.tempat}, ${formatValue(data.ttd.tanggal)}</div>
+				<div class="ttd-role">${escHtml(data.ttd.tempat)}, ${formatValue(data.ttd.tanggal)}</div>
 				<div class="ttd-role">${kepalaLabel}</div>
 				<div class="ttd-sign">${ttdImg([data.kepalaSekolah.tandaTangan])}</div>
 				<div class="ttd-name">${formatValue(data.kepalaSekolah.nama)}</div>

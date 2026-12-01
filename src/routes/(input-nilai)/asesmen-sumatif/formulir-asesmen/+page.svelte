@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { invalidate, goto } from '$app/navigation';
 	import MuridPicker from '$lib/components/asesmen-sumatif/murid-picker.svelte';
-	import CheatControls from '$lib/components/asesmen-sumatif/cheat-controls.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import LingkupSummaryCard from '$lib/components/asesmen-sumatif/lingkup-summary-card.svelte';
@@ -10,7 +9,6 @@
 	import SasSummaryCard from '$lib/components/asesmen-sumatif/sas-summary-card.svelte';
 	import TujuanTable from '$lib/components/asesmen-sumatif/tujuan-table.svelte';
 	import type {
-		EntryDraft,
 		LingkupSummary,
 		NilaiAkhirCategory,
 		TujuanEntry
@@ -41,7 +39,6 @@
 			stsNonTes: number | null;
 			sasTes: number | null;
 			sasNonTes: number | null;
-			nilaiAkhir: number | null;
 		};
 	};
 
@@ -369,29 +366,6 @@
 		sasNonTesText = value;
 	}
 
-	function handleCheatApply(
-		event: CustomEvent<{
-			entries: EntryDraft[];
-			sasTesText: string;
-			sasNonTesText: string;
-			stsTesText: string;
-			stsNonTesText: string;
-		}>
-	): void {
-		const {
-			entries: drafts,
-			sasTesText: sasTes,
-			sasNonTesText: sasNonTes,
-			stsTesText: stsTes,
-			stsNonTesText: stsNonTes
-		} = event.detail;
-		entries = drafts;
-		sasTesText = sasTes;
-		sasNonTesText = sasNonTes;
-		stsTesText = stsTes;
-		stsNonTesText = stsNonTes;
-	}
-
 	async function handleSuccess({ data: result }: { data?: Record<string, unknown> }) {
 		const payload = (result?.payload ?? null) as SavePayload | null;
 		if (payload) {
@@ -449,14 +423,6 @@
 					<Icon name="left" class="h-4 w-4" />
 					Kembali
 				</a>
-				<CheatControls
-					{entries}
-					hasTujuan={data.hasTujuan}
-					initialNilaiAkhir={data.initialScores.nilaiAkhir}
-					{nilaiAkhir}
-					disabled={submitting || data.terkunci}
-					on:apply={handleCheatApply}
-				/>
 				<button
 					type="submit"
 					class="hidden h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:ml-auto sm:inline-flex"

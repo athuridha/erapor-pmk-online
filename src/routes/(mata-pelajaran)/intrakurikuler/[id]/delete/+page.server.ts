@@ -6,7 +6,6 @@ import {
 	resolveKelompokForKelasId
 } from '$lib/server/intrakurikuler-kelompok';
 import { tableMataPelajaran, tableTujuanPembelajaran } from '$lib/server/db/schema.js';
-import { isWaliOfKelas } from '$lib/server/kelas-akses';
 import { eq, inArray, and, like } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 
@@ -73,32 +72,41 @@ export const actions = {
 		const groupKey = String(form.get('groupKey') ?? '').trim() || null;
 		const applyToGroup = form.get('applyToGroup') === '1';
 
+		if (!locals.user) {
+			return fail(401, { fail: 'Silakan login terlebih dahulu.' });
+		}
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) {
+			return fail(401, { fail: 'Sekolah aktif tidak ditemukan.' });
+		}
+
 		const id = +params.id;
+		if (!Number.isInteger(id) || id <= 0) {
+			return fail(400, { fail: 'ID mata pelajaran tidak valid.' });
+		}
 		try {
 			// Get the mapel being deleted
 			const mapel = await db.query.tableMataPelajaran.findFirst({
 				columns: { id: true, nama: true, kelasId: true },
-				where: eq(tableMataPelajaran.id, id)
+				where: eq(tableMataPelajaran.id, id),
+				with: { kelas: { columns: { sekolahId: true } } }
 			});
 
-			if (!mapel) {
+			if (!mapel || mapel.kelas.sekolahId !== sekolahId) {
 				return fail(404, { fail: 'Mata pelajaran tidak ditemukan.' });
 			}
 
-			// Wali kelas hanya boleh menghapus mapel di kelas miliknya
-			const user = locals.user as { type?: string; pegawaiId?: number | null } | null;
-			if (user?.type === 'wali_kelas' && !(await isWaliOfKelas(user, mapel.kelasId))) {
+			if (!(await canManageKelasMapel(locals.user, mapel.kelasId))) {
 				return fail(403, { fail: 'Anda tidak memiliki izin untuk menghapus di kelas ini.' });
 			}
 
 			let targetKelasIds = [mapel.kelasId];
-			const sekolahId = locals.sekolah?.id;
-			if (applyToGroup && groupKey && sekolahId) {
+			if (applyToGroup && groupKey) {
 				const group = await resolveKelompokByKey(sekolahId, groupKey);
 				if (group && group.kelasIds.includes(mapel.kelasId)) {
 					const allowed: number[] = [];
 					for (const kId of group.kelasIds) {
-						if (await canManageKelasMapel(user, kId)) allowed.push(kId);
+						if (await canManageKelasMapel(locals.user, kId)) allowed.push(kId);
 					}
 					if (allowed.includes(mapel.kelasId)) targetKelasIds = allowed;
 				}

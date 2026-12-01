@@ -1,14 +1,27 @@
 import db from '$lib/server/db';
 import { tableMataPelajaran } from '$lib/server/db/schema.js';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { error } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
+import { isAdminUser } from '../../../pengguna/permissions';
 
-export async function load({ params }) {
+export async function load({ params, locals }) {
+	if (!locals.user) error(401, 'Silakan login terlebih dahulu');
+	const sekolahId = locals.sekolah?.id;
+	if (!sekolahId) error(401, 'Sekolah aktif tidak ditemukan');
+	const mapelId = Number(params.id);
+	if (!Number.isInteger(mapelId) || mapelId <= 0) error(400, 'ID mata pelajaran tidak valid');
+
 	const mapel = await db.query.tableMataPelajaran.findFirst({
-		where: eq(tableMataPelajaran.id, +params.id),
+		where: eq(tableMataPelajaran.id, mapelId),
 		with: { kelas: true }
 	});
-	if (!mapel) error(404, `Data mata pelajar tidak ditemukan`);
+	if (!mapel || mapel.kelas.sekolahId !== sekolahId) {
+		error(404, `Data mata pelajar tidak ditemukan`);
+	}
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, mapel.kelasId))) {
+		error(403, 'Anda tidak berwenang mengakses mata pelajaran di kelas ini');
+	}
 	return {
 		mapel,
 		meta: { title: `Mata Pelajaran - ${mapel.nama}` }

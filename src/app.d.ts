@@ -35,6 +35,7 @@ declare global {
 				type: string;
 				operatorLevel?: string | null;
 				pegawaiId?: number | null;
+				sekolahId?: number | null;
 			};
 			session?: (Pick<AuthSession, 'id' | 'expiresAt'> & { tokenHash?: string }) | undefined;
 			requestIsSecure?: boolean;

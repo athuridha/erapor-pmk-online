@@ -264,7 +264,7 @@
 							Cadangkan, impor, atau reset data aplikasi.
 						</p>
 					</div>
-					<DatabaseCard />
+					<DatabaseCard isCloudD1={data.isCloudD1} />
 				</section>
 			{/if}
 		</div>

@@ -70,7 +70,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!pegawai) {
 		return json({ message: 'Data pegawai tidak ditemukan.' }, { status: 404 });
 	}
-	if (pegawai.sekolahId != null && pegawai.sekolahId !== sekolahId) {
+	if (pegawai.sekolahId !== sekolahId) {
 		return json(
 			{ message: 'Tanda tangan hanya bisa diunggah untuk pegawai sekolah ini.' },
 			{ status: 403 }
@@ -144,7 +144,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 	const pegawaiRows = semuaId.length
 		? await db.query.tablePegawai.findMany({
 				columns: { id: true, nama: true, nip: true },
-				where: inArray(tablePegawai.id, semuaId)
+				where: and(inArray(tablePegawai.id, semuaId), eq(tablePegawai.sekolahId, sekolahId))
 			})
 		: [];
 

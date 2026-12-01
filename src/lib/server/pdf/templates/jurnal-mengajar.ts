@@ -1,4 +1,4 @@
-import { sharedStyles, formatValue } from './shared';
+import { sharedStyles, formatValue, escHtml } from './shared';
 
 export interface JurnalMengajarPrintData {
 	sekolah: {
@@ -230,12 +230,12 @@ tr.striped td {
 				<tr>
 					<td class="h-24">${
 						data.kepalaSekolah.tandaTangan
-							? `<img class="ttd-img" src="${data.kepalaSekolah.tandaTangan}" alt="" />`
+							? `<img class="ttd-img" src="${escHtml(data.kepalaSekolah.tandaTangan)}" alt="" />`
 							: ''
 					}</td>
 					<td class="h-24">${
 						data.guru.tandaTangan
-							? `<img class="ttd-img" src="${data.guru.tandaTangan}" alt="" />`
+							? `<img class="ttd-img" src="${escHtml(data.guru.tandaTangan)}" alt="" />`
 							: ''
 					}</td>
 				</tr>
@@ -244,8 +244,8 @@ tr.striped td {
 					<td class="font-bold underline">${formatValue(data.guru.nama)}</td>
 				</tr>
 				<tr>
-					<td class="text-center">${data.kepalaSekolah.nip ?? ''}</td>
-					<td class="text-center">${data.guru.nip ? `${data.guru.nip}` : ''}</td>
+					<td class="text-center">${escHtml(data.kepalaSekolah.nip ?? '')}</td>
+					<td class="text-center">${data.guru.nip ? escHtml(data.guru.nip) : ''}</td>
 				</tr>
 			</tbody>
 		</table>

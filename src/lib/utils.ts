@@ -24,13 +24,17 @@ export function findTitleByPath(path: string, items = appMenuItems): string | un
 	return undefined;
 }
 
+const FORBIDDEN_UNFLATTEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function unflatten<T = Record<string, unknown>>(
 	obj: Record<string, unknown>,
 	trim = true
 ): T {
 	const result: Record<string, unknown> = {};
 	for (const key in obj) {
+		if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
 		const parts = key.split('.');
+		if (parts.some((p) => FORBIDDEN_UNFLATTEN_KEYS.has(p))) continue;
 		let current = result;
 		for (let i = 0; i < parts.length; i++) {
 			const part = parts[i];
@@ -38,7 +42,7 @@ export function unflatten<T = Record<string, unknown>>(
 				const value = obj[key];
 				current[part] = trim && typeof value == 'string' ? value.trim() : value;
 			} else {
-				if (!(part in current)) {
+				if (!Object.prototype.hasOwnProperty.call(current, part)) {
 					current[part] = {};
 				}
 				current = current[part] as typeof current;
@@ -94,20 +98,26 @@ export function populateForm<T = Record<string, unknown>>(form: HTMLFormElement,
 	}
 }
 
-export function searchQueryMarker(query?: string | null, target?: string | null) {
-	if (!query || !target) return target;
-
-	// escape special characters in the query string
-	const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-	// escape the target so user-supplied text can't inject markup; the result
-	// is rendered via {@html ...}
-	const safeTarget = target
+export function escapeHtml(value: string | number | null | undefined): string {
+	if (value === null || value === undefined) return '';
+	return String(value)
 		.replace(/&/g, '&amp;')
 		.replace(/</g, '&lt;')
 		.replace(/>/g, '&gt;')
 		.replace(/"/g, '&quot;')
 		.replace(/'/g, '&#039;');
+}
+
+export function searchQueryMarker(query?: string | null, target?: string | null) {
+	if (!target) return target;
+
+	// escape the target so user-supplied text can't inject markup; the result
+	// is rendered via {@html ...}
+	const safeTarget = escapeHtml(target);
+	if (!query) return safeTarget;
+
+	// escape special characters in the query string
+	const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 	// create a regular expression pattern to match the query string as whole words
 	const pattern = new RegExp(escaped.split(/\s+/).join('|'), 'gi');

@@ -6,8 +6,9 @@
 	import { toast } from '$lib/components/toast.svelte';
 	import { browser } from '$app/environment';
 
-	// Database management (admin/kepala_sekolah). Backup & import mirror the
-	// dashboard quick actions; reset wipes the whole database server-side.
+	// Database management (admin). Disabled on Cloudflare D1 / Vercel builds
+	// because local SQLite backup/import/reset do not act on remote D1.
+	let { isCloudD1 = false }: { isCloudD1?: boolean } = $props();
 	let downloadingBackup = $state(false);
 
 	async function handleBackupDownload() {
@@ -81,10 +82,12 @@
 	<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 		<button
 			type="button"
-			class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-50 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
+			class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
 			onclick={handleBackupDownload}
-			disabled={downloadingBackup}
+			disabled={downloadingBackup || isCloudD1}
+			aria-disabled={isCloudD1}
 			aria-busy={downloadingBackup}
+			title={isCloudD1 ? 'Dinonaktifkan pada mode Cloudflare D1' : ''}
 		>
 			{#if downloadingBackup}
 				<span class="loading loading-spinner loading-sm"></span>
@@ -96,8 +99,11 @@
 
 		<button
 			type="button"
-			class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+			class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
 			onclick={handleImportDatabase}
+			disabled={isCloudD1}
+			aria-disabled={isCloudD1}
+			title={isCloudD1 ? 'Dinonaktifkan pada mode Cloudflare D1' : ''}
 		>
 			<Icon name="import" class="h-4 w-4" />
 			Import Data
@@ -105,8 +111,11 @@
 
 		<button
 			type="button"
-			class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/80"
+			class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/80"
 			onclick={handleResetDatabase}
+			disabled={isCloudD1}
+			aria-disabled={isCloudD1}
+			title={isCloudD1 ? 'Dinonaktifkan pada mode Cloudflare D1' : ''}
 		>
 			<Icon name="del" class="h-4 w-4" />
 			Reset Data
@@ -114,6 +123,8 @@
 	</div>
 
 	<p class="mt-4 text-xs text-slate-500 dark:text-zinc-400">
-		Reset Data mengosongkan seluruh isi database dan mengembalikan aplikasi ke kondisi awal.
+		{isCloudD1
+			? 'Aplikasi berjalan di Cloudflare D1: fitur backup, impor, dan reset SQLite lokal dinonaktifkan untuk melindungi data produksi.'
+			: 'Reset Data mengosongkan seluruh isi database dan mengembalikan aplikasi ke kondisi awal.'}
 	</p>
 </section>

@@ -52,7 +52,7 @@ async function resolveNama(docType: string, locals: App.Locals, url: URL): Promi
 }
 
 export const POST = (async ({ locals, request }) => {
-	if (!locals.user) {
+	if (!locals.user || !locals.sekolah?.id) {
 		throw error(401, 'Silakan login terlebih dahulu.');
 	}
 
@@ -73,22 +73,25 @@ export const POST = (async ({ locals, request }) => {
 
 	await assertCanPreviewMuridPdf(locals, url);
 
-	const docLabel = body.docLabel || docType;
+	const docLabel = slugify(String(body.docLabel || docType || 'dokumen')) || 'dokumen';
 	const nama = await resolveNama(docType, locals, url);
 	const slug = `${docLabel}-${slugify(nama || 'dokumen')}`;
 
-	const token = storePdfParams({
-		docType,
-		muridId,
-		kelasId,
-		tpMode,
-		kritCukup: kriteria?.kritCukup,
-		kritBaik: kriteria?.kritBaik,
-		template,
-		bgLogo,
-		raporPeriode,
-		slug
-	});
+	const token = storePdfParams(
+		{
+			docType,
+			muridId,
+			kelasId,
+			tpMode,
+			kritCukup: kriteria?.kritCukup,
+			kritBaik: kriteria?.kritBaik,
+			template,
+			bgLogo,
+			raporPeriode,
+			slug
+		},
+		{ userId: locals.user.id, sekolahId: locals.sekolah.id }
+	);
 
 	return json({ token, slug });
 }) satisfies RequestHandler;

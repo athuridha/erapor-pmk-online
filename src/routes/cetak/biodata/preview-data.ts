@@ -5,7 +5,9 @@ import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { tableMurid } from '$lib/server/db/schema';
 import { uploadsDir } from '$lib/server/data-dirs';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { jenisKelamin } from '$lib/statics';
+import { isAdminUser } from '../../pengguna/permissions';
 import {
 	requireInteger,
 	optionalInteger,
@@ -97,6 +99,9 @@ function readFotoDataUri(filename: string | null | undefined): string | null {
 }
 
 export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) {
+	if (!locals.user) {
+		throw error(401, 'Silakan login terlebih dahulu.');
+	}
 	const sekolah = locals.sekolah;
 	if (!sekolah?.id) {
 		throw error(404, 'Sekolah tidak ditemukan.');
@@ -126,6 +131,9 @@ export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) 
 
 	if (kelasId && murid.kelasId !== kelasId) {
 		throw error(400, 'Murid tidak terdaftar pada kelas yang diminta.');
+	}
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolah.id, murid.kelasId))) {
+		throw error(403, 'Anda tidak berwenang mengakses biodata murid ini.');
 	}
 
 	const alamatMurid = mapAlamat(murid.alamat ?? null);

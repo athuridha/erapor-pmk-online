@@ -1,13 +1,29 @@
 import { error, fail } from '@sveltejs/kit';
-import { and, asc, count, eq, inArray, isNotNull, or, sql, type SQLWrapper } from 'drizzle-orm';
+import {
+	and,
+	asc,
+	count,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	ne,
+	or,
+	sql,
+	type SQLWrapper
+} from 'drizzle-orm';
 import db from '$lib/server/db';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
 import { tableAuthUser, tableKelas, tableMataPelajaran, tablePegawai } from '$lib/server/db/schema';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { hapusMasterData } from '$lib/admin/master-data.server';
-import { hashPassword } from '$lib/server/auth';
+import { deleteSessionsForUser, hashPassword } from '$lib/server/auth';
 import { validatePasswordStrength } from '$lib/server/password-policy';
-import { defaultPermissionsByType, isAdminUser } from '../../../../pengguna/permissions';
+import {
+	defaultPermissionsByType,
+	isAdminUser,
+	isFullAdmin
+} from '../../../../pengguna/permissions';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 
 const MAKS_UPLOAD_DAFTAR = 2_000_000; // 2 MB
@@ -189,6 +205,14 @@ export const load = async ({ params, locals, url }) => {
 		inArray(tableAuthUser.type, [...GURU_TYPES])
 	);
 	const kondisi: (SQLWrapper | undefined)[] = [];
+	if (!isFullAdmin(user)) {
+		kondisi.push(eq(tableAuthUser.sekolahId, sekolahId));
+		kondisi.push(ne(tableAuthUser.type, 'admin'));
+		kondisi.push(sql`coalesce(auth_user.operator_level, '') != 'admin'`);
+		kondisi.push(
+			sql`not exists (select 1 from json_each(coalesce(auth_user.roles, '[]')) where value = 'admin')`
+		);
+	}
 	if (key === 'operator') {
 		kondisi.push(
 			or(
@@ -412,12 +436,17 @@ export const actions = {
 				.limit(1);
 
 			if (ada) {
-				// Akun sudah ada: perbarui nama bila diminta, selain itu lewati.
+				// Akun sudah ada: perbarui nama bila diminta & masih satu sekolah, selain itu lewati.
 				const [pegawai] = ada.pegawaiId
 					? await db
 							.select({ id: tablePegawai.id })
 							.from(tablePegawai)
-							.where(eq(tablePegawai.id, ada.pegawaiId))
+							.where(
+								and(
+									eq(tablePegawai.id, ada.pegawaiId),
+									or(eq(tablePegawai.sekolahId, sekolahId), isNull(tablePegawai.sekolahId))
+								)
+							)
 							.limit(1)
 					: [];
 				if (perbaruiNama && pegawai) {
@@ -433,7 +462,12 @@ export const actions = {
 			const [orang] = await db
 				.select({ id: tablePegawai.id, sekolahId: tablePegawai.sekolahId })
 				.from(tablePegawai)
-				.where(eq(tablePegawai.nama, nama))
+				.where(
+					and(
+						eq(tablePegawai.nama, nama),
+						or(eq(tablePegawai.sekolahId, sekolahId), isNull(tablePegawai.sekolahId))
+					)
+				)
 				.limit(1);
 			// Baris pegawai lama bisa tanpa sekolah_id (dibuat sebelum kolom ini
 			// diisi) — isi sekarang supaya muncul di dropdown Guru Pengampu.
@@ -514,12 +548,17 @@ export const actions = {
 
 		const passwordError = validatePasswordStrength(password);
 		if (passwordError) return fail(400, { fail: passwordError });
+		const fullAdmin = isFullAdmin(locals.user);
 		// Role harus sesuai kelompok halaman.
 		const roleBoleh =
 			key === 'semua'
-				? ['user', 'wali_kelas', 'pembina_eskul', 'admin', 'kepala_sekolah']
+				? fullAdmin
+					? ['user', 'wali_kelas', 'pembina_eskul', 'admin', 'kepala_sekolah']
+					: ['user', 'wali_kelas', 'pembina_eskul', 'kepala_sekolah']
 				: key === 'operator'
-					? ['admin', 'kepala_sekolah']
+					? fullAdmin
+						? ['admin', 'kepala_sekolah']
+						: ['kepala_sekolah']
 					: key === 'pembina-eskul'
 						? ['pembina_eskul']
 						: ['user', 'wali_kelas', 'pembina_eskul'];
@@ -534,7 +573,7 @@ export const actions = {
 		}
 
 		// Level operator opsional (multi-role guru): hanya untuk guru/wali kelas.
-		const opsiLevel = ['', 'admin', 'kepala_sekolah'];
+		const opsiLevel = fullAdmin ? ['', 'admin', 'kepala_sekolah'] : ['', 'kepala_sekolah'];
 		const opLevelRaw = String(formData.get('operator_level') ?? '');
 		const operatorLevel =
 			isEducatorRole && opsiLevel.includes(opLevelRaw) && opLevelRaw
@@ -604,13 +643,30 @@ export const actions = {
 		if (!Number.isInteger(id) || id <= 0) {
 			return fail(400, { fail: 'Akun pengguna tidak valid.' });
 		}
+		if (!isFullAdmin(locals.user)) {
+			const target = await db.query.tableAuthUser.findFirst({
+				columns: { id: true, type: true, operatorLevel: true, roles: true },
+				where: eq(tableAuthUser.id, id)
+			});
+			const targetRoles = Array.isArray(target?.roles) ? target.roles : [];
+			if (
+				target &&
+				(target.type === 'admin' ||
+					target.operatorLevel === 'admin' ||
+					targetRoles.includes('admin'))
+			) {
+				return fail(403, { fail: 'Hanya Admin global yang dapat menghapus akun Admin.' });
+			}
+		}
 		const hasil = await hapusMasterData(sekolahId, 'pengguna', id);
 		if (hasil.fail) return fail(400, { fail: hasil.fail });
+		await deleteSessionsForUser(id);
 		return { message: hasil.message };
 	},
 
 	async hapusMassal({ request, locals }) {
 		const sekolahId = pastikanBolehKelola(locals);
+		const fullAdmin = isFullAdmin(locals.user);
 		const formData = await request.formData();
 		let ids: number[] = [];
 		try {
@@ -630,9 +686,28 @@ export const actions = {
 		let terhapus = 0;
 		const gagal: string[] = [];
 		for (const id of ids) {
+			if (!fullAdmin) {
+				const target = await db.query.tableAuthUser.findFirst({
+					columns: { id: true, type: true, operatorLevel: true, roles: true },
+					where: eq(tableAuthUser.id, id)
+				});
+				const targetRoles = Array.isArray(target?.roles) ? target.roles : [];
+				if (
+					target &&
+					(target.type === 'admin' ||
+						target.operatorLevel === 'admin' ||
+						targetRoles.includes('admin'))
+				) {
+					gagal.push('Hanya Admin global yang dapat menghapus akun Admin.');
+					continue;
+				}
+			}
 			const hasil = await hapusMasterData(sekolahId, 'pengguna', id);
 			if (hasil.fail) gagal.push(hasil.fail);
-			else terhapus += 1;
+			else {
+				await deleteSessionsForUser(id);
+				terhapus += 1;
+			}
 		}
 		return {
 			message: `${terhapus} akun dihapus${gagal.length ? `, ${gagal.length} gagal: ${gagal[0]}` : ''}.`

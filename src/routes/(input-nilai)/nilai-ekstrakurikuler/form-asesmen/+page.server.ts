@@ -4,6 +4,7 @@ import {
 	tableAsesmenEkstrakurikuler,
 	tableEkstrakurikuler,
 	tableEkstrakurikulerTujuan,
+	tableKelas,
 	tableMurid,
 	tableMuridEkstrakurikuler
 } from '$lib/server/db/schema';
@@ -16,6 +17,7 @@ import {
 import { unflattenFormData } from '$lib/utils';
 import { fail, redirect, error } from '@sveltejs/kit';
 import { asc, and, eq } from 'drizzle-orm';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { authority } from '../../../pengguna/utils.server';
 import { isAdminUser } from '../../../pengguna/permissions';
 
@@ -30,7 +32,7 @@ function sanitizeRedirect(value: string | null | undefined) {
 		console.warn('Gagal mengurai redirect parameter', err);
 		return '/nilai-ekstrakurikuler';
 	}
-	if (!decoded.startsWith('/')) {
+	if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.includes('\\')) {
 		return '/nilai-ekstrakurikuler';
 	}
 	return decoded || '/nilai-ekstrakurikuler';
@@ -46,6 +48,10 @@ export async function load({ parent, url, depends, locals }) {
 		userType !== 'pembina_eskul'
 	) {
 		authority('input_nilai_nilai_ekstrakurikuler');
+	}
+	const sekolahId = locals.sekolah?.id;
+	if (!sekolahId) {
+		throw error(401, 'Sekolah aktif tidak ditemukan');
 	}
 
 	depends('app:nilai-ekstrakurikuler:form');
@@ -70,7 +76,7 @@ export async function load({ parent, url, depends, locals }) {
 
 	const murid = await db.query.tableMurid.findFirst({
 		columns: { id: true, nama: true, kelasId: true },
-		where: eq(tableMurid.id, muridId)
+		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 	});
 	if (!murid) {
 		throw error(404, 'Data murid tidak ditemukan');
@@ -89,10 +95,20 @@ export async function load({ parent, url, depends, locals }) {
 	if (!ekstrak) {
 		throw error(404, 'Data ekstrakurikuler tidak ditemukan');
 	}
+	const ekstrakKelas = await db.query.tableKelas.findFirst({
+		columns: { id: true },
+		where: and(eq(tableKelas.id, ekstrak.kelasId), eq(tableKelas.sekolahId, sekolahId))
+	});
+	if (!ekstrakKelas) {
+		throw error(404, 'Data ekstrakurikuler tidak ditemukan');
+	}
 
 	const isPembinaOwner = userType === 'pembina_eskul' && ekstrak.pembinaUserId === locals.user?.id;
 	if (userType === 'pembina_eskul' && !isPembinaOwner) {
 		throw error(403, 'Ekstrakurikuler ini bukan binaan Anda');
+	}
+	if (!isAdminUser(locals.user) && !isPembinaOwner && !(await canAccessKelas(locals.user, sekolahId, murid.kelasId))) {
+		throw error(403, 'Anda tidak berwenang mengakses nilai murid di kelas ini');
 	}
 
 	// Ambil flag nilai_kosong per murid (sekaligus bukti keanggotaan lintas kelas)
@@ -183,9 +199,14 @@ export const actions = {
 			return fail(400, { fail: 'Ekstrakurikuler tidak valid' });
 		}
 
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) {
+			return fail(401, { fail: 'Sekolah aktif tidak ditemukan' });
+		}
+
 		const muridRecord = await db.query.tableMurid.findFirst({
 			columns: { id: true, kelasId: true },
-			where: eq(tableMurid.id, muridId)
+			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 		});
 		if (!muridRecord) {
 			return fail(404, { fail: 'Data murid tidak ditemukan' });
@@ -198,9 +219,25 @@ export const actions = {
 		if (!ekstrakRecord) {
 			return fail(404, { fail: 'Data ekstrakurikuler tidak ditemukan' });
 		}
+		const ekstrakKelas = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, ekstrakRecord.kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!ekstrakKelas) {
+			return fail(404, { fail: 'Data ekstrakurikuler tidak ditemukan' });
+		}
 
-		if (userType === 'pembina_eskul' && ekstrakRecord.pembinaUserId !== locals.user?.id) {
+		const isPembinaOwner =
+			userType === 'pembina_eskul' && ekstrakRecord.pembinaUserId === locals.user?.id;
+		if (userType === 'pembina_eskul' && !isPembinaOwner) {
 			return fail(403, { fail: 'Ekstrakurikuler ini bukan binaan Anda' });
+		}
+		if (
+			!isAdminUser(locals.user) &&
+			!isPembinaOwner &&
+			!(await canAccessKelas(locals.user, sekolahId, muridRecord.kelasId))
+		) {
+			return fail(403, { fail: 'Anda tidak berwenang menyimpan nilai murid di kelas ini' });
 		}
 
 		const enrolledMember = await db.query.tableMuridEkstrakurikuler.findFirst({

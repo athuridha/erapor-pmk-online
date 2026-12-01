@@ -10,7 +10,7 @@ import {
 	resolveSession
 } from '$lib/server/auth';
 import { cookieNames } from '$lib/utils';
-import { isAdminUser } from '../../../pengguna/permissions';
+import { isAdminUser, isFullAdmin } from '../../../pengguna/permissions';
 
 export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 	const current = locals.user;
@@ -19,7 +19,8 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 	}
 
 	const isImpersonating = Boolean(locals.impersonator);
-	if (!isAdminUser(current) && !isImpersonating) {
+	const actor = isImpersonating ? locals.impersonator : current;
+	if (!actor || !isAdminUser(actor)) {
 		throw error(403, 'Hanya admin yang dapat beralih akun.');
 	}
 
@@ -44,6 +45,22 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 	});
 	if (!targetUser) {
 		throw error(404, 'Pengguna tujuan tidak ditemukan.');
+	}
+
+	const isReturningToActor =
+		isImpersonating && locals.impersonator && targetId === locals.impersonator.id;
+	if (!isReturningToActor && !isFullAdmin(actor)) {
+		const targetRoles = Array.isArray(targetUser.roles) ? targetUser.roles : [];
+		if (
+			targetUser.type === 'admin' ||
+			targetUser.operatorLevel === 'admin' ||
+			targetRoles.includes('admin')
+		) {
+			throw error(403, 'Anda tidak berwenang beralih ke akun admin global.');
+		}
+		if (!actor.sekolahId || targetUser.sekolahId !== actor.sekolahId) {
+			throw error(403, 'Anda hanya dapat beralih ke akun pada sekolah yang sama.');
+		}
 	}
 
 	const secure = locals.requestIsSecure ?? false;

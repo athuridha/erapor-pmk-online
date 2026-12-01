@@ -1,5 +1,5 @@
 import { error, fail } from '@sveltejs/kit';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import {
 	tableAuthUser,
@@ -11,6 +11,7 @@ import {
 } from '$lib/server/db/schema';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { authority } from '../../../../pengguna/utils.server';
+import { isFullAdmin } from '../../../../pengguna/permissions';
 
 const STATUS_AKTIF = ['aktif', 'nonaktif'];
 const JENIS_KELAMIN = ['L', 'P'];
@@ -27,18 +28,30 @@ function nullable(value: string) {
 
 export async function load({ params, locals }) {
 	authority('user_detail');
+	const activeSekolahId = locals.sekolah?.id;
+	if (!activeSekolahId) error(401, 'Sekolah aktif tidak ditemukan');
 
 	const id = Number(params.id);
-	if (!Number.isFinite(id)) error(400, 'ID guru tidak valid');
+	if (!Number.isInteger(id) || id <= 0) error(400, 'ID guru tidak valid');
 
 	const pegawai = await db.query.tablePegawai.findFirst({
-		where: eq(tablePegawai.id, id)
+		where: and(eq(tablePegawai.id, id), eq(tablePegawai.sekolahId, activeSekolahId))
 	});
 	if (!pegawai) error(404, 'Data guru tidak ditemukan');
 
 	const account = await db.query.tableAuthUser.findFirst({
 		where: eq(tableAuthUser.pegawaiId, id)
 	});
+	if (account && !isFullAdmin(locals.user)) {
+		const targetRoles = Array.isArray(account.roles) ? account.roles : [];
+		if (
+			account.type === 'admin' ||
+			account.operatorLevel === 'admin' ||
+			targetRoles.includes('admin')
+		) {
+			error(403, 'Anda tidak berwenang mengakses profil akun admin global.');
+		}
+	}
 
 	const [waliKelas, mapelRows, kelasRows, ekskul, kepsek] = await Promise.all([
 		db
@@ -130,9 +143,33 @@ export async function load({ params, locals }) {
 export const actions = {
 	save: async ({ params, request, locals }) => {
 		authority('user_set_permissions');
+		const activeSekolahId = locals.sekolah?.id;
+		if (!activeSekolahId) return fail(401, { message: 'Sekolah aktif tidak ditemukan' });
 
 		const id = Number(params.id);
-		if (!Number.isFinite(id)) return fail(400, { message: 'ID guru tidak valid' });
+		if (!Number.isInteger(id) || id <= 0) return fail(400, { message: 'ID guru tidak valid' });
+
+		const existing = await db.query.tablePegawai.findFirst({
+			columns: { id: true, sekolahId: true },
+			where: and(eq(tablePegawai.id, id), eq(tablePegawai.sekolahId, activeSekolahId))
+		});
+		if (!existing) return fail(404, { message: 'Data guru tidak ditemukan di sekolah aktif' });
+
+		if (!isFullAdmin(locals.user)) {
+			const linkedAccount = await db.query.tableAuthUser.findFirst({
+				columns: { type: true, operatorLevel: true, roles: true },
+				where: eq(tableAuthUser.pegawaiId, id)
+			});
+			const targetRoles = Array.isArray(linkedAccount?.roles) ? linkedAccount.roles : [];
+			if (
+				linkedAccount &&
+				(linkedAccount.type === 'admin' ||
+					linkedAccount.operatorLevel === 'admin' ||
+					targetRoles.includes('admin'))
+			) {
+				return fail(403, { message: 'Anda tidak berwenang mengubah profil akun admin global.' });
+			}
+		}
 
 		const form = await request.formData();
 		const nama = teks(form, 'nama');
@@ -185,12 +222,27 @@ export const actions = {
 				return fail(400, { message: 'Ukuran foto maksimal 400 KB.' });
 			}
 			const buffer = Buffer.from(await foto.arrayBuffer());
-			fotoProfil = `data:${foto.type};base64,${buffer.toString('base64')}`;
+			const isPng =
+				buffer.length >= 8 &&
+				buffer[0] === 0x89 &&
+				buffer[1] === 0x50 &&
+				buffer[2] === 0x4e &&
+				buffer[3] === 0x47;
+			const isJpg =
+				buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+			const isWebp =
+				buffer.length >= 12 &&
+				buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+				buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+			if (!isPng && !isJpg && !isWebp) {
+				return fail(400, { message: 'Isi file foto tidak valid (harus PNG, JPG, atau WEBP).' });
+			}
+			const safeMime = isPng ? 'image/png' : isJpg ? 'image/jpeg' : 'image/webp';
+			fotoProfil = `data:${safeMime};base64,${buffer.toString('base64')}`;
 		} else if (teks(form, 'hapusFoto') === '1') {
 			fotoProfil = null;
 		}
 
-		const sekolahId = locals.sekolah?.id ?? undefined;
 		await db
 			.update(tablePegawai)
 			.set({
@@ -212,10 +264,9 @@ export const actions = {
 				tanggalMulaiTugas: nullable(tanggalMulaiTugas),
 				pendidikanTerakhir: nullable(teks(form, 'pendidikanTerakhir')),
 				programStudi: nullable(teks(form, 'programStudi')),
-				...(sekolahId ? { sekolahId } : {}),
 				updatedAt: new Date().toISOString()
 			})
-			.where(eq(tablePegawai.id, id));
+			.where(and(eq(tablePegawai.id, id), eq(tablePegawai.sekolahId, activeSekolahId)));
 
 		return { success: true, message: 'Profil guru diperbarui' };
 	}

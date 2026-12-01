@@ -117,6 +117,12 @@ export const actions = {
 		if (!nama) return fail(400, { fail: 'Nama teknik penilaian wajib diisi.' });
 		if (!singkatan) return fail(400, { fail: 'Singkatan teknik penilaian wajib diisi.' });
 
+		const existing = await db.query.tableTeknikPenilaian.findFirst({
+			columns: { id: true },
+			where: and(eq(tableTeknikPenilaian.id, id), eq(tableTeknikPenilaian.sekolahId, sekolahId))
+		});
+		if (!existing) return fail(404, { fail: 'Teknik penilaian tidak ditemukan.' });
+
 		await db
 			.update(tableTeknikPenilaian)
 			.set({
@@ -142,6 +148,12 @@ export const actions = {
 		const id = Number(formData.get('id'));
 
 		if (!Number.isInteger(id) || id <= 0) return fail(400, { fail: 'ID teknik tidak valid.' });
+
+		const existing = await db.query.tableTeknikPenilaian.findFirst({
+			columns: { id: true },
+			where: and(eq(tableTeknikPenilaian.id, id), eq(tableTeknikPenilaian.sekolahId, sekolahId))
+		});
+		if (!existing) return fail(404, { fail: 'Teknik penilaian tidak ditemukan.' });
 
 		// Set linked TP teknikPenilaianId to null before deletion
 		await db

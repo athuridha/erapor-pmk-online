@@ -1,13 +1,21 @@
 import { error } from '@sveltejs/kit';
 import { readFile, stat } from 'node:fs/promises';
-import db from '$lib/server/db';
+import db, { isD1Runtime } from '$lib/server/db';
 import { resolveDatabasePath } from '$lib/server/db-url';
-import { isAdminUser } from '../../../pengguna/permissions';
+import { isFullAdmin } from '../../../pengguna/permissions';
+import { isVercel } from '$lib/server/vercel-env';
 
 export async function GET({ locals }) {
 	const user = locals.user;
-	if (!isAdminUser(user)) {
-		throw error(403, 'Hanya admin dan kepala sekolah yang dapat mengunduh backup database.');
+	if (!isFullAdmin(user)) {
+		throw error(403, 'Hanya admin utama yang dapat mengunduh backup database.');
+	}
+
+	if (isD1Runtime() || isVercel()) {
+		throw error(
+			400,
+			'Fitur backup/impor/reset SQLite lokal dinonaktifkan saat menggunakan database Cloudflare D1. Kelola cadangan melalui Cloudflare D1.'
+		);
 	}
 
 	const dbPath = resolveDatabasePath();

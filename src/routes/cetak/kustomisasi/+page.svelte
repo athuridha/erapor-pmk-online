@@ -1189,7 +1189,11 @@
 					<span class="loading loading-spinner loading-lg text-blue-600 dark:text-blue-400"></span>
 				</div>
 			{/if}
-			<iframe title="Preview dokumen cetak" class="h-full w-full bg-white" srcdoc={previewHtml}
+			<iframe
+				title="Preview dokumen cetak"
+				class="h-full w-full bg-white"
+				sandbox=""
+				srcdoc={previewHtml}
 			></iframe>
 		</div>
 	</div>

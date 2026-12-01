@@ -9,7 +9,6 @@ import {
 } from '$lib/server/intrakurikuler-kelompok';
 import { opsiMapelDapodik } from '$lib/server/dapodik-mapel-options';
 import { tableDapodikPembelajaran, tableMataPelajaran } from '$lib/server/db/schema.js';
-import { isWaliOfKelas } from '$lib/server/kelas-akses';
 import { agamaMapelNames, pksMapelNames } from '$lib/statics';
 import { unflattenFormData } from '$lib/utils';
 import { fail } from '@sveltejs/kit';
@@ -99,13 +98,15 @@ export const actions = {
 			with: { kelas: true }
 		});
 
+		if (!locals.user) {
+			return fail(401, { fail: 'Silakan login terlebih dahulu.' });
+		}
 		if (!existing || existing.kelas.sekolahId !== sekolahId) {
 			return fail(404, { fail: 'Data mata pelajaran tidak ditemukan.' });
 		}
 
-		// Wali kelas hanya boleh mengedit mapel di kelas miliknya
-		const user = locals.user as { type?: string; pegawaiId?: number | null } | null;
-		if (user?.type === 'wali_kelas' && !(await isWaliOfKelas(user, existing.kelasId))) {
+		// Hanya admin/kepala sekolah atau wali kelas pemilik kelas yang boleh mengedit mapel.
+		if (!(await canManageKelasMapel(locals.user, existing.kelasId))) {
 			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengedit di kelas ini.' });
 		}
 
@@ -166,7 +167,7 @@ export const actions = {
 			if (group && group.kelasIds.includes(existing.kelasId)) {
 				const allowed: number[] = [];
 				for (const kId of group.kelasIds) {
-					if (await canManageKelasMapel(user, kId)) allowed.push(kId);
+					if (await canManageKelasMapel(locals.user, kId)) allowed.push(kId);
 				}
 				if (allowed.includes(existing.kelasId)) {
 					targetKelasIds = allowed;

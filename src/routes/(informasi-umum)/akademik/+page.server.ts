@@ -22,9 +22,10 @@ import {
 	type KelasPresensiConfig
 } from '$lib/server/absen/hari-efektif';
 import { cookieNames, unflattenFormData } from '$lib/utils';
+import { chunk, insertInChunks, queryInChunks } from '$lib/server/db/chunk';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 import { error, fail } from '@sveltejs/kit';
-import { isFullAdmin } from '../../pengguna/permissions';
+import { isFullAdmin, isKepalaSekolahUser } from '../../pengguna/permissions';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -384,14 +385,16 @@ async function importKelasDanMuridFromExcel(
 
 	await db.transaction(async (tx) => {
 		const existingKelas = rombelNames.length
-			? await tx.query.tableKelas.findMany({
-					where: and(
-						eq(tableKelas.sekolahId, opts.sekolahId),
-						eq(tableKelas.tahunAjaranId, opts.tahunAjaranId),
-						eq(tableKelas.semesterId, opts.semesterId),
-						inArray(tableKelas.nama, rombelNames)
-					)
-				})
+			? await queryInChunks(rombelNames, (part) =>
+					tx.query.tableKelas.findMany({
+						where: and(
+							eq(tableKelas.sekolahId, opts.sekolahId),
+							eq(tableKelas.tahunAjaranId, opts.tahunAjaranId),
+							eq(tableKelas.semesterId, opts.semesterId),
+							inArray(tableKelas.nama, part)
+						)
+					})
+				)
 			: [];
 
 		const kelasMap = new Map<string, number>();
@@ -419,23 +422,27 @@ async function importKelasDanMuridFromExcel(
 				updatedAt: timestamp
 			}));
 		if (newKelasValues.length) {
-			const inserted = await tx
-				.insert(tableKelas)
-				.values(newKelasValues)
-				.returning({ id: tableKelas.id, nama: tableKelas.nama });
-			inserted.forEach((item) => kelasMap.set(item.nama.toLowerCase(), item.id));
-			insertedKelas += inserted.length;
+			for (const part of chunk(newKelasValues, 18)) {
+				const inserted = await tx
+					.insert(tableKelas)
+					.values(part)
+					.returning({ id: tableKelas.id, nama: tableKelas.nama });
+				inserted.forEach((item) => kelasMap.set(item.nama.toLowerCase(), item.id));
+				insertedKelas += inserted.length;
+			}
 		}
 
 		const nisList = students.map((s) => s.nis);
 		const existingMurid = nisList.length
-			? await tx.query.tableMurid.findMany({
-					where: and(
-						eq(tableMurid.sekolahId, opts.sekolahId),
-						eq(tableMurid.semesterId, opts.semesterId),
-						inArray(tableMurid.nis, nisList)
-					)
-				})
+			? await queryInChunks(nisList, (part) =>
+					tx.query.tableMurid.findMany({
+						where: and(
+							eq(tableMurid.sekolahId, opts.sekolahId),
+							eq(tableMurid.semesterId, opts.semesterId),
+							inArray(tableMurid.nis, part)
+						)
+					})
+				)
 			: [];
 		const muridByNis = new Map(existingMurid.map((item) => [item.nis, item]));
 
@@ -670,7 +677,7 @@ async function copyKelasDanMuridDariGanjilKeGenap(opts: {
 			}
 
 			if (values.length) {
-				await tx.insert(tableMurid).values(values);
+				await insertInChunks(values, 18, (part) => tx.insert(tableMurid).values(part));
 				insertedMurid += values.length;
 			}
 		}
@@ -772,8 +779,12 @@ export const actions: Actions = {
 		}
 
 		// Kepala sekolah is locked to their own sekolah — cannot switch active sekolah.
-		const authUser = locals.user as { type?: string; sekolahId?: number } | null;
-		if (authUser?.type === 'kepala_sekolah' && authUser.sekolahId !== sekolah.id) {
+		const authUser = locals.user as {
+			type?: string;
+			operatorLevel?: string | null;
+			sekolahId?: number | null;
+		} | null;
+		if ((isKepalaSekolahUser(authUser) || !isFullAdmin(authUser)) && authUser?.sekolahId !== sekolah.id) {
 			error(403, 'Kepala Sekolah hanya dapat mengakses sekolah aktifnya.');
 		}
 
@@ -1371,10 +1382,12 @@ export const actions: Actions = {
 			return fail(400, { fail: 'Tidak ada data presensi kelas untuk disimpan' });
 		}
 
-		const ownedKelas = await db.query.tableKelas.findMany({
-			where: and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, [...kelasIds])),
-			columns: { id: true }
-		});
+		const ownedKelas = await queryInChunks([...kelasIds], (part) =>
+			db.query.tableKelas.findMany({
+				where: and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, part)),
+				columns: { id: true }
+			})
+		);
 		const ownedIds = new Set(ownedKelas.map((k) => k.id));
 
 		const timestamp = new Date().toISOString();

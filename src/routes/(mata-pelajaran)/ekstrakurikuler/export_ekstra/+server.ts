@@ -5,30 +5,67 @@ import {
 	tableKelas
 } from '$lib/server/db/schema';
 import { writeAoaToBuffer } from '$lib/utils/excel.js';
-import { asc, eq, inArray, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, or } from 'drizzle-orm';
 import { cookieNames } from '$lib/utils';
+import { canAccessKelas } from '$lib/server/kelas-akses';
+import { isAdminUser } from '../../../pengguna/permissions';
 
-export async function GET({ cookies }) {
+export async function GET({ cookies, locals }) {
+	if (!locals.user) {
+		return new Response(JSON.stringify({ fail: 'Silakan login terlebih dahulu.' }), { status: 401 });
+	}
+	const sekolahId = locals.sekolah?.id ?? null;
+	if (!sekolahId) {
+		return new Response(JSON.stringify({ fail: 'Sekolah aktif tidak ditemukan.' }), { status: 401 });
+	}
+
 	const kelasIdCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID) || null;
-	const kelasId = kelasIdCookie ? Number(kelasIdCookie) : null;
+	const kelasId = kelasIdCookie && kelasIdCookie !== 'semua' ? Number(kelasIdCookie) : null;
 	if (!kelasId || !Number.isFinite(kelasId)) {
 		return new Response(JSON.stringify({ fail: 'Pilih kelas aktif terlebih dahulu.' }), {
 			status: 400
 		});
 	}
 
-	const ekstraRows = await db.query.tableEkstrakurikuler.findMany({
-		where: or(eq(tableEkstrakurikuler.kelasId, kelasId), eq(tableEkstrakurikuler.semuaKelas, 1)),
-		orderBy: [asc(tableEkstrakurikuler.nama)]
+	const kelasRow = await db.query.tableKelas.findFirst({
+		columns: { id: true, nama: true },
+		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 	});
+	if (!kelasRow) {
+		return new Response(JSON.stringify({ fail: 'Kelas tidak ditemukan di sekolah aktif.' }), {
+			status: 404
+		});
+	}
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
+		return new Response(JSON.stringify({ fail: 'Anda tidak berwenang mengekspor kelas ini.' }), {
+			status: 403
+		});
+	}
 
-	const tujuanRows = await db.query.tableEkstrakurikulerTujuan.findMany({
-		where: inArray(
-			tableEkstrakurikulerTujuan.ekstrakurikulerId,
-			ekstraRows.map((e) => e.id)
-		),
-		orderBy: [asc(tableEkstrakurikulerTujuan.ekstrakurikulerId), asc(tableEkstrakurikulerTujuan.id)]
-	});
+	const ekstraRows = await db
+		.select({ id: tableEkstrakurikuler.id, nama: tableEkstrakurikuler.nama })
+		.from(tableEkstrakurikuler)
+		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+		.where(
+			and(
+				eq(tableKelas.sekolahId, sekolahId),
+				or(eq(tableEkstrakurikuler.kelasId, kelasId), eq(tableEkstrakurikuler.semuaKelas, 1))
+			)
+		)
+		.orderBy(asc(tableEkstrakurikuler.nama));
+
+	const tujuanRows = ekstraRows.length
+		? await db.query.tableEkstrakurikulerTujuan.findMany({
+				where: inArray(
+					tableEkstrakurikulerTujuan.ekstrakurikulerId,
+					ekstraRows.map((e) => e.id)
+				),
+				orderBy: [
+					asc(tableEkstrakurikulerTujuan.ekstrakurikulerId),
+					asc(tableEkstrakurikulerTujuan.id)
+				]
+			})
+		: [];
 
 	const header = ['Ekstrakurikuler', 'Tujuan'];
 

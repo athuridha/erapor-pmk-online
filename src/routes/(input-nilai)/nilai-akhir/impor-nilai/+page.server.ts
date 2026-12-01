@@ -4,7 +4,10 @@
 	simpanImporNilai,
 	type JenisImpor
 } from '$lib/admin/impor-nilai.server';
+import db from '$lib/server/db';
+import { tableKelas } from '$lib/server/db/schema';
 import { fail } from '@sveltejs/kit';
+import { and, eq } from 'drizzle-orm';
 import { isAdminUser } from '../../../pengguna/permissions';
 
 export const load = async ({ locals, url }) => {
@@ -31,12 +34,20 @@ export const actions = {
 	async preview({ request, locals }) {
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) return fail(401, { fail: 'Sekolah tidak ditemukan.' });
+		if (!locals.user || !isAdminUser(locals.user)) {
+			return fail(403, { fail: 'Hanya admin/kepala sekolah yang bisa mengimpor nilai.' });
+		}
 		const formData = await request.formData();
 		const kelasId = Number(formData.get('kelasId') ?? 0);
 		const jenis =
 			String(formData.get('jenis') ?? 'sumatif') === 'formatif' ? 'formatif' : 'sumatif';
 		const berkas = formData.get('berkas');
 		if (!kelasId) return fail(400, { fail: 'Pilih kelas terlebih dahulu.' });
+		const kelasOwned = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasOwned) return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif.' });
 		if (!(berkas instanceof File) || berkas.size === 0) {
 			return fail(400, { fail: 'Pilih berkas .xlsx yang berisi nilai.' });
 		}
@@ -64,6 +75,11 @@ export const actions = {
 			String(formData.get('jenis') ?? 'sumatif') === 'formatif' ? 'formatif' : 'sumatif';
 		const berkas = formData.get('berkas');
 		if (!kelasId) return fail(400, { fail: 'Pilih kelas terlebih dahulu.' });
+		const kelasOwned = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasOwned) return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif.' });
 		if (!(berkas instanceof File) || berkas.size === 0) {
 			return fail(400, { fail: 'Pilih berkas .xlsx yang berisi nilai.' });
 		}

@@ -2,7 +2,8 @@ import db from '$lib/server/db';
 import { tableP5Anggota, tableP5Nilai, tableP5Projek } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, desc, eq } from 'drizzle-orm';
-import { isAuthorizedUser } from '../../../pengguna/permissions';
+import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import type { Actions, PageServerLoad } from './$types';
 
 const REQUIRED_PERMISSION: UserPermission = 'input_nilai_p5';
@@ -99,6 +100,14 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 					pembina: { columns: { id: true, nama: true } }
 				}
 			});
+			if (
+				projekRow &&
+				!isAdminUser(locals.user) &&
+				!(projekRow.pembina?.id && locals.user?.pegawaiId === projekRow.pembina.id) &&
+				!(projekRow.kelas?.id && (await canAccessKelas(locals.user, sekolahId, projekRow.kelas.id)))
+			) {
+				throw redirect(303, '/forbidden?required=input_nilai_p5');
+			}
 			if (projekRow) {
 				projek = {
 					id: projekRow.id,
@@ -169,10 +178,17 @@ export const actions: Actions = {
 		}
 
 		const projekRow = await db.query.tableP5Projek.findFirst({
-			columns: { id: true },
+			columns: { id: true, kelasId: true, pembinaPegawaiId: true },
 			where: and(eq(tableP5Projek.id, projekIdRaw), eq(tableP5Projek.sekolahId, sekolahId))
 		});
 		if (!projekRow) return fail(404, { fail: 'Projek tidak ditemukan atau sudah dihapus' });
+		if (
+			!isAdminUser(locals.user) &&
+			!(projekRow.pembinaPegawaiId && locals.user?.pegawaiId === projekRow.pembinaPegawaiId) &&
+			!(projekRow.kelasId && (await canAccessKelas(locals.user, sekolahId, projekRow.kelasId)))
+		) {
+			return fail(403, { fail: 'Anda tidak berwenang menilai projek P5 ini.' });
+		}
 
 		try {
 			const anggotaRows = await queryAnggotaRows(projekIdRaw);

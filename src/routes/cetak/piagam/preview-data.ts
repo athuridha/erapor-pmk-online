@@ -3,8 +3,10 @@ import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { tableMurid } from '$lib/server/db/schema';
 import { computeNilaiAkhirRekap } from '$lib/server/nilai-akhir';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { personSignatureDataUrl } from '$lib/server/ttd';
 import type { PiagamPrintData } from '$lib/server/pdf/templates/piagam';
+import { isAdminUser } from '../../pengguna/permissions';
 import {
 	requireInteger,
 	optionalInteger,
@@ -59,6 +61,9 @@ function buildRankingLabel(rank: number | null | undefined): string {
 }
 
 export async function getPiagamPreviewPayload({ locals, url }: { locals: App.Locals; url: URL }) {
+	if (!locals.user) {
+		throw error(401, 'Silakan login terlebih dahulu.');
+	}
 	const sekolah = locals.sekolah;
 	if (!sekolah?.id) {
 		throw error(404, 'Sekolah tidak ditemukan.');
@@ -115,6 +120,9 @@ export async function getPiagamPreviewPayload({ locals, url }: { locals: App.Loc
 	const kelasMurid = murid.kelas;
 	if (!kelasMurid) {
 		throw error(404, 'Data kelas murid tidak ditemukan.');
+	}
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolah.id, kelasMurid.id))) {
+		throw error(403, 'Anda tidak berwenang mengakses piagam murid ini.');
 	}
 
 	const rekap = await computeNilaiAkhirRekap({

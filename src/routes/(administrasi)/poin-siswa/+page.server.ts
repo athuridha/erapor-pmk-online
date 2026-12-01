@@ -1,6 +1,6 @@
 import db from '$lib/server/db';
 import { tableKelas, tableMurid, tablePegawai, tablePoinPelanggaran, tablePoinSiswa } from '$lib/server/db/schema';
-import { queryInChunks } from '$lib/server/db/chunk';
+import { insertInChunks, queryInChunks } from '$lib/server/db/chunk';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { isAuthorizedUser } from '../../pengguna/permissions';
@@ -373,7 +373,7 @@ export const actions = {
 		const pelaporPegawaiId =
 			(locals.user as { pegawaiId?: number | null } | null)?.pegawaiId ?? null;
 
-		await db.insert(tablePoinSiswa).values(
+		await insertInChunks(
 			targetIds.map((muridId) => ({
 				sekolahId,
 				muridId,
@@ -381,7 +381,9 @@ export const actions = {
 				tanggal,
 				pelaporPegawaiId: pelaporPegawaiId ? Number(pelaporPegawaiId) : null,
 				catatan: catatan || null
-			}))
+			})),
+			6,
+			(part) => db.insert(tablePoinSiswa).values(part)
 		);
 
 		const dilewati = muridIds.length - targetIds.length;

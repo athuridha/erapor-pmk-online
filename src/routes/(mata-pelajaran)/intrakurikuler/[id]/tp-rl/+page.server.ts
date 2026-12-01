@@ -15,8 +15,41 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 import { redirect } from '@sveltejs/kit';
 import { getKelasDiampuLainForMapel, syncTujuanPembelajaran } from '$lib/server/mapel-tp';
+import { getAksesMapelUser } from '$lib/server/mapel-access';
+import { canAccessKelas, isWaliOfKelas } from '$lib/server/kelas-akses';
 import { recalcMapelSumatifScores } from '$lib/server/nilai-sumatif';
+import { normMapelName } from '$lib/server/dapodik';
 import { authority } from '../../../../pengguna/utils.server';
+import { isAdminUser } from '../../../../pengguna/permissions';
+
+async function assertMapelActionAccess(mataPelajaranId: number, locals: App.Locals) {
+	if (!locals.user) return fail(401, { fail: 'Silakan login terlebih dahulu.' });
+	const sekolahId = locals.sekolah?.id;
+	if (!sekolahId) return fail(401, { fail: 'Sekolah aktif tidak ditemukan.' });
+
+	const mapel = await db.query.tableMataPelajaran.findFirst({
+		columns: { id: true, nama: true, kelasId: true },
+		where: eq(tableMataPelajaran.id, mataPelajaranId),
+		with: { kelas: { columns: { id: true, sekolahId: true } } }
+	});
+	if (!mapel || mapel.kelas.sekolahId !== sekolahId) {
+		return fail(404, { fail: 'Mata pelajaran tidak ditemukan.' });
+	}
+	if (!isAdminUser(locals.user)) {
+		if (!(await canAccessKelas(locals.user, sekolahId, mapel.kelasId))) {
+			return fail(403, { fail: 'Anda tidak berwenang mengakses kelas ini.' });
+		}
+		if (locals.user.type === 'user' && !(await isWaliOfKelas(locals.user, mapel.kelasId))) {
+			const akses = await getAksesMapelUser(locals.user, sekolahId);
+			const allowed =
+				akses.ids.has(mapel.id) || akses.names.has(normMapelName(mapel.nama));
+			if (!allowed) {
+				return fail(403, { fail: 'Anda tidak berwenang mengubah TP mata pelajaran ini.' });
+			}
+		}
+	}
+	return null;
+}
 
 const MAX_IMPORT_FILE_SIZE = 2 * 1024 * 1024; // 2MB
 
@@ -371,12 +404,21 @@ export const actions = {
 		if (!Number.isFinite(mataPelajaranId)) {
 			return fail(400, { fail: 'Mata pelajaran tidak valid.' });
 		}
+		const accessDenied = await assertMapelActionAccess(mataPelajaranId, locals);
+		if (accessDenied) return accessDenied;
 
 		const formData = await request.formData();
 		const rawTargetIds = formData.getAll('targetMapelIds');
-		const targetMapelIds = rawTargetIds
+		const requestedIds = rawTargetIds
 			.map((v) => Number(v))
 			.filter((n) => Number.isFinite(n) && n > 0 && n !== mataPelajaranId);
+
+		const targetMapelIds: number[] = [];
+		for (const targetId of requestedIds) {
+			if (!(await assertMapelActionAccess(targetId, locals))) {
+				targetMapelIds.push(targetId);
+			}
+		}
 
 		const mode = formData.get('mode') === 'merge' ? 'merge' : 'replace';
 
@@ -431,6 +473,8 @@ export const actions = {
 		if (!Number.isFinite(mataPelajaranId)) {
 			return fail(400, { fail: 'Mata pelajaran tidak valid.' });
 		}
+		const accessDenied = await assertMapelActionAccess(mataPelajaranId, locals);
+		if (accessDenied) return accessDenied;
 
 		const lingkupMateri = (payload.lingkupMateri ?? '').trim();
 		if (!lingkupMateri) {
@@ -616,6 +660,8 @@ export const actions = {
 		if (!Number.isFinite(mataPelajaranId)) {
 			return fail(400, { fail: 'Mata pelajaran tidak valid.' });
 		}
+		const accessDenied = await assertMapelActionAccess(mataPelajaranId, locals);
+		if (accessDenied) return accessDenied;
 
 		const formData = await request.formData();
 		const payload = unflattenFormData<{
@@ -773,6 +819,13 @@ export const actions = {
 			where: inArray(tableTujuanPembelajaran.id, ids)
 		});
 		const affectedMapelIds = [...new Set(targets.map((t) => t.mataPelajaranId))];
+		if (affectedMapelIds.length === 0) {
+			return fail(404, { fail: 'Data tujuan pembelajaran tidak ditemukan.' });
+		}
+		for (const mapelId of affectedMapelIds) {
+			const accessDenied = await assertMapelActionAccess(mapelId, locals);
+			if (accessDenied) return accessDenied;
+		}
 
 		await db.delete(tableTujuanPembelajaran).where(inArray(tableTujuanPembelajaran.id, ids));
 		if (affectedMapelIds.length > 0 && locals.sekolah) {
@@ -806,6 +859,8 @@ export const actions = {
 		if (!Number.isFinite(mataPelajaranId)) {
 			return fail(400, { fail: 'Mata pelajaran tidak valid.' });
 		}
+		const accessDenied = await assertMapelActionAccess(mataPelajaranId, locals);
+		if (accessDenied) return accessDenied;
 
 		const formData = await request.formData();
 
@@ -895,6 +950,8 @@ export const actions = {
 		if (!Number.isFinite(mataPelajaranId)) {
 			return fail(400, { fail: 'Mata pelajaran tidak valid.' });
 		}
+		const accessDenied = await assertMapelActionAccess(mataPelajaranId, locals);
+		if (accessDenied) return accessDenied;
 
 		const formData = await request.formData();
 		const file = formData.get('file');

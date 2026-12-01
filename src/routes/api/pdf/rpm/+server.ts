@@ -4,6 +4,7 @@ import { tableSekolah } from '$lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 import { renderSimplePDF } from '$lib/server/pdf/pagedpdf';
 import { renderRpmHTML, type RpmPrintData } from '$lib/server/pdf/templates/rpm';
+import { isAuthorizedUser } from '../../../pengguna/permissions';
 
 const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas'];
 
@@ -35,7 +36,7 @@ export const POST = async ({ request, locals }) => {
 	if (!user) {
 		return json({ message: 'Sesi berakhir. Silakan login kembali.' }, { status: 401 });
 	}
-	if (!ALLOWED_USER_TYPES.includes(user.type)) {
+	if (!ALLOWED_USER_TYPES.includes(user.type) || !isAuthorizedUser(['administrasi_rpm'], user)) {
 		return json({ message: 'Anda tidak berhak menggunakan fitur ini.' }, { status: 403 });
 	}
 	const sekolahId = locals.sekolah?.id;

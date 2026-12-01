@@ -5,7 +5,7 @@ import { tableAlamat, tableKelas, tableMurid, tableWaliMurid } from '$lib/server
 import { uploadsDir } from '$lib/server/data-dirs';
 import { unflattenFormData } from '$lib/utils.js';
 import { error, redirect } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { isAdminUser } from '../../../../../pengguna/permissions';
 
 export async function load({ params, locals, url }) {
@@ -13,6 +13,8 @@ export async function load({ params, locals, url }) {
 	if (!isAdminUser(locals.user)) {
 		redirect(303, '/forbidden?required=informasi_umum_murid');
 	}
+	const sekolahId = locals.sekolah?.id;
+	if (!sekolahId) error(401, 'Sekolah aktif tidak ditemukan');
 
 	const meta: PageMeta = { title: 'Form Murid' };
 	if (!params.id) {
@@ -20,8 +22,11 @@ export async function load({ params, locals, url }) {
 		return { meta, kelasAwal };
 	}
 
+	const muridId = Number(params.id);
+	if (!Number.isInteger(muridId) || muridId <= 0) error(400, 'ID murid tidak valid');
+
 	const murid = await db.query.tableMurid.findFirst({
-		where: eq(tableMurid.id, +params.id),
+		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId)),
 		with: { alamat: true, ibu: true, ayah: true, wali: true }
 	});
 	if (!murid) error(404, `Data murid tidak ditemukan`);
@@ -34,6 +39,7 @@ export const actions = {
 		if (!isAdminUser(locals.user)) {
 			redirect(303, '/forbidden?required=informasi_umum_murid');
 		}
+		if (!locals.sekolah?.id) error(401, 'Sekolah aktif tidak ditemukan');
 
 		const formData = await request.formData();
 		const uploadedFile = formData.get('foto') as File | null;
@@ -117,9 +123,11 @@ export const actions = {
 
 		await db.transaction(async (db) => {
 			if (params.id) {
+				const muridId = Number(params.id);
+				if (!Number.isInteger(muridId) || muridId <= 0) error(400, 'ID murid tidak valid');
 				// update
 				const murid = await db.query.tableMurid.findFirst({
-					where: eq(tableMurid.id, +params.id)
+					where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, locals.sekolah!.id))
 				});
 				if (!murid) error(404, `Data murid tidak ditemukan`);
 				if (uploadedFile && uploadedFile.size && murid.foto) oldFoto = murid.foto;
@@ -158,7 +166,10 @@ export const actions = {
 					}
 				}
 
-				await db.update(tableMurid).set(formMurid).where(eq(tableMurid.id, +params.id));
+				await db
+					.update(tableMurid)
+					.set(formMurid)
+					.where(and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, locals.sekolah!.id)));
 			} else {
 				// insert
 				if (formMurid.alamat?.jalan) {

@@ -1,6 +1,11 @@
 import db from '$lib/server/db';
-import { isWaliKelasAccount, kelasKontenSet, ownedKelasIdSet } from '$lib/server/kelas-akses';
-import { tableKokurikuler, tableMataPelajaran, tablePegawai } from '$lib/server/db/schema';
+import { kelasKontenSet } from '$lib/server/kelas-akses';
+import {
+	tableKelas,
+	tableKokurikuler,
+	tableMataPelajaran,
+	tablePegawai
+} from '$lib/server/db/schema';
 import { profilPelajarPancasilaDimensions, type DimensiProfilLulusanKey } from '$lib/statics';
 import { fail } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
@@ -46,12 +51,24 @@ export async function load({ depends, parent, locals, url }) {
 		.map((value) => Number(value))
 		.filter((id) => Number.isInteger(id) && id > 0);
 
+	const schoolKelasRows = locals.sekolah?.id
+		? await db
+				.select({ id: tableKelas.id })
+				.from(tableKelas)
+				.where(eq(tableKelas.sekolahId, locals.sekolah.id))
+		: [];
+	const schoolKelasIdSet = new Set(schoolKelasRows.map((k) => k.id));
+	const scopedFilterKelasIds = filterKelasIds.filter((id) => schoolKelasIdSet.has(id));
+	const semuaKelasTargets = scopedFilterKelasIds.length
+		? scopedFilterKelasIds
+		: [...schoolKelasIdSet];
+
 	const ambilKokurikuler = () =>
 		db.query.tableKokurikuler.findMany({
 			where: semuaKelas
-				? filterKelasIds.length
-					? inArray(tableKokurikuler.kelasId, filterKelasIds)
-					: undefined
+				? semuaKelasTargets.length
+					? inArray(tableKokurikuler.kelasId, semuaKelasTargets)
+					: eq(tableKokurikuler.kelasId, -1)
 				: eq(tableKokurikuler.kelasId, kelasId ?? -1),
 			with: { kelas: { columns: { id: true, nama: true, fase: true } } },
 			orderBy: asc(tableKokurikuler.createdAt)
@@ -165,12 +182,21 @@ export const actions = {
 			return fail(400, { fail: 'Pilih minimal satu kelas' });
 		}
 
+		if (!locals.user || !locals.sekolah?.id) {
+			return fail(401, { fail: 'Sesi atau sekolah aktif tidak ditemukan' });
+		}
+		const sekolahId = locals.sekolah.id;
+		const validKelas = await db
+			.select({ id: tableKelas.id })
+			.from(tableKelas)
+			.where(and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, kelasIds)));
+		if (validKelas.length !== kelasIds.length) {
+			return fail(403, { fail: 'Sebagian kelas bukan milik sekolah aktif.' });
+		}
+
 		// Hanya admin atau guru/wali yang mengampu kelas-kelas ini yang boleh menambah.
 		if (!isAdminUser(locals.user)) {
-			const bolehSet =
-				locals.user && locals.sekolah?.id
-					? await kelasKontenSet(locals.user, locals.sekolah.id, null)
-					: new Set<number>();
+			const bolehSet = await kelasKontenSet(locals.user, sekolahId, null);
 			if (kelasIds.some((id) => !bolehSet.has(id))) {
 				return fail(403, {
 					fail: 'Anda tidak memiliki izin untuk menambah kokurikuler di kelas tersebut.'
@@ -245,17 +271,25 @@ export const actions = {
 			return fail(400, { fail: 'Pilih data kokurikuler yang akan dihapus' });
 		}
 
+		const sekolahId = locals.sekolah?.id;
+		if (!locals.user || !sekolahId) {
+			return fail(401, { fail: 'Sesi atau sekolah aktif tidak ditemukan' });
+		}
+
 		try {
-			// wali kelas (termasuk guru merangkap wali) hanya boleh menghapus
-			// data di kelas yang dia wali
-			const deleteUser = locals.user as { type?: string; pegawaiId?: number | null } | null;
-			if (await isWaliKelasAccount(deleteUser)) {
-				const ownedIds = await ownedKelasIdSet(deleteUser);
-				const rows = await db.query.tableKokurikuler.findMany({
-					columns: { id: true, kelasId: true },
-					where: inArray(tableKokurikuler.id, ids)
-				});
-				if (rows.some((r) => !ownedIds.has(r.kelasId))) {
+			const rows = await db
+				.select({ id: tableKokurikuler.id, kelasId: tableKokurikuler.kelasId, sekolahId: tableKelas.sekolahId })
+				.from(tableKokurikuler)
+				.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
+				.where(inArray(tableKokurikuler.id, ids));
+			if (rows.length !== ids.length || rows.some((r) => r.sekolahId !== sekolahId)) {
+				return fail(403, { fail: 'Sebagian data kokurikuler bukan milik sekolah aktif.' });
+			}
+
+			// wali kelas / non-admin hanya boleh menghapus data di kelas yang diampu/diwali
+			if (!isAdminUser(locals.user)) {
+				const bolehSet = await kelasKontenSet(locals.user, sekolahId, null);
+				if (rows.some((r) => !bolehSet.has(r.kelasId))) {
 					return fail(403, {
 						fail: 'Anda tidak memiliki izin untuk menghapus di kelas ini.'
 					});
@@ -299,12 +333,21 @@ export const actions = {
 			return fail(400, { fail: 'Kelas tidak valid' });
 		}
 
+		const sekolahId = locals.sekolah?.id;
+		if (!locals.user || !sekolahId) {
+			return fail(401, { fail: 'Sesi atau sekolah aktif tidak ditemukan' });
+		}
+		const kelasOwned = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasOwned) {
+			return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif.' });
+		}
+
 		// Hanya admin atau guru/wali yang mengampu kelas ini yang boleh mengubah.
 		if (!isAdminUser(locals.user)) {
-			const boleh =
-				locals.user && locals.sekolah?.id
-					? (await kelasKontenSet(locals.user, locals.sekolah.id, null)).has(kelasId)
-					: false;
+			const boleh = (await kelasKontenSet(locals.user, sekolahId, null)).has(kelasId);
 			if (!boleh) {
 				return fail(403, {
 					fail: 'Anda tidak memiliki izin untuk mengubah di kelas ini.'
@@ -367,12 +410,21 @@ export const actions = {
 			return fail(400, { fail: 'Pilih kelas terlebih dahulu.' });
 		}
 
+		const sekolahId = locals.sekolah?.id;
+		if (!locals.user || !sekolahId) {
+			return fail(401, { fail: 'Sesi atau sekolah aktif tidak ditemukan' });
+		}
+		const kelasOwned = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasOwned) {
+			return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif.' });
+		}
+
 		// Hanya admin atau guru/wali yang mengampu kelas ini yang boleh mengimpor.
 		if (!isAdminUser(locals.user)) {
-			const boleh =
-				locals.user && locals.sekolah?.id
-					? (await kelasKontenSet(locals.user, locals.sekolah.id, null)).has(kelasId)
-					: false;
+			const boleh = (await kelasKontenSet(locals.user, sekolahId, null)).has(kelasId);
 			if (!boleh) {
 				return fail(403, { fail: 'Anda tidak memiliki izin untuk mengimpor di kelas ini.' });
 			}

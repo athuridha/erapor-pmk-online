@@ -15,6 +15,8 @@ import {
 	type DimensiProfilLulusanKey
 } from '$lib/statics';
 import { unflattenFormData } from '$lib/utils';
+import { canAccessKelas } from '$lib/server/kelas-akses';
+import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 import { fail, redirect } from '@sveltejs/kit';
 import { asc, and, eq } from 'drizzle-orm';
 
@@ -254,7 +256,18 @@ export async function load({ parent, url, depends }) {
 }
 
 export const actions = {
-	nilai: async ({ request }) => {
+	nilai: async ({ request, locals }) => {
+		const sekolahId = locals.sekolah?.id;
+		if (!locals.user || !sekolahId) {
+			return fail(401, { fail: 'Sesi atau sekolah aktif tidak ditemukan' });
+		}
+		if (
+			!isAdminUser(locals.user) &&
+			!isAuthorizedUser(['input_nilai_asesmen_kokurikuler'], locals.user)
+		) {
+			return fail(403, { fail: 'Anda tidak memiliki izin mengisi asesmen kokurikuler.' });
+		}
+
 		const formData = await request.formData();
 		const muridIdRaw = formData.get('muridId');
 		const kokurikulerIdRaw = formData.get('kokurikulerId');
@@ -274,10 +287,13 @@ export const actions = {
 
 		const muridRecord = await db.query.tableMurid.findFirst({
 			columns: { id: true, kelasId: true },
-			where: eq(tableMurid.id, muridId)
+			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 		});
 		if (!muridRecord) {
 			return fail(404, { fail: 'Data murid tidak ditemukan' });
+		}
+		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, muridRecord.kelasId))) {
+			return fail(403, { fail: 'Anda tidak berwenang menilai murid pada kelas ini' });
 		}
 
 		const kokurikulerRecord = await db.query.tableKokurikuler.findFirst({

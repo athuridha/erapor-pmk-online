@@ -9,7 +9,14 @@ import type { RequestHandler } from './$types';
 import type { DocumentType } from '$lib/server/pdf/generate';
 
 export const GET = (async ({ locals, params }) => {
-	const stored = consumePdfParams(params.token);
+	if (!locals.user || !locals.sekolah?.id) {
+		throw error(401, 'Silakan login terlebih dahulu.');
+	}
+
+	const stored = consumePdfParams(params.token, {
+		userId: locals.user.id,
+		sekolahId: locals.sekolah.id
+	});
 	if (!stored) {
 		throw error(410, 'Token tidak valid atau sudah kedaluwarsa.');
 	}
@@ -61,12 +68,13 @@ export const GET = (async ({ locals, params }) => {
 		);
 	} catch (e) {
 		console.error('PDF generation failed:', e);
-		throw error(500, 'Gagal menghasilkan PDF: ' + (e instanceof Error ? e.message : String(e)));
+		throw error(500, 'Gagal menghasilkan PDF.');
 	}
 
+	const safeSlug = String(stored.slug || 'dokumen').replace(/[^a-zA-Z0-9._-]/g, '-');
 	return new Response(new Blob([pdfBuffer as unknown as BlobPart], { type: 'application/pdf' }), {
 		headers: {
-			'Content-Disposition': `inline; filename="${stored.slug}.pdf"`,
+			'Content-Disposition': `inline; filename="${safeSlug}.pdf"`,
 			'Cache-Control': 'no-store, no-cache, must-revalidate'
 		}
 	});

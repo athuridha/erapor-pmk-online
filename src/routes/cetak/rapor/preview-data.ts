@@ -2,7 +2,9 @@ import { error } from '@sveltejs/kit';
 import { asc, and, eq, or } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { isSmkJenjang, resolveRaporGroupMeta } from '$lib/rapor-kelompok';
+import { isAdminUser } from '../../pengguna/permissions';
 import {
 	tableAsesmenEkstrakurikuler,
 	tableAsesmenKokurikuler,
@@ -101,6 +103,9 @@ function formatNilai(value: number | null | undefined): string {
 }
 
 export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
+	if (!locals.user) {
+		throw error(401, 'Silakan login terlebih dahulu.');
+	}
 	await ensureMataPelajaranKategoriSchema();
 	const sekolah = locals.sekolah;
 	if (!sekolah?.id) {
@@ -146,6 +151,9 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 
 	if (kelasId && murid.kelasId !== kelasId) {
 		throw error(400, 'Murid tidak terdaftar pada kelas yang diminta.');
+	}
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolah.id, murid.kelasId))) {
+		throw error(403, 'Anda tidak berwenang mengakses rapor murid ini.');
 	}
 
 	const fullTPParam = url.searchParams.get('full_tp');

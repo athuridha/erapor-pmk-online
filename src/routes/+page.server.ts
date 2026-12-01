@@ -17,7 +17,7 @@ import {
 	tableUserFavorites
 } from '$lib/server/db/schema';
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { queryInChunks } from '$lib/server/db/chunk';
+import { chunk, queryInChunks } from '$lib/server/db/chunk';
 import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
 import { getRingkasanKelas } from '$lib/server/statistik-kelas';
 
@@ -313,18 +313,24 @@ export async function load(event) {
 
 		let akademikCompleted = 0;
 		if (totalStudents > 0 && totalMapelBaris > 0) {
-			const sumatifRows = await db
-				.select({
-					muridId: tableAsesmenSumatif.muridId,
-					mataPelajaranId: tableAsesmenSumatif.mataPelajaranId
-				})
-				.from(tableAsesmenSumatif)
-				.where(
-					and(
-						inArray(tableAsesmenSumatif.muridId, muridIds),
-						inArray(tableAsesmenSumatif.mataPelajaranId, mapelIdList)
-					)
-				);
+			const sumatifRows: { muridId: number; mataPelajaranId: number }[] = [];
+			for (const muridChunk of chunk(muridIds, 45)) {
+				for (const mapelChunk of chunk(mapelIdList, 45)) {
+					const part = await db
+						.select({
+							muridId: tableAsesmenSumatif.muridId,
+							mataPelajaranId: tableAsesmenSumatif.mataPelajaranId
+						})
+						.from(tableAsesmenSumatif)
+						.where(
+							and(
+								inArray(tableAsesmenSumatif.muridId, muridChunk),
+								inArray(tableAsesmenSumatif.mataPelajaranId, mapelChunk)
+							)
+						);
+					sumatifRows.push(...part);
+				}
+			}
 
 			const completedPairs = new Set<string>();
 			for (const row of sumatifRows) {
@@ -352,10 +358,12 @@ export async function load(event) {
 
 		let ekstrakCompleted = 0;
 		if (totalStudents > 0) {
-			const asesmenEkstrakRows = await db
-				.select({ muridId: tableAsesmenEkstrakurikuler.muridId })
-				.from(tableAsesmenEkstrakurikuler)
-				.where(inArray(tableAsesmenEkstrakurikuler.muridId, muridIds));
+			const asesmenEkstrakRows = await queryInChunks(muridIds, (part) =>
+				db
+					.select({ muridId: tableAsesmenEkstrakurikuler.muridId })
+					.from(tableAsesmenEkstrakurikuler)
+					.where(inArray(tableAsesmenEkstrakurikuler.muridId, part))
+			);
 
 			const ekstrakSet = new Set(asesmenEkstrakRows.map((row) => row.muridId));
 			ekstrakCompleted = ekstrakSet.size;
@@ -363,10 +371,12 @@ export async function load(event) {
 
 		let kokurCompleted = 0;
 		if (totalStudents > 0) {
-			const asesmenKokurRows = await db
-				.select({ muridId: tableAsesmenKokurikuler.muridId })
-				.from(tableAsesmenKokurikuler)
-				.where(inArray(tableAsesmenKokurikuler.muridId, muridIds));
+			const asesmenKokurRows = await queryInChunks(muridIds, (part) =>
+				db
+					.select({ muridId: tableAsesmenKokurikuler.muridId })
+					.from(tableAsesmenKokurikuler)
+					.where(inArray(tableAsesmenKokurikuler.muridId, part))
+			);
 
 			const kokurSet = new Set(asesmenKokurRows.map((row) => row.muridId));
 			kokurCompleted = kokurSet.size;
@@ -400,13 +410,15 @@ export async function load(event) {
 		// padahal tabel per kelas berisi mapel.
 		const kelasIds = daftarKelas.map((kelas) => kelas.id);
 		if (kelasIds.length > 0) {
-			const semuaMapelRows = await db.query.tableMataPelajaran.findMany({
-				columns: { id: true, nama: true, jenis: true },
-				where: and(
-					inArray(tableMataPelajaran.kelasId, kelasIds),
-					eq(tableMataPelajaran.kategori, 'intrakurikuler')
-				)
-			});
+			const semuaMapelRows = await queryInChunks(kelasIds, (part) =>
+				db.query.tableMataPelajaran.findMany({
+					columns: { id: true, nama: true, jenis: true },
+					where: and(
+						inArray(tableMataPelajaran.kelasId, part),
+						eq(tableMataPelajaran.kategori, 'intrakurikuler')
+					)
+				})
+			);
 			const namaUnik = new Map<string, MataPelajaranJenis>();
 			for (const mapel of semuaMapelRows) {
 				const trimmedName = mapel.nama?.trim() ?? '';
@@ -432,10 +444,12 @@ export async function load(event) {
 				where: eq(tableEkstrakurikuler.semuaKelas, 1)
 			}),
 			kelasIds.length
-				? db.query.tableKokurikuler.findMany({
-						columns: { id: true },
-						where: inArray(tableKokurikuler.kelasId, kelasIds)
-					})
+				? queryInChunks(kelasIds, (part) =>
+						db.query.tableKokurikuler.findMany({
+							columns: { id: true },
+							where: inArray(tableKokurikuler.kelasId, part)
+						})
+					)
 				: Promise.resolve([])
 		]);
 		statistikDashboard.ekstrakurikuler.total = ekstraRows.length;
@@ -479,10 +493,12 @@ export async function load(event) {
 	if (sekolahId) {
 		const kelasIds = daftarKelas.map((k) => k.id);
 		if (kelasIds.length > 0) {
-			const mapelRows = await db.query.tableMataPelajaran.findMany({
-				where: inArray(tableMataPelajaran.kelasId, kelasIds),
-				columns: { kode: true }
-			});
+			const mapelRows = await queryInChunks(kelasIds, (part) =>
+				db.query.tableMataPelajaran.findMany({
+					where: inArray(tableMataPelajaran.kelasId, part),
+					columns: { kode: true }
+				})
+			);
 			daftarKodeMapel = [...new Set(mapelRows.map((r) => r.kode).filter(Boolean))] as string[];
 		}
 	}

@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { insertInChunks, queryInChunks } from '$lib/server/db/chunk';
 import { soundsDir } from '$lib/server/data-dirs';
 import { ensureJadwalBellSchema } from '$lib/server/db/ensure-jadwal-bell';
 import { ensurePresensiSettingsSchema } from '$lib/server/db/ensure-presensi-settings';
@@ -88,16 +89,20 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 	const kelasIdList = kelasRows.map((k) => k.id);
 	const [daftarMapel, daftarKokurikulerRows] = await Promise.all([
 		kelasIdList.length > 0
-			? db.query.tableMataPelajaran.findMany({
-					where: inArray(tableMataPelajaran.kelasId, kelasIdList),
-					columns: { kode: true, nama: true, kelasId: true }
-				})
+			? queryInChunks(kelasIdList, (ids) =>
+					db.query.tableMataPelajaran.findMany({
+						where: inArray(tableMataPelajaran.kelasId, ids),
+						columns: { kode: true, nama: true, kelasId: true }
+					})
+				)
 			: Promise.resolve([]),
 		kelasIdList.length > 0
-			? db.query.tableKokurikuler.findMany({
-					columns: { kode: true },
-					where: inArray(tableKokurikuler.kelasId, kelasIdList)
-				})
+			? queryInChunks(kelasIdList, (ids) =>
+					db.query.tableKokurikuler.findMany({
+						columns: { kode: true },
+						where: inArray(tableKokurikuler.kelasId, ids)
+					})
+				)
 			: Promise.resolve([])
 	]);
 	const agamaNameSet = new Set(agamaMapelNames);
@@ -208,7 +213,9 @@ export const actions: Actions = {
 		const soundFile = soundEntry instanceof File ? soundEntry : null;
 
 		if (!nama || !kode) return fail(400, { fail: 'Nama dan kode harus diisi' });
-		if (kode.length > 10) return fail(400, { fail: 'Kode maksimal 10 karakter' });
+		if (!/^[A-Z0-9_-]{1,10}$/.test(kode)) {
+			return fail(400, { fail: 'Kode hanya boleh huruf, angka, garis bawah, atau tanda hubung (maks 10 karakter)' });
+		}
 		if (durasi !== null && (isNaN(durasi) || durasi < 1)) {
 			return fail(400, { fail: 'Durasi harus berupa angka positif' });
 		}
@@ -230,11 +237,22 @@ export const actions: Actions = {
 				return fail(400, { fail: 'Hanya file MP3 yang dapat diterima' });
 			}
 			const buffer = Buffer.from(await soundFile.arrayBuffer());
-			const soundDir = soundsDir();
+			const isMp3 =
+				buffer.length >= 3 &&
+				((buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) ||
+					(buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0));
+			if (!isMp3) {
+				return fail(400, { fail: 'Isi file bukan MP3 yang valid' });
+			}
+			const soundDir = path.resolve(soundsDir());
+			const dest = path.resolve(soundDir, `${sekolahId}_custom_${kode}.mp3`);
+			if (!dest.startsWith(soundDir + path.sep)) {
+				return fail(400, { fail: 'Kode kegiatan tidak valid' });
+			}
 			fs.mkdirSync(soundDir, { recursive: true });
-			fs.writeFileSync(path.join(soundDir, `${sekolahId}_custom_${kode}.mp3`), buffer);
-			soundFileName = soundFile.name;
-			soundMimeType = soundFile.type || 'audio/mpeg';
+			fs.writeFileSync(dest, buffer);
+			soundFileName = soundFile.name.replace(/[^\w.\- ]+/g, '_');
+			soundMimeType = 'audio/mpeg';
 		}
 
 		await db.insert(tableKegiatanCustom).values({
@@ -258,15 +276,17 @@ export const actions: Actions = {
 		}
 
 		const formData = await request.formData();
-		const kode = formData.get('kode')?.toString().trim() ?? '';
+		const kode = formData.get('kode')?.toString().trim().toUpperCase() ?? '';
 
-		if (!kode) return fail(400, { fail: 'Kode tidak valid' });
+		if (!kode || !/^[A-Z0-9_-]{1,10}$/.test(kode)) return fail(400, { fail: 'Kode tidak valid' });
 
-		const soundDir = soundsDir();
-		const soundPath = path.join(soundDir, `${sekolahId}_custom_${kode}.mp3`);
-		try {
-			fs.unlinkSync(soundPath);
-		} catch {}
+		const soundDir = path.resolve(soundsDir());
+		const soundPath = path.resolve(soundDir, `${sekolahId}_custom_${kode}.mp3`);
+		if (soundPath.startsWith(soundDir + path.sep)) {
+			try {
+				fs.unlinkSync(soundPath);
+			} catch {}
+		}
 
 		await db
 			.delete(tableKegiatanCustom)
@@ -284,7 +304,7 @@ export const actions: Actions = {
 		}
 
 		const formData = await request.formData();
-		const kodeLama = formData.get('kodeLama')?.toString().trim() ?? '';
+		const kodeLama = formData.get('kodeLama')?.toString().trim().toUpperCase() ?? '';
 		const nama = formData.get('nama')?.toString().trim() ?? '';
 		const kode = formData.get('kode')?.toString().trim().toUpperCase() ?? '';
 		const durasiRaw = formData.get('durasi')?.toString().trim();
@@ -294,7 +314,9 @@ export const actions: Actions = {
 		const hapusSound = formData.get('hapusSound') === '1';
 
 		if (!kodeLama || !nama || !kode) return fail(400, { fail: 'Nama dan kode harus diisi' });
-		if (kode.length > 10) return fail(400, { fail: 'Kode maksimal 10 karakter' });
+		if (!/^[A-Z0-9_-]{1,10}$/.test(kode) || !/^[A-Z0-9_-]{1,10}$/.test(kodeLama)) {
+			return fail(400, { fail: 'Kode hanya boleh huruf, angka, garis bawah, atau tanda hubung (maks 10 karakter)' });
+		}
 		if (durasi !== null && (isNaN(durasi) || durasi < 1)) {
 			return fail(400, { fail: 'Durasi harus berupa angka positif' });
 		}
@@ -306,7 +328,12 @@ export const actions: Actions = {
 			if (existing) return fail(400, { fail: 'Kode sudah digunakan' });
 		}
 
-		const soundDir = soundsDir();
+		const soundDir = path.resolve(soundsDir());
+		const oldSoundPath = path.resolve(soundDir, `${sekolahId}_custom_${kodeLama}.mp3`);
+		const newSoundPath = path.resolve(soundDir, `${sekolahId}_custom_${kode}.mp3`);
+		if (!oldSoundPath.startsWith(soundDir + path.sep) || !newSoundPath.startsWith(soundDir + path.sep)) {
+			return fail(400, { fail: 'Kode kegiatan tidak valid' });
+		}
 		let soundFileName: string | null | undefined = undefined;
 		let soundMimeType: string | null | undefined = undefined;
 
@@ -316,17 +343,24 @@ export const actions: Actions = {
 			if (!soundFile.name.toLowerCase().endsWith('.mp3') && soundFile.type !== 'audio/mpeg') {
 				return fail(400, { fail: 'Hanya file MP3 yang dapat diterima' });
 			}
-			try {
-				fs.unlinkSync(path.join(soundDir, `${sekolahId}_custom_${kodeLama}.mp3`));
-			} catch {}
 			const buffer = Buffer.from(await soundFile.arrayBuffer());
+			const isMp3 =
+				buffer.length >= 3 &&
+				((buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) ||
+					(buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0));
+			if (!isMp3) {
+				return fail(400, { fail: 'Isi file bukan MP3 yang valid' });
+			}
+			try {
+				fs.unlinkSync(oldSoundPath);
+			} catch {}
 			fs.mkdirSync(soundDir, { recursive: true });
-			fs.writeFileSync(path.join(soundDir, `${sekolahId}_custom_${kode}.mp3`), buffer);
-			soundFileName = soundFile.name;
-			soundMimeType = soundFile.type || 'audio/mpeg';
+			fs.writeFileSync(newSoundPath, buffer);
+			soundFileName = soundFile.name.replace(/[^\w.\- ]+/g, '_');
+			soundMimeType = 'audio/mpeg';
 		} else if (hapusSound) {
 			try {
-				fs.unlinkSync(path.join(soundDir, `${sekolahId}_custom_${kodeLama}.mp3`));
+				fs.unlinkSync(oldSoundPath);
 			} catch {}
 			soundFileName = null;
 			soundMimeType = null;
@@ -334,10 +368,7 @@ export const actions: Actions = {
 
 		if (kode !== kodeLama && !soundFile) {
 			try {
-				fs.renameSync(
-					path.join(soundDir, `${sekolahId}_custom_${kodeLama}.mp3`),
-					path.join(soundDir, `${sekolahId}_custom_${kode}.mp3`)
-				);
+				fs.renameSync(oldSoundPath, newSoundPath);
 			} catch {}
 		}
 
@@ -375,21 +406,36 @@ export const actions: Actions = {
 			return fail(400, { fail: 'Format data tidak valid' });
 		}
 
+		const schoolKelasIds = new Set(
+			(
+				await db
+					.select({ id: tableKelas.id })
+					.from(tableKelas)
+					.where(eq(tableKelas.sekolahId, sekolahId))
+			).map((k) => k.id)
+		);
+		const safeEntries = entries.filter(
+			(e) =>
+				typeof e.hari === 'string' &&
+				Number.isInteger(e.jamKe) &&
+				typeof e.kodeKegiatan === 'string' &&
+				schoolKelasIds.has(Number(e.kelasId))
+		);
+
 		await ensureJadwalBellSchema();
 
 		await db.transaction(async (tx) => {
 			await tx.delete(tableJadwalPelajaran).where(eq(tableJadwalPelajaran.sekolahId, sekolahId));
 
-			if (entries.length > 0) {
-				await tx.insert(tableJadwalPelajaran).values(
-					entries.map((e) => ({
-						sekolahId,
-						hari: e.hari,
-						jamKe: e.jamKe,
-						kodeKegiatan: e.kodeKegiatan,
-						kelasId: e.kelasId
-					}))
-				);
+			if (safeEntries.length > 0) {
+				const rows = safeEntries.map((e) => ({
+					sekolahId,
+					hari: e.hari,
+					jamKe: e.jamKe,
+					kodeKegiatan: e.kodeKegiatan,
+					kelasId: Number(e.kelasId)
+				}));
+				await insertInChunks(rows, 5, (part) => tx.insert(tableJadwalPelajaran).values(part));
 			}
 		});
 

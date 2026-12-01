@@ -237,7 +237,22 @@ export const actions = {
 		}
 
 		const buffer = Buffer.from(await file.arrayBuffer());
-		const dataUrl = `data:${file.type};base64,${buffer.toString('base64')}`;
+		const isPng =
+			buffer.length >= 8 &&
+			buffer[0] === 0x89 &&
+			buffer[1] === 0x50 &&
+			buffer[2] === 0x4e &&
+			buffer[3] === 0x47;
+		const isJpg = buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+		const isWebp =
+			buffer.length >= 12 &&
+			buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+			buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+		if (!isPng && !isJpg && !isWebp) {
+			return fail(400, { fail: 'Isi gambar tidak valid (harus PNG, JPG, atau WEBP).' });
+		}
+		const safeMime = isPng ? 'image/png' : isJpg ? 'image/jpeg' : 'image/webp';
+		const dataUrl = `data:${safeMime};base64,${buffer.toString('base64')}`;
 
 		const custom = await loadCustomCetak();
 		custom.gambar[jenis] = dataUrl;

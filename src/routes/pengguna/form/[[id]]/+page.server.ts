@@ -9,8 +9,12 @@ import {
 import { eq, desc } from 'drizzle-orm';
 import { fail, error } from '@sveltejs/kit';
 import { authority } from '../../utils.server';
-import { defaultPermissionsByType, userPermissions } from '../../permissions';
-import { hashPassword } from '$lib/server/auth';
+import { defaultPermissionsByType, isFullAdmin, userPermissions } from '../../permissions';
+import {
+	deleteSessionsForUser,
+	hashPassword,
+	invalidateSessionCache
+} from '$lib/server/auth';
 import { validatePasswordStrength } from '$lib/server/password-policy';
 
 const u = tableAuthUser;
@@ -119,8 +123,9 @@ function validateNik(value: string) {
 	return null;
 }
 
-export async function load({ params }) {
+export async function load({ params, locals }) {
 	authority(params.id ? 'user_set_permissions' : 'user_add');
+	const fullAdmin = isFullAdmin(locals.user);
 
 	let userDetail = null;
 	if (params.id) {
@@ -145,6 +150,20 @@ export async function load({ params }) {
 			.leftJoin(tablePegawai, eq(u.pegawaiId, tablePegawai.id))
 			.where(eq(u.id, id));
 		if (!user) error(404, 'Pengguna tidak ditemukan');
+
+		if (!fullAdmin) {
+			const targetRoles = Array.isArray(user.roles) ? user.roles : [];
+			if (
+				user.type === 'admin' ||
+				user.operatorLevel === 'admin' ||
+				targetRoles.includes('admin')
+			) {
+				error(403, 'Anda tidak berwenang mengelola akun admin global.');
+			}
+			if (!locals.user?.sekolahId || user.sekolahId !== locals.user.sekolahId) {
+				error(403, 'Anda tidak berwenang mengelola pengguna sekolah lain.');
+			}
+		}
 
 		const roles: string[] = [];
 		if (user.roles && Array.isArray(user.roles) && user.roles.length > 0) {
@@ -172,10 +191,14 @@ export async function load({ params }) {
 		userDetail = { ...user, roles: Array.from(new Set(roles)), derived };
 	}
 
-	const sekolahList = await db
-		.select({ id: tableSekolah.id, nama: tableSekolah.nama })
-		.from(tableSekolah)
-		.limit(1000);
+	const sekolahList =
+		!fullAdmin && !locals.user?.sekolahId
+			? []
+			: await db
+					.select({ id: tableSekolah.id, nama: tableSekolah.nama })
+					.from(tableSekolah)
+					.where(!fullAdmin && locals.user?.sekolahId ? eq(tableSekolah.id, locals.user.sekolahId) : undefined)
+					.limit(1000);
 
 	return {
 		meta: { title: params.id ? 'Edit Pengguna' : 'Tambah Pengguna' },
@@ -185,14 +208,15 @@ export async function load({ params }) {
 }
 
 export const actions = {
-	save: async ({ params, request }) => {
-		if (params.id) return updateUser(request, +params.id);
-		return createUser(request);
+	save: async ({ params, request, locals }) => {
+		if (params.id) return updateUser(request, +params.id, locals.user);
+		return createUser(request, locals.user);
 	}
 };
 
-async function createUser(request: Request) {
+async function createUser(request: Request, actor: App.Locals['user']) {
 	authority('user_add');
+	const fullAdmin = isFullAdmin(actor);
 	const form = await request.formData();
 	const username = String(form.get('username') ?? '').trim();
 	const password = String(form.get('password') ?? '').trim();
@@ -202,8 +226,19 @@ async function createUser(request: Request) {
 	const nikError = validateNik(nik);
 	if (nikError) return fail(400, { message: nikError });
 
+	if (
+		!fullAdmin &&
+		(roleValue === 'admin' || operatorLevel === 'admin' || savedRoles.includes('admin'))
+	) {
+		return fail(403, { message: 'Hanya Admin global yang dapat menetapkan peran Admin.' });
+	}
+
 	const sekolahIdRaw = form.get('sekolahId');
-	const sekolahId = sekolahIdRaw ? Number(String(sekolahIdRaw)) : null;
+	const requestedSekolahId = sekolahIdRaw ? Number(String(sekolahIdRaw)) : null;
+	if (!fullAdmin && requestedSekolahId && requestedSekolahId !== actor?.sekolahId) {
+		return fail(403, { message: 'Anda hanya dapat membuat akun pada sekolah aktif Anda.' });
+	}
+	const sekolahId = fullAdmin ? requestedSekolahId : (actor?.sekolahId ?? null);
 
 	if (!username) return fail(400, { message: 'Username wajib diisi.' });
 	if (!password) return fail(400, { message: 'Kata sandi wajib diisi.' });
@@ -298,8 +333,9 @@ async function createUser(request: Request) {
 	}
 }
 
-async function updateUser(request: Request, id: number) {
+async function updateUser(request: Request, id: number, actor: App.Locals['user']) {
 	authority('user_set_permissions');
+	const fullAdmin = isFullAdmin(actor);
 	const form = await request.formData();
 
 	const username = String(form.get('username') ?? '').trim();
@@ -312,7 +348,11 @@ async function updateUser(request: Request, id: number) {
 
 	if (!username) return fail(400, { message: 'Username wajib diisi.' });
 
-	const sekolahId = form.get('sekolahId') ? Number(form.get('sekolahId')) : null;
+	const requestedSekolahId = form.get('sekolahId') ? Number(form.get('sekolahId')) : null;
+	if (!fullAdmin && requestedSekolahId && requestedSekolahId !== actor?.sekolahId) {
+		return fail(403, { message: 'Anda tidak berwenang memindahkan pengguna ke sekolah lain.' });
+	}
+	const sekolahId = fullAdmin ? requestedSekolahId : (actor?.sekolahId ?? null);
 	if (sekolahId) {
 		const exists = await db.query.tableSekolah.findFirst({
 			columns: { id: true },
@@ -323,13 +363,41 @@ async function updateUser(request: Request, id: number) {
 
 	try {
 		const existing = await db.query.tableAuthUser.findFirst({
-			columns: { id: true, pegawaiId: true, username: true },
+			columns: {
+				id: true,
+				pegawaiId: true,
+				username: true,
+				type: true,
+				operatorLevel: true,
+				roles: true,
+				sekolahId: true
+			},
 			where: eq(u.id, id)
 		});
 		if (!existing) return fail(404, { message: 'Pengguna tidak ditemukan.' });
 
+		if (!fullAdmin) {
+			const existingRoles = Array.isArray(existing.roles) ? existing.roles : [];
+			if (
+				existing.type === 'admin' ||
+				existing.operatorLevel === 'admin' ||
+				existingRoles.includes('admin')
+			) {
+				return fail(403, { message: 'Anda tidak berwenang mengubah akun admin global.' });
+			}
+			if (!actor?.sekolahId || existing.sekolahId !== actor.sekolahId) {
+				return fail(403, { message: 'Anda tidak berwenang mengubah pengguna sekolah lain.' });
+			}
+		}
+
 		const derived = await deriveRoles(existing.pegawaiId);
 		const role = parseRoleSelection(form, derived);
+		if (
+			!fullAdmin &&
+			(role.type === 'admin' || role.operatorLevel === 'admin' || role.roles.includes('admin'))
+		) {
+			return fail(403, { message: 'Hanya Admin global yang dapat menetapkan peran Admin.' });
+		}
 
 		let hashedPassword: { hash: string; salt: string } | null = null;
 		if (password) {
@@ -383,6 +451,12 @@ async function updateUser(request: Request, id: number) {
 					.where(eq(tableSekolah.id, sekolahId));
 			}
 		});
+
+		if (hashedPassword) {
+			await deleteSessionsForUser(id);
+		} else {
+			invalidateSessionCache(id);
+		}
 
 		const [updated] = await db
 			.select({

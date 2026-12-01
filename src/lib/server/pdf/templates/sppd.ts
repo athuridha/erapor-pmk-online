@@ -353,14 +353,14 @@ export function renderSppdHTML(data: SppdPrintData): string {
 
 	const kopHTML = `
 <div class="kop">
-	${logoDinas ? `<img src="${logoDinas}" alt="" class="kop-logo">` : '<div class="kop-logo"></div>'}
+	${logoDinas ? `<img src="${escHtml(logoDinas)}" alt="" class="kop-logo">` : '<div class="kop-logo"></div>'}
 	<div class="kop-center">
 		${kopLines.map((line) => `<div class="kop-text">${line}</div>`).join('')}
 		<div class="kop-sekolah">${schoolHeadingText}</div>
 		${alamatLine ? `<div class="kop-info">${alamatLine}</div>` : ''}
 		${contactLine ? `<div class="kop-contact">${contactLine}</div>` : ''}
 	</div>
-	${logo ? `<img src="${logo}" alt="" class="kop-logo">` : '<div class="kop-logo"></div>'}
+	${logo ? `<img src="${escHtml(logo)}" alt="" class="kop-logo">` : '<div class="kop-logo"></div>'}
 </div>
 <div class="double-line"></div>`;
 
@@ -380,7 +380,7 @@ export function renderSppdHTML(data: SppdPrintData): string {
 			<td></td>
 			<td>Pangkat/gol</td>
 			<td class="colon">:</td>
-			<td>${[p.pangkat, p.golongan].filter(Boolean).join(' / ') || '—'}</td>
+			<td>${escHtml([p.pangkat, p.golongan].filter(Boolean).join(' / ')) || '—'}</td>
 		</tr>
 		<tr>
 			<td></td>
@@ -445,7 +445,7 @@ export function renderSppdHTML(data: SppdPrintData): string {
 	const pangkatJabatanRows = pegawai
 		.map(
 			(p, i) =>
-				`${i + 1}. a. ${[p.pangkat, p.jabatan, p.golongan].filter(Boolean).join(' / ') || '—'}<br>&nbsp;&nbsp;&nbsp;&nbsp;b. ${p.tingkatBiaya ? p.tingkatBiaya : '—'}`
+				`${i + 1}. a. ${escHtml([p.pangkat, p.jabatan, p.golongan].filter(Boolean).join(' / ')) || '—'}<br>&nbsp;&nbsp;&nbsp;&nbsp;b. ${p.tingkatBiaya ? escHtml(p.tingkatBiaya) : '—'}`
 		)
 		.join('<br>');
 

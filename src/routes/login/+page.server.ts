@@ -20,9 +20,14 @@ import type { Actions, PageServerLoad } from './$types';
 
 function resolveRedirectTarget(value: string | null) {
 	if (!value) return null;
-	if (!value.startsWith('/')) return null;
-	if (value.startsWith('//')) return null;
-	return value;
+	if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
+	try {
+		const parsed = new URL(value, 'http://localhost');
+		if (parsed.origin !== 'http://localhost') return null;
+		return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+	} catch {
+		return null;
+	}
 }
 
 export const load: PageServerLoad = async ({ locals, url, getClientAddress, cookies }) => {

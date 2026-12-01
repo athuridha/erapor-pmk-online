@@ -41,7 +41,7 @@ function esc(value: string): string {
 
 /** Escape single-line value; used for short fields (labels, headers). */
 function cssContent(value: string): string {
-	return (value ?? '').replace(/["\\\n\r]/g, '').trim();
+	return (value ?? '').replace(/["\\\n\r<>{}]/g, '').trim();
 }
 
 function val(value: string): string {

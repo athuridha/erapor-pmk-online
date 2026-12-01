@@ -4,6 +4,7 @@ import { tableCatatanWaliKelas, tableMurid, tableKelas } from '$lib/server/db/sc
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { buildKelasContext } from '$lib/server/route-utils';
+import { insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { isWaliKelasAccount } from '$lib/server/kelas-akses';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 
@@ -292,10 +293,12 @@ export const actions = {
 			if (!pegawaiId) {
 				return fail(403, { fail: 'Data wali kelas tidak lengkap.' });
 			}
-			const fillMuridList = await db
-				.select({ id: tableMurid.id, kelasId: tableMurid.kelasId })
-				.from(tableMurid)
-				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, muridIds)));
+			const fillMuridList = await queryInChunks(muridIds, (ids) =>
+				db
+					.select({ id: tableMurid.id, kelasId: tableMurid.kelasId })
+					.from(tableMurid)
+					.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
+			);
 			const uniqueKelasIds = new Set(fillMuridList.map((m) => m.kelasId));
 			for (const kId of uniqueKelasIds) {
 				const kelasRow = await db.query.tableKelas.findFirst({
@@ -308,10 +311,12 @@ export const actions = {
 			}
 		}
 
-		const muridList = await db
-			.select({ id: tableMurid.id })
-			.from(tableMurid)
-			.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, muridIds)));
+		const muridList = await queryInChunks(muridIds, (ids) =>
+			db
+				.select({ id: tableMurid.id })
+				.from(tableMurid)
+				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
+		);
 
 		const validIds = muridList.map((item) => item.id);
 		if (!validIds.length) {
@@ -323,9 +328,9 @@ export const actions = {
 		const now = new Date().toISOString();
 
 		if (!trimmed) {
-			await db
-				.delete(tableCatatanWaliKelas)
-				.where(inArray(tableCatatanWaliKelas.muridId, validIds));
+			await runInChunks(validIds, (ids) =>
+				db.delete(tableCatatanWaliKelas).where(inArray(tableCatatanWaliKelas.muridId, ids))
+			);
 			return { message: `Catatan dihapus untuk ${validIds.length} murid` };
 		}
 
@@ -335,16 +340,18 @@ export const actions = {
 			updatedAt: now
 		}));
 
-		await db
-			.insert(tableCatatanWaliKelas)
-			.values(payload)
-			.onConflictDoUpdate({
-				target: tableCatatanWaliKelas.muridId,
-				set: {
-					catatan: catatanValue,
-					updatedAt: now
-				}
-			});
+		await insertInChunks(payload, 3, (part) =>
+			db
+				.insert(tableCatatanWaliKelas)
+				.values(part)
+				.onConflictDoUpdate({
+					target: tableCatatanWaliKelas.muridId,
+					set: {
+						catatan: catatanValue,
+						updatedAt: now
+					}
+				})
+		);
 
 		return { message: `Catatan diterapkan ke ${validIds.length} murid` };
 	}

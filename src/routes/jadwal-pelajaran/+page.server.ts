@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { queryInChunks } from '$lib/server/db/chunk';
 import { ensureJadwalBellSchema } from '$lib/server/db/ensure-jadwal-bell';
 import { ensurePresensiSettingsSchema } from '$lib/server/db/ensure-presensi-settings';
 import {
@@ -19,7 +20,7 @@ import type { PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals, cookies }) => {
 	let sekolahId = locals.sekolah?.id;
 
-	if (!sekolahId) {
+	if (!sekolahId && locals.user) {
 		const cookieSekolahId = Number(cookies.get(cookieNames.ACTIVE_SEKOLAH_ID) || '');
 		if (cookieSekolahId) sekolahId = cookieSekolahId;
 	}
@@ -83,16 +84,20 @@ export const load: PageServerLoad = async ({ locals, cookies }) => {
 	const kelasIdList = kelasRows.map((k) => k.id);
 	const [daftarMapel, daftarKokurikulerRows] = await Promise.all([
 		kelasIdList.length > 0
-			? db.query.tableMataPelajaran.findMany({
-					where: inArray(tableMataPelajaran.kelasId, kelasIdList),
-					columns: { kode: true, nama: true, kelasId: true }
-				})
+			? queryInChunks(kelasIdList, (ids) =>
+					db.query.tableMataPelajaran.findMany({
+						where: inArray(tableMataPelajaran.kelasId, ids),
+						columns: { kode: true, nama: true, kelasId: true }
+					})
+				)
 			: Promise.resolve([]),
 		kelasIdList.length > 0
-			? db.query.tableKokurikuler.findMany({
-					columns: { kode: true },
-					where: inArray(tableKokurikuler.kelasId, kelasIdList)
-				})
+			? queryInChunks(kelasIdList, (ids) =>
+					db.query.tableKokurikuler.findMany({
+						columns: { kode: true },
+						where: inArray(tableKokurikuler.kelasId, ids)
+					})
+				)
 			: Promise.resolve([])
 	]);
 

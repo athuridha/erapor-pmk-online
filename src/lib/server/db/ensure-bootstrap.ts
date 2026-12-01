@@ -39,6 +39,7 @@ import { ensureMataPelajaranKategoriSchema } from './ensure-mata-pelajaran-kateg
 import { resetEnsuredSchemas } from './ensure-helper';
 
 let startupEnsuresDone = false;
+let startupPromise: Promise<void> | null = null;
 
 /**
  * Apply the startup schema/bootstrap migrations. Idempotent: runs only once per
@@ -46,6 +47,15 @@ let startupEnsuresDone = false;
  * an older database file so the imported DB is migrated too).
  */
 export async function runStartupEnsures() {
+	if (startupEnsuresDone) return;
+	if (startupPromise) return startupPromise;
+	startupPromise = runStartupEnsuresInternal().finally(() => {
+		startupPromise = null;
+	});
+	return startupPromise;
+}
+
+async function runStartupEnsuresInternal() {
 	if (startupEnsuresDone) return;
 	await ensureCoreSchema();
 	// Kolom tanda tangan pegawai (database lama) + pindahkan berkas lama ke DB.
@@ -71,7 +81,6 @@ export async function runStartupEnsures() {
 	await ensureAsesmenKokurikulerSchema();
 	await ensureAsesmenSumatifSchema();
 	await ensureAsesmenEkstrakurikulerSchema();
-	await ensureKunciNilaiSchema();
 	await ensureKunciNilaiSchema();
 	await ensureEkstrakurikulerSchema();
 	await ensureBukuTamuSchema();

@@ -7,7 +7,8 @@ import {
 } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { isAuthorizedUser } from '../../../pengguna/permissions';
+import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 
 // The PKL tables ship via ensure-ekspansi-modul; pnpm db:push may be pending.
 function isTableMissingError(error: unknown) {
@@ -77,6 +78,9 @@ export async function load({ locals, depends, url }) {
 		where: and(eq(tablePklKelompok.id, kelompokId), eq(tablePklKelompok.sekolahId, sekolahId))
 	});
 	if (!kelompok) redirect(303, '/prakerin');
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelompok.kelasId))) {
+		redirect(303, '/forbidden?required=input_nilai_pkl');
+	}
 
 	const memberIds = kelompok.anggota.map((a) => a.muridId);
 
@@ -143,10 +147,13 @@ export const actions = {
 		if (!kelompokId) return fail(400, { fail: 'ID kelompok tidak valid.' });
 
 		const kelompok = await db.query.tablePklKelompok.findFirst({
-			columns: { id: true },
+			columns: { id: true, kelasId: true },
 			where: and(eq(tablePklKelompok.id, kelompokId), eq(tablePklKelompok.sekolahId, sekolahId))
 		});
 		if (!kelompok) return fail(404, { fail: 'Kelompok tidak ditemukan.' });
+		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelompok.kelasId))) {
+			return fail(403, { fail: 'Anda tidak berwenang mengelola nilai kelompok kelas ini.' });
+		}
 
 		const anggota = await db
 			.select({ muridId: tablePklMurid.muridId })

@@ -1,4 +1,5 @@
-import db from '$lib/server/db';
+import db, { isD1Runtime } from '$lib/server/db';
+import { isVercel } from '$lib/server/vercel-env';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableKelas,
@@ -779,6 +780,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		canAccessWaliKelas,
 		setupNeeded,
 		signatureSetup,
-		waliReminder
+		waliReminder,
+		isCloudD1: isD1Runtime() || isVercel()
 	};
 };

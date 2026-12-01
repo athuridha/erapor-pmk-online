@@ -1,7 +1,11 @@
 import { createClient } from '@libsql/client';
 
-const API_URL = 'https://erapor-d1-api.beliimei.workers.dev/query';
-const API_TOKEN = 'cf99eabfa99380f9bfc410fd793db0ff587151fc20dda6fb';
+const API_URL = process.env.CLOUDFLARE_API_URL || '';
+const API_TOKEN = process.env.CLOUDFLARE_API_TOKEN || '';
+if (!API_URL || !API_TOKEN) {
+	console.error('Set CLOUDFLARE_API_URL dan CLOUDFLARE_API_TOKEN terlebih dahulu.');
+	process.exit(1);
+}
 
 async function queryD1(sql, params = []) {
 	const res = await fetch(API_URL, {
@@ -60,7 +64,7 @@ async function main() {
 					sql = sql.replace(/CREATE\s+(UNIQUE\s+)?INDEX\s+["`]?(\w+)["`]?/i, 'CREATE $1INDEX IF NOT EXISTS "$2"');
 				}
 				await queryD1(sql);
-			} catch (err) {
+			} catch (_err) {
 				// Ignore duplicate index errors
 			}
 		}

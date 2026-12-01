@@ -13,7 +13,7 @@ import { buildKelasContext } from '$lib/server/route-utils';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { agamaMapelNames } from '$lib/statics';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
-import { isWaliOfKelas } from '$lib/server/kelas-akses';
+import { canAccessKelas, isWaliOfKelas } from '$lib/server/kelas-akses';
 import { isAdminUser } from '../../pengguna/permissions';
 
 const PER_PAGE = 20;
@@ -405,7 +405,7 @@ export const actions = {
 		}
 
 		const user = locals.user as { id?: number; type?: string; pegawaiId?: number | null } | null;
-		if (!user?.id) {
+		if (!locals.user || !user?.id) {
 			return fail(401, { fail: 'Anda harus login terlebih dahulu' });
 		}
 
@@ -449,6 +449,17 @@ export const actions = {
 		if (!Number.isInteger(mataPelajaranId) || mataPelajaranId <= 0) {
 			return fail(400, { fail: 'Mata pelajaran tidak valid' });
 		}
+		const mpTarget = await db.query.tableMataPelajaran.findFirst({
+			columns: { id: true, kode: true, nama: true, kelasId: true },
+			where: eq(tableMataPelajaran.id, mataPelajaranId)
+		});
+		if (!mpTarget || mpTarget.kelasId !== kelasId) {
+			return fail(400, { fail: 'Mata pelajaran ini bukan milik kelas yang dipilih' });
+		}
+
+		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
+			return fail(403, { fail: 'Anda tidak berwenang mengelola jurnal pada kelas ini' });
+		}
 
 		const now = new Date().toISOString();
 		const id = idRaw ? Number(idRaw) : null;
@@ -459,17 +470,25 @@ export const actions = {
 				columns: { id: true, authUserId: true, kelasId: true },
 				where: eq(tableJurnalMengajar.id, id)
 			});
+			const existingKelas = existing
+				? await db.query.tableKelas.findFirst({
+						columns: { id: true, sekolahId: true },
+						where: eq(tableKelas.id, existing.kelasId)
+					})
+				: null;
+			if (!existing || !existingKelas || existingKelas.sekolahId !== sekolahId) {
+				return fail(404, { fail: 'Jurnal tidak ditemukan' });
+			}
 			let waliMengampuJurnal = false;
-			if (existing?.kelasId && user.type === 'user' && user.pegawaiId) {
+			if (existing.kelasId && user.type === 'user' && user.pegawaiId) {
 				// Guru merangkap wali kelas: boleh mengedit jurnal lain di kelas diwali-nya.
 				waliMengampuJurnal = await isWaliOfKelas(user, existing.kelasId);
 			}
 			if (
-				!existing ||
-				(existing.authUserId !== user.id &&
-					!isAdminUser(user) &&
-					user.type !== 'wali_kelas' &&
-					!waliMengampuJurnal)
+				existing.authUserId !== user.id &&
+				!isAdminUser(user) &&
+				user.type !== 'wali_kelas' &&
+				!waliMengampuJurnal
 			) {
 				return fail(404, { fail: 'Jurnal tidak ditemukan' });
 			}
@@ -494,16 +513,7 @@ export const actions = {
 			const dateObj = new Date(tanggal + 'T00:00:00');
 			const hari = dayNames[dateObj.getDay()];
 
-			const mpRow = await db.query.tableMataPelajaran.findFirst({
-				columns: { kode: true, nama: true, kelasId: true },
-				where: eq(tableMataPelajaran.id, mataPelajaranId)
-			});
-			if (!mpRow) {
-				return fail(400, { fail: 'Mata pelajaran tidak valid' });
-			}
-			if (mpRow.kelasId !== kelasId) {
-				return fail(400, { fail: 'Mata pelajaran ini bukan milik kelas yang dipilih' });
-			}
+			const mpRow = mpTarget;
 
 			let jadwalEntries: Array<{ jamKe: number }> = [];
 			if (mpRow.kode) {
@@ -561,7 +571,7 @@ export const actions = {
 
 	delete: async ({ request, locals }) => {
 		const user = locals.user as { id?: number; type?: string; pegawaiId?: number | null } | null;
-		if (!user?.id) {
+		if (!locals.user || !user?.id) {
 			return fail(401, { fail: 'Anda harus login terlebih dahulu' });
 		}
 

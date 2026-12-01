@@ -6,9 +6,12 @@
 
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { isAdminUser, isAuthorizedUser } from '../../../routes/pengguna/permissions';
+	import { isFullAdmin, isAdminUser, isAuthorizedUser } from '../../../routes/pengguna/permissions';
 
 	const user = $derived(page.data.user ?? null);
+	const isCloudD1 = $derived(
+		Boolean((page.data as { isCloudD1?: boolean } | null)?.isCloudD1)
+	);
 	const activeModul = $derived(
 		(
 			page.data as {
@@ -25,11 +28,12 @@
 	);
 
 	let canDashboardManage = $derived.by(() => {
+		if (isCloudD1 || !isFullAdmin(user)) return false;
 		const perms = (user ?? { permissions: [] }).permissions ?? [];
 		return (perms as string[]).includes('dashboard_manage');
 	});
 
-	let canDownloadBackup = $derived(isAdminUser(user));
+	let canDownloadBackup = $derived(!isCloudD1 && isFullAdmin(user));
 
 	let canImportPokok = $derived.by(() => {
 		const perms = (user ?? { permissions: [] }).permissions ?? [];

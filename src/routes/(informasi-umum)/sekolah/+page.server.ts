@@ -23,6 +23,9 @@ import {
 import { fail } from '@sveltejs/kit';
 import { desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
+import { queryInChunks, runInChunks } from '$lib/server/db/chunk';
+import { authority } from '../../pengguna/utils.server';
+import { isFullAdmin } from '../../pengguna/permissions';
 
 // ponytail: short in-process cache for the two full-table COUNTs so repeated visits
 // don't re-scan the entire kelas/murid tables. Relies on TTL expiry only.
@@ -41,11 +44,32 @@ function resetCountsCache(force = false) {
 
 export const load: PageServerLoad = async ({ locals, depends }) => {
 	depends('app:sekolah');
+	authority('informasi_umum_sekolah');
+
+	const fullAdmin = isFullAdmin(locals.user);
+	const scopedSekolahId = fullAdmin ? null : (locals.user?.sekolahId ?? locals.sekolah?.id ?? null);
 
 	resetCountsCache();
 	let kelasCountMap = new Map<number, number>();
 	let muridCountMap = new Map<number, number>();
-	if (!countsCache) {
+	if (!fullAdmin) {
+		if (scopedSekolahId) {
+			const [kelasCounts, muridCounts] = await Promise.all([
+				db
+					.select({ sekolahId: tableKelas.sekolahId, total: sql<number>`count(*)` })
+					.from(tableKelas)
+					.where(eq(tableKelas.sekolahId, scopedSekolahId))
+					.groupBy(tableKelas.sekolahId),
+				db
+					.select({ sekolahId: tableMurid.sekolahId, total: sql<number>`count(*)` })
+					.from(tableMurid)
+					.where(eq(tableMurid.sekolahId, scopedSekolahId))
+					.groupBy(tableMurid.sekolahId)
+			]);
+			kelasCountMap = new Map(kelasCounts.map((r) => [r.sekolahId, r.total ?? 0]));
+			muridCountMap = new Map(muridCounts.map((r) => [r.sekolahId, r.total ?? 0]));
+		}
+	} else if (!countsCache) {
 		const [kelasCounts, muridCounts] = await Promise.all([
 			db
 				.select({ sekolahId: tableKelas.sekolahId, total: sql<number>`count(*)` })
@@ -68,15 +92,19 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 		muridCountMap = countsCache.murid;
 	}
 
-	const sekolahRows = await db.query.tableSekolah.findMany({
-		columns: { logo: false },
-		with: {
-			alamat: true,
-			kepalaSekolah: true,
-			tahunAjaran: { with: { semester: true } }
-		},
-		orderBy: [desc(tableSekolah.id)]
-	});
+	const sekolahRows =
+		!fullAdmin && !scopedSekolahId
+			? []
+			: await db.query.tableSekolah.findMany({
+					where: !fullAdmin && scopedSekolahId ? eq(tableSekolah.id, scopedSekolahId) : undefined,
+					columns: { logo: false },
+					with: {
+						alamat: true,
+						kepalaSekolah: true,
+						tahunAjaran: { with: { semester: true } }
+					},
+					orderBy: [desc(tableSekolah.id)]
+				});
 
 	const sekolahList = sekolahRows.map(({ tahunAjaran, ...rest }) => {
 		const activeTahunAjaran = tahunAjaran.find((item) => item.isAktif) ?? null;
@@ -111,7 +139,11 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 };
 
 export const actions: Actions = {
-	async delete({ request }) {
+	async delete({ request, locals }) {
+		authority('informasi_umum_sekolah');
+		if (!isFullAdmin(locals.user)) {
+			return fail(403, { fail: 'Hanya Admin global yang dapat menghapus sekolah.' });
+		}
 		const formData = await request.formData();
 		const sekolahIdRaw = formData.get('sekolahId');
 		const sekolahId = Number(sekolahIdRaw);
@@ -208,75 +240,101 @@ export const actions: Actions = {
 				await tx.delete(tableAuthUser).where(eq(tableAuthUser.sekolahId, sekolahId));
 
 				if (kelasIds.length) {
-					const mapelRows = await tx
-						.select({ id: tableMataPelajaran.id })
-						.from(tableMataPelajaran)
-						.where(inArray(tableMataPelajaran.kelasId, kelasIds));
+					const mapelRows = await queryInChunks(kelasIds, (ids) =>
+						tx
+							.select({ id: tableMataPelajaran.id })
+							.from(tableMataPelajaran)
+							.where(inArray(tableMataPelajaran.kelasId, ids))
+					);
 					const mapelIds = mapelRows.map((row) => row.id);
 
 					// remove auth_user rows that reference mata pelajaran or kelas (they may not have sekolahId)
 					if (mapelIds.length) {
-						await tx.delete(tableAuthUser).where(inArray(tableAuthUser.mataPelajaranId, mapelIds));
+						await runInChunks(mapelIds, (ids) =>
+							tx.delete(tableAuthUser).where(inArray(tableAuthUser.mataPelajaranId, ids))
+						);
 					}
-					await tx.delete(tableAuthUser).where(inArray(tableAuthUser.kelasId, kelasIds));
+					await runInChunks(kelasIds, (ids) =>
+						tx.delete(tableAuthUser).where(inArray(tableAuthUser.kelasId, ids))
+					);
 
 					if (mapelIds.length) {
-						await tx
-							.delete(tableTujuanPembelajaran)
-							.where(inArray(tableTujuanPembelajaran.mataPelajaranId, mapelIds));
-						await tx.delete(tableMataPelajaran).where(inArray(tableMataPelajaran.id, mapelIds));
+						await runInChunks(mapelIds, (ids) =>
+							tx
+								.delete(tableTujuanPembelajaran)
+								.where(inArray(tableTujuanPembelajaran.mataPelajaranId, ids))
+						);
+						await runInChunks(mapelIds, (ids) =>
+							tx.delete(tableMataPelajaran).where(inArray(tableMataPelajaran.id, ids))
+						);
 					}
 
-					const ekstrakRows = await tx
-						.select({ id: tableEkstrakurikuler.id })
-						.from(tableEkstrakurikuler)
-						.where(inArray(tableEkstrakurikuler.kelasId, kelasIds));
+					const ekstrakRows = await queryInChunks(kelasIds, (ids) =>
+						tx
+							.select({ id: tableEkstrakurikuler.id })
+							.from(tableEkstrakurikuler)
+							.where(inArray(tableEkstrakurikuler.kelasId, ids))
+					);
 					const ekstrakIds = ekstrakRows.map((row) => row.id);
 
 					if (ekstrakIds.length) {
-						await tx
-							.delete(tableEkstrakurikulerTujuan)
-							.where(inArray(tableEkstrakurikulerTujuan.ekstrakurikulerId, ekstrakIds));
-						await tx
-							.delete(tableEkstrakurikuler)
-							.where(inArray(tableEkstrakurikuler.id, ekstrakIds));
+						await runInChunks(ekstrakIds, (ids) =>
+							tx
+								.delete(tableEkstrakurikulerTujuan)
+								.where(inArray(tableEkstrakurikulerTujuan.ekstrakurikulerId, ids))
+						);
+						await runInChunks(ekstrakIds, (ids) =>
+							tx.delete(tableEkstrakurikuler).where(inArray(tableEkstrakurikuler.id, ids))
+						);
 					}
 
-					const kokurikulerRows = await tx
-						.select({ id: tableKokurikuler.id })
-						.from(tableKokurikuler)
-						.where(inArray(tableKokurikuler.kelasId, kelasIds));
+					const kokurikulerRows = await queryInChunks(kelasIds, (ids) =>
+						tx
+							.select({ id: tableKokurikuler.id })
+							.from(tableKokurikuler)
+							.where(inArray(tableKokurikuler.kelasId, ids))
+					);
 					const kokurikulerIds = kokurikulerRows.map((row) => row.id);
 
 					if (kokurikulerIds.length) {
-						await tx.delete(tableKokurikuler).where(inArray(tableKokurikuler.id, kokurikulerIds));
+						await runInChunks(kokurikulerIds, (ids) =>
+							tx.delete(tableKokurikuler).where(inArray(tableKokurikuler.id, ids))
+						);
 					}
 
 					// delete asesmen related to mata pelajaran
 					if (mapelIds.length) {
-						await tx
-							.delete(tableAsesmenFormatif)
-							.where(inArray(tableAsesmenFormatif.mataPelajaranId, mapelIds));
-						await tx
-							.delete(tableAsesmenSumatifTujuan)
-							.where(inArray(tableAsesmenSumatifTujuan.mataPelajaranId, mapelIds));
-						await tx
-							.delete(tableAsesmenSumatif)
-							.where(inArray(tableAsesmenSumatif.mataPelajaranId, mapelIds));
+						await runInChunks(mapelIds, (ids) =>
+							tx
+								.delete(tableAsesmenFormatif)
+								.where(inArray(tableAsesmenFormatif.mataPelajaranId, ids))
+						);
+						await runInChunks(mapelIds, (ids) =>
+							tx
+								.delete(tableAsesmenSumatifTujuan)
+								.where(inArray(tableAsesmenSumatifTujuan.mataPelajaranId, ids))
+						);
+						await runInChunks(mapelIds, (ids) =>
+							tx.delete(tableAsesmenSumatif).where(inArray(tableAsesmenSumatif.mataPelajaranId, ids))
+						);
 					}
 
 					// delete asesmen ekstrakurikuler / tujuan ekstrakurikuler if ekstrak exists
 					if (ekstrakIds.length) {
-						await tx
-							.delete(tableAsesmenEkstrakurikuler)
-							.where(inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, ekstrakIds));
+						await runInChunks(ekstrakIds, (ids) =>
+							tx
+								.delete(tableAsesmenEkstrakurikuler)
+								.where(inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, ids))
+						);
 					}
 
 					// delete asesmen kokurikuler for kokurikulerIds
 					if (kokurikulerIds.length) {
-						await tx
-							.delete(tableAsesmenKokurikuler)
-							.where(inArray(tableAsesmenKokurikuler.kokurikulerId, kokurikulerIds));
+						await runInChunks(kokurikulerIds, (ids) =>
+							tx
+								.delete(tableAsesmenKokurikuler)
+								.where(inArray(tableAsesmenKokurikuler.kokurikulerId, ids))
+						);
 					}
 				}
 
@@ -291,87 +349,111 @@ export const actions: Actions = {
 				const waliIdsArray = Array.from(waliMuridIds);
 				if (waliIdsArray.length) {
 					const stillReferencedParents = new Set<number>();
-					const ibuRefs = await tx
-						.selectDistinct({ id: tableMurid.ibuId })
-						.from(tableMurid)
-						.where(inArray(tableMurid.ibuId, waliIdsArray));
+					const ibuRefs = await queryInChunks(waliIdsArray, (ids) =>
+						tx
+							.selectDistinct({ id: tableMurid.ibuId })
+							.from(tableMurid)
+							.where(inArray(tableMurid.ibuId, ids))
+					);
 					for (const row of ibuRefs) {
 						if (row.id) stillReferencedParents.add(row.id);
 					}
-					const ayahRefs = await tx
-						.selectDistinct({ id: tableMurid.ayahId })
-						.from(tableMurid)
-						.where(inArray(tableMurid.ayahId, waliIdsArray));
+					const ayahRefs = await queryInChunks(waliIdsArray, (ids) =>
+						tx
+							.selectDistinct({ id: tableMurid.ayahId })
+							.from(tableMurid)
+							.where(inArray(tableMurid.ayahId, ids))
+					);
 					for (const row of ayahRefs) {
 						if (row.id) stillReferencedParents.add(row.id);
 					}
-					const waliRefs = await tx
-						.selectDistinct({ id: tableMurid.waliId })
-						.from(tableMurid)
-						.where(inArray(tableMurid.waliId, waliIdsArray));
+					const waliRefs = await queryInChunks(waliIdsArray, (ids) =>
+						tx
+							.selectDistinct({ id: tableMurid.waliId })
+							.from(tableMurid)
+							.where(inArray(tableMurid.waliId, ids))
+					);
 					for (const row of waliRefs) {
 						if (row.id) stillReferencedParents.add(row.id);
 					}
 					const parentIdsToDelete = waliIdsArray.filter((id) => !stillReferencedParents.has(id));
 					if (parentIdsToDelete.length) {
-						await tx.delete(tableWaliMurid).where(inArray(tableWaliMurid.id, parentIdsToDelete));
+						await runInChunks(parentIdsToDelete, (ids) =>
+							tx.delete(tableWaliMurid).where(inArray(tableWaliMurid.id, ids))
+						);
 					}
 				}
 
 				const pegawaiIdsArray = Array.from(pegawaiIds);
 				if (pegawaiIdsArray.length) {
 					const pegawaiStillUsed = new Set<number>();
-					const kepalaRefs = await tx
-						.selectDistinct({ id: tableSekolah.kepalaSekolahId })
-						.from(tableSekolah)
-						.where(inArray(tableSekolah.kepalaSekolahId, pegawaiIdsArray));
+					const kepalaRefs = await queryInChunks(pegawaiIdsArray, (ids) =>
+						tx
+							.selectDistinct({ id: tableSekolah.kepalaSekolahId })
+							.from(tableSekolah)
+							.where(inArray(tableSekolah.kepalaSekolahId, ids))
+					);
 					for (const row of kepalaRefs) {
 						if (row.id) pegawaiStillUsed.add(row.id);
 					}
-					const waliRefs = await tx
-						.selectDistinct({ id: tableKelas.waliKelasId })
-						.from(tableKelas)
-						.where(inArray(tableKelas.waliKelasId, pegawaiIdsArray));
+					const waliRefs = await queryInChunks(pegawaiIdsArray, (ids) =>
+						tx
+							.selectDistinct({ id: tableKelas.waliKelasId })
+							.from(tableKelas)
+							.where(inArray(tableKelas.waliKelasId, ids))
+					);
 					for (const row of waliRefs) {
 						if (row.id) pegawaiStillUsed.add(row.id);
 					}
 
 					// also consider auth_user.pegawaiId references (users created without sekolahId may reference pegawai)
-					const authPegawaiRefs = await tx
-						.selectDistinct({ id: tableAuthUser.pegawaiId })
-						.from(tableAuthUser)
-						.where(inArray(tableAuthUser.pegawaiId, pegawaiIdsArray));
+					const authPegawaiRefs = await queryInChunks(pegawaiIdsArray, (ids) =>
+						tx
+							.selectDistinct({ id: tableAuthUser.pegawaiId })
+							.from(tableAuthUser)
+							.where(inArray(tableAuthUser.pegawaiId, ids))
+					);
 					for (const row of authPegawaiRefs) {
 						if (row.id) pegawaiStillUsed.add(row.id);
 					}
 					const pegawaiToDelete = pegawaiIdsArray.filter((id) => !pegawaiStillUsed.has(id));
 					if (pegawaiToDelete.length) {
 						// delete any auth_user rows referencing these pegawai (they may not have sekolahId set)
-						await tx.delete(tableAuthUser).where(inArray(tableAuthUser.pegawaiId, pegawaiToDelete));
-						await tx.delete(tablePegawai).where(inArray(tablePegawai.id, pegawaiToDelete));
+						await runInChunks(pegawaiToDelete, (ids) =>
+							tx.delete(tableAuthUser).where(inArray(tableAuthUser.pegawaiId, ids))
+						);
+						await runInChunks(pegawaiToDelete, (ids) =>
+							tx.delete(tablePegawai).where(inArray(tablePegawai.id, ids))
+						);
 					}
 				}
 
 				const alamatIdsArray = Array.from(alamatIds);
 				if (alamatIdsArray.length) {
 					const alamatStillDigunakan = new Set<number>();
-					const sekolahAlamatRefs = await tx
-						.selectDistinct({ alamatId: tableSekolah.alamatId })
-						.from(tableSekolah)
-						.where(inArray(tableSekolah.alamatId, alamatIdsArray));
+					const sekolahAlamatRefs = await queryInChunks(alamatIdsArray, (ids) =>
+						tx
+							.selectDistinct({ alamatId: tableSekolah.alamatId })
+							.from(tableSekolah)
+							.where(inArray(tableSekolah.alamatId, ids))
+					);
 					for (const row of sekolahAlamatRefs) {
 						if (row.alamatId) alamatStillDigunakan.add(row.alamatId);
 					}
-					const muridAlamatRefs = await tx
-						.selectDistinct({ alamatId: tableMurid.alamatId })
-						.from(tableMurid)
-						.where(inArray(tableMurid.alamatId, alamatIdsArray));
+					const muridAlamatRefs = await queryInChunks(alamatIdsArray, (ids) =>
+						tx
+							.selectDistinct({ alamatId: tableMurid.alamatId })
+							.from(tableMurid)
+							.where(inArray(tableMurid.alamatId, ids))
+					);
 					for (const row of muridAlamatRefs) {
 						if (row.alamatId) alamatStillDigunakan.add(row.alamatId);
 					}
 					const alamatToDelete = alamatIdsArray.filter((id) => !alamatStillDigunakan.has(id));
 					if (alamatToDelete.length) {
-						await tx.delete(tableAlamat).where(inArray(tableAlamat.id, alamatToDelete));
+						await runInChunks(alamatToDelete, (ids) =>
+							tx.delete(tableAlamat).where(inArray(tableAlamat.id, ids))
+						);
 					}
 				}
 			});

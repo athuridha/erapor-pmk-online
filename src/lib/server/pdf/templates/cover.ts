@@ -247,7 +247,7 @@ ${coverStyles()}
 	</div>
 
 	<div class="cover-section middle">
-		${custom.tampilkanLogo ? `<img src="${logoImgSrc}" alt="Logo" class="cover-logo">` : ''}
+		${custom.tampilkanLogo ? `<img src="${escHtml(logoImgSrc)}" alt="Logo" class="cover-logo">` : ''}
 	</div>
 
 	<div class="cover-section bottom" style="gap:3mm">
@@ -271,7 +271,7 @@ ${coverStyles()}
 <div class="page-break"></div>
 
 <div class="biodata-page">
-	${bgLogoSrc ? `<img src="${bgLogoSrc}" alt="Watermark" class="watermark-cover">` : ''}
+	${bgLogoSrc ? `<img src="${escHtml(bgLogoSrc)}" alt="Watermark" class="watermark-cover">` : ''}
 	<div class="biodata-title">LAPORAN</div>
 	<div class="biodata-subtitle">HASIL BELAJAR MURID</div>
 	${jenjang ? `<div class="biodata-jenjang">${jenjang}</div>` : ''}

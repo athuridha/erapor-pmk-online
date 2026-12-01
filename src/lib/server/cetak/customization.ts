@@ -170,6 +170,30 @@ function bool(value: unknown, fallback: boolean): boolean {
 	return fallback;
 }
 
+const SAFE_CSS_LEN_RE =
+	/^(?:\d{1,3}(?:\.\d{1,2})?(?:mm|px|pt|cm|em|rem|%)|0)(?:\s+(?:\d{1,3}(?:\.\d{1,2})?(?:mm|px|pt|cm|em|rem|%)|0)){0,3}$/;
+const SAFE_CSS_LINE_RE = /^\d{1,2}(?:\.\d{1,2})?(?:mm|px|pt|cm|em|rem|%)?$/;
+const SAFE_RASTER_DATA_URI_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i;
+
+function cssLen(value: unknown, fallback: string, allowEmpty = false): string {
+	if (typeof value !== 'string') return fallback;
+	const trimmed = value.trim();
+	if (!trimmed && allowEmpty) return '';
+	return SAFE_CSS_LEN_RE.test(trimmed) ? trimmed : fallback;
+}
+
+function cssLineHeight(value: unknown, fallback: string): string {
+	if (typeof value !== 'string') return fallback;
+	const trimmed = value.trim();
+	return SAFE_CSS_LINE_RE.test(trimmed) ? trimmed : fallback;
+}
+
+function safeRasterDataUri(value: unknown): string | null {
+	if (typeof value !== 'string') return null;
+	const trimmed = value.trim();
+	return SAFE_RASTER_DATA_URI_RE.test(trimmed) ? trimmed : null;
+}
+
 function nomor(value: unknown, fallback: number, min: number, max: number): number {
 	const parsed = Number(value);
 	if (!Number.isFinite(parsed)) return fallback;
@@ -216,20 +240,20 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 
 	return {
 		layout: {
-			margin: teks(layout.margin, DEFAULT_CUSTOM_CETAK.layout.margin),
-			fontSize: teks(layout.fontSize, DEFAULT_CUSTOM_CETAK.layout.fontSize),
-			lineHeight: teks(layout.lineHeight, DEFAULT_CUSTOM_CETAK.layout.lineHeight),
-			logoWidth: teks(layout.logoWidth, DEFAULT_CUSTOM_CETAK.layout.logoWidth),
-			coverLogoWidth: teks(layout.coverLogoWidth, DEFAULT_CUSTOM_CETAK.layout.coverLogoWidth),
-			watermarkWidth: teks(layout.watermarkWidth, DEFAULT_CUSTOM_CETAK.layout.watermarkWidth),
+			margin: cssLen(layout.margin, DEFAULT_CUSTOM_CETAK.layout.margin),
+			fontSize: cssLen(layout.fontSize, DEFAULT_CUSTOM_CETAK.layout.fontSize),
+			lineHeight: cssLineHeight(layout.lineHeight, DEFAULT_CUSTOM_CETAK.layout.lineHeight),
+			logoWidth: cssLen(layout.logoWidth, DEFAULT_CUSTOM_CETAK.layout.logoWidth),
+			coverLogoWidth: cssLen(layout.coverLogoWidth, DEFAULT_CUSTOM_CETAK.layout.coverLogoWidth),
+			watermarkWidth: cssLen(layout.watermarkWidth, DEFAULT_CUSTOM_CETAK.layout.watermarkWidth),
 			watermarkOpacity: nomor(
 				layout.watermarkOpacity,
 				DEFAULT_CUSTOM_CETAK.layout.watermarkOpacity,
 				0,
 				1
 			),
-			cellPadding: teks(layout.cellPadding, ''),
-			coverSectionGap: teks(layout.coverSectionGap, '')
+			cellPadding: cssLen(layout.cellPadding, '', true),
+			coverSectionGap: cssLen(layout.coverSectionGap, '', true)
 		},
 		teks: {
 			namaSekolah: teks(teksRaw.namaSekolah),
@@ -256,11 +280,8 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 			tampilkanWatermark: bool(teksRaw.tampilkanWatermark, true)
 		},
 		gambar: {
-			logo: typeof gambar.logo === 'string' && gambar.logo.startsWith('data:') ? gambar.logo : null,
-			watermark:
-				typeof gambar.watermark === 'string' && gambar.watermark.startsWith('data:')
-					? gambar.watermark
-					: null
+			logo: safeRasterDataUri(gambar.logo),
+			watermark: safeRasterDataUri(gambar.watermark)
 		}
 	};
 }

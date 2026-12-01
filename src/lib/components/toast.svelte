@@ -119,9 +119,9 @@
 					<Icon name={config.icon} class="h-4 w-4" />
 				</span>
 				<div
-					class="min-w-0 flex-1 py-0.5 text-xs leading-snug font-medium text-slate-800 dark:text-zinc-100"
+					class="min-w-0 flex-1 py-0.5 text-xs leading-snug font-medium whitespace-pre-line text-slate-800 dark:text-zinc-100"
 				>
-					{@html t.message.replaceAll('\n', '<br />')}
+					{t.message}
 				</div>
 				<button
 					class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"

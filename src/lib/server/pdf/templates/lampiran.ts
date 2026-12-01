@@ -26,7 +26,7 @@ function val(value: string): string {
 }
 
 function cssContent(value: string): string {
-	return (value ?? '').replace(/["\\\n\r]/g, '').trim();
+	return (value ?? '').replace(/["\\\n\r<>{}]/g, '').trim();
 }
 
 /** Sel tabel (kosong → &nbsp;). */

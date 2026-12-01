@@ -100,16 +100,9 @@ async function findChromeExecutable(): Promise<string | undefined> {
 }
 
 let browser: Browser | null = null;
+let browserPromise: Promise<Browser> | null = null;
 
-async function getBrowser(): Promise<Browser> {
-	if (browser) {
-		try {
-			await browser.version();
-			return browser;
-		} catch {
-			browser = null;
-		}
-	}
+async function launchBrowser(): Promise<Browser> {
 	const executablePath = await findChromeExecutable();
 	if (!executablePath) {
 		throw new Error(
@@ -129,15 +122,67 @@ async function getBrowser(): Promise<Browser> {
 		// Kontainer lambda: FS read-only & tanpa zygote — flag ketat wajib.
 		args.push('--no-zygote', '--single-process', '--disable-gpu');
 	}
-	browser = await puppeteer.launch({
+	const instance = await puppeteer.launch({
 		executablePath,
 		headless: true,
 		args
 	});
-	browser.on('disconnected', () => {
-		browser = null;
+	instance.on('disconnected', () => {
+		if (browser === instance) browser = null;
 	});
-	return browser;
+	browser = instance;
+	return instance;
+}
+
+async function getBrowser(): Promise<Browser> {
+	if (browser) {
+		try {
+			await browser.version();
+			return browser;
+		} catch {
+			browser = null;
+		}
+	}
+	if (!browserPromise) {
+		browserPromise = launchBrowser().finally(() => {
+			browserPromise = null;
+		});
+	}
+	return browserPromise;
+}
+
+const MAX_CONCURRENT_PAGES = 3;
+let activePages = 0;
+const pageWaiters: Array<() => void> = [];
+
+async function withPageSlot<T>(fn: () => Promise<T>): Promise<T> {
+	if (activePages >= MAX_CONCURRENT_PAGES) {
+		await new Promise<void>((resolve) => {
+			pageWaiters.push(resolve);
+		});
+	}
+	activePages += 1;
+	try {
+		return await fn();
+	} finally {
+		activePages -= 1;
+		const next = pageWaiters.shift();
+		if (next) next();
+	}
+}
+
+async function hardenPage(page: Page): Promise<void> {
+	page.setDefaultTimeout(30_000);
+	page.setDefaultNavigationTimeout(30_000);
+	await page.setRequestInterception(true);
+	page.on('request', (req) => {
+		const reqUrl = req.url();
+		if (reqUrl.startsWith('data:') || reqUrl.startsWith('about:')) {
+			void req.continue();
+		} else {
+			void req.abort();
+		}
+	});
 }
 
 // ── PDF cache ──────────────────────────────────────────────────────
@@ -178,8 +223,9 @@ async function openPaginatedPage(html: string): Promise<Page> {
 	const page = await b.newPage();
 
 	try {
+		await hardenPage(page);
 		await page.emulateMediaType('print');
-		await page.setContent(html, { waitUntil: 'load' });
+		await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
 
 		await page.evaluate(() => {
 			window.PagedConfig = window.PagedConfig || {};
@@ -367,20 +413,26 @@ export async function renderPDF(html: string): Promise<Uint8Array> {
 	const cached = cacheGet(key);
 	if (cached) return cached;
 
-	const page = await openPaginatedPage(html);
-	try {
-		const pdf = await page.pdf({
-			printBackground: true,
-			preferCSSPageSize: true,
-			margin: { top: '0', right: '0', bottom: '0', left: '0' }
-		});
+	return withPageSlot(async () => {
+		const again = cacheGet(key);
+		if (again) return again;
 
-		const result = new Uint8Array(pdf);
-		cacheSet(key, result);
-		return result;
-	} finally {
-		await page.close();
-	}
+		const page = await openPaginatedPage(html);
+		try {
+			const pdf = await page.pdf({
+				printBackground: true,
+				preferCSSPageSize: true,
+				margin: { top: '0', right: '0', bottom: '0', left: '0' },
+				timeout: 30_000
+			});
+
+			const result = new Uint8Array(pdf);
+			cacheSet(key, result);
+			return result;
+		} finally {
+			await page.close();
+		}
+	});
 }
 
 const previewCache = new Map<string, string>();
@@ -395,23 +447,23 @@ export async function renderPaginatedHTML(html: string): Promise<string> {
 	const cached = previewCache.get(key);
 	if (cached) return cached;
 
-	const page = await openPaginatedPage(html);
-	let result: string;
-	try {
-		result = await page.evaluate(() => {
-			document.querySelectorAll('script').forEach((el) => el.remove());
+	const result = await withPageSlot(async () => {
+		const page = await openPaginatedPage(html);
+		try {
+			return await page.evaluate(() => {
+				document.querySelectorAll('script').forEach((el) => el.remove());
 
-			const style = document.createElement('style');
-			style.textContent = `
+				const style = document.createElement('style');
+				style.textContent = `
 				html, body { background: #e2e8f0; }
 				body { margin: 0; padding: 16px 0; }
 				.pagedjs_pages { display: flex; flex-direction: column; align-items: center; gap: 16px; }
 				.pagedjs_page { box-shadow: 0 2px 12px rgba(15, 23, 42, 0.18); }
 			`;
-			document.head.appendChild(style);
+				document.head.appendChild(style);
 
-			const fit = document.createElement('script');
-			fit.textContent = `(function () {
+				const fit = document.createElement('script');
+				fit.textContent = `(function () {
 				function fit() {
 					var pages = document.querySelector('.pagedjs_pages');
 					if (!pages) return;
@@ -425,16 +477,17 @@ export async function renderPaginatedHTML(html: string): Promise<string> {
 				fit();
 				window.addEventListener('resize', fit);
 			})();`;
-			document.body.appendChild(fit);
+				document.body.appendChild(fit);
 
-			const doctype = document.doctype
-				? new XMLSerializer().serializeToString(document.doctype)
-				: '<!DOCTYPE html>';
-			return `${doctype} ${document.documentElement.outerHTML}`;
-		});
-	} finally {
-		await page.close();
-	}
+				const doctype = document.doctype
+					? new XMLSerializer().serializeToString(document.doctype)
+					: '<!DOCTYPE html>';
+				return `${doctype} ${document.documentElement.outerHTML}`;
+			});
+		} finally {
+			await page.close();
+		}
+	});
 
 	if (previewCache.size >= PREVIEW_CACHE_MAX) {
 		const oldest = previewCache.keys().next().value;
@@ -455,24 +508,31 @@ export async function renderSimplePDF(html: string): Promise<Uint8Array> {
 	const cached = cacheGet(key);
 	if (cached) return cached;
 
-	const b = await getBrowser();
-	const page = await b.newPage();
+	return withPageSlot(async () => {
+		const again = cacheGet(key);
+		if (again) return again;
 
-	try {
-		await page.emulateMediaType('print');
-		await page.setContent(html, { waitUntil: 'load' });
-		await page.evaluate(() => document.fonts.ready);
+		const b = await getBrowser();
+		const page = await b.newPage();
 
-		const pdf = await page.pdf({
-			printBackground: true,
-			preferCSSPageSize: true,
-			margin: { top: '0', right: '0', bottom: '0', left: '0' }
-		});
+		try {
+			await hardenPage(page);
+			await page.emulateMediaType('print');
+			await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
+			await page.evaluate(() => document.fonts.ready);
 
-		const result = new Uint8Array(pdf);
-		cacheSet(key, result);
-		return result;
-	} finally {
-		await page.close();
-	}
+			const pdf = await page.pdf({
+				printBackground: true,
+				preferCSSPageSize: true,
+				margin: { top: '0', right: '0', bottom: '0', left: '0' },
+				timeout: 30_000
+			});
+
+			const result = new Uint8Array(pdf);
+			cacheSet(key, result);
+			return result;
+		} finally {
+			await page.close();
+		}
+	});
 }

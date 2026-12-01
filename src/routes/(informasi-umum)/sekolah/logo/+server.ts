@@ -16,11 +16,18 @@ async function getPlaceholder() {
 	return placeholderCache;
 }
 
+const SAFE_LOGO_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+const SECURITY_HEADERS = {
+	'Content-Security-Policy': "sandbox; default-src 'none'",
+	'X-Content-Type-Options': 'nosniff'
+};
+
 export async function GET({ locals }) {
 	const sekolahId = locals.sekolah?.id;
 	const noCacheHeaders = {
 		'Cache-Control': 'no-store, max-age=0',
-		Pragma: 'no-cache'
+		Pragma: 'no-cache',
+		...SECURITY_HEADERS
 	};
 
 	if (!sekolahId) {
@@ -35,7 +42,8 @@ export async function GET({ locals }) {
 		return new Response(Buffer.from(cached.data), {
 			headers: {
 				'Content-Type': cached.type,
-				'Cache-Control': 'private, max-age=60'
+				'Cache-Control': 'private, max-age=60',
+				...SECURITY_HEADERS
 			}
 		});
 	}
@@ -46,18 +54,21 @@ export async function GET({ locals }) {
 	});
 
 	if (sekolah?.logo?.length) {
-		const type = sekolah.logoType || 'image/png';
-		logoCache.set(sekolahId, {
-			data: sekolah.logo,
-			type,
-			expires: Date.now() + LOGO_CACHE_TTL
-		});
-		return new Response(Buffer.from(sekolah.logo), {
-			headers: {
-				'Content-Type': type,
-				'Cache-Control': 'private, max-age=60'
-			}
-		});
+		const rawType = (sekolah.logoType || 'image/png').toLowerCase();
+		if (SAFE_LOGO_MIMES.has(rawType)) {
+			logoCache.set(sekolahId, {
+				data: sekolah.logo,
+				type: rawType,
+				expires: Date.now() + LOGO_CACHE_TTL
+			});
+			return new Response(Buffer.from(sekolah.logo), {
+				headers: {
+					'Content-Type': rawType,
+					'Cache-Control': 'private, max-age=60',
+					...SECURITY_HEADERS
+				}
+			});
+		}
 	}
 
 	const data = await getPlaceholder();

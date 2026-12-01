@@ -2,6 +2,7 @@
 	import Icon from '$lib/components/icon.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import { showModal } from '$lib/components/global-modal.svelte';
+	import { escapeHtml } from '$lib/utils';
 
 	type Pelanggaran = {
 		id: number;
@@ -83,7 +84,7 @@
 	function konfirmasiHapusPelanggaran(pelanggaran: Pelanggaran) {
 		showModal({
 			title: 'Hapus Pelanggaran',
-			body: `Hapus pelanggaran <strong>${pelanggaran.nama}</strong> (${
+			body: `Hapus pelanggaran <strong>${escapeHtml(pelanggaran.nama)}</strong> (${
 				pelanggaran.dipakai
 			} riwayat ${pelanggaran.dipakai > 0 ? 'akan ikut terhapus' : 'belum ada'})?`,
 			dismissible: false,
@@ -102,7 +103,7 @@
 	function konfirmasiHapusPoin(riwayat: Riwayat) {
 		showModal({
 			title: 'Hapus Riwayat Poin',
-			body: `Hapus riwayat <strong>${riwayat.pelanggaranNama}</strong> atas <strong>${riwayat.muridNama}</strong>?`,
+			body: `Hapus riwayat <strong>${escapeHtml(riwayat.pelanggaranNama)}</strong> atas <strong>${escapeHtml(riwayat.muridNama)}</strong>?`,
 			dismissible: false,
 			onPositive: {
 				label: 'Hapus',

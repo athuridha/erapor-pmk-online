@@ -44,3 +44,19 @@ export async function runInChunks<T>(
 		await run(part);
 	}
 }
+
+/**
+ * Pecah batch INSERT multi-baris agar jumlah bound parameter (`rows * columnsPerRow`)
+ * tidak melampaui batas 100 parameter Cloudflare D1.
+ */
+export async function insertInChunks<T>(
+	items: readonly T[],
+	columnsPerRow: number,
+	run: (part: T[]) => Promise<unknown>
+): Promise<void> {
+	const safeCols = Math.max(1, Math.floor(columnsPerRow));
+	const batchSize = Math.max(1, Math.floor(IN_CHUNK_SIZE / safeCols));
+	for (const part of chunk(items, batchSize)) {
+		await run(part);
+	}
+}

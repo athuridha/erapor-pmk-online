@@ -10,7 +10,8 @@ import {
 } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray, max } from 'drizzle-orm';
-import { isAuthorizedUser } from '../../pengguna/permissions';
+import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 
 // The PKL tables ship via ensure-ekspansi-modul; pnpm db:push may be pending.
@@ -243,6 +244,9 @@ export const actions = {
 			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 		});
 		if (!kelasRow) return fail(400, { fail: 'Kelas tidak ditemukan.' });
+		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
+			return fail(403, { fail: 'Anda tidak berwenang menambah kelompok di kelas ini.' });
+		}
 
 		if (perusahaanId) {
 			const perusahaanRow = await db.query.tablePklPerusahaan.findFirst({
@@ -294,6 +298,16 @@ export const actions = {
 		if (!id) return fail(400, { fail: 'ID kelompok tidak valid.' });
 
 		try {
+			if (!isAdminUser(locals.user)) {
+				const row = await db.query.tablePklKelompok.findFirst({
+					columns: { id: true, kelasId: true },
+					where: and(eq(tablePklKelompok.id, id), eq(tablePklKelompok.sekolahId, sekolahId))
+				});
+				if (!row) return fail(404, { fail: 'Kelompok tidak ditemukan.' });
+				if (!(await canAccessKelas(locals.user, sekolahId, row.kelasId))) {
+					return fail(403, { fail: 'Anda tidak berwenang menghapus kelompok di kelas ini.' });
+				}
+			}
 			const deleted = await db
 				.delete(tablePklKelompok)
 				.where(and(eq(tablePklKelompok.sekolahId, sekolahId), eq(tablePklKelompok.id, id)))
@@ -321,6 +335,9 @@ export const actions = {
 			where: and(eq(tablePklKelompok.id, kelompokId), eq(tablePklKelompok.sekolahId, sekolahId))
 		});
 		if (!kelompok) return fail(404, { fail: 'Kelompok tidak ditemukan.' });
+		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelompok.kelasId))) {
+			return fail(403, { fail: 'Anda tidak berwenang mengatur anggota kelompok di kelas ini.' });
+		}
 
 		const addIds = formData
 			.getAll('add')

@@ -1,13 +1,14 @@
 import { error, json } from '@sveltejs/kit';
 import { copyFile, mkdir, stat, writeFile, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { closeDbClient, reloadDbClient } from '$lib/server/db';
+import { closeDbClient, isD1Runtime, reloadDbClient } from '$lib/server/db';
 import { resolveDatabasePath } from '$lib/server/db-url';
 import { runStartupEnsures, resetStartupEnsures } from '$lib/server/db/ensure-bootstrap';
 import { execFile } from 'node:child_process';
 import { cookieNames } from '$lib/utils';
 import { resolveSession } from '$lib/server/auth';
-import { isAdminUser } from '../../../pengguna/permissions';
+import { isFullAdmin } from '../../../pengguna/permissions';
+import { isVercel } from '$lib/server/vercel-env';
 
 function runScript(script: string, options: { env?: NodeJS.ProcessEnv; maxBuffer?: number } = {}) {
 	const scriptPath = resolve(process.cwd(), 'scripts', script);
@@ -52,9 +53,16 @@ export async function POST({ request, cookies }) {
 		console.warn('[database-import] gagal memverifikasi sesi sebelum import', e);
 		return null;
 	});
-	if (!resolved || !resolved.user || !isAdminUser(resolved.user)) {
+	if (!resolved || !resolved.user || !isFullAdmin(resolved.user)) {
 		console.warn('[database-import] user tidak memiliki izin admin');
 		throw error(403, 'Akses ditolak');
+	}
+
+	if (isD1Runtime() || isVercel()) {
+		throw error(
+			400,
+			'Fitur backup/impor/reset SQLite lokal dinonaktifkan saat menggunakan database Cloudflare D1. Kelola cadangan melalui Cloudflare D1.'
+		);
 	}
 
 	if (!(file instanceof File)) {

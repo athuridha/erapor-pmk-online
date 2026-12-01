@@ -79,13 +79,6 @@ export async function ensureDefaultAdmin() {
 		where: sql`${tableAuthUser.usernameNormalized} = ${normalized} OR ${tableAuthUser.type} = ${'admin'}`
 	});
 	if (existing) {
-		// Akun default admin untuk SMK Pratama Mulya siap pakai tanpa paksaan ganti kata sandi.
-		if (existing.mustChangePassword) {
-			await db
-				.update(tableAuthUser)
-				.set({ mustChangePassword: false, updatedAt: nowIso() })
-				.where(eq(tableAuthUser.id, existing.id));
-		}
 		// Ensure default admin permissions are present on the existing admin account.
 		const existingPermissions = Array.isArray(existing.permissions) ? existing.permissions : [];
 		const missing = defaultAdminAccount.permissions.filter((p) => !existingPermissions.includes(p));
@@ -261,6 +254,10 @@ export async function deleteSessionByToken(token: string) {
 	const tokenHash = hashToken(token);
 	sessionCache.delete(tokenHash);
 	await db.delete(tableAuthSession).where(eq(tableAuthSession.tokenHash, tokenHash));
+}
+
+export function invalidateSessionCache(_userId?: number) {
+	sessionCache.clear();
 }
 
 export async function deleteSessionsForUser(userId: number) {

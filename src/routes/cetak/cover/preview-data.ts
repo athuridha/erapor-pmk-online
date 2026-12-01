@@ -2,8 +2,10 @@ import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { tableMurid } from '$lib/server/db/schema';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import type { CoverPrintData } from '$lib/server/pdf/templates/cover';
 import { requireInteger, optionalInteger, getLogoSrc } from '$lib/server/pdf/preview-utils';
+import { isAdminUser } from '../../pengguna/permissions';
 
 type CoverContext = {
 	locals: App.Locals;
@@ -11,6 +13,9 @@ type CoverContext = {
 };
 
 export async function getCoverPreviewPayload({ locals, url }: CoverContext) {
+	if (!locals.user) {
+		throw error(401, 'Silakan login terlebih dahulu.');
+	}
 	const sekolah = locals.sekolah;
 	if (!sekolah?.id) {
 		throw error(404, 'Sekolah tidak ditemukan.');
@@ -40,6 +45,9 @@ export async function getCoverPreviewPayload({ locals, url }: CoverContext) {
 
 	if (kelasId && murid.kelasId !== kelasId) {
 		throw error(400, 'Murid tidak terdaftar pada kelas yang diminta.');
+	}
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolah.id, murid.kelasId))) {
+		throw error(403, 'Anda tidak berwenang mengakses cover rapor murid ini.');
 	}
 
 	const logoSrc = await getLogoSrc(sekolah.id);

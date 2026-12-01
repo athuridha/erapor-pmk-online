@@ -45,6 +45,7 @@ export const GET = (async ({ locals, url }) => {
 		.from(tableBukuTamu)
 		.where(
 			and(
+				eq(tableBukuTamu.sekolahId, sekolahId),
 				sql`date(${tableBukuTamu.createdAt}) >= ${tanggalMulai}`,
 				sql`date(${tableBukuTamu.createdAt}) <= ${tanggalSelesai}`
 			)

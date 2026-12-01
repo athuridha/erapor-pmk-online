@@ -113,6 +113,11 @@ export function renderRaporHTML(data: RaporPrintData): string {
 			.join('');
 	}
 
+	const bottomLeftLabel = `${data.rombel.nama} | ${data.murid.nama} | ${data.murid.nis}`.replace(
+		/["\\\n\r<>{}]/g,
+		''
+	);
+
 	return `<!DOCTYPE html>
 <html lang="id">
 <head>
@@ -127,7 +132,7 @@ ${sharedStyles()}
 	margin-top: 15mm;
 	margin-bottom: 15mm;
 	@bottom-left {
-		content: "${data.rombel.nama} | ${data.murid.nama} | ${data.murid.nis}";
+		content: "${bottomLeftLabel}";
 		font-size: 10pt;
 		font-family: Helvetica, Arial, sans-serif;
 		color: #555;
@@ -316,7 +321,7 @@ body {
 </head>
 <body>
 
-${bgLogoSrc ? `<img src="${bgLogoSrc}" alt="" class="watermark">` : ''}
+${bgLogoSrc ? `<img src="${escHtml(bgLogoSrc)}" alt="" class="watermark">` : ''}
 
 <!-- Title -->
 <div class="header-title">${formatValue(custom.judul || 'LAPORAN HASIL BELAJAR')}${data.raporPeriode === 'rts' ? '<br>TENGAH SEMESTER' : ''}</div>
@@ -358,7 +363,7 @@ ${
 		? `
 <!-- QR verifikasi -->
 <div class="qr-verifikasi">
-	<img src="${data.qrCode.image}" alt="" />
+	<img src="${escHtml(data.qrCode.image)}" alt="" />
 	<div>Scan untuk verifikasi rapor</div>
 </div>`
 		: ''
@@ -535,7 +540,7 @@ ${
 		</thead>
 		<tbody>
 			<tr>
-				<td class="align-top spacer-6-25">${data.tanggapanOrangTua || ''}</td>
+				<td class="align-top spacer-6-25">${escHtml(data.tanggapanOrangTua || '')}</td>
 			</tr>
 		</tbody>
 	</table>
@@ -563,7 +568,7 @@ ${
 				<td class="text-center">
 					${
 						data.waliKelas.tandaTangan
-							? `<img class="ttd-img" src="${data.waliKelas.tandaTangan}" alt="" />`
+							? `<img class="ttd-img" src="${escHtml(data.waliKelas.tandaTangan)}" alt="" />`
 							: ''
 					}
 				</td>
@@ -590,7 +595,7 @@ ${
 				<td colspan="2" class="text-center">
 					${
 						data.kepalaSekolah.tandaTangan
-							? `<img class="ttd-img" src="${data.kepalaSekolah.tandaTangan}" alt="" />`
+							? `<img class="ttd-img" src="${escHtml(data.kepalaSekolah.tandaTangan)}" alt="" />`
 							: ''
 					}
 				</td>

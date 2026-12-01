@@ -200,7 +200,8 @@ export async function load({ params, locals }) {
 			userType: tableAuthUser.type
 		})
 		.from(tablePegawai)
-		.leftJoin(tableAuthUser, eq(tablePegawai.id, tableAuthUser.pegawaiId));
+		.leftJoin(tableAuthUser, eq(tablePegawai.id, tableAuthUser.pegawaiId))
+		.where(eq(tablePegawai.sekolahId, sekolahId));
 
 	const seenId = new Set<number>();
 	const waliKelasOptions = [];
@@ -236,6 +237,9 @@ export async function load({ params, locals }) {
 
 export const actions = {
 	async save({ request, params, locals }) {
+		if (!locals.user || !isAdminUser(locals.user)) {
+			return fail(403, { fail: 'Hanya admin dan kepala sekolah yang dapat mengelola kelas.' });
+		}
 		authority('informasi_umum_kelas');
 
 		if (!locals.sekolah?.id) error(400, `Sekolah aktif tidak ditemukan`);
@@ -253,6 +257,16 @@ export const actions = {
 
 		const timestamp = new Date().toISOString();
 		const sekolahId = locals.sekolah.id;
+
+		if (targetWaliKelasId) {
+			const waliRow = await db.query.tablePegawai.findFirst({
+				columns: { id: true },
+				where: and(eq(tablePegawai.id, targetWaliKelasId), eq(tablePegawai.sekolahId, sekolahId))
+			});
+			if (!waliRow) {
+				return fail(400, { fail: 'Wali kelas tidak ditemukan di sekolah aktif.' });
+			}
+		}
 
 		const academicContext = await resolveSekolahAcademicContext(sekolahId);
 		const tahunAjaranOptions = academicContext.tahunAjaranList as TahunAjaranOption[];

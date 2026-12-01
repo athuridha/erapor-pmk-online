@@ -1,4 +1,4 @@
-import { exec, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import db from '$lib/server/db';
@@ -27,9 +27,15 @@ function parseAmixerPercent(stdout: string): number {
 	return match ? parseInt(match[1], 10) : 100;
 }
 
-function execAsyncOutput(cmd: string, timeout = 10_000): Promise<string> {
+const SAFE_TIPE_RE = /^[a-z0-9_-]{1,40}$/i;
+
+function execFileAsyncOutput(
+	file: string,
+	args: string[],
+	timeout = 10_000
+): Promise<string> {
 	return new Promise((resolve) => {
-		exec(cmd, { timeout }, (err, stdout) => {
+		execFile(file, args, { timeout }, (err, stdout) => {
 			resolve(err ? '' : stdout);
 		});
 	});
@@ -57,21 +63,10 @@ function timeToMinutes(t: string): number {
 	return h * 60 + m;
 }
 
-function execAsync(cmd: string, options?: { timeout?: number }): Promise<void> {
-	return new Promise((resolve) => {
-		exec(cmd, { ...options, timeout: options?.timeout ?? 10_000 }, (err) => {
-			if (err && (err as NodeJS.ErrnoException).code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-				console.error('[bell] exec error:', err.message);
-			}
-			resolve();
-		});
-	});
-}
-
 function execFileAsync(
 	file: string,
 	args: string[],
-	options?: { timeout?: number }
+	options?: { timeout?: number; env?: NodeJS.ProcessEnv }
 ): Promise<void> {
 	return new Promise((resolve) => {
 		execFile(file, args, { ...options, timeout: options?.timeout ?? 10_000 }, (err) => {
@@ -88,8 +83,16 @@ async function playWin32(soundPath: string) {
 	if (fs.existsSync(exePath)) {
 		await execFileAsync(exePath, [soundPath]);
 	} else {
-		const psPath = soundPath.replace(/\\/g, '\\\\');
-		await execAsync(`powershell -c (New-Object Media.SoundPlayer "${psPath}").PlaySync()`);
+		await execFileAsync(
+			'powershell.exe',
+			[
+				'-NoProfile',
+				'-NonInteractive',
+				'-Command',
+				'(New-Object Media.SoundPlayer $env:BELL_SOUND_PATH).PlaySync()'
+			],
+			{ env: { ...process.env, BELL_SOUND_PATH: soundPath } }
+		);
 	}
 }
 
@@ -97,25 +100,25 @@ async function playUnix(soundPath: string) {
 	bellVolumeLock++;
 	try {
 		if (bellVolumeLock === 1) {
-			const stdout = await execAsyncOutput('amixer get Master', 3_000);
+			const stdout = await execFileAsyncOutput('amixer', ['get', 'Master'], 3_000);
 			savedMasterVolume = parseAmixerPercent(stdout);
-			await execAsync('amixer set Master 100%', { timeout: 3_000 }).catch(() => {});
+			await execFileAsync('amixer', ['set', 'Master', '100%'], { timeout: 3_000 }).catch(() => {});
 		}
 
 		await Promise.all([
-			execAsync('alsactl restore', { timeout: 3_000 }),
-			execAsync('amixer set Master unmute', { timeout: 3_000 })
+			execFileAsync('alsactl', ['restore'], { timeout: 3_000 }),
+			execFileAsync('amixer', ['set', 'Master', 'unmute'], { timeout: 3_000 })
 		]).catch(() => {});
 
-		const candidates = [
-			`mpg123 "${soundPath}"`,
-			`paplay "${soundPath}"`,
-			`ffplay -nodisp -autoexit "${soundPath}"`,
-			`aplay "${soundPath}"`
+		const candidates: Array<[string, string[]]> = [
+			['mpg123', [soundPath]],
+			['paplay', [soundPath]],
+			['ffplay', ['-nodisp', '-autoexit', soundPath]],
+			['aplay', [soundPath]]
 		];
-		for (const cmd of candidates) {
+		for (const [bin, args] of candidates) {
 			const success = await new Promise<boolean>((resolve) => {
-				exec(cmd, { timeout: 10_000 }, (err) => {
+				execFile(bin, args, { timeout: 10_000 }, (err) => {
 					resolve(!err);
 				});
 			});
@@ -124,21 +127,26 @@ async function playUnix(soundPath: string) {
 	} finally {
 		bellVolumeLock--;
 		if (bellVolumeLock === 0 && savedMasterVolume !== null) {
-			await execAsync(`amixer set Master ${savedMasterVolume}%`, { timeout: 3_000 }).catch(
-				() => {}
-			);
+			await execFileAsync('amixer', ['set', 'Master', `${savedMasterVolume}%`], {
+				timeout: 3_000
+			}).catch(() => {});
 			savedMasterVolume = null;
 		}
 	}
 }
 
 export function playSoundOnServer(sekolahId: number, tipe: string) {
-	const dir = soundsDir();
-	let soundPath = path.join(dir, `${sekolahId}_${tipe}.mp3`);
+	if (!Number.isInteger(sekolahId) || sekolahId <= 0) return;
+	if (!SAFE_TIPE_RE.test(tipe)) return;
+
+	const dir = path.resolve(soundsDir());
+	let soundPath = path.resolve(dir, `${sekolahId}_${tipe}.mp3`);
+	if (!soundPath.startsWith(dir + path.sep)) return;
 
 	if (!fs.existsSync(soundPath)) {
-		soundPath = path.resolve(process.cwd(), 'static', 'sounds', `${tipe}.mp3`);
-		if (!fs.existsSync(soundPath)) return;
+		const staticDir = path.resolve(process.cwd(), 'static', 'sounds');
+		soundPath = path.resolve(staticDir, `${tipe}.mp3`);
+		if (!soundPath.startsWith(staticDir + path.sep) || !fs.existsSync(soundPath)) return;
 	}
 
 	if (process.platform === 'win32') {

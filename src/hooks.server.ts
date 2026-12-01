@@ -1,5 +1,7 @@
 import '$lib/server/load-env';
-import { dev } from '$app/environment';
+import { building, dev } from '$app/environment';
+import { timingSafeEqual } from 'node:crypto';
+import { env } from '$env/dynamic/private';
 import { applySessionCookie, resolveSession } from '$lib/server/auth';
 import db from '$lib/server/db';
 import { tableSekolah } from '$lib/server/db/schema';
@@ -13,26 +15,46 @@ import {
 	normalizeOrigin as normalizeFileOrigin
 } from '$lib/server/csrf-origins';
 import { runStartupEnsures } from '$lib/server/db/ensure-bootstrap';
-import { isAuthorizedUser, resolveRoutePermission } from './routes/pengguna/permissions';
+import {
+	isAuthorizedUser,
+	isFullAdmin,
+	resolveRoutePermission
+} from './routes/pengguna/permissions';
 import { resolveWaliSignatureRequirement } from '$lib/server/wali-onboarding';
 import { startBellScheduler } from '$lib/server/bell-scheduler';
 import { markActivity } from '$lib/server/activity';
 import { isVercel } from '$lib/server/vercel-env';
 
-setTimeout(() => {
-	if (!isVercel()) {
-		// Scheduler bel sekolah (setInterval + spawn pemutar audio) hanya relevan
-		// di server lokal/installer — di Vercel instance-nya ephemeral & tanpa speaker.
-		startBellScheduler().catch((e) => {
-			console.error('[hooks] bell scheduler failed to start:', e);
+if (!building) {
+	setTimeout(() => {
+		if (!isVercel()) {
+			// Scheduler bel sekolah (setInterval + spawn pemutar audio) hanya relevan
+			// di server lokal/installer — di Vercel instance-nya ephemeral & tanpa speaker.
+			startBellScheduler().catch((e) => {
+				console.error('[hooks] bell scheduler failed to start:', e);
+			});
+		}
+		runStartupEnsures().catch((e) => {
+			console.error('[hooks] startup ensures failed:', e);
 		});
-	}
-	runStartupEnsures().catch((e) => {
-		console.error('[hooks] startup ensures failed:', e);
-	});
-}, 1000);
+	}, 1000);
 
-// Prevent crash from socket write-after-close errors
+	// Log combined trusted origins at startup to aid debugging in packaged prod builds.
+	(async () => {
+		try {
+			const _origins = await readCombinedOriginsFromEnvAndFile();
+			try {
+				console.info('[csrf] combined trusted origins at startup:', Array.from(_origins).join(','));
+			} catch {
+				// swallow any console formatting errors
+			}
+		} catch (err) {
+			console.warn('[csrf] failed to read combined trusted origins at startup', err);
+		}
+	})();
+}
+
+// Prevent crash only from benign socket write-after-close EOF errors
 process.on('uncaughtException', (err) => {
 	if (
 		err &&
@@ -43,28 +65,8 @@ process.on('uncaughtException', (err) => {
 		return;
 	}
 	console.error('[server] Uncaught exception:', err);
+	if (!isVercel()) process.exit(1);
 });
-
-// Log combined trusted origins at startup to aid debugging in packaged prod builds.
-(async () => {
-	try {
-		const _origins = await readCombinedOriginsFromEnvAndFile();
-		try {
-			console.info('[csrf] combined trusted origins at startup:', Array.from(_origins).join(','));
-		} catch {
-			// swallow any console formatting errors
-		}
-	} catch (err) {
-		console.warn('[csrf] failed to read combined trusted origins at startup', err);
-	}
-})();
-
-const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const FORM_CONTENT_TYPES = [
-	'application/x-www-form-urlencoded',
-	'multipart/form-data',
-	'text/plain'
-];
 
 const normalizeOrigin = (value: string | null) => {
 	if (!value) return undefined;
@@ -87,20 +89,30 @@ const parseTrustedOrigins = async () => {
 	return normalized;
 };
 
-const shouldCheckRequest = (request: Request) => {
-	if (!MUTATING_METHODS.has(request.method.toUpperCase())) return false;
-	const contentType = request.headers.get('content-type');
-	return (
-		!!contentType && FORM_CONTENT_TYPES.some((type) => contentType.toLowerCase().startsWith(type))
-	);
-};
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function hasValidInternalReloadSecret(event: Parameters<Handle>[0]['event']): boolean {
+	if (event.url.pathname !== '/api/internal/db/reload') return false;
+	const secret = env.INTERNAL_RELOAD_SECRET;
+	const header = event.request.headers.get('x-internal-reload');
+	if (!secret || !header) return false;
+	const a = Buffer.from(secret);
+	const b = Buffer.from(header);
+	return a.length === b.length && timingSafeEqual(a, b);
+}
 
 const csrfGuard: Handle = async ({ event, resolve }) => {
-	if (!shouldCheckRequest(event.request)) {
+	if (
+		!MUTATING_METHODS.has(event.request.method.toUpperCase()) ||
+		hasValidInternalReloadSecret(event)
+	) {
 		return resolve(event);
 	}
 
 	const headerOrigin = event.request.headers.get('origin');
+	if (headerOrigin && headerOrigin.trim().toLowerCase() === 'null') {
+		throw error(403, 'Permintaan ditolak karena origin tidak valid.');
+	}
 	const headerReferer = event.request.headers.get('referer');
 	const incomingOrigin = normalizeOrigin(headerOrigin) ?? normalizeOrigin(headerReferer);
 	if (!incomingOrigin) {
@@ -146,9 +158,14 @@ const PERMISSION_EXEMPT_PREFIXES = ['/sekolah/logo', '/sekolah/logo-dinas'];
 
 function resolveRedirectTarget(value: string | null) {
 	if (!value) return null;
-	if (!value.startsWith('/')) return null;
-	if (value.startsWith('//')) return null;
-	return value;
+	if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
+	try {
+		const parsed = new URL(value, 'http://localhost');
+		if (parsed.origin !== 'http://localhost') return null;
+		return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+	} catch {
+		return null;
+	}
 }
 
 const authGuard: Handle = async ({ event, resolve }) => {
@@ -206,7 +223,8 @@ const authGuard: Handle = async ({ event, resolve }) => {
 						username: original.user.username,
 						type: original.user.type,
 						operatorLevel: original.user.operatorLevel ?? null,
-						pegawaiId: original.user.pegawaiId
+						pegawaiId: original.user.pegawaiId,
+						sekolahId: original.user.sekolahId
 					};
 				} else {
 					event.cookies.delete(cookieNames.IMPERSONATOR_SESSION, { path: '/', secure });
@@ -259,32 +277,21 @@ const authGuard: Handle = async ({ event, resolve }) => {
 	const isPublicRoute = !routeId || PUBLIC_ROUTE_IDS.has(routeId);
 	const isLoginPath = event.url.pathname === '/login';
 
-	// Force a password change for accounts flagged with mustChangePassword (e.g.
-	// the default Admin/Admin123 account on first login). Only /pengaturan,
-	// /sekolah/form (needed on a fresh install before any sekolah exists), and
-	// /logout are reachable until the password is replaced.
-	// Mode impersonasi (switch akun) dikecualikan agar admin tidak terkunci saat meninjau akun guru.
 	if (event.locals.user?.mustChangePassword && !event.locals.impersonator) {
-		// API endpoints always blocked until password is changed.
-		if (event.url.pathname.startsWith('/api/')) {
+		const pathname = event.url.pathname;
+		if (pathname.startsWith('/api/')) {
 			throw error(403, 'Silakan perbarui kata sandi terlebih dahulu.');
 		}
-		// Allow access to explicit force pages (change-password) and switch-user API.
-		const allowedPaths = [
-			'/pengaturan',
-			'/sekolah/form',
-			// Modal sync Dapodik dirender di atas /sekolah/form (init) — ikut diizinkan.
-			'/sekolah/form/sync-dapodik',
-			'/logout',
-			'/api/auth/switch-user'
-		];
-		const isAllowed = allowedPaths.some(
-			(p) => event.url.pathname === p || event.url.pathname.startsWith(p + '/')
-		);
-		if (!isAllowed && event.request.method !== 'GET') {
+		const isPengaturanRoot = pathname === '/pengaturan' || pathname === '/pengaturan/';
+		const isLogout = pathname === '/logout' || pathname === '/login';
+		const isChangePasswordPost =
+			isPengaturanRoot &&
+			event.request.method === 'POST' &&
+			event.url.search === '?/change-password';
+
+		if (!isLogout && !(isPengaturanRoot && event.request.method === 'GET') && !isChangePasswordPost) {
 			throw redirect(303, '/pengaturan?force=1');
 		}
-		// GET requests (pages) are allowed and will show the forced-password-change modal.
 	}
 
 	if (event.locals.user && isLoginPath) {
@@ -335,17 +342,14 @@ const cookieParser: Handle = async ({ event, resolve }) => {
 	const secure = event.locals.requestIsSecure ?? false;
 	let sekolahId = Number(event.cookies.get(cookieNames.ACTIVE_SEKOLAH_ID) || '');
 
-	// Kepala sekolah is locked to their own sekolah: pin the active-sekolah cookie
-	// to the account's sekolahId so no other school can be reached (via a hand-edited
-	// cookie, the /akademik switch, or ?sekolahId= on /sekolah/form).
+	// Every non-global-admin account with an assigned sekolahId is pinned to its
+	// own sekolah to prevent cross-tenant switching via active-sekolah-id cookies.
 	const activeUser = event.locals.user as {
 		type?: string;
 		operatorLevel?: string | null;
-		sekolahId?: number;
+		sekolahId?: number | null;
 	} | null;
-	const pinnedKepalaSekolah =
-		activeUser?.type === 'kepala_sekolah' || activeUser?.operatorLevel === 'kepala_sekolah';
-	if (pinnedKepalaSekolah && activeUser?.sekolahId) {
+	if (activeUser && !isFullAdmin(activeUser) && activeUser.sekolahId) {
 		if (sekolahId !== activeUser.sekolahId) {
 			event.cookies.set(cookieNames.ACTIVE_SEKOLAH_ID, String(activeUser.sekolahId), {
 				path: '/',

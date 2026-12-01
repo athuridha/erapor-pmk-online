@@ -2,7 +2,7 @@ import { ensureBukuTamuSchema } from '$lib/server/db/ensure-buku-tamu';
 import { tableBukuTamu } from '$lib/server/db/schema';
 import db from '$lib/server/db';
 import { redirect } from '@sveltejs/kit';
-import { desc, sql, like } from 'drizzle-orm';
+import { and, desc, eq, sql, like } from 'drizzle-orm';
 import { isAdminUser } from '../pengguna/permissions';
 
 const PER_PAGE = 20;
@@ -34,6 +34,10 @@ export async function load({ locals, url, depends }) {
 	if (!isAdminUser(locals.user)) {
 		throw redirect(303, '/forbidden?required=admin');
 	}
+	const sekolahId = locals.sekolah?.id;
+	if (!sekolahId) {
+		throw redirect(303, '/');
+	}
 
 	await ensureBukuTamuSchema();
 
@@ -43,7 +47,9 @@ export async function load({ locals, url, depends }) {
 	const pageNumber =
 		Number.isFinite(requestedPage) && requestedPage > 0 ? Math.floor(requestedPage) : 1;
 
-	const searchFilter = search ? like(tableBukuTamu.nama, `%${search}%`) : undefined;
+	const searchFilter = search
+		? and(eq(tableBukuTamu.sekolahId, sekolahId), like(tableBukuTamu.nama, `%${search}%`))
+		: eq(tableBukuTamu.sekolahId, sekolahId);
 
 	const [{ totalItems }] = await db
 		.select({ totalItems: sql<number>`count(*)` })

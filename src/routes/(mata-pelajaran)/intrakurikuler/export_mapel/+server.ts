@@ -6,17 +6,25 @@ import { writeAoaToBuffer } from '$lib/utils/excel.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { cookieNames } from '$lib/utils';
 import { agamaVariantNames, pksVariantNames } from '$lib/statics';
+import { canAccessKelas } from '$lib/server/kelas-akses';
+import { isAdminUser } from '../../../pengguna/permissions';
 
 const HIDDEN_VARIANT_NAMES = new Set<string>([...agamaVariantNames, ...pksVariantNames]);
 
 export async function GET({ cookies, locals, url }) {
+	if (!locals.user) {
+		return new Response(JSON.stringify({ fail: 'Silakan login terlebih dahulu.' }), { status: 401 });
+	}
 	const sekolahId = locals.sekolah?.id ?? null;
+	if (!sekolahId) {
+		return new Response(JSON.stringify({ fail: 'Sekolah aktif tidak ditemukan.' }), { status: 401 });
+	}
 	const groupKey = url.searchParams.get('kelompok')?.trim() || null;
 
 	let targetKelasIds: number[] = [];
 	let kelasLabel = 'mapel';
 
-	if (groupKey && sekolahId) {
+	if (groupKey) {
 		const group = await resolveKelompokByKey(sekolahId, groupKey);
 		if (group) {
 			targetKelasIds = group.kelasIds;
@@ -35,16 +43,29 @@ export async function GET({ cookies, locals, url }) {
 				{ status: 400 }
 			);
 		}
-		targetKelasIds = [kelasId];
-		kelasLabel = `kelas-${kelasId}`;
-		try {
-			const kelasRow = await db.query.tableKelas.findFirst({
-				columns: { nama: true },
-				where: eq(tableKelas.id, kelasId)
+		const kelasRow = await db.query.tableKelas.findFirst({
+			columns: { id: true, nama: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasRow) {
+			return new Response(JSON.stringify({ fail: 'Kelas tidak ditemukan di sekolah aktif.' }), {
+				status: 404
 			});
-			if (kelasRow?.nama) kelasLabel = kelasRow.nama;
-		} catch {
-			// fallback to kelasId
+		}
+		targetKelasIds = [kelasId];
+		kelasLabel = kelasRow.nama || `kelas-${kelasId}`;
+	}
+
+	if (!isAdminUser(locals.user)) {
+		const allowed: number[] = [];
+		for (const kId of targetKelasIds) {
+			if (await canAccessKelas(locals.user, sekolahId, kId)) allowed.push(kId);
+		}
+		targetKelasIds = allowed;
+		if (!targetKelasIds.length) {
+			return new Response(JSON.stringify({ fail: 'Anda tidak berwenang mengekspor kelas ini.' }), {
+				status: 403
+			});
 		}
 	}
 

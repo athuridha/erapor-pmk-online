@@ -143,13 +143,9 @@ export async function canAccessKelas(
 		// 2. Cek kolom legacy kelasId pada auth_user
 		if (user.kelasId && user.kelasId === kelasId) return true;
 
-		// 3. Jika user tidak memiliki pembatasan auth_user_kelas, izinkan akses ke kelas dalam sekolah yang sama
-		const totalAssignedKelas = await db.query.tableAuthUserKelas.findMany({
-			columns: { id: true },
-			where: eq(tableAuthUserKelas.authUserId, user.id),
-			limit: 1
-		});
-		if (totalAssignedKelas.length === 0) return true;
+		// 3. Fallback ke kelas dari mata pelajaran yang diampu guru pada sekolah ini
+		const taught = await kelasDiampuSet(user, sekolahId);
+		return taught.has(kelasId);
 	}
 
 	return false;

@@ -114,12 +114,18 @@ export const actions: Actions = {
 				let pegawaiNip = nip ?? '';
 
 				if (!pegawaiId) {
-					// Find-or-create pegawai by name (mirrors /pengguna) so profile saves
-					// don't create duplicate pegawai rows for the same person.
-					const candidate = await tx.query.tablePegawai.findFirst({
-						columns: { id: true, nama: true, nip: true },
-						where: sql`LOWER(trim(${tablePegawai.nama})) = ${nama.toLowerCase()}`
-					});
+					// Find-or-create pegawai by name within active sekolah so profile saves
+					// never adopt an unlinked pegawai row belonging to another school.
+					const activeSekolahId = locals.sekolah?.id ?? null;
+					const candidate = activeSekolahId
+						? await tx.query.tablePegawai.findFirst({
+								columns: { id: true, nama: true, nip: true },
+								where: and(
+									sql`LOWER(trim(${tablePegawai.nama})) = ${nama.toLowerCase()}`,
+									eq(tablePegawai.sekolahId, activeSekolahId)
+								)
+							})
+						: null;
 					if (candidate) {
 						// Only link if the matched row isn't already attached to another account.
 						const linked = await tx.query.tableAuthUser.findFirst({

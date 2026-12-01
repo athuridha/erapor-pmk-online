@@ -91,6 +91,13 @@ export async function resolveActionTargetKelas(opts: {
 	const rawCookie = opts.cookies.get(cookieNames.ACTIVE_KELAS_ID) || null;
 	const cookieKelasId = rawCookie && rawCookie !== 'semua' ? Number(rawCookie) : null;
 	if (cookieKelasId && Number.isInteger(cookieKelasId) && cookieKelasId > 0) {
+		const ownedKelas = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, cookieKelasId), eq(tableKelas.sekolahId, opts.sekolahId))
+		});
+		if (!ownedKelas) {
+			return { selectedGroup: null, targetKelasIds: [], manageableKelasIds: [] };
+		}
 		const allowed = await canManageKelasMapel(opts.user, cookieKelasId);
 		return {
 			selectedGroup: null,

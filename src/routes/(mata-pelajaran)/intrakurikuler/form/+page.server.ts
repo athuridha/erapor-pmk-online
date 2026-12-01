@@ -2,12 +2,12 @@ import db from '$lib/server/db/index.js';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { normMapelName, resolveReferensiMapelId } from '$lib/server/dapodik';
 import { normalizeKelompokRaporInput } from '$lib/rapor-kelompok';
-import { loadActiveSchoolKelas, resolvePageKelompok } from '$lib/server/intrakurikuler-kelompok';
+import { loadActiveSchoolKelas, resolvePageKelompok, canManageKelasMapel } from '$lib/server/intrakurikuler-kelompok';
 import { opsiMapelDapodik } from '$lib/server/dapodik-mapel-options';
 import { tableDapodikPembelajaran, tableKelas, tableMataPelajaran } from '$lib/server/db/schema';
 import { cookieNames, unflattenFormData } from '$lib/utils';
 import { fail } from '@sveltejs/kit';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 
 export async function load({ parent, locals, url }) {
 	await ensureMataPelajaranKategoriSchema();
@@ -55,6 +55,9 @@ export const actions = {
 			induk_pembelajaran_id?: string;
 		}>(rawFormData);
 
+		if (!locals.user) {
+			return fail(401, { fail: 'Silakan login terlebih dahulu.' });
+		}
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) {
 			return fail(400, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
@@ -81,13 +84,27 @@ export const actions = {
 				.where(eq(tableKelas.sekolahId, sekolahId));
 			targetKelasIds = allKelas.map((k) => k.id);
 		} else if (selectedKelasIds.length > 0) {
-			targetKelasIds = selectedKelasIds;
+			const owned = await db
+				.select({ id: tableKelas.id })
+				.from(tableKelas)
+				.where(and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, selectedKelasIds)));
+			targetKelasIds = owned.map((k) => k.id);
 		} else if (cookieKelasId && Number.isInteger(cookieKelasId)) {
-			targetKelasIds = [cookieKelasId];
+			const owned = await db
+				.select({ id: tableKelas.id })
+				.from(tableKelas)
+				.where(and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.id, cookieKelasId)));
+			targetKelasIds = owned.map((k) => k.id);
 		}
 
+		const authorizedKelasIds: number[] = [];
+		for (const kId of targetKelasIds) {
+			if (await canManageKelasMapel(locals.user, kId)) authorizedKelasIds.push(kId);
+		}
+		targetKelasIds = authorizedKelasIds;
+
 		if (!targetKelasIds.length) {
-			return fail(400, { fail: 'Pilih minimal satu kelas tujuan untuk mata pelajaran ini.' });
+			return fail(403, { fail: 'Anda tidak memiliki izin atau kelas tujuan tidak valid.' });
 		}
 
 		const nama = formMapel.nama?.trim();

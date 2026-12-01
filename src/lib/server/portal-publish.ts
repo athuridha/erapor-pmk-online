@@ -23,12 +23,12 @@ import { konfigurasiNilaiDariSekolah, nilaiSumatifEfektif } from '$lib/server/ni
 export const PORTAL_D1_DATABASE_ID =
 	env.PORTAL_D1_DATABASE_ID?.trim() ||
 	process.env.PORTAL_D1_DATABASE_ID?.trim() ||
-	'bbaeedd9-5622-4d17-af03-b726e7fba400';
+	'';
 
 export const PORTAL_CLOUDFLARE_ACCOUNT_ID =
 	env.CLOUDFLARE_ACCOUNT_ID?.trim() ||
 	process.env.CLOUDFLARE_ACCOUNT_ID?.trim() ||
-	'b456e767d6306149a24d6228c8a65b6d';
+	'';
 
 export interface PortalD1Config {
 	accountId: string;
@@ -57,10 +57,11 @@ async function executeD1Query(
 	sqlQuery: string,
 	params: unknown[] = []
 ): Promise<{ success: boolean; result?: unknown; error?: string }> {
-	if (!config.accountId || !config.apiToken) {
+	if (!config.accountId || !config.databaseId || !config.apiToken) {
 		return {
 			success: false,
-			error: 'Kredensial D1 Portal (Account ID & API Token) belum diisi.'
+			error:
+				'Kredensial D1 Portal (PORTAL_D1_DATABASE_ID, CLOUDFLARE_ACCOUNT_ID, & API Token) belum diisi.'
 		};
 	}
 

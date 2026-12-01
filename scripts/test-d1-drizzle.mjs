@@ -2,8 +2,12 @@ import { createD1HttpClient } from '../src/lib/server/db/d1-client.ts';
 import { drizzle } from 'drizzle-orm/libsql/node';
 import * as schema from '../src/lib/server/db/schema.ts';
 
-const D1_API_URL = process.env.CLOUDFLARE_API_URL || 'https://erapor-d1-api.beliimei.workers.dev/query';
-const D1_API_TOKEN = process.env.CLOUDFLARE_API_TOKEN || 'cf99eabfa99380f9bfc410fd793db0ff587151fc20dda6fb';
+const D1_API_URL = process.env.CLOUDFLARE_API_URL || '';
+const D1_API_TOKEN = process.env.CLOUDFLARE_API_TOKEN || '';
+if (!D1_API_URL || !D1_API_TOKEN) {
+	console.error('Set CLOUDFLARE_API_URL dan CLOUDFLARE_API_TOKEN terlebih dahulu.');
+	process.exit(1);
+}
 
 async function test() {
 	console.log('Testing Drizzle over D1 Client...');

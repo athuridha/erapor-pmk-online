@@ -1,6 +1,10 @@
-const TTL = 5 * 60 * 1000;
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { env } from '$env/dynamic/private';
 
-type PdfParams = {
+const TTL = 5 * 60 * 1000;
+const EPHEMERAL_FALLBACK_KEY = randomBytes(32).toString('hex');
+
+export type PdfParams = {
 	docType: string;
 	muridId: number;
 	kelasId?: number;
@@ -13,34 +17,75 @@ type PdfParams = {
 	slug: string;
 };
 
-const store = new Map<string, { params: PdfParams; createdAt: number }>();
+type TokenEnvelope = {
+	params: PdfParams;
+	userId: number;
+	sekolahId: number;
+	exp: number;
+};
 
-let cleanupTimer: ReturnType<typeof setInterval> | null = null;
+function getSigningKey(): string {
+	return (
+		env.PDF_TOKEN_SECRET?.trim() ||
+		process.env.PDF_TOKEN_SECRET?.trim() ||
+		env.CLOUDFLARE_API_TOKEN?.trim() ||
+		process.env.CLOUDFLARE_API_TOKEN?.trim() ||
+		EPHEMERAL_FALLBACK_KEY
+	);
+}
 
-function startCleanup() {
-	if (cleanupTimer) return;
-	cleanupTimer = setInterval(() => {
-		const now = Date.now();
-		for (const [key, entry] of store) {
-			if (now - entry.createdAt > TTL) store.delete(key);
+function signPayload(payloadB64: string): string {
+	return createHmac('sha256', getSigningKey()).update(payloadB64).digest('base64url');
+}
+
+/**
+ * Stateless HMAC-SHA256 signed PDF token scoped to userId & sekolahId so
+ * Vercel serverless instances do not depend on process-local memory.
+ */
+export function storePdfParams(
+	params: PdfParams,
+	owner?: { userId: number; sekolahId: number }
+): string {
+	const envelope: TokenEnvelope = {
+		params,
+		userId: owner?.userId ?? 0,
+		sekolahId: owner?.sekolahId ?? 0,
+		exp: Date.now() + TTL
+	};
+	const payloadB64 = Buffer.from(JSON.stringify(envelope), 'utf8').toString('base64url');
+	const sig = signPayload(payloadB64);
+	return `${payloadB64}.${sig}`;
+}
+
+export function consumePdfParams(
+	token: string,
+	expectedOwner?: { userId: number; sekolahId: number }
+): PdfParams | null {
+	const parts = token.split('.');
+	if (parts.length !== 2) return null;
+	const [payloadB64, sigB64] = parts;
+	if (!payloadB64 || !sigB64) return null;
+
+	const expectedSig = signPayload(payloadB64);
+	const a = Buffer.from(sigB64);
+	const b = Buffer.from(expectedSig);
+	if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+
+	try {
+		const decoded = JSON.parse(
+			Buffer.from(payloadB64, 'base64url').toString('utf8')
+		) as TokenEnvelope;
+		if (!decoded || typeof decoded.exp !== 'number' || Date.now() > decoded.exp) {
+			return null;
 		}
-	}, 60_000);
-}
-
-export function storePdfParams(params: PdfParams): string {
-	startCleanup();
-	const token = crypto.randomUUID();
-	store.set(token, { params, createdAt: Date.now() });
-	return token;
-}
-
-export function consumePdfParams(token: string): PdfParams | null {
-	const entry = store.get(token);
-	if (!entry) return null;
-	if (Date.now() - entry.createdAt > TTL) {
-		store.delete(token);
+		if (
+			expectedOwner &&
+			(decoded.userId !== expectedOwner.userId || decoded.sekolahId !== expectedOwner.sekolahId)
+		) {
+			return null;
+		}
+		return decoded.params;
+	} catch {
 		return null;
 	}
-	store.delete(token);
-	return entry.params;
 }

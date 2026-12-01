@@ -16,6 +16,7 @@ import {
 import { error } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { authority } from '../../../pengguna/utils.server';
+import { isFullAdmin, isKepalaSekolahUser } from '../../../pengguna/permissions';
 
 export async function load({ url, locals }) {
 	authority('informasi_umum_sekolah');
@@ -28,8 +29,8 @@ export async function load({ url, locals }) {
 
 	// Kepala sekolah is scoped to their own sekolah — ignore ?sekolahId= and
 	// always edit the active (own) sekolah via locals.sekolah (pinned in hooks).
-	const activeUser = locals.user as { type?: string } | null;
-	const isKepalaSekolah = activeUser?.type === 'kepala_sekolah';
+	const activeUser = locals.user as { type?: string; operatorLevel?: string | null } | null;
+	const isKepalaSekolah = !isFullAdmin(activeUser);
 
 	let sekolahToEdit: Sekolah | Omit<Sekolah, 'logo'> | undefined = undefined;
 	if (sekolahIdParam && !isNew && !isKepalaSekolah) {
@@ -72,10 +73,14 @@ export const actions = {
 			}
 		>(formData);
 
-		const activeUser = locals.user as { type?: string; sekolahId?: number } | null;
+		const activeUser = locals.user as {
+			type?: string;
+			operatorLevel?: string | null;
+			sekolahId?: number;
+		} | null;
 		if (
-			activeUser?.type === 'kepala_sekolah' &&
-			(formSekolah.id ? Number(formSekolah.id) !== activeUser.sekolahId : true)
+			(isKepalaSekolahUser(activeUser) || !isFullAdmin(activeUser)) &&
+			(formSekolah.id ? Number(formSekolah.id) !== activeUser?.sekolahId : true)
 		) {
 			error(403, 'Kepala Sekolah hanya dapat mengubah data sekolah aktifnya.');
 		}
@@ -87,20 +92,43 @@ export const actions = {
 		const sekolahId = Number(formSekolah.id);
 		const nowIso = new Date().toISOString();
 
-		const logo = formData.get('logo') as File;
-		const logoUpdate =
-			logo?.size && logo.size > 0
-				? { logo: new Uint8Array(await logo.arrayBuffer()), logoType: logo.type }
-				: {};
+		async function validateRasterLogo(entry: FormDataEntryValue | null, label: string) {
+			if (!(entry instanceof File) || entry.size <= 0) return null;
+			if (entry.size > 1_500_000) {
+				error(400, `${label} maksimal 1,5 MB.`);
+			}
+			const bytes = new Uint8Array(await entry.arrayBuffer());
+			const isPng =
+				bytes.length >= 8 &&
+				bytes[0] === 0x89 &&
+				bytes[1] === 0x50 &&
+				bytes[2] === 0x4e &&
+				bytes[3] === 0x47;
+			const isJpg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+			const isWebp =
+				bytes.length >= 12 &&
+				bytes[0] === 0x52 &&
+				bytes[1] === 0x49 &&
+				bytes[2] === 0x46 &&
+				bytes[3] === 0x46 &&
+				bytes[8] === 0x57 &&
+				bytes[9] === 0x45 &&
+				bytes[10] === 0x42 &&
+				bytes[11] === 0x50;
+			if (!isPng && !isJpg && !isWebp) {
+				error(400, `${label} harus berupa gambar raster PNG, JPG, atau WEBP (SVG tidak didukung).`);
+			}
+			const mime = isPng ? 'image/png' : isJpg ? 'image/jpeg' : 'image/webp';
+			return { bytes, mime };
+		}
 
-		const logoDinas = formData.get('logoDinas') as File;
-		const logoDinasUpdate =
-			logoDinas?.size && logoDinas.size > 0
-				? {
-						logoDinas: new Uint8Array(await logoDinas.arrayBuffer()),
-						logoDinasType: logoDinas.type
-					}
-				: {};
+		const logoParsed = await validateRasterLogo(formData.get('logo'), 'Logo Sekolah');
+		const logoUpdate = logoParsed ? { logo: logoParsed.bytes, logoType: logoParsed.mime } : {};
+
+		const logoDinasParsed = await validateRasterLogo(formData.get('logoDinas'), 'Logo Dinas');
+		const logoDinasUpdate = logoDinasParsed
+			? { logoDinas: logoDinasParsed.bytes, logoDinasType: logoDinasParsed.mime }
+			: {};
 
 		const cukupNum = Number(formSekolah.raporKriteriaCukup);
 		const baikNum = Number(formSekolah.raporKriteriaBaik);

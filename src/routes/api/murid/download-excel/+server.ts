@@ -2,9 +2,10 @@ import db from '$lib/server/db';
 import { tableMurid } from '$lib/server/db/schema';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { writeAoaToBuffer } from '$lib/utils/excel.js';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
-import { isAuthorizedUser } from '../../../pengguna/permissions';
+import { kelasKontenSet } from '$lib/server/kelas-akses';
+import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 
 export async function GET({ locals }) {
 	if (!locals.user) {
@@ -24,8 +25,20 @@ export async function GET({ locals }) {
 		throw error(400, 'Belum ada semester aktif. Atur semester aktif di menu Rapor.');
 	}
 
+	let allowedKelasIds: number[] | null = null;
+	if (!isAdminUser(locals.user)) {
+		allowedKelasIds = [...(await kelasKontenSet(locals.user, sekolahId, activeSemesterId))];
+		if (allowedKelasIds.length === 0) {
+			throw error(403, 'Anda tidak memiliki akses kelas untuk mengunduh data murid.');
+		}
+	}
+
 	const daftarMurid = await db.query.tableMurid.findMany({
-		where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.semesterId, activeSemesterId)),
+		where: and(
+			eq(tableMurid.sekolahId, sekolahId),
+			eq(tableMurid.semesterId, activeSemesterId),
+			allowedKelasIds ? inArray(tableMurid.kelasId, allowedKelasIds) : undefined
+		),
 		orderBy: [asc(tableMurid.kelasId), asc(tableMurid.nama)],
 		with: {
 			kelas: { columns: { nama: true } },

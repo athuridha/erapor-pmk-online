@@ -404,8 +404,11 @@ async function muatSemuaBaris(
 				.leftJoin(tablePegawai, eq(tableAuthUser.pegawaiId, tablePegawai.id))
 				.where(
 					q
-						? sql`(lower(auth_user.username) like ${like} or lower(coalesce(auth_user.nama_lengkap, '')) like ${like})`
-						: undefined
+						? and(
+								eq(tableAuthUser.sekolahId, sekolahId),
+								sql`(lower(auth_user.username) like ${like} or lower(coalesce(auth_user.nama_lengkap, '')) like ${like})`
+							)
+						: eq(tableAuthUser.sekolahId, sekolahId)
 				)
 				.orderBy(asc(tableAuthUser.username))
 				.limit(2000);
@@ -464,6 +467,7 @@ async function muatSemuaBaris(
 			}));
 		}
 		case 'ortu': {
+			const scopeSql = sql`not exists (select 1 from murid m where m.sekolah_id != ${sekolahId} and (m.ayah_id = wali_murid.id or m.ibu_id = wali_murid.id or m.wali_id = wali_murid.id))`;
 			const rows = await db
 				.select({
 					id: tableWaliMurid.id,
@@ -473,7 +477,7 @@ async function muatSemuaBaris(
 					alamat: tableWaliMurid.alamat
 				})
 				.from(tableWaliMurid)
-				.where(q ? sql`wali_murid.nama like ${like}` : sql`1 = 1`)
+				.where(q ? and(scopeSql, sql`wali_murid.nama like ${like}`) : scopeSql)
 				.orderBy(asc(tableWaliMurid.nama))
 				.limit(2000);
 			return rows;
@@ -1008,8 +1012,17 @@ export async function simpanMasterData(
 			});
 			if (!kelas) return { fail: 'Kelas tidak valid.' };
 
-			// Alamat: pakai baris yang sudah ada, atau buat baru bila diisi.
-			const alamatIdLama = Number(teks(formData, 'alamat_id')) || null;
+			// Alamat: pakai baris yang sudah ada milik murid sekolah ini, atau buat baru bila diisi.
+			const alamatIdLamaRaw = Number(teks(formData, 'alamat_id')) || null;
+			let alamatIdLama: number | null = null;
+			if (alamatIdLamaRaw) {
+				const ownedAlamat = await db
+					.select({ id: tableMurid.id })
+					.from(tableMurid)
+					.where(and(eq(tableMurid.alamatId, alamatIdLamaRaw), eq(tableMurid.sekolahId, sekolahId)))
+					.limit(1);
+				if (ownedAlamat.length) alamatIdLama = alamatIdLamaRaw;
+			}
 			const alamatTeks = teks(formData, 'alamat');
 			let alamatId = alamatIdLama;
 			if (alamatTeks) {
@@ -1034,13 +1047,18 @@ export async function simpanMasterData(
 				}
 			}
 
-			// Ayah/ibu/wali: pakai baris yang ada dengan nama sama, atau buat baru.
+			// Ayah/ibu/wali: pakai baris yang ada dengan nama sama (dan tidak dipakai sekolah lain), atau buat baru.
 			const resolusiWali = async (nama: string) => {
 				if (!nama) return null;
 				const [ada] = await db
 					.select({ id: tableWaliMurid.id })
 					.from(tableWaliMurid)
-					.where(sql`lower(trim(wali_murid.nama)) = ${nama.toLowerCase()}`)
+					.where(
+						and(
+							sql`lower(trim(wali_murid.nama)) = ${nama.toLowerCase()}`,
+							sql`not exists (select 1 from murid m where m.sekolah_id != ${sekolahId} and (m.ayah_id = wali_murid.id or m.ibu_id = wali_murid.id or m.wali_id = wali_murid.id))`
+						)
+					)
 					.limit(1);
 				if (ada) return ada.id;
 				const [baru] = await db
@@ -1096,6 +1114,19 @@ export async function simpanMasterData(
 				updatedAt: now
 			};
 			if (id) {
+				const crossTenant = await db
+					.select({ id: tableMurid.id })
+					.from(tableMurid)
+					.where(
+						and(
+							ne(tableMurid.sekolahId, sekolahId),
+							or(eq(tableMurid.ayahId, id), eq(tableMurid.ibuId, id), eq(tableMurid.waliId, id))
+						)
+					)
+					.limit(1);
+				if (crossTenant.length) {
+					return { fail: 'Data orang tua/wali ini terkait dengan murid sekolah lain.' };
+				}
 				await db.update(tableWaliMurid).set(values).where(eq(tableWaliMurid.id, id));
 				return { message: 'Data orang tua/wali diperbarui.' };
 			}
@@ -1235,6 +1266,13 @@ export async function hapusMasterData(
 			return { message: 'Tahun ajaran dihapus.' };
 		}
 		case 'semester': {
+			const owned = await db
+				.select({ id: tableSemester.id })
+				.from(tableSemester)
+				.innerJoin(tableTahunAjaran, eq(tableSemester.tahunAjaranId, tableTahunAjaran.id))
+				.where(and(eq(tableSemester.id, id), eq(tableTahunAjaran.sekolahId, sekolahId)))
+				.limit(1);
+			if (!owned.length) return { fail: 'Semester tidak ditemukan di sekolah ini.' };
 			const [{ n } = { n: 0 }] = await db
 				.select({ n: count() })
 				.from(tableKelas)
@@ -1410,12 +1448,22 @@ export async function hapusMasterData(
 		}
 		case 'pengguna': {
 			const akun = await db.query.tableAuthUser.findFirst({
-				columns: { id: true, username: true, type: true, pegawaiId: true },
+				columns: {
+					id: true,
+					username: true,
+					type: true,
+					operatorLevel: true,
+					pegawaiId: true,
+					sekolahId: true
+				},
 				where: eq(tableAuthUser.id, id)
 			});
 			if (!akun) return { fail: 'Akun pengguna tidak ditemukan.' };
 			if (akun.id === 1 || akun.username.trim().toLowerCase() === 'admin') {
 				return { fail: 'Akun Admin utama tidak dapat dihapus.' };
+			}
+			if (!akun.sekolahId || akun.sekolahId !== sekolahId) {
+				return { fail: 'Akun pengguna bukan milik sekolah ini.' };
 			}
 			if (akun.pegawaiId) {
 				const kepalaSekolah = await db

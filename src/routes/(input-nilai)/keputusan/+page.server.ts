@@ -216,6 +216,15 @@ export const actions = {
 			updates.push({ muridId, naik: naikVal === 'true' });
 		}
 
+		const kepMuridIds = [...new Set(updates.map((u) => u.muridId))];
+		const kepMuridList = await db
+			.select({ id: tableMurid.id, kelasId: tableMurid.kelasId })
+			.from(tableMurid)
+			.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, kepMuridIds)));
+		if (kepMuridList.length !== kepMuridIds.length) {
+			return fail(403, { fail: 'Sebagian data murid bukan milik sekolah aktif.' });
+		}
+
 		// Wali kelas (tipe legacy maupun guru-wali) diverifikasi terhadap kelas semua murid terpilih.
 		const saveIsStaff = isAdminUser(locals.user);
 		if (!saveIsStaff) {
@@ -223,11 +232,6 @@ export const actions = {
 			if (!pegawaiId) {
 				return fail(403, { fail: 'Data wali kelas tidak lengkap.' });
 			}
-			const kepMuridIds = updates.map((u) => u.muridId);
-			const kepMuridList = await db
-				.select({ id: tableMurid.id, kelasId: tableMurid.kelasId })
-				.from(tableMurid)
-				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, kepMuridIds)));
 			const kepUniqueKelasIds = new Set(kepMuridList.map((m) => m.kelasId));
 			for (const kId of kepUniqueKelasIds) {
 				const kelasRow = await db.query.tableKelas.findFirst({
