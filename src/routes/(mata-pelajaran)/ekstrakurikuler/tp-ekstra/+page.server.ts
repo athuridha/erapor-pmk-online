@@ -59,13 +59,12 @@ function isTableMissingError(error: unknown, tableName: string) {
 export async function load({ depends, url, parent, locals }) {
 	const { kelasAktif, user } = await parent();
 
-	// Permission check: Allow admin, wali_kelas, wali_asuh, pembina_eskul, or permitted user
+	// Permission check: Allow admin, wali_kelas, pembina_eskul, or permitted user
 	const userType = (user as { type?: string } | null)?.type;
 	if (
 		userType !== 'admin' &&
 		userType !== 'kepala_sekolah' &&
 		userType !== 'wali_kelas' &&
-		userType !== 'wali_asuh' &&
 		userType !== 'pembina_eskul'
 	) {
 		authority('mata_pelajaran_ekstrakurikuler');
@@ -142,7 +141,6 @@ export const actions = {
 			userType !== 'admin' &&
 			userType !== 'kepala_sekolah' &&
 			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh' &&
 			userType !== 'pembina_eskul'
 		) {
 			authority('mata_pelajaran_ekstrakurikuler');
@@ -191,7 +189,6 @@ export const actions = {
 			userType !== 'admin' &&
 			userType !== 'kepala_sekolah' &&
 			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh' &&
 			userType !== 'pembina_eskul'
 		) {
 			authority('mata_pelajaran_ekstrakurikuler');
@@ -258,7 +255,6 @@ export const actions = {
 			userType !== 'admin' &&
 			userType !== 'kepala_sekolah' &&
 			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh' &&
 			userType !== 'pembina_eskul'
 		) {
 			authority('mata_pelajaran_ekstrakurikuler');

@@ -487,44 +487,6 @@
 						</label>
 					</div>
 				</div>
-
-				<!-- data Wali Asuh -->
-				<input
-					type="radio"
-					bind:group={activeTab}
-					value={4}
-					class="tab text-xs font-semibold"
-					aria-label="Wali Asuh (Opsional)"
-				/>
-				<div
-					class="tab-content mt-2 rounded-xl border border-slate-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
-				>
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-						<label class="flex flex-col gap-1.5">
-							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-								>Nama Wali Asuh</span
-							>
-							<input
-								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: Budi Santoso"
-								name="waliAsuhNama"
-							/>
-						</label>
-						<label class="flex flex-col gap-1.5">
-							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-								>NIP Wali Asuh
-								<span class="font-normal text-slate-500 dark:text-zinc-400">(Opsional)</span></span
-							>
-							<input
-								type="text"
-								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: NIP 19940505 201803 1 008"
-								name="waliAsuhNip"
-							/>
-						</label>
-					</div>
-				</div>
 			</div>
 		</div>
 		<div

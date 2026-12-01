@@ -262,7 +262,6 @@ export const appMenuItems: MenuItem[] = [
 					'admin',
 					'kepala sekolah',
 					'wali kelas',
-					'wali asuh',
 					'pembina eskul',
 					'user'
 				]

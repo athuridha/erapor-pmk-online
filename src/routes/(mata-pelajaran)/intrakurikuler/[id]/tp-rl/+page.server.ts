@@ -71,19 +71,17 @@ function isXlsxMime(type: string | null | undefined) {
 
 export async function load({ depends, params, parent, locals }) {
 	const sekolahId = locals.sekolah?.id;
-	// Check permission: admin, kepala_sekolah, user, wali_kelas, wali_asuh can access
+	// Check permission: admin, kepala_sekolah, user, wali_kelas can access
 	// Also allow 'user' type (guru mapel) since they're filtered server-side
 	const { user } = await parent();
 	const userType = (user as { type?: string } | null)?.type;
 
-	// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh to proceed
-	// wali_kelas/wali_asuh already validated by hooks.server.ts to access only their own kelas
+	// Allow admin, kepala_sekolah, user, wali_kelas to proceed
 	if (
 		userType !== 'admin' &&
 		userType !== 'kepala_sekolah' &&
 		userType !== 'user' &&
-		userType !== 'wali_kelas' &&
-		userType !== 'wali_asuh'
+		userType !== 'wali_kelas'
 	) {
 		authority('mata_pelajaran_intrakurikuler');
 	}
@@ -394,8 +392,7 @@ export const actions = {
 			userType !== 'admin' &&
 			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
-			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh'
+			userType !== 'wali_kelas'
 		) {
 			authority('mata_pelajaran_intrakurikuler');
 		}
@@ -440,14 +437,13 @@ export const actions = {
 	},
 
 	async save({ params, request, locals }) {
-		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
+		// Allow admin, kepala_sekolah, user, wali_kelas; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
 			userType !== 'admin' &&
 			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
-			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh'
+			userType !== 'wali_kelas'
 		) {
 			authority('mata_pelajaran_intrakurikuler');
 		}
@@ -644,14 +640,13 @@ export const actions = {
 	},
 
 	async aigenerate({ params, request, locals }) {
-		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
+		// Allow admin, kepala_sekolah, user, wali_kelas; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
 			userType !== 'admin' &&
 			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
-			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh'
+			userType !== 'wali_kelas'
 		) {
 			authority('mata_pelajaran_intrakurikuler');
 		}
@@ -794,14 +789,13 @@ export const actions = {
 	},
 
 	async delete({ request, locals }) {
-		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
+		// Allow admin, kepala_sekolah, user, wali_kelas; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
 			userType !== 'admin' &&
 			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
-			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh'
+			userType !== 'wali_kelas'
 		) {
 			authority('mata_pelajaran_intrakurikuler');
 		}
@@ -843,14 +837,13 @@ export const actions = {
 		request: Request;
 		locals: App.Locals;
 	}) {
-		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
+		// Allow admin, kepala_sekolah, user, wali_kelas; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
 			userType !== 'admin' &&
 			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
-			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh'
+			userType !== 'wali_kelas'
 		) {
 			authority('mata_pelajaran_intrakurikuler');
 		}
@@ -934,14 +927,13 @@ export const actions = {
 	},
 
 	async import({ params, request, locals }) {
-		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
+		// Allow admin, kepala_sekolah, user, wali_kelas; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
 			userType !== 'admin' &&
 			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
-			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh'
+			userType !== 'wali_kelas'
 		) {
 			authority('mata_pelajaran_intrakurikuler');
 		}

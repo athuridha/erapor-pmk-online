@@ -59,7 +59,6 @@ async function canManageKelas(
 ): Promise<boolean> {
 	if (!user) return false;
 	if (user.type === 'admin' || user.type === 'kepala_sekolah') return true;
-	if (user.type === 'wali_asuh') return false;
 	if (await isWaliKelasAccount(user)) return isWaliOfKelas(user, kelasId);
 	// Gives teacher without wali role manage nothing.
 	return (await ownedKelasIdSet(user)).has(kelasId);

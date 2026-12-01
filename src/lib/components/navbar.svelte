@@ -27,7 +27,7 @@
 		namaLengkap?: string | null;
 		username?: string;
 		permissions?: string[];
-		type?: 'admin' | 'kepala_sekolah' | 'user' | 'wali_kelas' | 'wali_asuh' | 'pembina_eskul';
+		type?: 'admin' | 'kepala_sekolah' | 'user' | 'wali_kelas' | 'pembina_eskul';
 		operatorLevel?: 'admin' | 'kepala_sekolah' | null;
 		kelasId?: number | null;
 		ownKelasIds?: number[] | null;
@@ -73,7 +73,6 @@
 		if (u?.type === 'wali_kelas') {
 			return kelasAktif?.nama ? `Wali Kelas (${kelasAktif.nama})` : 'Wali Kelas';
 		}
-		if (u?.type === 'wali_asuh') return 'Wali Asuh';
 		if (u?.type === 'pembina_eskul') return 'Pembina Eskul';
 		return 'Guru Mapel';
 	});

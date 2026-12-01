@@ -126,7 +126,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 	});
 
 	const kelasRows = await db.query.tableKelas.findMany({
-		columns: { id: true, nama: true, waliKelasId: true, waliAsuhId: true },
+		columns: { id: true, nama: true, waliKelasId: true },
 		where: eq(tableKelas.sekolahId, sekolahId)
 	});
 

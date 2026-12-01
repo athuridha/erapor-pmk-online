@@ -442,7 +442,6 @@ async function muatSemuaBaris(
 					wali_nama: sql<
 						string | null
 					>`(select w.nama from wali_murid w where w.id = murid.wali_id)`,
-					wali_asuh_nama: tableMurid.waliAsuhNama,
 					nik: tableMurid.nik,
 					anak_ke: tableMurid.anakKe,
 					status: tableMurid.status,
@@ -523,8 +522,6 @@ function labelRole(role: string): string {
 			return 'Kepala Sekolah';
 		case 'wali_kelas':
 			return 'Wali Kelas';
-		case 'wali_asuh':
-			return 'Wali Asuh';
 		case 'pembina_eskul':
 			return 'Pembina Eskul';
 		default:
@@ -716,9 +713,6 @@ export async function simpanMasterData(
 				semesterId,
 				fase: teks(formData, 'fase') || null,
 				waliKelasId,
-				...(formData.has('wali_asuh_id')
-					? { waliAsuhId: Number(teks(formData, 'wali_asuh_id')) || null }
-					: {}),
 				updatedAt: now
 			};
 			if (id) {
@@ -1087,7 +1081,6 @@ export async function simpanMasterData(
 				ayahId,
 				ibuId,
 				waliId,
-				waliAsuhNama: teks(formData, 'wali_asuh_nama') || null,
 				nik: teks(formData, 'nik') || null,
 				anakKe: angkaAtau(formData, 'anak_ke', null),
 				status: (teks(formData, 'status') || 'aktif') as 'aktif' | 'lulus' | 'pindah' | 'keluar',
@@ -1486,14 +1479,6 @@ export async function hapusMasterData(
 						fail: 'Akun masih menjadi wali kelas. Ganti wali kelasnya lebih dulu.'
 					};
 				}
-				const waliAsuh = await db
-					.select({ id: tableKelas.id })
-					.from(tableKelas)
-					.where(eq(tableKelas.waliAsuhId, akun.pegawaiId))
-					.limit(1);
-				if (waliAsuh.length) {
-					return { fail: 'Akun masih menjadi wali asuh. Ganti wali asuhnya lebih dulu.' };
-				}
 				const [{ n: nPengampu } = { n: 0 }] = await db
 					.select({ n: count() })
 					.from(tableMataPelajaran)
@@ -1542,14 +1527,6 @@ export async function hapusMasterData(
 				.limit(1);
 			if (dipakaiKelas.length) {
 				return { fail: 'Guru masih menjadi wali kelas. Ganti wali kelasnya lebih dulu.' };
-			}
-			const dipakaiAsuh = await db
-				.select({ id: tableKelas.id })
-				.from(tableKelas)
-				.where(eq(tableKelas.waliAsuhId, id))
-				.limit(1);
-			if (dipakaiAsuh.length) {
-				return { fail: 'Guru masih menjadi wali asuh. Ganti wali asuhnya lebih dulu.' };
 			}
 			const dipakaiMapel = await db
 				.select({ id: tableMataPelajaran.id })

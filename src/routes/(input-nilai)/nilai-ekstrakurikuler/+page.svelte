@@ -89,11 +89,7 @@
 		if (!kelasAktif) return null;
 		return kelasAktif.fase ? `${kelasAktif.nama} - ${kelasAktif.fase}` : kelasAktif.nama;
 	});
-	// Restrict editing for wali_asuh
-	const canEdit = $derived.by(() => {
-		const u = page.data.user as { type?: string } | null | undefined;
-		return u?.type !== 'wali_asuh';
-	});
+	const canEdit = $derived(Boolean(page.data.user));
 
 	$effect(() => {
 		selectedEkstrakValue = data.selectedEkstrakurikulerId

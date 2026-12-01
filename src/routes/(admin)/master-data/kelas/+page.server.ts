@@ -1,41 +1,71 @@
-import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import db from '$lib/server/db';
+import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { tableAuthUser, tableKelas, tableMurid, tableMataPelajaran } from '$lib/server/db/schema';
+import { hapusMasterData } from '$lib/admin/master-data.server';
+import { deletePegawaiIfOrphaned } from '$lib/server/pengguna-merge';
 import { getRingkasanKelas } from '$lib/server/statistik-kelas';
-import { redirect } from '@sveltejs/kit';
-import { isAuthorizedUser } from '../../../pengguna/permissions';
-import type { PageServerLoad } from './$types';
+import { fail, redirect } from '@sveltejs/kit';
+import { and, count, eq } from 'drizzle-orm';
+import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
+import type { Actions, PageServerLoad } from './$types';
 
-/**
- * Ringkasan satu semester. `totalMapel` = jumlah baris mapel/kelas (sama
- * dengan angka yang tampil di tabel "Mapel" per kelas), bukan jumlah mapel
- * unik tingkat sekolah — supaya judul ringkasan tidak lagi menulis "Mapel 0"
- * saat tabelnya menampilkan 23 mapel per kelas.
- */
-function tambahTotalMapel<
+function perkayaRingkasanKelas<
 	T extends {
-		ringkasan: { totalKelas: number } | null;
-		daftarKelas: Array<{ jumlahMapel: number }>;
+		ringkasan: {
+			totalKelas: number;
+			totalMurid: number;
+			totalLakiLaki: number;
+			totalPerempuan: number;
+			persenNilai: number;
+			kelasPerluPerhatian: number;
+		} | null;
+		daftarKelas: Array<{
+			waliKelas: string | null;
+			jumlahMapel: number;
+			sakit: number;
+			izin: number;
+			alfa: number;
+		}>;
 	}
 >(hasil: T) {
-	if (!hasil.ringkasan) return hasil;
+	if (!hasil.ringkasan) return null;
+	const totalKelas = hasil.daftarKelas.length;
+	const waliTerisi = hasil.daftarKelas.filter((kelas) => Boolean(kelas.waliKelas)).length;
+	const tanpaWali = Math.max(0, totalKelas - waliTerisi);
+	const totalBarisMapel = hasil.daftarKelas.reduce((total, kelas) => total + kelas.jumlahMapel, 0);
+	const rataMapel = totalKelas > 0 ? Math.round(totalBarisMapel / totalKelas) : 0;
+	const sakit = hasil.daftarKelas.reduce((total, kelas) => total + kelas.sakit, 0);
+	const izin = hasil.daftarKelas.reduce((total, kelas) => total + kelas.izin, 0);
+	const alfa = hasil.daftarKelas.reduce((total, kelas) => total + kelas.alfa, 0);
+
 	return {
-		...hasil,
-		ringkasan: {
-			...hasil.ringkasan,
-			totalMapel: hasil.daftarKelas.reduce((total, kelas) => total + kelas.jumlahMapel, 0)
-		}
+		totalKelas,
+		waliTerisi,
+		tanpaWali,
+		totalMurid: hasil.ringkasan.totalMurid,
+		totalLakiLaki: hasil.ringkasan.totalLakiLaki,
+		totalPerempuan: hasil.ringkasan.totalPerempuan,
+		rataMapel,
+		persenNilai: hasil.ringkasan.persenNilai,
+		kelasPerluPerhatian: hasil.ringkasan.kelasPerluPerhatian,
+		sakit,
+		izin,
+		alfa
 	};
 }
 
 const REQUIRED_PERMISSION: UserPermission = 'overview_semua_kelas';
 
-export const load: PageServerLoad = async ({ url, locals }) => {
+export const load: PageServerLoad = async ({ url, locals, depends }) => {
+	depends('app:kelas');
 	if (!isAuthorizedUser([REQUIRED_PERMISSION], locals.user)) {
 		redirect(303, `/forbidden?required=${REQUIRED_PERMISSION}`);
 	}
 
 	const meta: PageMeta = {
-		title: 'Semua Kelas',
-		description: 'Ringkasan seluruh kelas: murid, guru, kelengkapan nilai, dan presensi'
+		title: 'Data Kelas',
+		description:
+			'Kelola rombongan belajar, fase, wali kelas, jumlah siswa, mata pelajaran, dan progres nilai'
 	};
 
 	const sekolahId = locals.sekolah?.id ?? null;
@@ -81,14 +111,77 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	}
 
 	const { daftarKelas, ringkasan } = await getRingkasanKelas(sekolahId, semesterTerpilih.id);
-	const hasil = tambahTotalMapel({ daftarKelas, ringkasan });
 
 	return {
 		meta,
 		semesterOptions,
 		semesterTerpilih,
 		semesterAktifId: academic.activeSemesterId,
-		ringkasan: hasil.ringkasan,
-		daftarKelas: hasil.daftarKelas
+		ringkasan: perkayaRingkasanKelas({ daftarKelas, ringkasan }),
+		daftarKelas
 	};
+};
+
+export const actions: Actions = {
+	hapus: async ({ request, locals }) => {
+		if (!locals.user || !isAdminUser(locals.user)) {
+			return fail(403, { fail: 'Hanya admin dan kepala sekolah yang dapat menghapus kelas.' });
+		}
+		const sekolahId = locals.sekolah?.id ?? null;
+		if (!sekolahId) {
+			return fail(401, { fail: 'Sekolah aktif tidak ditemukan.' });
+		}
+
+		const formData = await request.formData();
+		const id = Number(formData.get('id'));
+		if (!Number.isInteger(id) || id <= 0) {
+			return fail(400, { fail: 'ID kelas tidak valid.' });
+		}
+
+		const kelas = await db.query.tableKelas.findFirst({
+			columns: { id: true, nama: true, waliKelasId: true },
+			where: and(eq(tableKelas.id, id), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelas) {
+			return fail(404, { fail: 'Kelas tidak ditemukan.' });
+		}
+
+		// Pastikan kelas sudah kosong dari murid & mapel sebelum memutus referensi auth_user.kelasId
+		const [{ n: nMurid } = { n: 0 }] = await db
+			.select({ n: count() })
+			.from(tableMurid)
+			.where(eq(tableMurid.kelasId, id));
+		if (nMurid > 0) {
+			return fail(400, {
+				fail: `Kelas ${kelas.nama} masih memiliki ${nMurid} siswa. Pindahkan atau hapus siswanya terlebih dahulu.`
+			});
+		}
+
+		const [{ n: nMapel } = { n: 0 }] = await db
+			.select({ n: count() })
+			.from(tableMataPelajaran)
+			.where(eq(tableMataPelajaran.kelasId, id));
+		if (nMapel > 0) {
+			return fail(400, {
+				fail: `Kelas ${kelas.nama} masih memiliki ${nMapel} mata pelajaran. Hapus mata pelajarannya terlebih dahulu.`
+			});
+		}
+
+		await db
+			.update(tableAuthUser)
+			.set({ kelasId: null, updatedAt: new Date().toISOString() })
+			.where(eq(tableAuthUser.kelasId, id));
+
+		const hasil = await hapusMasterData(sekolahId, 'kelas', id);
+		if (hasil.fail) {
+			return fail(400, { fail: hasil.fail });
+		}
+
+		if (kelas.waliKelasId) {
+			await deletePegawaiIfOrphaned(kelas.waliKelasId);
+		}
+		invalidateAcademicCache(sekolahId);
+
+		return { message: `Kelas ${kelas.nama} berhasil dihapus.` };
+	}
 };

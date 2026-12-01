@@ -22,7 +22,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		if (
 			!isAdminUser(user) &&
 			user.type !== 'wali_kelas' &&
-			user.type !== 'wali_asuh' &&
 			!isAuthorizedUser(['input_nilai_nilai_ekstrakurikuler'], user)
 		) {
 			return json({ success: false, message: 'Anda tidak memiliki izin' }, { status: 403 });

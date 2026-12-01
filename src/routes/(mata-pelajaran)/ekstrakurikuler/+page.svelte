@@ -85,7 +85,7 @@
 	const canManage = $derived.by(
 		() => !pembinaMode && data.tableReady && (!!data.kelasId || (data.lingkupUmum && bolehUmum))
 	);
-	// Restrict editing for wali_asuh dan guru mapel murni; guru merangkap wali
+	// Restrict editing for guru mapel murni; guru merangkap wali
 	// kelas boleh mengelola di kelas yang diwalikan.
 	const canEdit = $derived.by(() => {
 		if (pembinaMode) return false;
@@ -93,7 +93,6 @@
 			{ type?: string; kelasId?: number | null; ownKelasIds?: number[] | null } | null | undefined;
 		// Mode Semua Kelas: hanya admin/kepala sekolah yang boleh mengubah data umum.
 		if (data.lingkupUmum) return bolehUmum;
-		if (u?.type === 'wali_asuh') return false;
 		if (u?.type === 'user') {
 			return data.kelasId != null && (u.ownKelasIds ?? []).includes(data.kelasId);
 		}

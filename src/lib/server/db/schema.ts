@@ -32,16 +32,16 @@ export const tableAuthUser = sqliteTable(
 		mustChangePassword: int({ mode: 'boolean' }).default(false).notNull(),
 		permissions: text({ mode: 'json' }).notNull().default('[]').$type<UserPermission[]>(),
 		// tipe user menentukan template izin bawaan: admin (penuh), kepala_sekolah
-		// (penuh, per sekolah aktif), wali_kelas (kelas_id-nya), wali_asuh,
+		// (penuh, per sekolah aktif), wali_kelas (kelas_id-nya),
 		// pembina_eskul (pembina ekstrakurikuler eksternal), atau user (guru mapel).
 		// Izin tiap akun tetap bisa disesuaikan admin satu per satu.
 		type: text({
-			enum: ['admin', 'kepala_sekolah', 'wali_kelas', 'wali_asuh', 'pembina_eskul', 'user']
+			enum: ['admin', 'kepala_sekolah', 'wali_kelas', 'pembina_eskul', 'user']
 		})
 			.notNull()
 			.default('admin'),
-		// Multi-role: level operator opsional untuk akun guru (wali_kelas/wali_asuh/
-		// user) sekaligus admin/kepala sekolah. Kolom `type` tetap peran "utama"
+		// Multi-role: level operator opsional untuk akun guru (wali_kelas/user)
+		// sekaligus admin/kepala sekolah. Kolom `type` tetap peran "utama"
 		// (fitur guru: mapel, wali kelas, presensi guru); `operatorLevel` membuka
 		// akses administrasi operator tanpa mengganti peran utama.
 		operatorLevel: text({ enum: ['admin', 'kepala_sekolah'] }),
@@ -57,7 +57,7 @@ export const tableAuthUser = sqliteTable(
 		kelasId: int().references(() => tableKelas.id),
 		// untuk akun tipe 'user' kita simpan pilihan mata pelajaran yang diassign saat pembuatan akun
 		mataPelajaranId: int().references(() => tableMataPelajaran.id),
-		// Kunci API AI pribadi (wali_kelas/wali_asuh). Server-side only — jangan
+		// Kunci API AI pribadi. Server-side only — jangan
 		// pernah ikut payload locals.user; klien hanya melihat versi ter-mask.
 		aiApiKey: text(),
 		aiModel: text(),
@@ -240,7 +240,6 @@ export const tableKelas = sqliteTable(
 		nama: text().notNull(),
 		fase: text(),
 		waliKelasId: int().references(() => tablePegawai.id, { onDelete: 'set null' }),
-		waliAsuhId: int().references(() => tablePegawai.id, { onDelete: 'set null' }),
 		// Per-class rapor criteria. NULL = fall back to school-level values.
 		raporKriteriaCukup: int(),
 		raporKriteriaBaik: int(),
@@ -358,10 +357,6 @@ export const tableKelasRelations = relations(tableKelas, ({ one, many }) => ({
 		references: [tableSemester.id]
 	}),
 	waliKelas: one(tablePegawai, { fields: [tableKelas.waliKelasId], references: [tablePegawai.id] }),
-	waliAsuh: one(tablePegawai, {
-		fields: [tableKelas.waliAsuhId],
-		references: [tablePegawai.id]
-	}),
 	// many-to-many: kelas bisa diakses oleh multiple guru
 	authUsers: many(tableAuthUserKelas)
 }));
@@ -412,9 +407,6 @@ export const tableMurid = sqliteTable(
 		waliId: int().references(() => tableWaliMurid.id),
 		// optional: path/filename (or url) ke foto murid
 		foto: text(),
-		// wali asuh (nama + nip) per murid, bukan per kelas
-		waliAsuhNama: text(),
-		waliAsuhNip: text(),
 		// Referensi Dapodik
 		dapodikPesertaDidikId: text(),
 		dapodikAnggotaRombelId: text(),

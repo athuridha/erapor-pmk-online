@@ -93,11 +93,7 @@
 	let tampilanMode = $state<'matriks' | 'ringkas'>('matriks');
 	let mapelBobotModalOpen = $state(false);
 
-	// Restrict editing for wali_asuh
-	const canEdit = $derived.by(() => {
-		const u = page.data.user as { type?: string } | null | undefined;
-		return u?.type !== 'wali_asuh';
-	});
+	const canEdit = $derived(Boolean(page.data.user));
 
 	// Modal / bobot sumatif state
 	let showBobotModal = $state(false);

@@ -446,8 +446,6 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 			'kelas_id',
 			'semester_id',
 			'foto_data_url',
-			'wali_asuh_nama',
-			'wali_asuh_nip',
 			'ayah_nama',
 			'ibu_nama',
 			'wali_nama'
@@ -465,8 +463,6 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 			kelas_id: row.kelasId,
 			semester_id: row.semesterId,
 			foto_data_url: row.foto?.startsWith('data:') ? row.foto : null,
-			wali_asuh_nama: row.waliAsuhNama,
-			wali_asuh_nip: row.waliAsuhNip,
 			ayah_nama: row.ayahId ? (waliMap.get(row.ayahId)?.nama ?? null) : null,
 			ibu_nama: row.ibuId ? (waliMap.get(row.ibuId)?.nama ?? null) : null,
 			wali_nama: row.waliId ? (waliMap.get(row.waliId)?.nama ?? null) : null

@@ -132,9 +132,6 @@ async function assertCanEditMapels(locals: ActionLocals, mapelIds: number[]) {
 
 	const user = locals.user ?? null;
 	if (!user?.id) return { error: fail(401, { fail: 'Sesi pengguna tidak valid.' }) };
-	if (user.type === 'wali_asuh') {
-		return { error: fail(403, { fail: 'Akun wali asuh tidak dapat mengubah nilai.' }) };
-	}
 
 	const uniqueIds = Array.from(new Set(mapelIds.filter((id) => Number.isInteger(id) && id > 0)));
 	if (!uniqueIds.length) {

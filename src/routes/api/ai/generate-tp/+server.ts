@@ -10,7 +10,7 @@ import { enqueueAi } from '$lib/server/ai-queue';
 import { json } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 
-const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas', 'wali_asuh'];
+const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas'];
 
 const MAX_LINGKUP_MATERI = 20;
 const MAX_TUJUAN_PEMBELAJARAN = 20;

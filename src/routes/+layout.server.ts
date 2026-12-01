@@ -406,8 +406,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	}
 
 	// Override kelas dari query (pemilih kelas lokal). Divalidasi hak akses:
-	// admin/kepala sekolah bebas; guru/wali kelas hanya kelas wali ∪ kelas
-	// diampu; wali asuh mengikuti aturan kelas asuhannya.
+	// admin/kepala sekolah bebas; guru/wali kelas hanya kelas wali ∪ kelas diampu.
 	let kelasOverride: (typeof daftarKelas)[number] | null = null;
 	let paramKelasValid = true;
 	if (kelasOverrideRaw != null && kelasOverrideRaw !== SEMUA_KELAS) {

@@ -347,7 +347,6 @@ export const MASTER_DATA: MasterData[] = [
 			{ key: 'ayah_nama', label: 'Nama Ayah', tipe: 'teks' },
 			{ key: 'ibu_nama', label: 'Nama Ibu', tipe: 'teks' },
 			{ key: 'wali_nama', label: 'Nama Wali', tipe: 'teks' },
-			{ key: 'wali_asuh_nama', label: 'Wali Asuh', tipe: 'teks' },
 			{ key: 'nik', label: 'NIK', tipe: 'teks' },
 			{ key: 'anak_ke', label: 'Anak Ke', tipe: 'angka' },
 			{

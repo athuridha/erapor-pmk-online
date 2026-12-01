@@ -16,7 +16,7 @@ export type GuruSekolah = {
 };
 
 /**
- * All "guru" (non-admin, non-wali_asuh) accounts belonging to a sekolah.
+ * All "guru" (non-admin) accounts belonging to a sekolah.
  * kepala_sekolah accounts are included so their own presence is tracked and
  * shows in tables/reports. Membership resolves via auth_user.sekolahId,
  * auth_user.kelasId, auth_user_kelas, or auth_user_mata_pelajaran (-> mapel -> kelas).
@@ -34,11 +34,7 @@ export async function listGuruBySekolah(sekolahId: number): Promise<GuruSekolah[
 			golongan: true
 		},
 		with: { pegawai: { columns: { nama: true } } },
-		where: and(
-			ne(tableAuthUser.type, 'admin'),
-			ne(tableAuthUser.type, 'wali_asuh'),
-			ne(tableAuthUser.type, 'pembina_eskul')
-		)
+		where: and(ne(tableAuthUser.type, 'admin'), ne(tableAuthUser.type, 'pembina_eskul'))
 	});
 
 	const kelasRows = await db.query.tableKelas.findMany({

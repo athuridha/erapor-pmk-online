@@ -409,10 +409,6 @@ export const actions = {
 			return fail(401, { fail: 'Anda harus login terlebih dahulu' });
 		}
 
-		if (user.type === 'wali_asuh') {
-			return fail(403, { fail: 'Anda tidak memiliki izin untuk menulis jurnal mengajar.' });
-		}
-
 		await ensureJurnalMengajarSchema();
 
 		const formData = await request.formData();
@@ -573,10 +569,6 @@ export const actions = {
 		const user = locals.user as { id?: number; type?: string; pegawaiId?: number | null } | null;
 		if (!locals.user || !user?.id) {
 			return fail(401, { fail: 'Anda harus login terlebih dahulu' });
-		}
-
-		if (user.type === 'wali_asuh') {
-			return fail(403, { fail: 'Anda tidak memiliki izin untuk menghapus jurnal.' });
 		}
 
 		const sekolahId = locals.sekolah?.id;

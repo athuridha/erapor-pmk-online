@@ -216,11 +216,11 @@ export async function load({ url, locals, depends, parent }) {
 		}
 	}
 
-	// Permission check: Allow admin, kepala_sekolah, wali_asuh unconditionally.
+	// Permission check: Allow admin, kepala_sekolah unconditionally.
 	// wali_kelas on own class gets full access; on non-own class and user (guru mapel),
 	// restrict to assigned mata pelajaran only.
 	const smUserType = (locals.user as { type?: string } | null)?.type;
-	if (smUserType !== 'admin' && smUserType !== 'kepala_sekolah' && smUserType !== 'wali_asuh') {
+	if (smUserType !== 'admin' && smUserType !== 'kepala_sekolah') {
 		if (needsMapelFilter(enrichedUser, murid.kelasId) && locals.user?.id) {
 			const boleh = await bolehAksesMapel(locals.user, mapel);
 			if (!boleh) {
@@ -425,15 +425,11 @@ export const actions = {
 			return fail(404, { fail: 'Mata pelajaran tidak ditemukan.' });
 		}
 
-		// Permission check: Allow admin, kepala_sekolah, wali_asuh unconditionally.
+		// Permission check: Allow admin, kepala_sekolah unconditionally.
 		// wali_kelas on own class gets full access; on non-own class and user (guru mapel),
 		// restrict to assigned mata pelajaran only.
 		const saveSmUserType = (locals.user as { type?: string } | null)?.type;
-		if (
-			saveSmUserType !== 'admin' &&
-			saveSmUserType !== 'kepala_sekolah' &&
-			saveSmUserType !== 'wali_asuh'
-		) {
+		if (saveSmUserType !== 'admin' && saveSmUserType !== 'kepala_sekolah') {
 			let needsMapelCheck = saveSmUserType === 'user';
 			if (saveSmUserType === 'wali_kelas' && locals.user) {
 				const pegawaiId = (locals.user as { pegawaiId?: number | null }).pegawaiId;

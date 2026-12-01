@@ -41,8 +41,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 				with: {
 					semester: true,
 					tahunAjaran: true,
-					waliKelas: { columns: { id: true, nama: true, nip: true } },
-					waliAsuh: { columns: { id: true, nama: true, nip: true } }
+					waliKelas: { columns: { id: true, nama: true, nip: true } }
 				}
 			})
 		: null;
@@ -68,7 +67,6 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			nisn: true,
 			nama: true,
 			jenisKelamin: true,
-			waliAsuhNama: true,
 			waliId: true
 		},
 		with: {
@@ -212,7 +210,6 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			nama: murid.nama,
 			jenisKelamin: murid.jenisKelamin,
 			wali: murid.wali?.nama ?? null,
-			waliAsuh: murid.waliAsuhNama ?? null,
 			nilaiTerisi: nilai.terisi,
 			nilaiDiharapkan: mapelIds.length,
 			mapelKosong: mapelTerisiPerMurid.get(murid.id) ?? 0,
@@ -269,8 +266,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			semester: kelas.semester?.nama ?? null,
 			tahunAjaran: kelas.tahunAjaran?.nama ?? null,
 			waliKelas: kelas.waliKelas?.nama ?? null,
-			waliKelasNip: kelas.waliKelas?.nip ?? null,
-			waliAsuh: kelas.waliAsuh?.nama ?? null
+			waliKelasNip: kelas.waliKelas?.nip ?? null
 		},
 		ringkasan: {
 			jumlahMurid: daftarMurid.length,

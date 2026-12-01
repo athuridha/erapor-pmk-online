@@ -74,8 +74,7 @@
 	const canManage = $derived.by(() => data.tableReady);
 	// Guru/wali hanya boleh mengelola kelas wali + kelas diampu (dari server).
 	const canEdit = $derived.by(() => {
-		const u = page.data.user as { type?: string } | null | undefined;
-		if (u?.type === 'wali_asuh') return false;
+		if (!page.data.user) return false;
 		// Mode semua kelas: kelas dipilih di form, izin dicek server per kelas.
 		if (data.semuaKelas) return true;
 		return data.kelasId != null && data.bisaKelolaKelasIds.includes(data.kelasId);

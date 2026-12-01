@@ -115,18 +115,14 @@ export async function mergeAccountInto(keepUserId: number, deleteUserId: number)
 
 /**
  * Delete a pegawai record only when nothing references it anymore (no kelas
- * wali/asuh, no auth account, no sekolah kepala sekolah). Returns whether
+ * wali, no auth account, no sekolah kepala sekolah). Returns whether
  * the record was deleted.
  */
 export async function deletePegawaiIfOrphaned(pegawaiId: number): Promise<boolean> {
-	const [kelasWaliRef, kelasAsuhRef, authRef, sekolahRef] = await Promise.all([
+	const [kelasWaliRef, authRef, sekolahRef] = await Promise.all([
 		db.query.tableKelas.findFirst({
 			columns: { id: true },
 			where: eq(tableKelas.waliKelasId, pegawaiId)
-		}),
-		db.query.tableKelas.findFirst({
-			columns: { id: true },
-			where: eq(tableKelas.waliAsuhId, pegawaiId)
 		}),
 		db.query.tableAuthUser.findFirst({
 			columns: { id: true },
@@ -137,7 +133,7 @@ export async function deletePegawaiIfOrphaned(pegawaiId: number): Promise<boolea
 			where: eq(tableSekolah.kepalaSekolahId, pegawaiId)
 		})
 	]);
-	if (kelasWaliRef || kelasAsuhRef || authRef || sekolahRef) return false;
+	if (kelasWaliRef || authRef || sekolahRef) return false;
 	await db.delete(tablePegawai).where(eq(tablePegawai.id, pegawaiId));
 	return true;
 }
@@ -145,7 +141,7 @@ export async function deletePegawaiIfOrphaned(pegawaiId: number): Promise<boolea
 const GURU_TYPES_TO_MERGE: Array<AuthUser['type']> = ['wali_kelas', 'user'];
 
 /**
- * Arahkan referensi pegawai (wali kelas, wali asuh, kepala sekolah) dari satu
+ * Arahkan referensi pegawai (wali kelas, kepala sekolah) dari satu
  * record ke record lain supaya record lama bisa dihapus.
  *
  * Hanya baris milik `sekolahId` yang dipindah supaya deployment multi-sekolah
@@ -161,10 +157,6 @@ export async function repointPegawaiReferences(
 		.update(tableKelas)
 		.set({ waliKelasId: toPegawaiId })
 		.where(and(eq(tableKelas.waliKelasId, fromPegawaiId), eq(tableKelas.sekolahId, sekolahId)));
-	await db
-		.update(tableKelas)
-		.set({ waliAsuhId: toPegawaiId })
-		.where(and(eq(tableKelas.waliAsuhId, fromPegawaiId), eq(tableKelas.sekolahId, sekolahId)));
 	await db
 		.update(tableSekolah)
 		.set({ kepalaSekolahId: toPegawaiId })

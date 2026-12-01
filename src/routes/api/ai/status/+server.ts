@@ -1,7 +1,7 @@
 import { getAiSettings, ADMIN_TYPES } from '$lib/server/ai';
 import { json } from '@sveltejs/kit';
 
-const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas', 'wali_asuh'];
+const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas'];
 
 export const GET = async ({ locals }) => {
 	const user = locals.user;

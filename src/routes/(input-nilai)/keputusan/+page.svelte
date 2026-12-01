@@ -39,7 +39,6 @@
 
 	const canEdit = $derived.by(() => {
 		const u = page.data.user as { type?: string; ownKelasIds?: number[] } | null | undefined;
-		if (u?.type === 'wali_asuh') return false;
 		// Guru merangkap wali kelas: boleh menyunting di kelas yang diwalikan.
 		if (u?.type === 'user') {
 			return kelasAktif?.id != null && (u.ownKelasIds ?? []).includes(kelasAktif.id);

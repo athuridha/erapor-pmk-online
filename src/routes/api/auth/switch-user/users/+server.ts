@@ -61,7 +61,6 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		admin: 'Admin',
 		kepala_sekolah: 'Kepala Sekolah',
 		wali_kelas: 'Wali Kelas',
-		wali_asuh: 'Wali Asuh',
 		pembina_eskul: 'Pembina Eskul',
 		user: 'Guru'
 	};

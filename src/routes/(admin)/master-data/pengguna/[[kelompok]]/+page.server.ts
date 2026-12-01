@@ -124,12 +124,12 @@ const KELOMPOK = {
 		judul: 'Semua',
 		deskripsi:
 			'Seluruh akun pengguna sekolah: guru, wali kelas, pembina eskul, admin, dan kepala sekolah.',
-		types: ['user', 'wali_kelas', 'wali_asuh', 'pembina_eskul', 'admin', 'kepala_sekolah']
+		types: ['user', 'wali_kelas', 'pembina_eskul', 'admin', 'kepala_sekolah']
 	},
 	guru: {
 		judul: 'Guru',
-		deskripsi: 'Akun guru pengajar, wali kelas, dan wali asuh (termasuk guru multi-role).',
-		types: ['user', 'wali_kelas', 'wali_asuh']
+		deskripsi: 'Akun guru pengajar dan wali kelas (termasuk guru multi-role).',
+		types: ['user', 'wali_kelas']
 	},
 	operator: {
 		judul: 'Operator',
@@ -144,7 +144,7 @@ const KELOMPOK = {
 	}
 } as const;
 
-const GURU_TYPES = ['user', 'wali_kelas', 'wali_asuh'] as const;
+const GURU_TYPES = ['user', 'wali_kelas'] as const;
 
 type KunciKelompok = keyof typeof KELOMPOK;
 
@@ -164,8 +164,6 @@ function labelRole(role: string): string {
 			return 'Kepala Sekolah';
 		case 'wali_kelas':
 			return 'Wali Kelas';
-		case 'wali_asuh':
-			return 'Wali Asuh';
 		case 'pembina_eskul':
 			return 'Pembina Eskul';
 		case 'operator':

@@ -115,13 +115,18 @@ export async function ensureDataCleanup() {
 	);
 
 	await run(
+		'migrate legacy wali_asuh accounts to user',
+		`UPDATE auth_user SET type = 'user' WHERE type = 'wali_asuh'`
+	);
+
+	await run(
 		'delete uji pegawai',
 		`DELETE FROM pegawai
 		 WHERE (nama LIKE 'TESTQA%' OR trim(nama) = 'Guru Uji')
 		   AND NOT EXISTS (SELECT 1 FROM auth_user WHERE auth_user.pegawai_id = pegawai.id)
 		   AND NOT EXISTS (
 		     SELECT 1 FROM kelas
-		     WHERE kelas.wali_kelas_id = pegawai.id OR kelas.wali_asuh_id = pegawai.id
+		     WHERE kelas.wali_kelas_id = pegawai.id
 		   )
 		   AND NOT EXISTS (SELECT 1 FROM sekolah WHERE sekolah.kepala_sekolah_id = pegawai.id)
 		   AND NOT EXISTS (SELECT 1 FROM mata_pelajaran WHERE mata_pelajaran.pengampu_id = pegawai.id)

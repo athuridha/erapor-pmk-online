@@ -331,6 +331,6 @@ export async function ensurePegawaiConsolidation() {
 		// hours), keep the kepala_sekolah account and merge the rest.
 		await mergeAccountsUnderKepalaSekolah();
 	} catch (err) {
-		console.warn('[pengguna] Failed to ensure wali_kelas/wali_asuh users:', err);
+		console.warn('[pengguna] Failed to ensure wali_kelas users:', err);
 	}
 }

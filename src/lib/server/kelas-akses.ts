@@ -1,12 +1,10 @@
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import db from './db';
 import {
 	tableAuthUserKelas,
 	tableAuthUserMataPelajaran,
 	tableKelas,
-	tableMurid,
-	tableMataPelajaran,
-	tablePegawai
+	tableMataPelajaran
 } from './db/schema';
 import { isAdminUser } from '../../routes/pengguna/permissions';
 
@@ -99,26 +97,6 @@ export async function canAccessKelas(
 				eq(tableAuthUserKelas.kelasId, kelasId)
 			)
 		}));
-	}
-
-	if (user.type === 'wali_asuh') {
-		if (!user.pegawaiId) return false;
-		const peg = await db.query.tablePegawai.findFirst({
-			columns: { nama: true },
-			where: eq(tablePegawai.id, user.pegawaiId)
-		});
-		if (!peg?.nama) return false;
-		const namaLower = peg.nama.trim().toLowerCase();
-		const rows = await db
-			.selectDistinct({ kelasId: tableMurid.kelasId })
-			.from(tableMurid)
-			.where(
-				and(
-					sql`LOWER(trim(${tableMurid.waliAsuhNama})) = ${namaLower}`,
-					eq(tableMurid.kelasId, kelasId)
-				)
-			);
-		return rows.length > 0;
 	}
 
 	if (user.type === 'user') {
@@ -243,7 +221,6 @@ export async function kelasKontenSet(
  * - Tanpa param valid → kelasAktif (perilaku lama).
  * - Admin/kepala sekolah → kelas mana pun dalam sekolah.
  * - Guru ('user'/'wali_kelas') → hanya kelas wali ∪ kelas diampu.
- * - Wali asuh → tetap kelasAktif (kategori tidak relevan saat ini).
  */
 export async function resolveKelasKonten(
 	user: NonNullable<App.Locals['user']> | null | undefined,

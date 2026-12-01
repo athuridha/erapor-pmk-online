@@ -25,7 +25,7 @@ export interface RingkasanKelasRow {
 	nama: string;
 	fase: string | null;
 	waliKelas: string | null;
-	waliAsuh: string | null;
+	waliKelasNip: string | null;
 	jumlahMurid: number;
 	jumlahLakiLaki: number;
 	jumlahPerempuan: number;
@@ -75,7 +75,7 @@ export async function getRingkasanKelas(
 
 	const kelasRows = await db.query.tableKelas.findMany({
 		where: kelasWhere,
-		columns: { id: true, nama: true, fase: true, waliKelasId: true, waliAsuhId: true }
+		columns: { id: true, nama: true, fase: true, waliKelasId: true }
 	});
 
 	const ringkasan: RingkasanKelasTotal = {
@@ -142,7 +142,6 @@ export async function getRingkasanKelas(
 		...new Set(
 			[
 				...kelasRows.map((kelas) => kelas.waliKelasId),
-				...kelasRows.map((kelas) => kelas.waliAsuhId),
 				...authUsers.map((user) => user.pegawaiId)
 			].filter((value): value is number => typeof value === 'number')
 		)
@@ -150,7 +149,7 @@ export async function getRingkasanKelas(
 	const pegawaiRows = pegawaiIds.length
 		? await db.query.tablePegawai.findMany({
 				where: inArray(tablePegawai.id, pegawaiIds),
-				columns: { id: true, nama: true }
+				columns: { id: true, nama: true, nip: true }
 			})
 		: [];
 	const pegawaiMap = new Map(pegawaiRows.map((pegawai) => [pegawai.id, pegawai]));
@@ -239,12 +238,13 @@ export async function getRingkasanKelas(
 			const persenNilai = hitungPersen(nilai.terisi, expected);
 			const rataNilai = nilai.adaNilai > 0 ? nilai.jumlahNilai / nilai.adaNilai : null;
 
+			const waliRow = kelas.waliKelasId ? pegawaiMap.get(kelas.waliKelasId) : undefined;
 			return {
 				id: kelas.id,
 				nama: kelas.nama,
 				fase: kelas.fase,
-				waliKelas: kelas.waliKelasId ? (pegawaiMap.get(kelas.waliKelasId)?.nama ?? null) : null,
-				waliAsuh: kelas.waliAsuhId ? (pegawaiMap.get(kelas.waliAsuhId)?.nama ?? null) : null,
+				waliKelas: waliRow?.nama ?? null,
+				waliKelasNip: waliRow?.nip || null,
 				jumlahMurid: murid.total,
 				jumlahLakiLaki: murid.lakiLaki,
 				jumlahPerempuan: murid.perempuan,

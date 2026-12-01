@@ -1,7 +1,7 @@
 import db from '$lib/server/db';
 import { redirect } from '@sveltejs/kit';
 import { resolveSekolahAcademicContext, type AcademicContext } from '$lib/server/db/academic';
-import { tableMurid, tablePegawai, tableAuthUserKelas, tableKelas } from '$lib/server/db/schema';
+import { tableMurid, tableAuthUserKelas, tableKelas } from '$lib/server/db/schema';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { isAdminUser } from '../../routes/pengguna/permissions';
 
@@ -36,7 +36,6 @@ type MuridColumn = {
 	nama: true;
 	nis: true;
 	nisn: true;
-	waliAsuhNama: true;
 };
 
 /**
@@ -55,7 +54,7 @@ export async function getKelasContextForUser(
 	if (!Number.isInteger(muridId)) return { hasAccess: false };
 
 	const student = await db.query.tableMurid.findFirst({
-		columns: { id: true, kelasId: true, waliAsuhNama: true },
+		columns: { id: true, kelasId: true },
 		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 	});
 	if (!student) return { hasAccess: false };
@@ -76,19 +75,6 @@ export async function getKelasContextForUser(
 			where: eq(tableKelas.id, kelasId)
 		});
 		if (kelasRow?.waliKelasId === user.pegawaiId) return { hasAccess: true };
-	}
-	if (user.type === 'wali_asuh' && user.pegawaiId) {
-		const peg = await db.query.tablePegawai.findFirst({
-			columns: { nama: true },
-			where: eq(tablePegawai.id, user.pegawaiId)
-		});
-		if (
-			peg?.nama &&
-			student.waliAsuhNama &&
-			student.waliAsuhNama.toLowerCase() === peg.nama.toLowerCase()
-		) {
-			return { hasAccess: true };
-		}
 	}
 	if (user.type === 'user' && user.id) {
 		const directAccess = await db.query.tableAuthUserKelas.findFirst({
@@ -131,7 +117,6 @@ export async function fetchMuridList(
 			nama: string;
 			nis: string | null;
 			nisn: string | null;
-			waliAsuhNama: string | null;
 		}>;
 	const filter = and(
 		eq(tableMurid.sekolahId, sekolahId),
@@ -142,8 +127,7 @@ export async function fetchMuridList(
 			id: true,
 			nama: true,
 			nis: true,
-			nisn: true,
-			waliAsuhNama: true
+			nisn: true
 		} satisfies MuridColumn,
 		where: filter,
 		orderBy: asc(tableMurid.nama)
@@ -153,7 +137,6 @@ export async function fetchMuridList(
 			nama: string;
 			nis: string | null;
 			nisn: string | null;
-			waliAsuhNama: string | null;
 		}>
 	>;
 }

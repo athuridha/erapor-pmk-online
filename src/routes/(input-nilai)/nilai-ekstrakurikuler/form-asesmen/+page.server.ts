@@ -39,14 +39,9 @@ function sanitizeRedirect(value: string | null | undefined) {
 }
 
 export async function load({ parent, url, depends, locals }) {
-	// Permission check: Allow admin, wali_kelas, wali_asuh, pembina_eskul, and users with input_nilai_nilai_ekstrakurikuler
+	// Permission check: Allow admin, wali_kelas, pembina_eskul, and users with input_nilai_nilai_ekstrakurikuler
 	const userType = (locals.user as { type?: string } | null)?.type;
-	if (
-		!isAdminUser(locals.user) &&
-		userType !== 'wali_kelas' &&
-		userType !== 'wali_asuh' &&
-		userType !== 'pembina_eskul'
-	) {
+	if (!isAdminUser(locals.user) && userType !== 'wali_kelas' && userType !== 'pembina_eskul') {
 		authority('input_nilai_nilai_ekstrakurikuler');
 	}
 	const sekolahId = locals.sekolah?.id;
@@ -171,14 +166,9 @@ export async function load({ parent, url, depends, locals }) {
 
 export const actions = {
 	save: async ({ request, locals }) => {
-		// Permission check: Allow admin, wali_kelas, wali_asuh, pembina_eskul, and users with input_nilai_nilai_ekstrakurikuler
+		// Permission check: Allow admin, wali_kelas, pembina_eskul, and users with input_nilai_nilai_ekstrakurikuler
 		const userType = (locals.user as { type?: string } | null)?.type;
-		if (
-			!isAdminUser(locals.user) &&
-			userType !== 'wali_kelas' &&
-			userType !== 'wali_asuh' &&
-			userType !== 'pembina_eskul'
-		) {
+		if (!isAdminUser(locals.user) && userType !== 'wali_kelas' && userType !== 'pembina_eskul') {
 			authority('input_nilai_nilai_ekstrakurikuler');
 		}
 

@@ -126,8 +126,6 @@ export async function ensureCoreSchema() {
 			nama TEXT NOT NULL,
 			fase TEXT,
 			wali_kelas_id INTEGER REFERENCES pegawai(id) ON DELETE SET NULL,
-			wali_asrama_id INTEGER REFERENCES pegawai(id) ON DELETE SET NULL,
-			wali_asuh_id INTEGER REFERENCES pegawai(id) ON DELETE SET NULL,
 			rapor_kriteria_cukup INTEGER,
 			rapor_kriteria_baik INTEGER,
 			created_at TEXT NOT NULL,
@@ -202,8 +200,6 @@ export async function ensureCoreSchema() {
 			ayah_id INTEGER REFERENCES wali_murid(id),
 			wali_id INTEGER REFERENCES wali_murid(id),
 			foto TEXT,
-			wali_asuh_nama TEXT,
-			wali_asuh_nip TEXT,
 			created_at TEXT NOT NULL,
 			updated_at TEXT,
 			UNIQUE(sekolah_id, semester_id, nis)

@@ -15,7 +15,6 @@
 		nama: string;
 		jenisKelamin: string;
 		wali: string | null;
-		waliAsuh: string | null;
 		nilaiTerisi: number;
 		nilaiDiharapkan: number;
 		mapelKosong: number;
@@ -120,7 +119,7 @@
 	<section
 		class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
 	>
-		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
 			<div
 				class="rounded-xl border border-slate-200/75 bg-slate-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-800/45"
 			>
@@ -137,14 +136,6 @@
 			<div
 				class="rounded-xl border border-slate-200/75 bg-slate-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-800/45"
 			>
-				<p class="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">Wali Asuh</p>
-				<p class="mt-1 text-sm font-bold text-slate-900 dark:text-zinc-100">
-					{kelas.waliAsuh ?? 'Belum ditentukan'}
-				</p>
-			</div>
-			<div
-				class="rounded-xl border border-slate-200/75 bg-slate-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-800/45"
-			>
 				<p class="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">Murid</p>
 				<p class="mt-1 text-sm font-bold text-slate-900 dark:text-zinc-100">
 					{ringkasan.jumlahMurid}
@@ -157,10 +148,10 @@
 				class="rounded-xl border border-slate-200/75 bg-slate-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-800/45"
 			>
 				<p class="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">
-					Guru & Mata Pelajaran
+					Mata Pelajaran & Kehadiran
 				</p>
 				<p class="mt-1 text-sm font-bold text-slate-900 dark:text-zinc-100">
-					{ringkasan.jumlahGuru} guru · {ringkasan.jumlahMapel} mapel
+					{ringkasan.jumlahMapel} mata pelajaran
 				</p>
 				<p class="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
 					Sakit {ringkasan.sakit} · Izin {ringkasan.izin} · Alfa {ringkasan.alfa}
@@ -231,7 +222,6 @@
 							<th class="px-3.5 py-2.5">NIS</th>
 							<th class="px-3.5 py-2.5">L/P</th>
 							<th class="px-3.5 py-2.5">Wali Murid</th>
-							<th class="px-3.5 py-2.5">Wali Asuh</th>
 							<th class="px-3.5 py-2.5 text-right">Nilai</th>
 							<th class="px-3.5 py-2.5 text-right">Rata-rata</th>
 							<th class="px-3.5 py-2.5 text-right">S/I/A</th>
@@ -259,9 +249,6 @@
 								>
 								<td class="px-3.5 py-2.5 text-slate-600 dark:text-zinc-300">
 									{murid.wali ?? '-'}
-								</td>
-								<td class="px-3.5 py-2.5 text-slate-600 dark:text-zinc-300">
-									{murid.waliAsuh ?? '-'}
 								</td>
 								<td class="px-3.5 py-2.5 text-right text-slate-700 dark:text-zinc-300">
 									{murid.nilaiTerisi}/{murid.nilaiDiharapkan}

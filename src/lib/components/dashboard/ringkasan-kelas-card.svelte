@@ -7,7 +7,7 @@
 		fase: string | null;
 		waliKelas: string | null;
 		jumlahMurid: number;
-		jumlahGuru: number;
+		jumlahMapel: number;
 		persenNilai: number;
 		perluPerhatian: boolean;
 	}
@@ -171,7 +171,7 @@
 							<th class="px-2 py-2.5">Kelas</th>
 							<th class="px-2 py-2.5">Wali Kelas</th>
 							<th class="px-2 py-2.5 text-right">Murid</th>
-							<th class="px-2 py-2.5 text-right">Guru</th>
+							<th class="px-2 py-2.5 text-right">Mapel</th>
 							<th class="min-w-36 px-2 py-2.5">Kelengkapan Nilai</th>
 						</tr>
 					</thead>
@@ -195,7 +195,7 @@
 								<td
 									class="px-2 py-2.5 text-right font-medium text-slate-800 tabular-nums dark:text-zinc-200"
 								>
-									{kelas.jumlahGuru}
+									{kelas.jumlahMapel}
 								</td>
 								<td class="px-2 py-2.5">
 									<div class="flex items-center gap-2.5">

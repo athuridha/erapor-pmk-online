@@ -55,7 +55,6 @@
 		if (!user) return false;
 		const role = user.operatorLevel ?? user.type ?? '';
 		if (role === 'admin' || role === 'kepala_sekolah') return true;
-		if (role === 'wali_asuh') return false;
 		return (user.ownKelasIds ?? []).includes(kelasId ?? -1);
 	}
 	const canTambah = $derived(

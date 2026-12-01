@@ -18,7 +18,6 @@ export async function POST({ request, locals }) {
 		if (
 			!isAdminUser(user) &&
 			user.type !== 'wali_kelas' &&
-			user.type !== 'wali_asuh' &&
 			!isAuthorizedUser(['input_nilai_nilai_ekstrakurikuler'], user)
 		) {
 			throw error(403, 'Anda tidak memiliki izin');

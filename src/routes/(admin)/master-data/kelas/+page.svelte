@@ -1,14 +1,18 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
+	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
-	import { isAdminUser } from '../../../pengguna/permissions';
 	import { faseBadgeClass } from '$lib/components/kelas/fase';
+	import { isAdminUser } from '../../../pengguna/permissions';
 	import type { PageData } from './$types';
 
 	let { data } = $props<{ data: PageData }>();
 
 	let cariKelas = $state('');
+	let filterWali = $state<'semua' | 'terisi' | 'kosong'>('semua');
+	let kelasHapus = $state<RingkasanKelas | null>(null);
+
 	const bisaKelola = $derived(isAdminUser(page.data.user));
 
 	interface RingkasanKelas {
@@ -17,13 +21,10 @@
 		fase: string | null;
 		waliKelas: string | null;
 		waliKelasNip: string | null;
-		waliAsuh: string | null;
 		jumlahMurid: number;
 		jumlahLakiLaki: number;
 		jumlahPerempuan: number;
 		jumlahMapel: number;
-		jumlahGuru: number;
-		guru: string[];
 		nilaiTerisi: number;
 		nilaiDiharapkan: number;
 		persenNilai: number;
@@ -61,11 +62,13 @@
 		const query = cariKelas.trim().toLowerCase();
 		return daftarKelas.filter((kelas) => {
 			if (filterFase && normFase(kelas.fase) !== filterFase) return false;
+			if (filterWali === 'terisi' && !kelas.waliKelas) return false;
+			if (filterWali === 'kosong' && kelas.waliKelas) return false;
 			if (!query) return true;
 			return (
 				kelas.nama.toLowerCase().includes(query) ||
 				(kelas.waliKelas ?? '').toLowerCase().includes(query) ||
-				kelas.guru.some((nama) => nama.toLowerCase().includes(query))
+				(kelas.waliKelasNip ?? '').toLowerCase().includes(query)
 			);
 		});
 	});
@@ -96,6 +99,10 @@
 		const query = params.toString();
 		goto(`/master-data/kelas${query ? `?${query}` : ''}`, { invalidateAll: true });
 	}
+
+	const hapusTerhalang = $derived(
+		kelasHapus != null && (kelasHapus.jumlahMurid > 0 || kelasHapus.jumlahMapel > 0)
+	);
 </script>
 
 <div class="space-y-5">
@@ -104,9 +111,12 @@
 	>
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 			<div>
-				<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">Kelas</h1>
+				<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+					Data Kelas
+				</h1>
 				<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
-					Ringkasan rombel, wali kelas, pengampu mapel, presensi, dan kelengkapan nilai sumatif.
+					Kelola rombongan belajar (rombel), fase, wali kelas, siswa, mata pelajaran, dan progres
+					nilai.
 				</p>
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
@@ -117,7 +127,7 @@
 						<span aria-hidden="true" class="text-blue-600 dark:text-blue-400">
 							<Icon name="calendar" class="h-3.5 w-3.5" />
 						</span>
-						<span>{semesterTerpilih.nama}</span>
+						<span>{semesterTerpilih.nama} · {semesterTerpilih.tahunAjaran}</span>
 					</span>
 				{/if}
 				{#if bisaKelola}
@@ -148,17 +158,32 @@
 		{/if}
 
 		<div
-			class="mt-4 grid grid-cols-2 divide-y divide-slate-200 rounded-xl border border-slate-200/80 bg-slate-50/70 sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0 dark:border-zinc-800 dark:bg-zinc-800/40 dark:divide-zinc-800"
+			class="mt-4 grid grid-cols-2 divide-y divide-slate-200 rounded-xl border border-slate-200/80 bg-slate-50/70 sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0 dark:border-zinc-800 dark:bg-zinc-800/40 dark:divide-zinc-800"
 		>
 			<div class="px-3.5 py-2.5">
-				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Kelas</div>
+				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Rombel</div>
 				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
 					{ringkasan?.totalKelas ?? 0}
 				</div>
-				<div class="text-[11px] text-slate-500 dark:text-zinc-400">rombel aktif</div>
+				<div class="text-[11px] text-slate-500 dark:text-zinc-400">kelas terdaftar</div>
 			</div>
 			<div class="px-3.5 py-2.5">
-				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Murid</div>
+				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Wali Kelas</div>
+				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
+					{ringkasan?.waliTerisi ?? 0}/{ringkasan?.totalKelas ?? 0}
+				</div>
+				<div
+					class="text-[11px] {(ringkasan?.tanpaWali ?? 0) > 0
+						? 'font-medium text-amber-600 dark:text-amber-400'
+						: 'text-slate-500 dark:text-zinc-400'}"
+				>
+					{(ringkasan?.tanpaWali ?? 0) > 0
+						? `${ringkasan?.tanpaWali} belum diatur`
+						: 'semua terisi'}
+				</div>
+			</div>
+			<div class="px-3.5 py-2.5">
+				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Siswa</div>
 				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
 					{ringkasan?.totalMurid ?? 0}
 				</div>
@@ -167,32 +192,28 @@
 				</div>
 			</div>
 			<div class="px-3.5 py-2.5">
-				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Guru</div>
+				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Mata Pelajaran</div>
 				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
-					{ringkasan?.totalGuru ?? 0}
+					{ringkasan?.rataMapel ?? 0}
 				</div>
-				<div class="text-[11px] text-slate-500 dark:text-zinc-400">pengampu unik</div>
+				<div class="text-[11px] text-slate-500 dark:text-zinc-400">rata-rata per kelas</div>
 			</div>
-			<div class="px-3.5 py-2.5">
-				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Mapel</div>
-				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
-					{ringkasan?.totalMapel ?? 0}
+			<div class="col-span-2 px-3.5 py-2.5 sm:col-span-1">
+				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+					Kelengkapan Nilai
 				</div>
-				<div class="text-[11px] text-slate-500 dark:text-zinc-400">baris mapel x kelas</div>
-			</div>
-			<div class="px-3.5 py-2.5">
-				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Sakit</div>
 				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
-					{ringkasan?.sakit ?? 0}
+					{ringkasan?.persenNilai ?? 0}%
 				</div>
-				<div class="text-[11px] text-slate-500 dark:text-zinc-400">total catatan</div>
-			</div>
-			<div class="px-3.5 py-2.5">
-				<div class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Izin / Alfa</div>
-				<div class="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-zinc-100">
-					{ringkasan?.izin ?? 0} / {ringkasan?.alfa ?? 0}
+				<div
+					class="text-[11px] {(ringkasan?.kelasPerluPerhatian ?? 0) > 0
+						? 'font-medium text-amber-600 dark:text-amber-400'
+						: 'text-slate-500 dark:text-zinc-400'}"
+				>
+					{(ringkasan?.kelasPerluPerhatian ?? 0) > 0
+						? `${ringkasan?.kelasPerluPerhatian} kelas < 50%`
+						: 'nilai sumatif'}
 				</div>
-				<div class="text-[11px] text-slate-500 dark:text-zinc-400">total catatan</div>
 			</div>
 		</div>
 	</section>
@@ -201,7 +222,7 @@
 		class="rounded-2xl border border-slate-200/75 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
 	>
 		<div class="border-b border-slate-200 p-4 sm:p-5 dark:border-zinc-800">
-			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 				<div class="min-w-0">
 					<label
 						for="filter-semester"
@@ -240,7 +261,7 @@
 						for="filter-fase"
 						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
 					>
-						Fase
+						Fase / Tingkat
 					</label>
 					<div class="relative">
 						<select
@@ -263,12 +284,38 @@
 					</div>
 				</div>
 
-				<div class="min-w-0 sm:col-span-2 lg:col-span-1">
+				<div class="min-w-0">
+					<label
+						for="filter-wali"
+						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+					>
+						Status Wali Kelas
+					</label>
+					<div class="relative">
+						<select
+							id="filter-wali"
+							class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+							bind:value={filterWali}
+						>
+							<option value="semua">Semua status</option>
+							<option value="terisi">Sudah ada wali kelas</option>
+							<option value="kosong">Belum ada wali kelas</option>
+						</select>
+						<span
+							aria-hidden="true"
+							class="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+						>
+							<Icon name="down" class="h-3.5 w-3.5" />
+						</span>
+					</div>
+				</div>
+
+				<div class="min-w-0">
 					<label
 						for="filter-cari"
 						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
 					>
-						Cari Kelas / Guru
+						Cari Kelas / Wali Kelas
 					</label>
 					<div
 						class="flex h-9 items-center gap-2 rounded-xl border border-[#7e8b9b] bg-white px-2.5 transition-colors focus-within:border-blue-600 dark:border-zinc-600 dark:bg-zinc-900 dark:focus-within:border-blue-400"
@@ -279,7 +326,7 @@
 						<input
 							id="filter-cari"
 							type="search"
-							placeholder="Nama kelas, wali kelas, atau guru..."
+							placeholder="Nama rombel, wali kelas, atau NIP..."
 							class="min-w-0 flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-500 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
 							bind:value={cariKelas}
 						/>
@@ -297,8 +344,8 @@
 						Tidak ada kelas yang cocok
 					</p>
 					<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
-						{#if cariKelas || filterFase}
-							Ubah filter fase atau kata kunci pencarian untuk menampilkan rombel.
+						{#if cariKelas || filterFase || filterWali !== 'semua'}
+							Ubah filter atau kata kunci pencarian untuk menampilkan rombel.
 						{:else}
 							Belum ada kelas terdaftar pada semester ini.
 						{/if}
@@ -328,25 +375,55 @@
 											</span>
 										{/if}
 									</div>
-									<p class="mt-0.5 text-[11px] text-slate-600 dark:text-zinc-400">
-										Wali: {kelas.waliKelas ?? 'Belum ditentukan'}
+									<p class="mt-1 text-xs text-slate-700 dark:text-zinc-300">
+										{#if kelas.waliKelas}
+											<span class="font-medium">{kelas.waliKelas}</span>
+											{#if kelas.waliKelasNip}
+												<span class="text-[11px] text-slate-500 dark:text-zinc-400">
+													· {kelas.waliKelasNip}
+												</span>
+											{/if}
+										{:else}
+											<span class="font-medium text-amber-700 dark:text-amber-400">
+												Wali kelas belum ditentukan
+											</span>
+										{/if}
 									</p>
 								</div>
-								{#if bisaKelola}
+								<div class="flex shrink-0 items-center gap-1">
 									<a
-										class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 dark:border-zinc-700 dark:text-zinc-300"
-										href="/master-data/kelas/form/{kelas.id}"
-										title="Edit kelas {kelas.nama}"
-										aria-label="Edit kelas {kelas.nama}"
+										class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+										href="/master-data/kelas/{kelas.id}"
+										title="Detail kelas {kelas.nama}"
+										aria-label="Detail kelas {kelas.nama}"
 									>
-										<Icon name="edit" class="h-3.5 w-3.5" />
+										<Icon name="eye" class="h-3.5 w-3.5" />
 									</a>
-								{/if}
+									{#if bisaKelola}
+										<a
+											class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+											href="/master-data/kelas/form/{kelas.id}"
+											title="Edit kelas {kelas.nama}"
+											aria-label="Edit kelas {kelas.nama}"
+										>
+											<Icon name="edit" class="h-3.5 w-3.5" />
+										</a>
+										<button
+											type="button"
+											class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 text-rose-600 transition-colors hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40"
+											onclick={() => (kelasHapus = kelas)}
+											title="Hapus kelas {kelas.nama}"
+											aria-label="Hapus kelas {kelas.nama}"
+										>
+											<Icon name="del" class="h-3.5 w-3.5" />
+										</button>
+									{/if}
+								</div>
 							</div>
 							<div class="mt-2.5 grid grid-cols-3 gap-2 text-center">
 								<div class="rounded-lg bg-slate-50 px-2 py-1.5 dark:bg-zinc-800/60">
 									<p class="text-[10px] font-semibold text-slate-500 uppercase dark:text-zinc-400">
-										Murid
+										Siswa
 									</p>
 									<p class="text-sm font-bold text-slate-900 tabular-nums dark:text-zinc-100">
 										{kelas.jumlahMurid}
@@ -380,19 +457,18 @@
 				<div
 					class="hidden overflow-x-auto rounded-xl border border-slate-200/80 lg:block dark:border-zinc-800"
 				>
-					<table class="w-full min-w-[760px] border-collapse text-left text-sm">
+					<table class="w-full min-w-[740px] border-collapse text-left text-sm">
 						<thead
 							class="border-b border-slate-200 bg-slate-50/75 text-xs font-semibold text-slate-600 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300"
 						>
 							<tr>
-								<th class="px-3.5 py-2.5">Kelas</th>
+								<th class="px-3.5 py-2.5">Kelas / Rombel</th>
 								<th class="px-3.5 py-2.5">Wali Kelas</th>
-								<th class="px-3.5 py-2.5 text-right">Murid</th>
-								<th class="px-3.5 py-2.5 text-right">Guru</th>
+								<th class="px-3.5 py-2.5 text-right">Siswa</th>
 								<th class="px-3.5 py-2.5 text-right">Mapel</th>
 								<th class="min-w-44 px-3.5 py-2.5">Kelengkapan Nilai</th>
-								<th class="px-3.5 py-2.5 text-right">Rata-rata</th>
-								<th class="px-3.5 py-2.5 text-right">Sakit / Izin / Alfa</th>
+								<th class="px-3.5 py-2.5 text-right">Kehadiran (S/I/A)</th>
+								<th class="px-3.5 py-2.5 text-right">Aksi</th>
 							</tr>
 						</thead>
 						<tbody class="divide-y divide-slate-200/70 dark:divide-zinc-800">
@@ -408,16 +484,6 @@
 											>
 												{kelas.nama}
 											</a>
-											{#if bisaKelola}
-												<a
-													class="inline-flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-blue-600 dark:text-zinc-400 dark:hover:bg-zinc-800"
-													href="/master-data/kelas/form/{kelas.id}"
-													title="Edit kelas {kelas.nama}"
-													aria-label="Edit kelas {kelas.nama}"
-												>
-													<Icon name="edit" class="h-3.5 w-3.5" />
-												</a>
-											{/if}
 											{#if faseLabel}
 												<span
 													class={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${faseBadgeClass(faseLabel)}`}
@@ -432,14 +498,23 @@
 											<div class="text-xs font-medium text-slate-900 dark:text-zinc-100">
 												{kelas.waliKelas}
 											</div>
-											{#if kelas.waliAsuh}
-												<div class="text-[11px] text-slate-500 dark:text-zinc-400">
-													Wali asuh: {kelas.waliAsuh}
+											{#if kelas.waliKelasNip}
+												<div class="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
+													{kelas.waliKelasNip}
 												</div>
 											{/if}
-										{:else}
-											<span class="text-xs text-slate-500 dark:text-zinc-400">Belum ditentukan</span
+										{:else if bisaKelola}
+											<a
+												href="/master-data/kelas/form/{kelas.id}"
+												class="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950/80"
 											>
+												<span>Belum ditentukan</span>
+												<Icon name="edit" class="h-3 w-3" />
+											</a>
+										{:else}
+											<span class="text-xs text-slate-500 dark:text-zinc-400">
+												Belum ditentukan
+											</span>
 										{/if}
 									</td>
 									<td class="px-3.5 py-3 text-right">
@@ -454,23 +529,8 @@
 											{kelas.jumlahLakiLaki} L / {kelas.jumlahPerempuan} P
 										</div>
 									</td>
-									<td class="px-3.5 py-3 text-right">
-										<div
-											class="text-xs font-semibold text-slate-900 tabular-nums dark:text-zinc-100"
-										>
-											{kelas.jumlahGuru}
-										</div>
-										{#if kelas.guru.length > 0}
-											<div
-												class="ml-auto max-w-44 truncate text-[11px] text-slate-500 dark:text-zinc-400"
-												title={kelas.guru.join(', ')}
-											>
-												{kelas.guru.join(', ')}
-											</div>
-										{/if}
-									</td>
 									<td
-										class="px-3.5 py-3 text-right text-xs font-medium text-slate-800 tabular-nums dark:text-zinc-200"
+										class="px-3.5 py-3 text-right text-xs font-semibold text-slate-800 tabular-nums dark:text-zinc-200"
 									>
 										{kelas.jumlahMapel}
 									</td>
@@ -508,21 +568,43 @@
 											</span>
 										</div>
 									</td>
-									<td class="px-3.5 py-3 text-right text-xs tabular-nums">
-										{#if kelas.rataNilai != null}
-											<span class="font-semibold text-slate-900 dark:text-zinc-100">
-												{kelas.rataNilai}
-											</span>
-										{:else}
-											<span class="text-slate-500 dark:text-zinc-400">-</span>
-										{/if}
-									</td>
 									<td class="px-3.5 py-3 text-right">
 										<div class="text-xs font-medium text-slate-800 tabular-nums dark:text-zinc-200">
 											{kelas.sakit} / {kelas.izin} / {kelas.alfa}
 										</div>
 										<div class="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
-											{kelas.muridDenganPresensi} murid punya data
+											{kelas.muridDenganPresensi} siswa tercatat
+										</div>
+									</td>
+									<td class="px-3.5 py-3 text-right">
+										<div class="inline-flex items-center justify-end gap-1">
+											<a
+												class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+												href="/master-data/kelas/{kelas.id}"
+												title="Detail kelas {kelas.nama}"
+												aria-label="Detail kelas {kelas.nama}"
+											>
+												<Icon name="eye" class="h-3.5 w-3.5" />
+											</a>
+											{#if bisaKelola}
+												<a
+													class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-blue-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-blue-400"
+													href="/master-data/kelas/form/{kelas.id}"
+													title="Edit kelas {kelas.nama}"
+													aria-label="Edit kelas {kelas.nama}"
+												>
+													<Icon name="edit" class="h-3.5 w-3.5" />
+												</a>
+												<button
+													type="button"
+													class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 transition-colors hover:bg-rose-50 dark:border-rose-900/60 dark:bg-zinc-900 dark:text-rose-400 dark:hover:bg-rose-950/40"
+													onclick={() => (kelasHapus = kelas)}
+													title="Hapus kelas {kelas.nama}"
+													aria-label="Hapus kelas {kelas.nama}"
+												>
+													<Icon name="del" class="h-3.5 w-3.5" />
+												</button>
+											{/if}
 										</div>
 									</td>
 								</tr>
@@ -534,3 +616,96 @@
 		</div>
 	</section>
 </div>
+
+{#if kelasHapus}
+	<dialog class="modal-open modal" open>
+		<div
+			class="modal-box max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
+		>
+			<div class="flex items-start justify-between gap-3">
+				<div>
+					<h2 class="text-base font-bold text-slate-900 dark:text-zinc-100">
+						Hapus Kelas {kelasHapus.nama}?
+					</h2>
+					<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
+						Tindakan ini akan menghapus data rombel dari semester terpilih.
+					</p>
+				</div>
+				<button
+					type="button"
+					class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+					onclick={() => (kelasHapus = null)}
+					aria-label="Tutup dialog"
+				>
+					<Icon name="close" class="h-4 w-4" />
+				</button>
+			</div>
+
+			{#if hapusTerhalang}
+				<div
+					class="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+				>
+					<span aria-hidden="true" class="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400">
+						<Icon name="warning" class="h-4 w-4" />
+					</span>
+					<div class="space-y-1">
+						<p class="font-semibold">Kelas belum dapat dihapus</p>
+						<p>
+							Kelas ini masih memiliki
+							{#if kelasHapus.jumlahMurid > 0 && kelasHapus.jumlahMapel > 0}
+								<strong>{kelasHapus.jumlahMurid} siswa</strong> dan
+								<strong>{kelasHapus.jumlahMapel} mata pelajaran</strong>.
+							{:else if kelasHapus.jumlahMurid > 0}
+								<strong>{kelasHapus.jumlahMurid} siswa</strong>.
+							{:else}
+								<strong>{kelasHapus.jumlahMapel} mata pelajaran</strong>.
+							{/if}
+							Pindahkan siswa atau hapus mata pelajarannya terlebih dahulu.
+						</p>
+					</div>
+				</div>
+			{/if}
+
+			<FormEnhance
+				action="?/hapus"
+				onsuccess={async () => {
+					kelasHapus = null;
+					await invalidate('app:kelas');
+				}}
+			>
+				{#snippet children({ submitting })}
+					<input type="hidden" name="id" value={kelasHapus?.id ?? ''} />
+					<div class="mt-5 flex items-center justify-end gap-2">
+						<button
+							type="button"
+							class="inline-flex h-9 items-center justify-center rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+							onclick={() => (kelasHapus = null)}
+							disabled={submitting}
+						>
+							Batal
+						</button>
+						<button
+							type="submit"
+							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+							disabled={submitting || hapusTerhalang}
+							aria-disabled={submitting || hapusTerhalang}
+							title={hapusTerhalang
+								? 'Kosongkan siswa dan mata pelajaran di kelas ini terlebih dahulu'
+								: 'Hapus kelas'}
+						>
+							{#if submitting}
+								<span class="loading loading-spinner loading-xs"></span>
+							{:else}
+								<Icon name="del" class="h-3.5 w-3.5" />
+							{/if}
+							Hapus Kelas
+						</button>
+					</div>
+				{/snippet}
+			</FormEnhance>
+		</div>
+		<form method="dialog" class="modal-backdrop">
+			<button type="button" onclick={() => (kelasHapus = null)}>Tutup</button>
+		</form>
+	</dialog>
+{/if}

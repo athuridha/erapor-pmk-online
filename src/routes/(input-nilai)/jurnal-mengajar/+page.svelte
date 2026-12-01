@@ -36,9 +36,7 @@
 		return `${hariList[d.getDay()]}, ${d.getDate()} ${bulanList[d.getMonth()]} ${d.getFullYear()}`;
 	});
 
-	const userType = $derived(page.data.user?.type ?? '');
-
-	const canEdit = $derived(userType !== 'wali_asuh');
+	const canEdit = $derived(Boolean(page.data.user));
 
 	let selectedTanggal = $derived(data.tanggal ?? '');
 
