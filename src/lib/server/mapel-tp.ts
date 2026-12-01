@@ -5,10 +5,12 @@ import {
 	tableAsesmenSumatifTujuan,
 	tableAuthUserKelas,
 	tableJurnalMengajar,
+	tableJurusan,
 	tableKelas,
 	tableMataPelajaran,
 	tableTujuanPembelajaran
 } from '$lib/server/db/schema';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { normMapelName } from '$lib/server/dapodik';
 import { kelasKontenSet } from '$lib/server/kelas-akses';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
@@ -16,7 +18,7 @@ import { ensureAgamaMapelForClasses } from '$lib/server/mapel-agama';
 import { ensurePksMapelForClasses } from '$lib/server/mapel-pks';
 import { planTpSync, tpEntryKey } from '$lib/server/tp-sync-plan';
 import { agamaMapelNames, pksMapelNames } from '$lib/statics';
-import { compareNamaKelas } from '$lib/tingkat';
+import { compareNamaKelas, normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
 import { isAdminUser } from '../../routes/pengguna/permissions';
 
@@ -25,6 +27,9 @@ export type MapelKelasDiampu = {
 	kelasId: number;
 	kelasNama: string;
 	tpCount: number;
+	tingkatLabel: string;
+	jurusanKode: string | null;
+	jurusanNama: string | null;
 };
 
 const AGAMA_NAME_SET = new Set<string>(agamaMapelNames);
@@ -102,16 +107,21 @@ export async function getKelasDiampuLainForMapel(
 		}
 	}
 
+	await ensureJurusanSchema();
+
 	const otherMapels = await db
 		.select({
 			id: tableMataPelajaran.id,
 			nama: tableMataPelajaran.nama,
 			kelasId: tableMataPelajaran.kelasId,
 			pengampuId: tableMataPelajaran.pengampuId,
-			kelasNama: tableKelas.nama
+			kelasNama: tableKelas.nama,
+			jurusanKode: tableJurusan.kode,
+			jurusanNama: tableJurusan.nama
 		})
 		.from(tableMataPelajaran)
 		.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+		.leftJoin(tableJurusan, eq(tableKelas.jurusanId, tableJurusan.id))
 		.where(
 			and(
 				ne(tableMataPelajaran.id, current.id),
@@ -176,12 +186,22 @@ export async function getKelasDiampuLainForMapel(
 	}
 
 	return dedupedMapels
-		.map((m) => ({
-			mapelId: m.id,
-			kelasId: m.kelasId,
-			kelasNama: m.kelasNama,
-			tpCount: tpCountMap.get(m.id) ?? 0
-		}))
+		.map((m) => {
+			const parsed = parseKelasKelompok(m.kelasNama);
+			const rawKode = m.jurusanKode ?? parsed.jurusan;
+			const jurusanKode = rawKode ? normalizeKodeJurusan(rawKode) : null;
+			const jurusanNama =
+				m.jurusanNama ?? (jurusanKode ? (DEFAULT_SMK_JURUSAN_MAP[jurusanKode] ?? null) : null);
+			return {
+				mapelId: m.id,
+				kelasId: m.kelasId,
+				kelasNama: m.kelasNama,
+				tpCount: tpCountMap.get(m.id) ?? 0,
+				tingkatLabel: parsed.tingkatLabel,
+				jurusanKode,
+				jurusanNama
+			};
+		})
 		.sort((a, b) => compareNamaKelas(a.kelasNama, b.kelasNama));
 }
 

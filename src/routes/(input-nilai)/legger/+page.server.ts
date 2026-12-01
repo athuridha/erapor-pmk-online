@@ -34,7 +34,14 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		sekolahNama: locals.sekolah?.nama ?? 'Sekolah',
 		bobot: { lingkup: 60, sts: 20, sas: 20 } as BobotSumatif,
 		kelasId: null as number | null,
-		kelas: null as { id: number; nama: string; fase: string | null; semesterLabel: string } | null,
+		kelas: null as {
+			id: number;
+			nama: string;
+			fase: string | null;
+			jurusanKode?: string | null;
+			jurusanNama?: string | null;
+			semesterLabel: string;
+		} | null,
 		daftarKelas: [] as OpsiKelasLegger[],
 		daftarMuridKelas: [] as OpsiMuridLegger[],
 		muridId: null as number | null,
@@ -112,6 +119,8 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		id: kelasDipilihMeta.id,
 		nama: kelasDipilihMeta.nama,
 		fase: kelasDipilihMeta.fase,
+		jurusanKode: kelasDipilihMeta.jurusanKode ?? null,
+		jurusanNama: kelasDipilihMeta.jurusanNama ?? null,
 		semesterLabel: kelasDipilihMeta.semesterLabel
 	};
 

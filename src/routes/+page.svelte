@@ -45,10 +45,17 @@
 	const activeSemesterNama = $derived(
 		(page.data as { activeSemesterNama?: string | null } | null)?.activeSemesterNama ?? null
 	);
-	const kelasAktif = $derived(page.data.kelasAktif ?? null);
+	const kelasAktif = $derived(
+		(page.data.kelasAktif as {
+			nama: string;
+			fase?: string | null;
+			jurusan?: { kode?: string | null; nama?: string | null } | null;
+		} | null) ?? null
+	);
 	const kelasAktifLabel = $derived.by(() => {
 		if (!kelasAktif) return 'Semua Kelas';
-		return kelasAktif.fase ? `${kelasAktif.nama} - ${kelasAktif.fase}` : kelasAktif.nama;
+		const base = kelasAktif.fase ? `${kelasAktif.nama} - ${kelasAktif.fase}` : kelasAktif.nama;
+		return kelasAktif.jurusan?.kode ? `${base} · ${kelasAktif.jurusan.kode}` : base;
 	});
 
 	const bellActive = $derived(data.bellActive ?? false);
@@ -260,11 +267,9 @@
 		});
 		return `${hariNama}, ${tgl} (${status})`;
 	});
-
 </script>
 
 <div class="space-y-5">
-
 	<div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
 		<div>
 			<h1

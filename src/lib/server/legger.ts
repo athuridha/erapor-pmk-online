@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	daftarKelasSekolah,
 	daftarSemester,
@@ -8,6 +9,7 @@ import {
 	type SemesterColumn
 } from '$lib/admin/rekap.server';
 import { chunk } from '$lib/server/db/chunk';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
 import {
@@ -165,6 +167,8 @@ export type LeggerMuridDetail = {
 		kelasId: number;
 		kelasNama: string;
 		fase: string | null;
+		jurusanKode?: string | null;
+		jurusanNama?: string | null;
 		waliKelas: string | null;
 	};
 	waktuPilihan: OpsiWaktuLegger[];
@@ -523,11 +527,14 @@ export async function buildLeggerMurid(params: {
 	const historyKelasIds = [...new Set(historyRows.map((r) => r.kelasId))];
 	const historyMuridIds = historyRows.map((r) => r.id);
 
+	await ensureJurusanSchema();
+
 	const [semuaSemester, kelasRows, mapelRows] = await Promise.all([
 		daftarSemester(sekolahId),
 		historyKelasIds.length
 			? db.query.tableKelas.findMany({
 					columns: { id: true, nama: true, fase: true, semesterId: true, waliKelasId: true },
+					with: { jurusan: { columns: { kode: true, nama: true } } },
 					where: inArray(tableKelas.id, historyKelasIds)
 				})
 			: Promise.resolve([]),
@@ -861,6 +868,15 @@ export async function buildLeggerMurid(params: {
 	};
 
 	const selectedKelasRow = kelasById.get(kelasId);
+	const fallbackKode = selectedKelasRow?.nama
+		? parseKelasKelompok(selectedKelasRow.nama).jurusan
+		: null;
+	const rawKode = selectedKelasRow?.jurusan?.kode ?? fallbackKode;
+	const jurusanKode = rawKode ? normalizeKodeJurusan(rawKode) : null;
+	const jurusanNama =
+		selectedKelasRow?.jurusan?.nama ??
+		(jurusanKode ? (DEFAULT_SMK_JURUSAN_MAP[jurusanKode] ?? null) : null);
+
 	const detail: LeggerMuridDetail = {
 		murid: {
 			id: selectedMurid.id,
@@ -873,6 +889,8 @@ export async function buildLeggerMurid(params: {
 			kelasId,
 			kelasNama: selectedKelasRow?.nama ?? '-',
 			fase: selectedKelasRow?.fase ?? null,
+			jurusanKode,
+			jurusanNama,
 			waliKelas: selectedKelasRow?.waliKelasId
 				? (waliById.get(selectedKelasRow.waliKelasId) ?? null)
 				: null

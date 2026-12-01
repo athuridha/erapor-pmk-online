@@ -1,15 +1,23 @@
 import { eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { queryInChunks } from '$lib/server/db/chunk';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensurePortalOrangtuaSchema } from '$lib/server/db/ensure-portal-orangtua';
-import { tableMurid, tablePortalOrangtua, tablePortalOrangtuaMurid } from '$lib/server/db/schema';
+import {
+	tableJurusan,
+	tableKelas,
+	tableMurid,
+	tablePortalOrangtua,
+	tablePortalOrangtuaMurid
+} from '$lib/server/db/schema';
 import { csvCell, defaultPortalPassword } from '$lib/server/portal-auth';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { authority } from '../../pengguna/utils.server';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ locals }) => {
 	authority('portal_orang_tua');
-	await ensurePortalOrangtuaSchema();
+	await Promise.all([ensurePortalOrangtuaSchema(), ensureJurusanSchema()]);
 	const sekolahId = locals.sekolah?.id;
 	if (!sekolahId) return new Response('Sekolah aktif belum dipilih.', { status: 400 });
 
@@ -24,23 +32,52 @@ export const GET: RequestHandler = async ({ locals }) => {
 					.select({
 						orangtuaId: tablePortalOrangtuaMurid.orangtuaId,
 						nama: tableMurid.nama,
-						nis: tableMurid.nis
+						nis: tableMurid.nis,
+						belumAdaKelas: tableMurid.belumAdaKelas,
+						kelasNama: tableKelas.nama,
+						jurusanKode: tableJurusan.kode,
+						jurusanNama: tableJurusan.nama
 					})
 					.from(tablePortalOrangtuaMurid)
 					.innerJoin(tableMurid, eq(tablePortalOrangtuaMurid.muridId, tableMurid.id))
+					.leftJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
+					.leftJoin(tableJurusan, eq(tableKelas.jurusanId, tableJurusan.id))
 					.where(inArray(tablePortalOrangtuaMurid.orangtuaId, ids))
 			)
 		: [];
 
 	const children = new Map<number, string[]>();
+	const kelasJurusan = new Map<number, string[]>();
 	for (const link of links) {
 		const list = children.get(link.orangtuaId) ?? [];
 		list.push(`${link.nama} (${link.nis})`);
 		children.set(link.orangtuaId, list);
+
+		const kjList = kelasJurusan.get(link.orangtuaId) ?? [];
+		if (link.belumAdaKelas || !link.kelasNama) {
+			kjList.push('Belum Ada Kelas');
+		} else {
+			const fallbackKode = parseKelasKelompok(link.kelasNama).jurusan;
+			const fallbackNama = fallbackKode
+				? DEFAULT_SMK_JURUSAN_MAP[normalizeKodeJurusan(fallbackKode)] || null
+				: null;
+			const resolvedJurusan =
+				link.jurusanNama || fallbackNama || link.jurusanKode || fallbackKode || null;
+			kjList.push(resolvedJurusan ? `${link.kelasNama} (${resolvedJurusan})` : link.kelasNama);
+		}
+		kelasJurusan.set(link.orangtuaId, kjList);
 	}
 
 	const lines = [
-		['Nama', 'ID Masuk (No HP / NIS)', 'Siswa', 'Kata Sandi Awal', 'Wajib Ganti Sandi', 'Status']
+		[
+			'Nama',
+			'ID Masuk (No HP / NIS)',
+			'Siswa',
+			'Kelas / Jurusan',
+			'Kata Sandi Awal',
+			'Wajib Ganti Sandi',
+			'Status'
+		]
 			.map(csvCell)
 			.join(','),
 		...accounts.map((account) =>
@@ -48,6 +85,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 				account.nama,
 				account.telepon,
 				(children.get(account.id) ?? []).join('; '),
+				(kelasJurusan.get(account.id) ?? []).join('; '),
 				defaultPortalPassword(account.telepon),
 				account.mustChangePassword ? 'Ya' : 'Tidak',
 				account.isActive ? 'Aktif' : 'Nonaktif'

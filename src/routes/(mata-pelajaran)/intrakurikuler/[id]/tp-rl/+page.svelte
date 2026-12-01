@@ -9,6 +9,7 @@
 	import GenerateTpModal from '$lib/components/tp-rl/generate-tp-modal.svelte';
 	import ImportDialog from '$lib/components/tp-rl/import-dialog.svelte';
 	import SyncTpModal from '$lib/components/tp-rl/sync-tp-modal.svelte';
+	import TargetKelasSyncPicker from '$lib/components/tp-rl/target-kelas-sync-picker.svelte';
 	import GroupDisplayRow from '$lib/components/tp-rl/group-display-row.svelte';
 	import GroupFormRow from '$lib/components/tp-rl/group-form-row.svelte';
 	import type {
@@ -200,7 +201,8 @@
 
 	const BOBOT_TOTAL = 100;
 	let isEditingBobot = $state(false);
-	let syncBobotSemuaKelas = $state(true);
+	let syncBobotSemuaKelas = $state(false);
+	let syncBobotTargetIds = $state<number[]>([]);
 	let bobotState = $state<Record<string, GroupBobotState>>({});
 	let bobotStateBeforeEditing = $state<Record<string, GroupBobotState> | null>(null);
 	let bobotDrafts = $state<Record<string, string>>({});
@@ -925,8 +927,11 @@
 			const sanitized = sanitizeBobotValue(entry.value);
 			formData.append(`bobot[${key}]`, String(sanitized));
 		}
-		if (syncBobotSemuaKelas && kelasDiampuLain.length > 0) {
+		if (syncBobotSemuaKelas && syncBobotTargetIds.length > 0) {
 			formData.append('terapkanSemuaKelas', '1');
+			for (const targetId of syncBobotTargetIds) {
+				formData.append('targetMapelIds', String(targetId));
+			}
 		}
 
 		try {
@@ -1033,21 +1038,16 @@
 		</div>
 	{/if}
 	{#if isEditingBobot && kelasDiampuLain.length > 0}
-		<label
-			class="mb-3 flex cursor-pointer items-center gap-2 rounded-xl border border-blue-200/80 bg-blue-50/70 px-3.5 py-2.5 text-xs dark:border-blue-900/60 dark:bg-blue-950/35"
-		>
-			<input
-				type="checkbox"
-				bind:checked={syncBobotSemuaKelas}
-				class="checkbox checkbox-xs cursor-pointer rounded border-slate-300 checked:border-blue-600 checked:bg-blue-600 checked:text-white dark:border-zinc-600"
+		<div class="mb-3">
+			<TargetKelasSyncPicker
+				{kelasDiampuLain}
+				currentKelasNama={data.mapel.kelas?.nama ?? ''}
+				currentJurusanKode={data.mapel.kelas?.jurusan?.kode ?? null}
+				label="Terapkan bobot ini juga ke kelas lain"
+				bind:enabled={syncBobotSemuaKelas}
+				bind:selectedIds={syncBobotTargetIds}
 			/>
-			<span class="font-semibold text-slate-800 dark:text-zinc-100">
-				Terapkan bobot ini juga ke <strong>{kelasDiampuLain.length} kelas lain</strong>
-				<span class="font-normal text-slate-600 dark:text-zinc-400">
-					({kelasDiampuLain.map((k) => k.kelasNama).join(', ')})
-				</span>
-			</span>
-		</label>
+		</div>
 	{/if}
 	<div
 		class="overflow-x-auto rounded-xl border border-slate-200/85 bg-white dark:border-zinc-800 dark:bg-zinc-900"
@@ -1093,6 +1093,8 @@
 						onFormRegistered={handleFormRegistered}
 						onSubmittingChange={handleFormSubmittingChange}
 						{kelasDiampuLain}
+						currentKelasNama={data.mapel.kelas?.nama ?? ''}
+						currentJurusanKode={data.mapel.kelas?.jurusan?.kode ?? null}
 					/>
 				{/if}
 
@@ -1113,6 +1115,8 @@
 								onFormRegistered={handleFormRegistered}
 								onSubmittingChange={handleFormSubmittingChange}
 								{kelasDiampuLain}
+								currentKelasNama={data.mapel.kelas?.nama ?? ''}
+								currentJurusanKode={data.mapel.kelas?.jurusan?.kode ?? null}
 							/>
 						{:else}
 							<GroupDisplayRow
@@ -1150,7 +1154,13 @@
 </div>
 
 {#if importDialogOpen}
-	<ImportDialog {kelasDiampuLain} onCancel={handleImportCancel} onSuccess={handleImportSuccess} />
+	<ImportDialog
+		{kelasDiampuLain}
+		currentKelasNama={data.mapel.kelas?.nama ?? ''}
+		currentJurusanKode={data.mapel.kelas?.jurusan?.kode ?? null}
+		onCancel={handleImportCancel}
+		onSuccess={handleImportSuccess}
+	/>
 {/if}
 
 {#if generateDialogOpen}
@@ -1159,6 +1169,9 @@
 		mapelName={mapelDisplayName}
 		kelasLabel={mapelKelasLabel}
 		jurusanLabel={mapelJurusanLabel}
+		currentKelasNama={data.mapel.kelas?.nama ?? ''}
+		currentJurusanKode={data.mapel.kelas?.jurusan?.kode ?? null}
+		teknikPenilaianList={data.teknikPenilaianList ?? []}
 		{kelasDiampuLain}
 		onCancel={handleGenerateCancel}
 		onSuccess={handleGenerateSuccess}
@@ -1178,6 +1191,8 @@
 	<BulkDeleteDialog
 		groups={bulkDeleteDialog.groups}
 		{kelasDiampuLain}
+		currentKelasNama={data.mapel.kelas?.nama ?? ''}
+		currentJurusanKode={data.mapel.kelas?.jurusan?.kode ?? null}
 		onCancel={closeBulkDeleteDialog}
 		onSuccess={handleBulkDeleteSuccess}
 	/>
@@ -1188,6 +1203,8 @@
 		lingkupMateri={deleteGroup.lingkupMateri}
 		ids={deleteGroup.ids}
 		{kelasDiampuLain}
+		currentKelasNama={data.mapel.kelas?.nama ?? ''}
+		currentJurusanKode={data.mapel.kelas?.jurusan?.kode ?? null}
 		onCancel={closeDeleteDialog}
 		onSuccess={handleDeleteGroupSuccess}
 	/>
@@ -1198,6 +1215,8 @@
 	currentMapelId={data.mapel.id}
 	mapelNama={data.mapel.nama}
 	mapelKelasNama={data.mapel.kelas?.nama ?? ''}
+	mapelJurusanKode={data.mapel.kelas?.jurusan?.kode ?? null}
+	mapelJurusanNama={data.mapel.kelas?.jurusan?.nama ?? null}
 	tpCount={data.tujuanPembelajaran?.length ?? 0}
 	{kelasDiampuLain}
 	onClose={() => (syncModalOpen = false)}

@@ -1,9 +1,11 @@
 import db from '$lib/server/db';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableKelas } from '$lib/server/db/schema';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { buildLeggerKelas, buildLeggerMurid } from '$lib/server/legger';
 import { loadKonfigurasiNilai } from '$lib/server/nilai-sumatif';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { and, eq } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
 import { isAuthorizedUser } from '../../../pengguna/permissions';
@@ -73,13 +75,20 @@ export async function GET({ locals, url }) {
 		return new Response('Kamu tidak memiliki akses ke kelas ini.', { status: 403 });
 	}
 
+	await ensureJurusanSchema();
+
 	const kelas = await db.query.tableKelas.findFirst({
 		columns: { id: true, nama: true },
+		with: { jurusan: { columns: { kode: true, nama: true } } },
 		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 	});
 	if (!kelas) {
 		return new Response('Kelas tidak ditemukan', { status: 400 });
 	}
+	const fallbackKode = parseKelasKelompok(kelas.nama).jurusan;
+	const kelasJurusanNama =
+		kelas.jurusan?.nama ??
+		(fallbackKode ? (DEFAULT_SMK_JURUSAN_MAP[normalizeKodeJurusan(fallbackKode)] ?? null) : null);
 
 	await ensureAsesmenSumatifSchema();
 	const konfigurasi = await loadKonfigurasiNilai(sekolahId);
@@ -117,7 +126,7 @@ export async function GET({ locals, url }) {
 
 		worksheet.addRow([`LEGER NILAI MURID - ${detail.murid.nama.toUpperCase()}`]);
 		worksheet.addRow([
-			`NIS / NISN: ${detail.murid.nis || '-'} / ${detail.murid.nisn || '-'}   |   Kelas Acuan: ${detail.murid.kelasNama}`
+			`NIS / NISN: ${detail.murid.nis || '-'} / ${detail.murid.nisn || '-'}   |   Kelas Acuan: ${detail.murid.kelasNama}${detail.murid.jurusanNama ? `   |   Jurusan: ${detail.murid.jurusanNama}` : ''}`
 		]);
 		worksheet.addRow([]);
 		worksheet.addRow(['No', 'Mata Pelajaran', 'Kelompok', ...semesterCols, 'Rata-rata']);
@@ -206,7 +215,7 @@ export async function GET({ locals, url }) {
 	const worksheet = workbook.addWorksheet('Legger Kelas');
 
 	worksheet.addRow([`LEGER NILAI KELAS - ${kelas.nama}`]);
-	worksheet.addRow([]);
+	worksheet.addRow([kelasJurusanNama ? `Jurusan: ${kelasJurusanNama}` : '']);
 	worksheet.addRow(['No', 'NISN', 'Nama Murid', ...kolom.map((col) => col.nama), 'Rata-rata']);
 
 	for (const [index, row] of baris.entries()) {
@@ -225,6 +234,13 @@ export async function GET({ locals, url }) {
 	titleRow.font = { bold: true, size: 14 };
 	titleRow.alignment = { horizontal: 'center', vertical: 'middle' };
 	if (totalCols > 1) ws.mergeCells(`A1:${colLetter(totalCols)}1`);
+
+	if (kelasJurusanNama) {
+		const subRow = ws.getRow(2);
+		subRow.font = { size: 10 };
+		subRow.alignment = { horizontal: 'center', vertical: 'middle' };
+		if (totalCols > 1) ws.mergeCells(`A2:${colLetter(totalCols)}2`);
+	}
 
 	const headerRow = ws.getRow(3);
 	headerRow.font = { bold: true };

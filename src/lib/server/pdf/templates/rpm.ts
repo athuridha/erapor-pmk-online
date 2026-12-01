@@ -6,6 +6,7 @@ export interface RpmPrintData {
 	};
 	mapelNama: string;
 	kelasLabel: string;
+	jurusan?: string | null;
 	fase: string | null;
 	karakteristik: string;
 	lingkupMateri: string;
@@ -358,6 +359,15 @@ ol.rp-list li {
 					<td class="c">:</td>
 					<td>${val(d.kelasLabel)}</td>
 				</tr>
+				${
+					d.jurusan?.trim()
+						? `<tr>
+					<td class="k">Jurusan</td>
+					<td class="c">:</td>
+					<td>${val(d.jurusan)}</td>
+				</tr>`
+						: ''
+				}
 				<tr>
 					<td class="k">Mata Pelajaran</td>
 					<td class="c">:</td>

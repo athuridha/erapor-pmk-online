@@ -1,5 +1,6 @@
 import db from '$lib/server/db/index.js';
-import { tableKelas, tableMurid } from '$lib/server/db/schema.js';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
+import { tableJurusan, tableKelas, tableMurid } from '$lib/server/db/schema.js';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { buildKelasContext } from '$lib/server/route-utils';
@@ -33,6 +34,7 @@ function faseKeAngka(fase: string | null | undefined): number | null {
 
 export async function load({ locals, url, depends, parent }) {
 	depends('app:murid');
+	await ensureJurusanSchema();
 	const search = url.searchParams.get('q');
 	const parentData = await parent();
 	const { sekolahId, kelasId, kelasIds, academicContext } = await buildKelasContext(
@@ -43,28 +45,40 @@ export async function load({ locals, url, depends, parent }) {
 
 	// Target classes for bulk move, grouped by semester in the UI. Only classes
 	// in the same semester as the selected students are accepted by the action.
-	const kelasTujuan = sekolahId
-		? (
-				await db.query.tableKelas.findMany({
-					columns: { id: true, nama: true, fase: true, semesterId: true },
-					with: {
-						semester: {
-							columns: { id: true, nama: true },
-							with: { tahunAjaran: { columns: { nama: true } } }
-						}
-					},
-					where: eq(tableKelas.sekolahId, sekolahId),
-					orderBy: [desc(tableKelas.semesterId), asc(tableKelas.nama)]
+	const [kelasTujuan, daftarJurusan] = sekolahId
+		? await Promise.all([
+				db.query.tableKelas
+					.findMany({
+						columns: { id: true, nama: true, fase: true, semesterId: true, jurusanId: true },
+						with: {
+							jurusan: { columns: { id: true, kode: true, nama: true } },
+							semester: {
+								columns: { id: true, nama: true },
+								with: { tahunAjaran: { columns: { nama: true } } }
+							}
+						},
+						where: eq(tableKelas.sekolahId, sekolahId),
+						orderBy: [desc(tableKelas.semesterId), asc(tableKelas.nama)]
+					})
+					.then((rows) =>
+						rows.map((kelas) => ({
+							id: kelas.id,
+							nama: kelas.nama,
+							fase: kelas.fase,
+							jurusanId: kelas.jurusanId ?? null,
+							jurusan: kelas.jurusan ?? null,
+							semesterId: kelas.semesterId,
+							semesterNama: kelas.semester?.nama ?? '',
+							tahunAjaranNama: kelas.semester?.tahunAjaran?.nama ?? ''
+						}))
+					),
+				db.query.tableJurusan.findMany({
+					columns: { id: true, kode: true, nama: true },
+					where: eq(tableJurusan.sekolahId, sekolahId),
+					orderBy: asc(tableJurusan.kode)
 				})
-			).map((kelas) => ({
-				id: kelas.id,
-				nama: kelas.nama,
-				fase: kelas.fase,
-				semesterId: kelas.semesterId,
-				semesterNama: kelas.semester?.nama ?? '',
-				tahunAjaranNama: kelas.semester?.tahunAjaran?.nama ?? ''
-			}))
-		: [];
+			])
+		: [[], []];
 	const perPage = normalisasiBarisPerHalaman(url.searchParams.get('per_page'), 50);
 	const requestedPage = Number(url.searchParams.get('page')) || 1;
 	const pageNumber =
@@ -72,6 +86,9 @@ export async function load({ locals, url, depends, parent }) {
 
 	const jkParam = url.searchParams.get('jk');
 	const jkFilterValue = jkParam === 'L' || jkParam === 'P' ? jkParam : null;
+	const jurusanParamRaw = Number(url.searchParams.get('jurusan_id'));
+	const jurusanFilterId =
+		Number.isInteger(jurusanParamRaw) && jurusanParamRaw > 0 ? jurusanParamRaw : null;
 	const statusParam = url.searchParams.get('status') || 'aktif';
 	const statusFilter =
 		statusParam === 'belum_kelas'
@@ -97,6 +114,7 @@ export async function load({ locals, url, depends, parent }) {
 	if (!sekolahId || (!kelasIds.length && !pilihBelumKelas)) {
 		return {
 			daftarMurid: [],
+			daftarJurusan,
 			academicContext,
 			kelasTujuan,
 			kelasKelolaMasuk,
@@ -104,6 +122,7 @@ export async function load({ locals, url, depends, parent }) {
 			statusCounts: { aktif: 0, belum_kelas: 0, keluar: 0, pindah: 0, lulus: 0, semua: 0 },
 			page: {
 				kelasId: effectiveKelasId,
+				jurusanId: jurusanFilterId,
 				search,
 				status: statusParam,
 				jk: null,
@@ -114,6 +133,18 @@ export async function load({ locals, url, depends, parent }) {
 			}
 		};
 	}
+
+	const jurusanMatchingKelasIds =
+		jurusanFilterId && !kelasId && !pilihBelumKelas
+			? kelasTujuan
+					.filter((k) => k.jurusanId === jurusanFilterId && kelasIds.includes(k.id))
+					.map((k) => k.id)
+			: kelasIds;
+
+	const scopedKelasCond =
+		jurusanMatchingKelasIds.length > 0
+			? inArray(tableMurid.kelasId, jurusanMatchingKelasIds)
+			: sql`1 = 0`;
 
 	const baseClassFilter = pilihBelumKelas
 		? and(
@@ -128,19 +159,25 @@ export async function load({ locals, url, depends, parent }) {
 					eq(tableMurid.belumAdaKelas, false)
 				)
 			: adminMode
-				? and(
-						eq(tableMurid.sekolahId, sekolahId),
-						or(
-							and(inArray(tableMurid.kelasId, kelasIds), eq(tableMurid.belumAdaKelas, false)),
-							and(
-								activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
-								eq(tableMurid.belumAdaKelas, true)
+				? jurusanFilterId
+					? and(
+							eq(tableMurid.sekolahId, sekolahId),
+							scopedKelasCond,
+							eq(tableMurid.belumAdaKelas, false)
+						)
+					: and(
+							eq(tableMurid.sekolahId, sekolahId),
+							or(
+								and(scopedKelasCond, eq(tableMurid.belumAdaKelas, false)),
+								and(
+									activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+									eq(tableMurid.belumAdaKelas, true)
+								)
 							)
 						)
-					)
 				: and(
 						eq(tableMurid.sekolahId, sekolahId),
-						inArray(tableMurid.kelasId, kelasIds),
+						scopedKelasCond,
 						eq(tableMurid.belumAdaKelas, false)
 					);
 
@@ -213,7 +250,10 @@ export async function load({ locals, url, depends, parent }) {
 		// Kolom identitas (kelas & nama ayah) ikut dimuat supaya halaman ini bisa
 		// menjadi satu-satunya daftar murid: identitas lengkap + aksi lengkap.
 		with: {
-			kelas: { columns: { id: true, nama: true, fase: true } },
+			kelas: {
+				columns: { id: true, nama: true, fase: true },
+				with: { jurusan: { columns: { id: true, kode: true, nama: true } } }
+			},
 			ayah: { columns: { nama: true } }
 		},
 		orderBy: asc(tableMurid.nama),
@@ -233,6 +273,7 @@ export async function load({ locals, url, depends, parent }) {
 
 	return {
 		daftarMurid,
+		daftarJurusan,
 		academicContext,
 		kelasTujuan,
 		kelasKelolaMasuk,
@@ -240,6 +281,7 @@ export async function load({ locals, url, depends, parent }) {
 		statusCounts: countsMap,
 		page: {
 			kelasId: effectiveKelasId,
+			jurusanId: jurusanFilterId,
 			search,
 			status: statusParam,
 			jk: jkFilterValue,

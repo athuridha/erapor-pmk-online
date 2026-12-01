@@ -1,3 +1,10 @@
+export type TeknikPenilaianPromptOption = {
+	id: number;
+	nama: string;
+	singkatan: string;
+	keterangan?: string | null;
+};
+
 export type GenerateTpPromptInput = {
 	capaianPembelajaran?: string;
 	mapelNama: string;
@@ -10,7 +17,109 @@ export type GenerateTpPromptInput = {
 	jurusanKode?: string | null;
 	jurusanNama?: string | null;
 	jenjangLabel?: string | null;
+	teknikPenilaianOptions?: TeknikPenilaianPromptOption[];
 };
+
+const TEKNIK_SYNONYMS: Array<{ patterns: RegExp; targetKeywords: string[] }> = [
+	{
+		patterns: /(kinerja|praktik|praktek|unjuk\s*kerja|demonstrasi|simulasi|lab|praktikum)/i,
+		targetKeywords: ['kinerja', 'praktik', 'kj']
+	},
+	{
+		patterns: /(tes\s*tulis|tertulis|ujian|ulangan|kuis|pilihan\s*ganda|uraian|essai|esai)/i,
+		targetKeywords: ['tes tulis', 'tulis', 'tt']
+	},
+	{
+		patterns: /(tes\s*lisan|lisan|wawancara|tanya\s*jawab|presentasi\s*lisan)/i,
+		targetKeywords: ['tes lisan', 'lisan', 'tl']
+	},
+	{
+		patterns: /(penugasan|tugas|mandiri|pekerjaan\s*rumah|\bpr\b|lkpd)/i,
+		targetKeywords: ['penugasan', 'tugas', 'tg']
+	},
+	{
+		patterns: /(portofolio|dokumentasi|rekam\s*jejak|kumpulan\s*karya)/i,
+		targetKeywords: ['portofolio', 'pf']
+	},
+	{
+		patterns: /(proyek|projek|karya|produk|investigasi|rancang)/i,
+		targetKeywords: ['proyek', 'projek', 'pr']
+	},
+	{
+		patterns: /(observasi|pengamatan|sikap|ceklis|checklist)/i,
+		targetKeywords: ['observasi', 'pengamatan', 'ob']
+	}
+];
+
+function stripPunct(value: string): string {
+	return value
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
+export function resolveTeknikPenilaianId(
+	rawValue: string | number | null | undefined,
+	options: TeknikPenilaianPromptOption[]
+): number | null {
+	if (!options.length || rawValue == null) return null;
+
+	if (typeof rawValue === 'number') {
+		return options.some((opt) => opt.id === rawValue) ? rawValue : null;
+	}
+
+	const trimmed = String(rawValue).trim();
+	if (!trimmed) return null;
+
+	if (/^\d+$/.test(trimmed)) {
+		const numericId = Number(trimmed);
+		const byId = options.find((opt) => opt.id === numericId);
+		if (byId) return byId.id;
+	}
+
+	const lower = trimmed.toLowerCase().replace(/\s+/g, ' ');
+	for (const opt of options) {
+		if (opt.nama.trim().toLowerCase() === lower || opt.singkatan.trim().toLowerCase() === lower) {
+			return opt.id;
+		}
+	}
+
+	const cleanInput = stripPunct(lower);
+	if (cleanInput) {
+		for (const opt of options) {
+			if (stripPunct(opt.nama) === cleanInput || stripPunct(opt.singkatan) === cleanInput) {
+				return opt.id;
+			}
+		}
+
+		for (const rule of TEKNIK_SYNONYMS) {
+			if (!rule.patterns.test(lower)) continue;
+			for (const kw of rule.targetKeywords) {
+				const matched = options.find((opt) => {
+					const namaClean = stripPunct(opt.nama);
+					const singkatanClean = stripPunct(opt.singkatan);
+					return namaClean.includes(kw) || singkatanClean === kw;
+				});
+				if (matched) return matched.id;
+			}
+		}
+
+		for (const opt of options) {
+			const namaClean = stripPunct(opt.nama);
+			const singkatanClean = stripPunct(opt.singkatan);
+			if (
+				(namaClean.length >= 4 &&
+					(cleanInput.includes(namaClean) || namaClean.includes(cleanInput))) ||
+				(singkatanClean.length >= 2 && cleanInput === singkatanClean)
+			) {
+				return opt.id;
+			}
+		}
+	}
+
+	return null;
+}
 
 export function formatFaseLabel(fase: string | null | undefined): string {
 	const trimmed = (fase ?? '').trim();
@@ -63,13 +172,33 @@ ${cp}
 Berdasarkan konteks pembelajaran dan Capaian Pembelajaran di atas, generate maksimal ${input.maxLingkupMateri} Lingkup Materi, tiap lingkup materi maksimal terdiri atas ${input.maxTujuanPembelajaran} Tujuan Pembelajaran.`
 		: `Capaian Pembelajaran belum diisi manual. Susun langsung Lingkup Materi dan Tujuan Pembelajaran yang paling relevan dengan Kurikulum Merdeka${input.jenjangLabel?.trim() ? ` jenjang ${input.jenjangLabel.trim()}` : ''} untuk mata pelajaran, kelas/tingkat, fase, semester${jurusanLine ? `, serta konteks kejuruan ${jurusanLine}` : ''} di atas. Generate maksimal ${input.maxLingkupMateri} Lingkup Materi, tiap lingkup materi maksimal terdiri atas ${input.maxTujuanPembelajaran} Tujuan Pembelajaran.`;
 
+	const teknikOptions = (input.teknikPenilaianOptions ?? []).filter((opt) => opt.nama?.trim());
+	const hasTeknikOptions = teknikOptions.length > 0;
+	const teknikBlock = hasTeknikOptions
+		? `
+
+PILIHAN TEKNIK PENILAIAN TERSEDIA:
+${teknikOptions
+	.map(
+		(opt) =>
+			`- ${opt.nama.trim()} (${opt.singkatan.trim()})${opt.keterangan?.trim() ? `: ${opt.keterangan.trim()}` : ''}`
+	)
+	.join('\n')}
+
+Pilih teknikPenilaian yang paling tepat untuk SETIAP Tujuan Pembelajaran berdasarkan kompetensi yang dinilai (mis. keterampilan/praktik -> Kinerja / Praktik, pembuatan karya -> Proyek, pemahaman konsep -> Tes Tulis atau Penugasan, sikap/proses -> Observasi). Nilai "teknikPenilaian" HARUS persis sama dengan salah satu nama pada daftar PILIHAN TEKNIK PENILAIAN TERSEDIA di atas.`
+		: '';
+
+	const jsonExample = hasTeknikOptions
+		? `{"lingkupMateri":[{"nama":"nama lingkup materi","tujuanPembelajaran":[{"deskripsi":"tujuan pembelajaran 1","teknikPenilaian":"${teknikOptions[0].nama.trim()}"}]}]}`
+		: `{"lingkupMateri":[{"nama":"nama lingkup materi","tujuanPembelajaran":["tujuan pembelajaran 1","tujuan pembelajaran 2"]}]}`;
+
 	return `KONTEKS PEMBELAJARAN:
 ${contextLines.join('\n')}
 
-${sourceInstruction} Tujuan Pembelajaran harus terstruktur menggunakan Taksonomi SOLO yang akan digunakan pada pendekatan pembelajaran mendalam. Tujuan Pembelajaran gunakan huruf kecil di awal kalimat, tanpa titik di akhir kalimat, limit 100 karakter.
+${sourceInstruction} Tujuan Pembelajaran harus terstruktur menggunakan Taksonomi SOLO yang akan digunakan pada pendekatan pembelajaran mendalam. Tujuan Pembelajaran gunakan huruf kecil di awal kalimat, tanpa titik di akhir kalimat, limit 100 karakter.${teknikBlock}
 
 Jawab HANYA dengan JSON tanpa teks lain, dengan format:
-{"lingkupMateri":[{"nama":"nama lingkup materi","tujuanPembelajaran":["tujuan pembelajaran 1","tujuan pembelajaran 2"]}]}`;
+${jsonExample}`;
 }
 
 export type RpmPromptInput = {

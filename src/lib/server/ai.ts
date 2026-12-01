@@ -1,5 +1,10 @@
 import db from '$lib/server/db';
-import { buildGenerateTpPrompt, type GenerateTpPromptInput } from '$lib/ai-prompts';
+import {
+	buildGenerateTpPrompt,
+	resolveTeknikPenilaianId,
+	type GenerateTpPromptInput,
+	type TeknikPenilaianPromptOption
+} from '$lib/ai-prompts';
 import { parseJsonFromModelText, readAiResponseJson } from '$lib/server/ai-http';
 import { tableAiSettings } from '$lib/server/db/schema';
 import { eq } from 'drizzle-orm';
@@ -11,9 +16,16 @@ export type AiSettings = {
 	baseUrl: string | null;
 };
 
+export type GeneratedTpItem = {
+	deskripsi: string;
+	teknikPenilaianId: number | null;
+	teknikPenilaianLabel?: string | null;
+};
+
 export type GeneratedGroup = {
 	lingkupMateri: string;
 	deskripsi: string[];
+	items: GeneratedTpItem[];
 };
 
 export const DEFAULT_AI_MODEL = 'gemini-3.6-flash';
@@ -102,7 +114,10 @@ function normalizeGeneratedText(value: string): string {
 	return text;
 }
 
-export function parseGeneratedTpPayload(text: string): GeneratedGroup[] {
+export function parseGeneratedTpPayload(
+	text: string,
+	teknikOptions: TeknikPenilaianPromptOption[] = []
+): GeneratedGroup[] {
 	let parsed: unknown;
 	try {
 		parsed = parseJsonFromModelText(text);
@@ -110,6 +125,7 @@ export function parseGeneratedTpPayload(text: string): GeneratedGroup[] {
 		throw new Error('AI mengembalikan format yang tidak valid.');
 	}
 
+	const teknikById = new Map(teknikOptions.map((opt) => [opt.id, opt]));
 	const groups: GeneratedGroup[] = [];
 	const root = (parsed ?? {}) as {
 		lingkupMateri?: unknown;
@@ -138,6 +154,7 @@ export function parseGeneratedTpPayload(text: string): GeneratedGroup[] {
 			tujuanPembelajaran?: unknown;
 			deskripsi?: unknown;
 			tp?: unknown;
+			items?: unknown;
 		};
 		const lingkupMateri =
 			(typeof obj.nama === 'string' && obj.nama.trim()) ||
@@ -146,19 +163,54 @@ export function parseGeneratedTpPayload(text: string): GeneratedGroup[] {
 			'';
 		if (!lingkupMateri) continue;
 
-		const rawTps = Array.isArray(obj.tujuanPembelajaran)
-			? obj.tujuanPembelajaran
-			: Array.isArray(obj.deskripsi)
-				? obj.deskripsi
-				: Array.isArray(obj.tp)
-					? obj.tp
-					: [];
-		const deskripsi = rawTps
-			.map((tp) => (typeof tp === 'string' ? normalizeGeneratedText(tp) : ''))
-			.filter((tp) => tp.length > 0);
-		if (deskripsi.length === 0) continue;
+		const rawTps = Array.isArray(obj.items)
+			? obj.items
+			: Array.isArray(obj.tujuanPembelajaran)
+				? obj.tujuanPembelajaran
+				: Array.isArray(obj.deskripsi)
+					? obj.deskripsi
+					: Array.isArray(obj.tp)
+						? obj.tp
+						: [];
+		const items: GeneratedTpItem[] = [];
+		for (const entry of rawTps) {
+			if (typeof entry === 'string') {
+				const clean = normalizeGeneratedText(entry);
+				if (clean) {
+					items.push({ deskripsi: clean, teknikPenilaianId: null, teknikPenilaianLabel: null });
+				}
+				continue;
+			}
+			if (entry && typeof entry === 'object') {
+				const itemObj = entry as Record<string, unknown>;
+				const rawText = itemObj.deskripsi ?? itemObj.tujuan ?? itemObj.nama ?? itemObj.text;
+				const clean = typeof rawText === 'string' ? normalizeGeneratedText(rawText) : '';
+				if (!clean) continue;
+				const rawTeknik =
+					itemObj.teknikPenilaianId ??
+					itemObj.teknikPenilaian ??
+					itemObj.teknik_penilaian ??
+					itemObj.teknik ??
+					itemObj.singkatan;
+				const resolvedId = resolveTeknikPenilaianId(
+					typeof rawTeknik === 'string' || typeof rawTeknik === 'number' ? rawTeknik : null,
+					teknikOptions
+				);
+				const matchedOpt = resolvedId != null ? teknikById.get(resolvedId) : undefined;
+				items.push({
+					deskripsi: clean,
+					teknikPenilaianId: resolvedId,
+					teknikPenilaianLabel: matchedOpt ? `${matchedOpt.nama} (${matchedOpt.singkatan})` : null
+				});
+			}
+		}
+		if (items.length === 0) continue;
 
-		groups.push({ lingkupMateri, deskripsi });
+		groups.push({
+			lingkupMateri,
+			deskripsi: items.map((item) => item.deskripsi),
+			items
+		});
 	}
 
 	if (groups.length === 0) {
@@ -205,6 +257,7 @@ export async function generateTujuanPembelajaran(
 	const { apiKey, model, baseUrl } = input;
 	const userPrompt = buildGenerateTpPrompt(input);
 
+	const hasTeknikOptions = (input.teknikPenilaianOptions?.length ?? 0) > 0;
 	const responseSchema = {
 		type: 'object',
 		properties: {
@@ -214,7 +267,19 @@ export async function generateTujuanPembelajaran(
 					type: 'object',
 					properties: {
 						nama: { type: 'string' },
-						tujuanPembelajaran: { type: 'array', items: { type: 'string' } }
+						tujuanPembelajaran: {
+							type: 'array',
+							items: hasTeknikOptions
+								? {
+										type: 'object',
+										properties: {
+											deskripsi: { type: 'string' },
+											teknikPenilaian: { type: 'string' }
+										},
+										required: ['deskripsi', 'teknikPenilaian']
+									}
+								: { type: 'string' }
+						}
 					},
 					required: ['nama', 'tujuanPembelajaran']
 				}
@@ -344,7 +409,7 @@ export async function generateTujuanPembelajaran(
 		throw new Error('AI tidak mengembalikan hasil apapun.');
 	}
 
-	return parseGeneratedTpPayload(text);
+	return parseGeneratedTpPayload(text, input.teknikPenilaianOptions ?? []);
 }
 
 function resolveBaseUrl(baseUrl: string | null): string {

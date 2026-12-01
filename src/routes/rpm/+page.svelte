@@ -244,6 +244,7 @@
 				? '-'
 				: ((data.user as { pegawaiName?: string | null } | undefined)?.pegawaiName ?? '-'),
 			kelasLabel: kelasAktif.nama,
+			jurusan: kelasAktifJurusan,
 			fase: kelasAktif.fase ?? null,
 			karakteristik: generated.karakteristik,
 			lingkupMateri: lingkupMateri.trim(),
@@ -273,6 +274,7 @@
 		return {
 			mapelNama,
 			kelasLabel: kelasAktif.nama,
+			jurusan: kelasAktifJurusan,
 			penyusun:
 				data.user?.type === 'admin'
 					? '-'
@@ -333,6 +335,7 @@
 		const payload = {
 			mapelNama,
 			kelas: kelasAktif.nama,
+			jurusan: kelasAktifJurusan,
 			fase: kelasAktif.fase ?? null,
 			lingkupMateri: lingkupMateri.trim(),
 			capaianPembelajaran: capaianPembelajaran.trim(),
@@ -370,6 +373,7 @@
 			mapelNama,
 			kelasLabel: kelasAktif.nama,
 			kelasId: kelasAktif.id,
+			jurusan: kelasAktifJurusan,
 			fase: kelasAktif.fase ?? null,
 			lingkupMateri: lingkupMateri.trim(),
 			capaianPembelajaran:
@@ -552,6 +556,7 @@
 		const payload = {
 			mapelNama,
 			kelas: kelasAktif.nama,
+			jurusan: kelasAktifJurusan,
 			fase: kelasAktif.fase ?? null,
 			lingkupMateri: lingkupMateri.trim(),
 			tujuanPembelajaran: generated.tujuanPembelajaran.length

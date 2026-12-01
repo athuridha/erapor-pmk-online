@@ -20,6 +20,7 @@ export interface RaporP5PrintData {
 		nama: string;
 		nisn: string;
 		kelas: string;
+		jurusan?: string | null;
 	};
 	projek: Array<{
 		tema: string;
@@ -66,17 +67,20 @@ function kopHTML(sekolah: RaporP5PrintData['sekolah']): string {
 }
 
 function identitasHTML(murid: RaporP5PrintData['murid']): string {
+	const hasJurusan = Boolean(murid.jurusan?.trim());
 	return `
 	<table class="identitas">
 		<tr>
 			<td class="label">Nama</td>
 			<td class="label">No. NISN</td>
 			<td class="label">Kelas</td>
+			${hasJurusan ? '<td class="label">Jurusan</td>' : ''}
 		</tr>
 		<tr>
 			<td class="value">${formatValue(murid.nama)}</td>
 			<td class="value">${formatValue(murid.nisn)}</td>
 			<td class="value">${formatValue(murid.kelas)}</td>
+			${hasJurusan ? `<td class="value">${formatValue(murid.jurusan ?? '')}</td>` : ''}
 		</tr>
 	</table>`;
 }

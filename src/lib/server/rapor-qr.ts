@@ -17,6 +17,7 @@ const SALT = process.env.ERAPOR_QR_SALT || 'erapor-pmk-rapor-qr-v1';
 export interface RaporQrPayload {
 	nama: string;
 	kelas: string;
+	jurusan?: string | null;
 	fase?: string | null;
 	semester: string;
 	tahunAjaran: string;

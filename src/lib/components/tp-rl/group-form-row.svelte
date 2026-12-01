@@ -1,7 +1,9 @@
 <script lang="ts">
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
+	import type { MapelKelasDiampu } from '$lib/server/mapel-tp';
 	import { onDestroy, onMount } from 'svelte';
+	import TargetKelasSyncPicker from './target-kelas-sync-picker.svelte';
 	import type { GroupFormState } from './types';
 
 	interface Props {
@@ -15,7 +17,9 @@
 		onSubmitSuccess: () => void;
 		onFormRegistered: (formId: string) => void;
 		onSubmittingChange: (submitting: boolean) => void;
-		kelasDiampuLain?: Array<{ mapelId: number; kelasNama: string }>;
+		kelasDiampuLain?: MapelKelasDiampu[];
+		currentKelasNama?: string;
+		currentJurusanKode?: string | null;
 	}
 
 	let {
@@ -29,7 +33,9 @@
 		onSubmitSuccess,
 		onFormRegistered,
 		onSubmittingChange,
-		kelasDiampuLain = []
+		kelasDiampuLain = [],
+		currentKelasNama = '',
+		currentJurusanKode = null
 	}: Props = $props();
 
 	function createFormId() {
@@ -199,25 +205,14 @@
 		</div>
 
 		{#if kelasDiampuLain && kelasDiampuLain.length > 0}
-			<div
-				class="mt-2.5 rounded-xl border border-blue-200/80 bg-blue-50/70 p-2.5 dark:border-blue-900/60 dark:bg-blue-950/35"
-			>
-				<label class="flex cursor-pointer items-center justify-start gap-2">
-					<input
-						type="checkbox"
-						class="checkbox checkbox-xs cursor-pointer rounded border-slate-300 checked:border-blue-600 checked:bg-blue-600 checked:text-white dark:border-zinc-600"
-						form={formId}
-						name="terapkanSemuaKelas"
-						value="1"
-						checked
-					/>
-					<span class="text-xs font-semibold text-slate-800 dark:text-zinc-100">
-						Terapkan juga ke <strong>{kelasDiampuLain.length} kelas lain</strong>
-						<span class="font-normal text-slate-600 dark:text-zinc-400"
-							>({kelasDiampuLain.map((k) => k.kelasNama).join(', ')})</span
-						>
-					</span>
-				</label>
+			<div class="mt-2.5">
+				<TargetKelasSyncPicker
+					{formId}
+					{kelasDiampuLain}
+					{currentKelasNama}
+					{currentJurusanKode}
+					label="Terapkan juga ke kelas lain"
+				/>
 			</div>
 		{/if}
 

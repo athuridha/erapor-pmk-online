@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { type RequestHandler } from './$types';
 import { tableMurid, tableP5Nilai, tableP5Projek } from '$lib/server/db/schema';
 import { getKopSuratLines } from '$lib/statics';
@@ -12,6 +13,7 @@ import {
 	type P5Rating,
 	type RaporP5PrintData
 } from '$lib/server/pdf/templates/rapor-p5';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { isAuthorizedUser } from '../../pengguna/permissions';
 import { buildUrl } from '$lib/server/pdf/request-params';
 
@@ -71,9 +73,16 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 		throw error(404, 'Projek P5 belum memiliki anggota.');
 	}
 
+	await ensureJurusanSchema();
+
 	const muridRows = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true, nisn: true },
-		with: { kelas: { columns: { nama: true } } },
+		with: {
+			kelas: {
+				columns: { nama: true },
+				with: { jurusan: { columns: { kode: true, nama: true } } }
+			}
+		},
 		where: and(eq(tableMurid.sekolahId, sekolah.id), inArray(tableMurid.id, muridIds)),
 		orderBy: asc(tableMurid.nama)
 	});
@@ -126,6 +135,13 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 				});
 			}
 
+			const fallbackKode = murid.kelas?.nama ? parseKelasKelompok(murid.kelas.nama).jurusan : null;
+			const jurusanNama =
+				murid.kelas?.jurusan?.nama ??
+				(fallbackKode
+					? (DEFAULT_SMK_JURUSAN_MAP[normalizeKodeJurusan(fallbackKode)] ?? null)
+					: null);
+
 			return {
 				sekolah: {
 					nama: sekolah.nama,
@@ -135,7 +151,8 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 				murid: {
 					nama: murid.nama,
 					nisn: murid.nisn,
-					kelas: murid.kelas?.nama ?? ''
+					kelas: murid.kelas?.nama ?? '',
+					jurusan: jurusanNama
 				},
 				projek: projekDiikuti.map((projek) => ({
 					tema: projek.tema,

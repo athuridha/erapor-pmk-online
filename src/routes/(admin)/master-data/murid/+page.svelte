@@ -112,6 +112,8 @@
 		formAlasanKustom = '';
 	}
 
+	const jurusanOptions = $derived(data.daftarJurusan ?? []);
+
 	const kelasFilter = $derived(
 		((page.data as { daftarKelas?: Array<{ id: number; nama: string }> }).daftarKelas ?? []).map(
 			(kelas) => ({ value: String(kelas.id), label: kelas.nama })
@@ -120,8 +122,24 @@
 
 	function setKelasFilter(value: string) {
 		const params = new URLSearchParams(page.url.search);
-		if (value) params.set('kelas_id', value);
-		else params.delete('kelas_id');
+		if (value) {
+			params.set('kelas_id', value);
+			params.delete('jurusan_id');
+		} else {
+			params.delete('kelas_id');
+		}
+		params.delete('page');
+		void goto(`/master-data/murid${params.size ? `?${params}` : ''}`, { invalidateAll: true });
+	}
+
+	function setJurusanFilter(value: string) {
+		const params = new URLSearchParams(page.url.search);
+		if (value) {
+			params.set('jurusan_id', value);
+			params.delete('kelas_id');
+		} else {
+			params.delete('jurusan_id');
+		}
 		params.delete('page');
 		void goto(`/master-data/murid${params.size ? `?${params}` : ''}`, { invalidateAll: true });
 	}
@@ -639,6 +657,27 @@
 				oninput={handleSearchInput}
 			/>
 		</div>
+		{#if jurusanOptions.length > 0 && kelasFilter.length > 1}
+			<div class="relative flex items-center sm:w-40">
+				<select
+					class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					value={data.page.jurusanId ? String(data.page.jurusanId) : ''}
+					title="Filter jurusan"
+					onchange={(event) => setJurusanFilter((event.currentTarget as HTMLSelectElement).value)}
+				>
+					<option value="">Semua jurusan</option>
+					{#each jurusanOptions as jur (jur.id)}
+						<option value={String(jur.id)}>{jur.kode} - {jur.nama}</option>
+					{/each}
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+		{/if}
 		<div class="relative flex items-center sm:w-40">
 			<select
 				class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
@@ -808,10 +847,15 @@
 										</span>
 									{:else}
 										{murid.kelas?.nama ?? '-'}
-										{#if murid.kelas?.fase}
-											<span class="block text-[11px] text-slate-500 dark:text-zinc-400"
-												>{murid.kelas.fase}</span
+										{#if murid.kelas?.fase || murid.kelas?.jurusan}
+											<span
+												class="block text-[11px] text-slate-500 dark:text-zinc-400"
+												title={murid.kelas?.jurusan?.nama ?? undefined}
 											>
+												{[murid.kelas?.fase, murid.kelas?.jurusan?.kode]
+													.filter(Boolean)
+													.join(' · ')}
+											</span>
 										{/if}
 									{/if}
 								</td>

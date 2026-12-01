@@ -7,6 +7,7 @@ export type LampiranInput = {
 	baseUrl: string | null;
 	mapelNama: string;
 	kelasLabel: string;
+	jurusan?: string | null;
 	fase: string | null;
 	lingkupMateri: string;
 	capaianPembelajaran: string;
@@ -97,15 +98,20 @@ function buildLampiranPrompt(input: LampiranInput): string {
 	const custom = input.inputCustom.trim();
 	const lkpdIndividual = /individual|individu|sendiri\s/gi.test(custom);
 
+	const jurusan = (input.jurusan ?? '').trim();
+	const cpText =
+		input.capaianPembelajaran.trim() ||
+		`(tidak diisi manual; susun selaras dengan Kurikulum Merdeka untuk mata pelajaran ${input.mapelNama}, Kelas ${input.kelasLabel}${jurusan ? `, Jurusan ${jurusan}` : ''})`;
+
 	return `Kamu adalah pendidik profesional Kurikulum Merdeka. Susun LAMPIRAN RENCANA PEMBELAJARAN MENDALAM (RPM) yang SALING TERKAIT dengan tujuan pembelajaran dan langkah-langkah kegiatan pembelajaran yang sudah disusun. Tulis dalam bahasa Indonesia yang baik, EYD, ringkas, padat, terstruktur.
 
 DATA PEMBELAJARAN:
 - Mata Pelajaran: ${input.mapelNama}
 - Kelas: ${input.kelasLabel}${input.fase ? ` (Fase ${input.fase.replace(/^Fase\s+/i, '')})` : ''}
-- Lingkup Materi: ${input.lingkupMateri}
+${jurusan ? `- Jurusan / Kompetensi Keahlian: ${jurusan}\n` : ''}- Lingkup Materi: ${input.lingkupMateri}
 
 CAPAIAN PEMBELAJARAN:
-${input.capaianPembelajaran}
+${cpText}
 
 TUJUAN PEMBELAJARAN (rumusan ABCD):
 ${tpText}

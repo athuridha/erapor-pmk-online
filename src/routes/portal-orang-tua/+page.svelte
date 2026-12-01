@@ -13,6 +13,8 @@
 		nama: string;
 		nis: string;
 		kelas: string;
+		jurusanKode?: string | null;
+		jurusanNama?: string | null;
 		hubungan: string;
 	};
 
@@ -49,7 +51,20 @@
 		data as PageData & {
 			portalTarget?: 'd1' | 'local' | 'unconfigured';
 			isD1Configured?: boolean;
-			classes?: Array<{ id: number; nama: string }>;
+			classes?: Array<{
+				id: number;
+				nama: string;
+				jurusanKode?: string | null;
+				jurusanNama?: string | null;
+			}>;
+			students?: Array<{
+				id: number;
+				nama: string;
+				nis: string;
+				kelas: string;
+				jurusanKode?: string | null;
+				jurusanNama?: string | null;
+			}>;
 		}
 	);
 	const feedback = $derived(form as Feedback | null);
@@ -165,7 +180,9 @@
 				(c) =>
 					c.nama.toLowerCase().includes(q) ||
 					c.nis.toLowerCase().includes(q) ||
-					c.kelas.toLowerCase().includes(q)
+					c.kelas.toLowerCase().includes(q) ||
+					(c.jurusanKode ?? '').toLowerCase().includes(q) ||
+					(c.jurusanNama ?? '').toLowerCase().includes(q)
 			);
 		});
 	});
@@ -191,7 +208,9 @@
 			.filter((student) => {
 				if (filterKelasMurid !== 'semua' && student.kelas !== filterKelasMurid) return false;
 				if (!needle) return true;
-				return `${student.nama} ${student.nis} ${student.kelas}`.toLowerCase().includes(needle);
+				return `${student.nama} ${student.nis} ${student.kelas} ${student.jurusanKode ?? ''} ${student.jurusanNama ?? ''}`
+					.toLowerCase()
+					.includes(needle);
 			})
 			.slice(0, 80);
 	});
@@ -907,7 +926,9 @@
 								>
 									<option value="semua">Semua kelas</option>
 									{#each classOptions as kls (kls.id)}
-										<option value={kls.nama}>{kls.nama}</option>
+										<option value={kls.nama}>
+											{kls.nama}{kls.jurusanKode ? ` (${kls.jurusanKode})` : ''}
+										</option>
 									{/each}
 								</select>
 								<span

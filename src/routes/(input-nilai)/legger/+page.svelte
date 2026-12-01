@@ -132,7 +132,9 @@
 			{#if mode === 'murid' && muridDetail}
 				Leger Nilai Murid (Kelas X - XII): {muridDetail.murid.nama}
 			{:else if kelasLegger}
-				Leger Nilai Kelas {kelasLegger.nama} ({kelasLegger.semesterLabel})
+				Leger Nilai Kelas {kelasLegger.nama}{kelasLegger.jurusanNama
+					? ` · ${kelasLegger.jurusanNama}`
+					: ''} ({kelasLegger.semesterLabel})
 			{:else}
 				Leger Nilai
 			{/if}
@@ -140,7 +142,9 @@
 		{#if mode === 'murid' && muridDetail}
 			<p class="mt-1 text-xs text-slate-700">
 				NIS: {muridDetail.murid.nis || '-'} | NISN: {muridDetail.murid.nisn || '-'} | Kelas Acuan: {muridDetail
-					.murid.kelasNama}
+					.murid.kelasNama}{muridDetail.murid.jurusanNama
+					? ` · Jurusan: ${muridDetail.murid.jurusanNama}`
+					: ''}
 			</p>
 		{/if}
 	</div>
@@ -440,6 +444,13 @@
 									>{muridDetail.murid.kelasNama}</strong
 								></span
 							>
+							{#if muridDetail.murid.jurusanNama}
+								<span
+									>Jurusan: <strong class="font-semibold text-slate-800 dark:text-zinc-200"
+										>{muridDetail.murid.jurusanNama}</strong
+									></span
+								>
+							{/if}
 							{#if muridDetail.murid.waliKelas}
 								<span
 									>Wali Kelas: <strong class="font-semibold text-slate-800 dark:text-zinc-200"

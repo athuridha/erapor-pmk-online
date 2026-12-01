@@ -312,6 +312,80 @@ export function parseKomponenKelas(
 	};
 }
 
+/**
+ * Format major display as `"Nama (KODE)"` when both differ, or fallback to whichever exists.
+ */
+export function formatJurusanDisplay(
+	jurusan?: { kode?: string | null; nama?: string | null } | null
+): string | null {
+	const kode = (jurusan?.kode ?? '').trim();
+	const nama = (jurusan?.nama ?? '').trim();
+	if (nama && kode && nama.toUpperCase() !== kode.toUpperCase()) {
+		return `${nama} (${kode.toUpperCase()})`;
+	}
+	return nama || (kode ? kode.toUpperCase() : null) || null;
+}
+
+export type KelasJurusanGroup<T> = {
+	key: string;
+	kode: string | null;
+	nama: string | null;
+	label: string;
+	items: T[];
+};
+
+/**
+ * Group class rows by major (DB relation first, class name heuristic fallback),
+ * sorted alphabetically by code with non-major ("Umum") last.
+ */
+export function groupKelasByJurusan<
+	T extends {
+		id: number;
+		nama: string;
+		fase?: string | null;
+		jurusan?: { id?: number | null; kode?: string | null; nama?: string | null } | null;
+	}
+>(list: T[]): KelasJurusanGroup<T>[] {
+	const sorted = [...list].sort((a, b) => compareNamaKelas(a.nama, b.nama));
+	const buckets = new Map<string, KelasJurusanGroup<T>>();
+
+	for (const item of sorted) {
+		const dbKodeRaw = (item.jurusan?.kode ?? '').trim();
+		const fallbackKode = parseKelasKelompok(item.nama).jurusan;
+		const kode = dbKodeRaw
+			? normalizeKodeJurusan(dbKodeRaw)
+			: fallbackKode
+				? normalizeKodeJurusan(fallbackKode)
+				: null;
+		const nama = (item.jurusan?.nama ?? '').trim() || null;
+		const key = kode ?? '__umum__';
+		const label = kode
+			? nama && nama.toUpperCase() !== kode.toUpperCase()
+				? `${kode} - ${nama}`
+				: kode
+			: 'Umum';
+
+		let group = buckets.get(key);
+		if (!group) {
+			group = { key, kode, nama, label, items: [] };
+			buckets.set(key, group);
+		} else if (!group.nama && nama) {
+			group.nama = nama;
+			group.label =
+				group.kode && nama.toUpperCase() !== group.kode.toUpperCase()
+					? `${group.kode} - ${nama}`
+					: (group.kode ?? 'Umum');
+		}
+		group.items.push(item);
+	}
+
+	return [...buckets.values()].sort((a, b) => {
+		if (a.kode == null && b.kode != null) return 1;
+		if (a.kode != null && b.kode == null) return -1;
+		return (a.kode ?? 'ZZZ').localeCompare(b.kode ?? 'ZZZ', 'id');
+	});
+}
+
 /** Pick active group from explicit query key, fallback kelas id, active class, or first group. */
 export function resolveSelectedKelompok(
 	kelompokList: KelompokKelas[],

@@ -3,10 +3,29 @@
 	import { onMount } from 'svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
+	import type { MapelKelasDiampu } from '$lib/server/mapel-tp';
+	import TargetKelasSyncPicker from './target-kelas-sync-picker.svelte';
+
+	type TeknikOption = {
+		id: number;
+		nama: string;
+		singkatan: string;
+	};
+
+	type GeneratedTpItem = {
+		deskripsi: string;
+		teknikPenilaianId: number | null;
+	};
 
 	type GeneratedGroup = {
 		lingkupMateri: string;
-		deskripsi: string[];
+		items: GeneratedTpItem[];
+	};
+
+	type ApiGeneratedGroup = {
+		lingkupMateri: string;
+		deskripsi?: string[];
+		items?: Array<{ deskripsi: string; teknikPenilaianId?: number | null }>;
 	};
 
 	interface Props {
@@ -14,7 +33,10 @@
 		mapelName: string;
 		kelasLabel: string;
 		jurusanLabel?: string | null;
-		kelasDiampuLain?: Array<{ mapelId: number; kelasNama: string }>;
+		currentKelasNama?: string;
+		currentJurusanKode?: string | null;
+		teknikPenilaianList?: TeknikOption[];
+		kelasDiampuLain?: MapelKelasDiampu[];
 		onCancel: () => void;
 		onSuccess: (data?: Record<string, unknown>) => void;
 	}
@@ -24,6 +46,9 @@
 		mapelName,
 		kelasLabel,
 		jurusanLabel = null,
+		currentKelasNama = '',
+		currentJurusanKode = null,
+		teknikPenilaianList = [],
 		kelasDiampuLain = [],
 		onCancel,
 		onSuccess
@@ -34,9 +59,15 @@
 	let maxTujuanPembelajaran = $state(10);
 	let generating = $state(false);
 	let saving = $state(false);
-	let terapkanSemuaKelas = $state(true);
+	let terapkanSemuaKelas = $state(false);
+	let selectedSyncIds = $state<number[]>([]);
 	let errorMessage = $state('');
 	let groups = $state<GeneratedGroup[]>([]);
+	let fetchedTeknikList = $state<TeknikOption[]>([]);
+
+	const availableTeknik = $derived(
+		fetchedTeknikList.length > 0 ? fetchedTeknikList : teknikPenilaianList
+	);
 
 	let aiStatus = $state<'checking' | 'ready' | 'unconfigured'>('checking');
 	let isAdminUser = $state(false);
@@ -101,7 +132,32 @@
 				errorMessage = body?.message || 'Gagal generate tujuan pembelajaran.';
 				return;
 			}
-			const nextGroups = (body?.data?.groups ?? []) as GeneratedGroup[];
+			const rawGroups = (body?.data?.groups ?? []) as ApiGeneratedGroup[];
+			if (
+				Array.isArray(body?.data?.teknikPenilaianList) &&
+				body.data.teknikPenilaianList.length > 0
+			) {
+				fetchedTeknikList = body.data.teknikPenilaianList as TeknikOption[];
+			}
+			const nextGroups: GeneratedGroup[] = rawGroups
+				.map((g) => {
+					const items: GeneratedTpItem[] =
+						Array.isArray(g.items) && g.items.length > 0
+							? g.items.map((item) => ({
+									deskripsi: item.deskripsi ?? '',
+									teknikPenilaianId:
+										typeof item.teknikPenilaianId === 'number' ? item.teknikPenilaianId : null
+								}))
+							: (g.deskripsi ?? []).map((text) => ({
+									deskripsi: text,
+									teknikPenilaianId: null
+								}));
+					return {
+						lingkupMateri: g.lingkupMateri,
+						items
+					};
+				})
+				.filter((g) => g.items.length > 0);
 			if (nextGroups.length === 0) {
 				errorMessage = 'AI tidak menghasilkan lingkup materi. Coba lagi.';
 				return;
@@ -125,7 +181,22 @@
 			index === groupIndex
 				? {
 						...group,
-						deskripsi: group.deskripsi.map((tp, tpIndex2) => (tpIndex2 === tpIndex ? value : tp))
+						items: group.items.map((tp, tpIndex2) =>
+							tpIndex2 === tpIndex ? { ...tp, deskripsi: value } : tp
+						)
+					}
+				: group
+		);
+	}
+
+	function updateTeknikPenilaian(groupIndex: number, tpIndex: number, teknikId: number | null) {
+		groups = groups.map((group, index) =>
+			index === groupIndex
+				? {
+						...group,
+						items: group.items.map((tp, tpIndex2) =>
+							tpIndex2 === tpIndex ? { ...tp, teknikPenilaianId: teknikId } : tp
+						)
 					}
 				: group
 		);
@@ -134,7 +205,7 @@
 	function removeDeskripsi(groupIndex: number, tpIndex: number) {
 		groups = groups.map((group, index) =>
 			index === groupIndex
-				? { ...group, deskripsi: group.deskripsi.filter((_, tpIndex2) => tpIndex2 !== tpIndex) }
+				? { ...group, items: group.items.filter((_, tpIndex2) => tpIndex2 !== tpIndex) }
 				: group
 		);
 	}
@@ -153,9 +224,14 @@
 		const cleaned = groups
 			.map((group) => ({
 				lingkupMateri: group.lingkupMateri.trim(),
-				deskripsi: group.deskripsi.map((tp) => tp.trim()).filter((tp) => tp.length > 0)
+				items: group.items
+					.map((item) => ({
+						deskripsi: item.deskripsi.trim(),
+						teknikPenilaianId: item.teknikPenilaianId ?? null
+					}))
+					.filter((item) => item.deskripsi.length > 0)
 			}))
-			.filter((group) => group.lingkupMateri.length > 0 && group.deskripsi.length > 0);
+			.filter((group) => group.lingkupMateri.length > 0 && group.items.length > 0);
 
 		if (cleaned.length === 0) {
 			errorMessage = 'Minimal satu lingkup materi dengan tujuan pembelajaran harus diisi.';
@@ -165,12 +241,19 @@
 		const formData = new FormData();
 		cleaned.forEach((group, groupIndex) => {
 			formData.append(`groups.${groupIndex}.lingkupMateri`, group.lingkupMateri);
-			group.deskripsi.forEach((tp, tpIndex) => {
-				formData.append(`groups.${groupIndex}.deskripsi.${tpIndex}`, tp);
+			group.items.forEach((item, tpIndex) => {
+				formData.append(`groups.${groupIndex}.deskripsi.${tpIndex}`, item.deskripsi);
+				formData.append(
+					`groups.${groupIndex}.teknikPenilaianId.${tpIndex}`,
+					item.teknikPenilaianId ? String(item.teknikPenilaianId) : ''
+				);
 			});
 		});
-		if (terapkanSemuaKelas && kelasDiampuLain.length > 0) {
+		if (terapkanSemuaKelas && selectedSyncIds.length > 0) {
 			formData.append('terapkanSemuaKelas', '1');
+			for (const targetId of selectedSyncIds) {
+				formData.append('targetMapelIds', String(targetId));
+			}
 		}
 
 		saving = true;
@@ -230,8 +313,8 @@
 					{kelasLabel}
 				</h3>
 				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-					Fitur ini menggunakan AI untuk generate Materi beserta Tujuan Pembelajarannya menggunakan
-					taksonomi SOLO.
+					Fitur ini menggunakan AI untuk menyusun Lingkup Materi, Tujuan Pembelajaran (taksonomi
+					SOLO), beserta rekomendasi Teknik Penilaiannya.
 				</p>
 			</div>
 			<button
@@ -337,8 +420,8 @@
 							{/if}
 						</div>
 						<p class="mt-2 text-[11px] text-slate-500 dark:text-zinc-400">
-							AI sudah otomatis mengenali mata pelajaran, tingkat kelas, fase, dan jurusan. Anda
-							bisa langsung klik Generate.
+							AI sudah otomatis mengenali mata pelajaran, tingkat kelas, fase, jurusan, dan daftar
+							teknik penilaian sekolah. Anda bisa langsung klik Generate.
 						</p>
 					</div>
 
@@ -416,49 +499,78 @@
 								</button>
 							</div>
 							<div class="flex flex-col gap-2">
-								{#each group.deskripsi as tp, tpIndex (tpIndex)}
-									<div class="flex items-start gap-2">
-										<textarea
-											class="min-h-16 w-full rounded-xl border border-[#7e8b9b] bg-white p-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-											value={tp}
-											maxlength="100"
-											oninput={(event) =>
-												updateDeskripsi(
-													groupIndex,
-													tpIndex,
-													(event.currentTarget as HTMLTextAreaElement).value
-												)}
-											aria-label={`Tujuan pembelajaran ${tpIndex + 1}`}></textarea>
-										<button
-											type="button"
-											class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-red-200/80 bg-red-50 text-red-700 transition-colors hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950"
-											title="Hapus tujuan pembelajaran ini"
-											onclick={() => removeDeskripsi(groupIndex, tpIndex)}
-										>
-											<Icon name="del" class="h-3.5 w-3.5" />
-										</button>
+								{#each group.items as item, tpIndex (tpIndex)}
+									<div
+										class="rounded-xl border border-slate-200/80 bg-white p-2.5 dark:border-zinc-700/80 dark:bg-zinc-900"
+									>
+										<div class="flex items-start gap-2">
+											<textarea
+												class="min-h-16 w-full rounded-xl border border-[#7e8b9b] bg-white p-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
+												value={item.deskripsi}
+												maxlength="100"
+												oninput={(event) =>
+													updateDeskripsi(
+														groupIndex,
+														tpIndex,
+														(event.currentTarget as HTMLTextAreaElement).value
+													)}
+												aria-label={`Tujuan pembelajaran ${tpIndex + 1}`}></textarea>
+											<button
+												type="button"
+												class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-red-200/80 bg-red-50 text-red-700 transition-colors hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950"
+												title="Hapus tujuan pembelajaran ini"
+												onclick={() => removeDeskripsi(groupIndex, tpIndex)}
+											>
+												<Icon name="del" class="h-3.5 w-3.5" />
+											</button>
+										</div>
+										{#if availableTeknik.length > 0}
+											<div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+												<label
+													for={`gen-teknik-${groupIndex}-${tpIndex}`}
+													class="text-[11px] font-medium text-slate-600 dark:text-zinc-400"
+												>
+													Teknik Penilaian:
+												</label>
+												<div class="relative flex w-56 items-center">
+													<select
+														id={`gen-teknik-${groupIndex}-${tpIndex}`}
+														class="h-8 w-full cursor-pointer appearance-none truncate rounded-lg border border-slate-300 bg-white pr-7 pl-2.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+														value={item.teknikPenilaianId ? String(item.teknikPenilaianId) : ''}
+														onchange={(e) => {
+															const val = (e.currentTarget as HTMLSelectElement).value;
+															updateTeknikPenilaian(groupIndex, tpIndex, val ? Number(val) : null);
+														}}
+													>
+														<option value="">Pilih Teknik (Opsional)</option>
+														{#each availableTeknik as teknik (teknik.id)}
+															<option value={String(teknik.id)}>
+																{teknik.nama} ({teknik.singkatan})
+															</option>
+														{/each}
+													</select>
+													<span
+														aria-hidden="true"
+														class="pointer-events-none absolute right-2 flex items-center text-slate-400 dark:text-zinc-400"
+													>
+														<Icon name="down" class="h-3 w-3" />
+													</span>
+												</div>
+											</div>
+										{/if}
 									</div>
 								{/each}
 							</div>
 						</div>
 					{/each}
-					{#if kelasDiampuLain.length > 0}
-						<label
-							class="flex cursor-pointer items-center gap-2 rounded-xl border border-blue-200/80 bg-blue-50/70 p-2.5 text-xs dark:border-blue-900/60 dark:bg-blue-950/35"
-						>
-							<input
-								type="checkbox"
-								bind:checked={terapkanSemuaKelas}
-								class="checkbox checkbox-xs cursor-pointer rounded border-slate-300 checked:border-blue-600 checked:bg-blue-600 checked:text-white dark:border-zinc-600"
-							/>
-							<span class="font-semibold text-slate-800 dark:text-zinc-100">
-								Terapkan juga ke <strong>{kelasDiampuLain.length} kelas lain</strong>
-								<span class="font-normal text-slate-600 dark:text-zinc-400">
-									({kelasDiampuLain.map((k) => k.kelasNama).join(', ')})
-								</span>
-							</span>
-						</label>
-					{/if}
+					<TargetKelasSyncPicker
+						{kelasDiampuLain}
+						{currentKelasNama}
+						{currentJurusanKode}
+						label="Terapkan juga ke kelas lain"
+						bind:enabled={terapkanSemuaKelas}
+						bind:selectedIds={selectedSyncIds}
+					/>
 				</div>
 			{/if}
 		</div>

@@ -1,8 +1,10 @@
 import db from '$lib/server/db';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	tableAuthUser,
 	tableAuthUserKelas,
 	tableAuthUserMataPelajaran,
+	tableJurusan,
 	tableKelas,
 	tableMataPelajaran,
 	tablePegawai
@@ -11,6 +13,7 @@ import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { error, fail } from '@sveltejs/kit';
 import { isAdminUser } from '../../../pengguna/permissions';
 import { agamaVariantNames, pksVariantNames } from '$lib/statics';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -212,10 +215,13 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 		throw error(403, 'Guru pengampu hanya bisa dikelola admin dan kepala sekolah.');
 	}
 
-	const [daftarKelas, daftarGuru] = await Promise.all([
+	await ensureJurusanSchema();
+
+	const [daftarKelasRaw, daftarGuru] = await Promise.all([
 		db.query.tableKelas.findMany({
 			where: eq(tableKelas.sekolahId, sekolahId),
-			columns: { id: true, nama: true, fase: true },
+			columns: { id: true, nama: true, fase: true, jurusanId: true },
+			with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
 			orderBy: (k, { asc }) => [asc(k.nama)]
 		}),
 		db.query.tablePegawai.findMany({
@@ -224,6 +230,36 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 			orderBy: (p, { asc }) => [asc(p.nama)]
 		})
 	]);
+
+	const daftarKelas = daftarKelasRaw.map((k) => {
+		const parsed = parseKelasKelompok(k.nama);
+		const rawKode = k.jurusan?.kode ?? parsed.jurusan;
+		const jurusanKode = rawKode ? normalizeKodeJurusan(rawKode) : null;
+		const jurusanNama =
+			k.jurusan?.nama ?? (jurusanKode ? (DEFAULT_SMK_JURUSAN_MAP[jurusanKode] ?? null) : null);
+		return {
+			id: k.id,
+			nama: k.nama,
+			fase: k.fase,
+			jurusanId: k.jurusan?.id ?? k.jurusanId ?? null,
+			jurusanKode,
+			jurusanNama
+		};
+	});
+
+	const daftarJurusanMap = new Map<string, { kode: string; nama: string | null }>();
+	for (const k of daftarKelas) {
+		if (!k.jurusanKode) continue;
+		if (
+			!daftarJurusanMap.has(k.jurusanKode) ||
+			(!daftarJurusanMap.get(k.jurusanKode)?.nama && k.jurusanNama)
+		) {
+			daftarJurusanMap.set(k.jurusanKode, { kode: k.jurusanKode, nama: k.jurusanNama });
+		}
+	}
+	const daftarJurusan = [...daftarJurusanMap.values()].sort((a, b) =>
+		a.kode.localeCompare(b.kode, 'id')
+	);
 
 	const allMapelRows = (
 		await db
@@ -238,11 +274,14 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 				kelasId: tableMataPelajaran.kelasId,
 				kelasNama: tableKelas.nama,
 				fase: tableKelas.fase,
+				jurusanKode: tableJurusan.kode,
+				jurusanNama: tableJurusan.nama,
 				pengampuId: tableMataPelajaran.pengampuId,
 				pengampuNama: tablePegawai.nama
 			})
 			.from(tableMataPelajaran)
 			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+			.leftJoin(tableJurusan, eq(tableKelas.jurusanId, tableJurusan.id))
 			.leftJoin(tablePegawai, eq(tableMataPelajaran.pengampuId, tablePegawai.id))
 			.where(eq(tableKelas.sekolahId, sekolahId))
 			.orderBy(
@@ -250,7 +289,20 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 				sql`coalesce(${tableMataPelajaran.urutan}, 999)`,
 				asc(tableMataPelajaran.nama)
 			)
-	).filter((row) => !MAPEL_VARIAN_SET.has(row.nama));
+	)
+		.filter((row) => !MAPEL_VARIAN_SET.has(row.nama))
+		.map((row) => {
+			const parsed = parseKelasKelompok(row.kelasNama);
+			const rawKode = row.jurusanKode ?? parsed.jurusan;
+			const jurusanKode = rawKode ? normalizeKodeJurusan(rawKode) : null;
+			const jurusanNama =
+				row.jurusanNama ?? (jurusanKode ? (DEFAULT_SMK_JURUSAN_MAP[jurusanKode] ?? null) : null);
+			return {
+				...row,
+				jurusanKode,
+				jurusanNama
+			};
+		});
 
 	// Distinct mapels di sekolah
 	const mapelMap = new Map<
@@ -332,6 +384,7 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 	return {
 		meta: { title: 'Master Data — Guru Pengampu', hideTaskRail: true },
 		daftarKelas,
+		daftarJurusan,
 		daftarGuru,
 		distinctMapels,
 		guruRekap,

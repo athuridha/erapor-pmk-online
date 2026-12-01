@@ -190,6 +190,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		nama: string;
 		fase: string | null;
 		waliKelas: { id: number; nama: string } | null;
+		jurusan?: { id: number; kode: string; nama: string } | null;
 	}> = [];
 	// Resolved wali kelas IDs for the active semester
 	let resolvedWaliOwnKelasIds: number[] = [];
@@ -668,8 +669,14 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	// Konteks "kelas konten" per halaman: hanya pada kategori Mata Pelajaran.
 	// Guru mapel memilih kelas yang diampu lewat pemilih (?kelas=) tanpa
 	// mengubah kelasAktif global. Di luar path ini keduanya kosong.
-	let kelasKonten: KelasLite | null = null;
-	let kelasKontenPilihan: KelasLite[] = [];
+	let kelasKonten:
+		| (KelasLite & {
+				jurusan?: { id: number; kode: string; nama: string } | null;
+		  })
+		| null = null;
+	let kelasKontenPilihan: Array<
+		KelasLite & { jurusan?: { id: number; kode: string; nama: string } | null }
+	> = [];
 	const pathname = url.pathname.replace(/\/+$/, '');
 	const pakaiKelasKonten =
 		sekolah?.id != null &&
@@ -680,7 +687,12 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 			kelasKontenPilihan =
 				isWaliModulRestricted && activeModulAllowedKelasIds.size === 0
 					? []
-					: daftarKelas.map(({ id, nama, fase }) => ({ id, nama, fase }));
+					: daftarKelas.map(({ id, nama, fase, jurusan }) => ({
+							id,
+							nama,
+							fase,
+							jurusan: jurusan ?? null
+						}));
 		} else if (user.type === 'user' || user.type === 'wali_kelas') {
 			const ids = await kelasKontenSet(user, sekolah.id, academicContext?.activeSemesterId ?? null);
 			if (ids.size > 0) {
@@ -692,6 +704,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 					: inArray(tableKelas.id, [...ids]);
 				kelasKontenPilihan = await db.query.tableKelas.findMany({
 					columns: { id: true, nama: true, fase: true },
+					with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
 					where: pilihanFilter,
 					orderBy: asc(tableKelas.nama)
 				});
@@ -741,7 +754,12 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		tampil: butuhKelasPicker && pilihanPicker.length > 0,
 		currentId: kelasAktif?.id ?? null,
 		bolehSemuaKelas: bolehSemuaKelas && (!butuhKelasPicker || halamanSemuaKelas),
-		pilihan: pilihanPicker.map(({ id, nama, fase }) => ({ id, nama, fase }))
+		pilihan: pilihanPicker.map(({ id, nama, fase, jurusan }) => ({
+			id,
+			nama,
+			fase,
+			jurusan: jurusan ?? null
+		}))
 	};
 
 	const signatureReq = await resolveWaliSignatureRequirement({

@@ -2,13 +2,15 @@
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import type { MapelKelasDiampu } from '$lib/server/mapel-tp';
-	import { compareNamaKelas } from '$lib/tingkat';
+	import { compareNamaKelas, normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 
 	interface Props {
 		isOpen: boolean;
 		currentMapelId: number;
 		mapelNama: string;
 		mapelKelasNama: string;
+		mapelJurusanKode?: string | null;
+		mapelJurusanNama?: string | null;
 		tpCount: number;
 		kelasDiampuLain: MapelKelasDiampu[];
 		onClose: () => void;
@@ -20,6 +22,8 @@
 		currentMapelId,
 		mapelNama,
 		mapelKelasNama,
+		mapelJurusanKode = null,
+		mapelJurusanNama = null,
 		tpCount,
 		kelasDiampuLain = [],
 		onClose,
@@ -32,15 +36,39 @@
 	let submitting = $state(false);
 
 	const semuaKelas = $derived.by(() => {
-		const rows: Array<{ mapelId: number; kelasNama: string; tpCount: number }> = [
-			{ mapelId: currentMapelId, kelasNama: mapelKelasNama, tpCount }
+		const currentParsed = parseKelasKelompok(mapelKelasNama);
+		const currentRawJur = mapelJurusanKode ?? currentParsed.jurusan;
+		const rows: Array<{
+			mapelId: number;
+			kelasNama: string;
+			tpCount: number;
+			tingkatLabel: string;
+			tingkatOrder: number;
+			jurusanKode: string | null;
+			jurusanNama: string | null;
+		}> = [
+			{
+				mapelId: currentMapelId,
+				kelasNama: mapelKelasNama,
+				tpCount,
+				tingkatLabel: currentParsed.tingkatLabel,
+				tingkatOrder: currentParsed.tingkatOrder,
+				jurusanKode: currentRawJur ? normalizeKodeJurusan(currentRawJur) : null,
+				jurusanNama: mapelJurusanNama ?? null
+			}
 		];
 		for (const item of kelasDiampuLain) {
 			if (item.mapelId === currentMapelId) continue;
+			const parsed = parseKelasKelompok(item.kelasNama);
+			const rawJur = item.jurusanKode ?? parsed.jurusan;
 			rows.push({
 				mapelId: item.mapelId,
 				kelasNama: item.kelasNama,
-				tpCount: item.tpCount
+				tpCount: item.tpCount,
+				tingkatLabel: item.tingkatLabel || parsed.tingkatLabel,
+				tingkatOrder: parsed.tingkatOrder,
+				jurusanKode: rawJur ? normalizeKodeJurusan(rawJur) : null,
+				jurusanNama: item.jurusanNama ?? null
 			});
 		}
 		return rows.sort((a, b) => compareNamaKelas(a.kelasNama, b.kelasNama));
@@ -54,6 +82,53 @@
 		semuaKelas.filter((k) => k.mapelId !== (activeSource?.mapelId ?? currentMapelId))
 	);
 
+	function defaultTargetIdsForSource(srcId: number): number[] {
+		const src = semuaKelas.find((k) => k.mapelId === srcId);
+		const targets = semuaKelas.filter((k) => k.mapelId !== srcId);
+		if (!src || targets.length === 0) return [];
+		const parallel = targets.filter((k) => {
+			if (k.tingkatLabel !== src.tingkatLabel) return false;
+			if (src.jurusanKode) return k.jurusanKode === src.jurusanKode;
+			return !k.jurusanKode;
+		});
+		if (parallel.length > 0) return parallel.map((k) => k.mapelId);
+		const sameTingkat = targets.filter((k) => k.tingkatLabel === src.tingkatLabel);
+		if (sameTingkat.length > 0) return sameTingkat.map((k) => k.mapelId);
+		return targets.length <= 3 ? targets.map((k) => k.mapelId) : [];
+	}
+
+	const parallelTargets = $derived.by(() => {
+		if (!activeSource) return [];
+		return targetOptions.filter((k) => {
+			if (k.tingkatLabel !== activeSource.tingkatLabel) return false;
+			if (activeSource.jurusanKode) return k.jurusanKode === activeSource.jurusanKode;
+			return !k.jurusanKode;
+		});
+	});
+
+	const distinctTargetTingkat = $derived.by(() => {
+		const map = new Map<string, number>();
+		for (const k of targetOptions) {
+			if (!map.has(k.tingkatLabel)) map.set(k.tingkatLabel, k.tingkatOrder);
+		}
+		return [...map.entries()]
+			.sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0], 'id'))
+			.map(([tingkat]) => tingkat);
+	});
+
+	const distinctTargetJurusan = $derived.by(() => {
+		const map = new Map<string, string | null>();
+		for (const k of targetOptions) {
+			if (!k.jurusanKode) continue;
+			if (!map.has(k.jurusanKode) || (!map.get(k.jurusanKode) && k.jurusanNama)) {
+				map.set(k.jurusanKode, k.jurusanNama);
+			}
+		}
+		return [...map.entries()]
+			.sort((a, b) => a[0].localeCompare(b[0], 'id'))
+			.map(([kode, nama]) => ({ kode, nama }));
+	});
+
 	// Saat modal dibuka: pilih kelas aktif bila punya TP, atau otomatis pilih kelas lain yang sudah punya TP.
 	let prevOpen = false;
 	$effect(() => {
@@ -61,7 +136,7 @@
 			const preferredSource =
 				tpCount > 0 ? currentMapelId : (sourceCandidates[0]?.mapelId ?? currentMapelId);
 			sourceMapelId = preferredSource;
-			selectedIds = semuaKelas.filter((k) => k.mapelId !== preferredSource).map((k) => k.mapelId);
+			selectedIds = defaultTargetIdsForSource(preferredSource);
 			submitting = false;
 		}
 		prevOpen = isOpen;
@@ -69,7 +144,18 @@
 
 	function handleSourceChange(nextSourceId: number) {
 		sourceMapelId = nextSourceId;
-		selectedIds = semuaKelas.filter((k) => k.mapelId !== nextSourceId).map((k) => k.mapelId);
+		selectedIds = defaultTargetIdsForSource(nextSourceId);
+	}
+
+	function toggleGroupIds(groupIds: number[]) {
+		if (groupIds.length === 0) return;
+		const allIn = groupIds.every((id) => selectedIds.includes(id));
+		if (allIn) {
+			const removeSet = new Set(groupIds);
+			selectedIds = selectedIds.filter((id) => !removeSet.has(id));
+		} else {
+			selectedIds = [...new Set([...selectedIds, ...groupIds])];
+		}
 	}
 
 	const allSelected = $derived(
@@ -178,10 +264,8 @@
 									>
 										{#each sourceCandidates as src (src.mapelId)}
 											<option value={String(src.mapelId)}>
-												{src.kelasNama} ({src.tpCount} Tujuan Pembelajaran){src.mapelId ===
-												currentMapelId
-													? ' - Kelas dibuka'
-													: ''}
+												{src.kelasNama}{src.jurusanKode ? ` [${src.jurusanKode}]` : ''} ({src.tpCount}
+												TP){src.mapelId === currentMapelId ? ' - Kelas dibuka' : ''}
 											</option>
 										{/each}
 									</select>
@@ -196,18 +280,73 @@
 
 							<!-- Pilihan Kelas Tujuan -->
 							<div class="space-y-2">
-								<div class="flex items-center justify-between">
+								<div class="flex flex-wrap items-center justify-between gap-2">
 									<span class="text-xs font-semibold text-slate-800 dark:text-zinc-200">
 										Pilih Kelas Tujuan ({selectedIds.length} dari {targetOptions.length} kelas):
 									</span>
-									<button
-										type="button"
-										class="rounded-lg px-2 py-1 text-[11px] font-medium text-blue-600 transition-colors hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
-										onclick={() => toggleSelectAll(!allSelected)}
-									>
-										{allSelected ? 'Hapus Pilihan' : 'Pilih Semua'}
-									</button>
+									<div class="flex items-center gap-1">
+										<button
+											type="button"
+											class="rounded-lg px-2 py-1 text-[11px] font-medium text-blue-600 transition-colors hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
+											onclick={() => toggleSelectAll(!allSelected)}
+										>
+											{allSelected ? 'Kosongkan' : 'Pilih Semua'}
+										</button>
+									</div>
 								</div>
+
+								{#if targetOptions.length > 1}
+									<div class="flex flex-wrap items-center gap-1">
+										{#if parallelTargets.length > 0 && activeSource}
+											{@const pIds = parallelTargets.map((k) => k.mapelId)}
+											{@const isPActive = pIds.every((id) => selectedIds.includes(id))}
+											<button
+												type="button"
+												class="inline-flex h-6 items-center rounded-md border px-2 text-[11px] font-semibold transition-colors {isPActive
+													? 'border-blue-600 bg-blue-600 text-white'
+													: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'}"
+												onclick={() => (selectedIds = pIds)}
+											>
+												Paralel ({activeSource.tingkatLabel}{activeSource.jurusanKode
+													? ` ${activeSource.jurusanKode}`
+													: ''})
+											</button>
+										{/if}
+										{#each distinctTargetTingkat as tingkat (tingkat)}
+											{@const tIds = targetOptions
+												.filter((k) => k.tingkatLabel === tingkat)
+												.map((k) => k.mapelId)}
+											{@const isTActive =
+												tIds.length > 0 && tIds.every((id) => selectedIds.includes(id))}
+											<button
+												type="button"
+												class="inline-flex h-6 items-center rounded-md border px-2 text-[11px] font-semibold transition-colors {isTActive
+													? 'border-blue-600 bg-blue-100 text-blue-800 dark:border-blue-500 dark:bg-blue-950/70 dark:text-blue-200'
+													: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'}"
+												onclick={() => toggleGroupIds(tIds)}
+											>
+												Kls {tingkat}
+											</button>
+										{/each}
+										{#each distinctTargetJurusan as jur (jur.kode)}
+											{@const jIds = targetOptions
+												.filter((k) => k.jurusanKode === jur.kode)
+												.map((k) => k.mapelId)}
+											{@const isJActive =
+												jIds.length > 0 && jIds.every((id) => selectedIds.includes(id))}
+											<button
+												type="button"
+												title={jur.nama ?? undefined}
+												class="inline-flex h-6 items-center rounded-md border px-2 text-[11px] font-semibold transition-colors {isJActive
+													? 'border-blue-600 bg-blue-100 text-blue-800 dark:border-blue-500 dark:bg-blue-950/70 dark:text-blue-200'
+													: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'}"
+												onclick={() => toggleGroupIds(jIds)}
+											>
+												{jur.kode}
+											</button>
+										{/each}
+									</div>
+								{/if}
 
 								<div
 									class="max-h-52 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200/80 bg-slate-50/40 p-2 dark:border-zinc-800 dark:bg-zinc-900/50"
@@ -228,6 +367,13 @@
 												/>
 												<span class="text-xs font-semibold text-slate-800 dark:text-zinc-100">
 													{target.kelasNama}
+													{#if target.jurusanKode}
+														<span
+															title={target.jurusanNama ?? undefined}
+															class="ml-1 inline-flex items-center rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-zinc-700 dark:text-zinc-200"
+															>{target.jurusanKode}</span
+														>
+													{/if}
 													{#if target.mapelId === currentMapelId}
 														<span
 															class="ml-1 text-[10px] font-normal text-blue-600 dark:text-blue-400"

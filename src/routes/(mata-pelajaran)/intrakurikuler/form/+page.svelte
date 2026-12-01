@@ -339,6 +339,7 @@
 									grp.kelasIds.every((id) => terpilihKelasIds.includes(id))}
 								<button
 									type="button"
+									title={grp.jurusanNama ?? undefined}
 									class="rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors {isGrpActive
 										? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
 										: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"

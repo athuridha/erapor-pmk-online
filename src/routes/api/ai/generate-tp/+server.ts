@@ -1,6 +1,10 @@
 import db from '$lib/server/db';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
-import { tableMataPelajaran } from '$lib/server/db/schema';
+import {
+	ensureTeknikPenilaianSchema,
+	seedDefaultTeknikPenilaian
+} from '$lib/server/db/ensure-teknik-penilaian';
+import { tableMataPelajaran, tableTeknikPenilaian } from '$lib/server/db/schema';
 import { formatFaseLabel } from '$lib/ai-prompts';
 import { isSmkJenjang } from '$lib/rapor-kelompok';
 import {
@@ -12,7 +16,7 @@ import {
 import { enqueueAi } from '$lib/server/ai-queue';
 import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { json } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 
 const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas'];
 
@@ -78,7 +82,7 @@ export const POST = async ({ request, locals }) => {
 		);
 	}
 
-	await ensureJurusanSchema();
+	await Promise.all([ensureJurusanSchema(), ensureTeknikPenilaianSchema()]);
 
 	const mapel = await db.query.tableMataPelajaran.findFirst({
 		where: eq(tableMataPelajaran.id, mapelId),
@@ -89,6 +93,20 @@ export const POST = async ({ request, locals }) => {
 	}
 	if (locals.sekolah?.id && mapel.kelas.sekolahId !== locals.sekolah.id) {
 		return json({ message: 'Mata pelajaran tidak ditemukan.' }, { status: 404 });
+	}
+
+	let teknikRows = await db.query.tableTeknikPenilaian.findMany({
+		columns: { id: true, nama: true, singkatan: true, keterangan: true },
+		where: eq(tableTeknikPenilaian.sekolahId, mapel.kelas.sekolahId),
+		orderBy: [asc(tableTeknikPenilaian.urutan), asc(tableTeknikPenilaian.nama)]
+	});
+	if (teknikRows.length === 0) {
+		await seedDefaultTeknikPenilaian(mapel.kelas.sekolahId);
+		teknikRows = await db.query.tableTeknikPenilaian.findMany({
+			columns: { id: true, nama: true, singkatan: true, keterangan: true },
+			where: eq(tableTeknikPenilaian.sekolahId, mapel.kelas.sekolahId),
+			orderBy: [asc(tableTeknikPenilaian.urutan), asc(tableTeknikPenilaian.nama)]
+		});
 	}
 
 	const kelas = mapel.kelas;
@@ -127,11 +145,15 @@ export const POST = async ({ request, locals }) => {
 					fase: faseClean,
 					jurusanKode,
 					jurusanNama,
-					jenjangLabel
+					jenjangLabel,
+					teknikPenilaianOptions: teknikRows
 				})
 			)
 		);
-		return json({ data: { groups }, message: 'Tujuan pembelajaran berhasil digenerate.' });
+		return json({
+			data: { groups, teknikPenilaianList: teknikRows },
+			message: 'Tujuan pembelajaran dan teknik penilaian berhasil digenerate.'
+		});
 	} catch (err) {
 		const message = (err as Error).message || 'Gagal generate tujuan pembelajaran.';
 		return json({ message }, { status: 500 });

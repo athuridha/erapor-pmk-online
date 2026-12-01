@@ -29,9 +29,11 @@
 	// Mode tampilan: 'guru' (berdasarkan guru) atau 'mapel' (berdasarkan mata pelajaran & kelas)
 	let activeTab = $state<'guru' | 'mapel'>('guru');
 	let searchQuery = $state('');
+	let filterJurusanKode = $state('semua');
 
 	// Data dari server
 	const daftarKelas = $derived(data.daftarKelas ?? []);
+	const daftarJurusan = $derived(data.daftarJurusan ?? []);
 	const daftarGuru = $derived(data.daftarGuru ?? []);
 	const distinctMapels = $derived(data.distinctMapels ?? []);
 	const guruRekap = $derived((data.guruRekap ?? []) as unknown as GuruRekapItem[]);
@@ -61,12 +63,15 @@
 	// Filter untuk tabel mapel
 	const filteredMapels = $derived(
 		mapelRows.filter((m) => {
+			if (filterJurusanKode !== 'semua' && m.jurusanKode !== filterJurusanKode) return false;
 			if (!searchQuery.trim()) return true;
 			const q = searchQuery.toLowerCase().trim();
 			return (
 				m.nama.toLowerCase().includes(q) ||
 				(m.kode ?? '').toLowerCase().includes(q) ||
 				(m.kelasNama ?? '').toLowerCase().includes(q) ||
+				(m.jurusanKode ?? '').toLowerCase().includes(q) ||
+				(m.jurusanNama ?? '').toLowerCase().includes(q) ||
 				(m.pengampuNama ?? '').toLowerCase().includes(q)
 			);
 		})
@@ -224,6 +229,29 @@
 			}
 		}
 		modalSelectedMapelIds = next;
+	}
+
+	function selectRowsByJurusan(rows: typeof allMapelRows, kode: string) {
+		const next = new Set(modalSelectedMapelIds);
+		for (const r of rows) {
+			if (r.jurusanKode === kode) {
+				next.add(r.id);
+			}
+		}
+		modalSelectedMapelIds = next;
+	}
+
+	function distinctJurusanForRows(rows: typeof allMapelRows) {
+		const map = new Map<string, string | null>();
+		for (const r of rows) {
+			if (!r.jurusanKode) continue;
+			if (!map.has(r.jurusanKode) || (!map.get(r.jurusanKode) && r.jurusanNama)) {
+				map.set(r.jurusanKode, r.jurusanNama ?? null);
+			}
+		}
+		return [...map.entries()]
+			.sort((a, b) => a[0].localeCompare(b[0], 'id'))
+			.map(([kode, nama]) => ({ kode, nama }));
 	}
 
 	function removeMapelFromModal(mapelNama: string) {
@@ -586,7 +614,7 @@
 				>
 					Semua Kelas
 				</button>
-				{#each daftarKelas as k (k.id)}
+				{#each daftarKelas.filter((k) => filterJurusanKode === 'semua' || k.jurusanKode === filterJurusanKode) as k (k.id)}
 					<button
 						type="button"
 						class="inline-flex h-7 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {selectedKelasId ===
@@ -599,6 +627,41 @@
 					</button>
 				{/each}
 			</div>
+			{#if daftarJurusan.length > 0}
+				<div
+					class="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2.5 dark:border-zinc-800"
+				>
+					<span class="mr-2 text-xs font-semibold text-slate-600 dark:text-zinc-400"
+						>Filter Jurusan:</span
+					>
+					<button
+						type="button"
+						class="inline-flex h-7 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {filterJurusanKode ===
+						'semua'
+							? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
+							: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+						onclick={() => (filterJurusanKode = 'semua')}
+					>
+						Semua Jurusan
+					</button>
+					{#each daftarJurusan as jur (jur.kode)}
+						<button
+							type="button"
+							title={jur.nama ?? undefined}
+							class="inline-flex h-7 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {filterJurusanKode ===
+							jur.kode
+								? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+								: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+							onclick={() => {
+								filterJurusanKode = jur.kode;
+								if (selectedKelasId !== 'semua') void switchKelas('semua');
+							}}
+						>
+							{jur.kode}{jur.nama ? ` - ${jur.nama}` : ''}
+						</button>
+					{/each}
+				</div>
+			{/if}
 		</div>
 
 		<!-- Toolbar Aksi Massal (Muncul saat ada baris dicentang) -->
@@ -1032,6 +1095,16 @@
 												>
 													Kls XII
 												</button>
+												{#each distinctJurusanForRows(rowsForMapel) as jur (jur.kode)}
+													<button
+														type="button"
+														title={jur.nama ?? undefined}
+														class="inline-flex h-6 items-center rounded border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+														onclick={() => selectRowsByJurusan(rowsForMapel, jur.kode)}
+													>
+														{jur.kode}
+													</button>
+												{/each}
 												<button
 													type="button"
 													class="inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-semibold text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
@@ -1285,14 +1358,30 @@
 								<span class="text-xs font-semibold text-slate-800 dark:text-zinc-200"
 									>Cakupan Kelas</span
 								>
-								<button
-									type="button"
-									class="inline-flex h-6 items-center rounded border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
-									onclick={togolSemuaKelasSalin}
-									disabled={submitting}
-								>
-									{salinSemuaKelas ? 'Kosongkan' : 'Pilih Semua'}
-								</button>
+								<div class="flex flex-wrap items-center gap-1">
+									{#each daftarJurusan as jur (jur.kode)}
+										{@const jIds = daftarKelas
+											.filter((k) => k.jurusanKode === jur.kode)
+											.map((k) => k.id)}
+										<button
+											type="button"
+											title={jur.nama ?? undefined}
+											class="inline-flex h-6 items-center rounded border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+											onclick={() => (salinKelasIds = [...new Set([...salinKelasIds, ...jIds])])}
+											disabled={submitting}
+										>
+											+{jur.kode}
+										</button>
+									{/each}
+									<button
+										type="button"
+										class="inline-flex h-6 items-center rounded border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+										onclick={togolSemuaKelasSalin}
+										disabled={submitting}
+									>
+										{salinSemuaKelas ? 'Kosongkan' : 'Pilih Semua'}
+									</button>
+								</div>
 							</div>
 							<div class="mt-2 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
 								{#each daftarKelas as kelas (kelas.id)}

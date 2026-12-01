@@ -1,7 +1,9 @@
 import db from '$lib/server/db';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableMurid } from '$lib/server/db/schema';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { writeAoaToBuffer } from '$lib/utils/excel.js';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
 import { kelasKontenSet } from '$lib/server/kelas-akses';
@@ -33,6 +35,8 @@ export async function GET({ locals }) {
 		}
 	}
 
+	await ensureJurusanSchema();
+
 	const daftarMurid = await db.query.tableMurid.findMany({
 		where: and(
 			eq(tableMurid.sekolahId, sekolahId),
@@ -41,7 +45,10 @@ export async function GET({ locals }) {
 		),
 		orderBy: [asc(tableMurid.kelasId), asc(tableMurid.nama)],
 		with: {
-			kelas: { columns: { nama: true } },
+			kelas: {
+				columns: { nama: true },
+				with: { jurusan: { columns: { kode: true, nama: true } } }
+			},
 			alamat: {
 				columns: { jalan: true, desa: true, kecamatan: true, kabupaten: true, kodePos: true }
 			},
@@ -55,6 +62,7 @@ export async function GET({ locals }) {
 		'Nama',
 		'NIPD',
 		'Rombel',
+		'Jurusan',
 		'NISN',
 		'Tempat Lahir',
 		'Tanggal Lahir',
@@ -88,11 +96,16 @@ export async function GET({ locals }) {
 		const ayah = murid.ayah;
 		const ibu = murid.ibu;
 		const wali = murid.wali;
+		const fallbackKode = murid.kelas?.nama ? parseKelasKelompok(murid.kelas.nama).jurusan : null;
+		const jurusanNama =
+			murid.kelas?.jurusan?.nama ??
+			(fallbackKode ? (DEFAULT_SMK_JURUSAN_MAP[normalizeKodeJurusan(fallbackKode)] ?? '') : '');
 
 		rows.push([
 			murid.nama,
 			murid.nis,
 			murid.kelas?.nama ?? '',
+			jurusanNama,
 			murid.nisn,
 			murid.tempatLahir,
 			murid.tanggalLahir,

@@ -1,9 +1,12 @@
 import { ADMIN_TYPES, getAiSettings, withAi429Retry } from '$lib/server/ai';
 import { enqueueAi } from '$lib/server/ai-queue';
+import { formatJurusanLabel } from '$lib/ai-prompts';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { json } from '@sveltejs/kit';
 import { generateLampiran } from '$lib/server/ai-lampiran';
 import db from '$lib/server/db';
-import { tableMurid } from '$lib/server/db/schema';
+import { tableKelas, tableMurid } from '$lib/server/db/schema';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { and, asc, eq } from 'drizzle-orm';
 
 const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas'];
@@ -37,11 +40,35 @@ export const POST = async ({ request, locals }) => {
 	const asesmen = strArray(body.asesmen);
 	const kelasId = Number(body.kelasId);
 
-	if (!mapelNama || !kelasLabel || !capaianPembelajaran || !tujuanPembelajaran.length) {
+	if (!mapelNama || !kelasLabel || !tujuanPembelajaran.length) {
 		return json(
-			{ message: 'Data RPM belum lengkap (mapel, kelas, capaian, tujuan pembelajaran).' },
+			{ message: 'Data RPM belum lengkap (mapel, kelas, dan tujuan pembelajaran).' },
 			{ status: 400 }
 		);
+	}
+
+	let resolvedJurusan: string | null = strOrNull(body.jurusan);
+	if (Number.isFinite(kelasId) && kelasId > 0 && locals.sekolah?.id) {
+		await ensureJurusanSchema();
+		const kelasRow = await db.query.tableKelas.findFirst({
+			columns: { id: true, nama: true },
+			with: { jurusan: { columns: { kode: true, nama: true } } },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, locals.sekolah.id))
+		});
+		if (kelasRow) {
+			const parsed = parseKelasKelompok(kelasRow.nama);
+			const kode =
+				kelasRow.jurusan?.kode ?? (parsed.jurusan ? normalizeKodeJurusan(parsed.jurusan) : null);
+			const nama =
+				kelasRow.jurusan?.nama ?? (kode ? (DEFAULT_SMK_JURUSAN_MAP[kode] ?? null) : null);
+			resolvedJurusan = formatJurusanLabel(kode, nama) || resolvedJurusan;
+		}
+	}
+	if (!resolvedJurusan && kelasLabel) {
+		const parsed = parseKelasKelompok(kelasLabel);
+		const kode = parsed.jurusan ? normalizeKodeJurusan(parsed.jurusan) : null;
+		const nama = kode ? (DEFAULT_SMK_JURUSAN_MAP[kode] ?? null) : null;
+		resolvedJurusan = formatJurusanLabel(kode, nama) || null;
 	}
 
 	const muridNames =
@@ -79,6 +106,7 @@ export const POST = async ({ request, locals }) => {
 					baseUrl: settings.baseUrl,
 					mapelNama,
 					kelasLabel,
+					jurusan: resolvedJurusan,
 					fase: strOrNull(body.fase),
 					lingkupMateri: str(body.lingkupMateri),
 					capaianPembelajaran,

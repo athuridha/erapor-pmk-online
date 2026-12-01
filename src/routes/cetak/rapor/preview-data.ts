@@ -596,10 +596,20 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	const tandaTanganWaliKelas = await personSignatureDataUrl(waliKelasPegawai?.id ?? null);
 	const tandaTanganKepalaSekolah = await personSignatureDataUrl(sekolah.kepalaSekolah?.id ?? null);
 
+	const fallbackKodeJurusan = murid.kelas?.nama
+		? parseKelasKelompok(murid.kelas.nama).jurusan
+		: null;
+	const jurusanNamaRapor =
+		murid.kelas?.jurusan?.nama ??
+		(fallbackKodeJurusan
+			? (DEFAULT_SMK_JURUSAN_MAP[normalizeKodeJurusan(fallbackKodeJurusan)] ?? null)
+			: null);
+
 	// QR verifikasi rapor: payload ditandatangani HMAC, lalu di-QR menjadi tautan.
 	const qrPayload: RaporQrPayload = {
 		nama: murid.nama,
 		kelas: murid.kelas?.nama ?? '',
+		...(jurusanNamaRapor ? { jurusan: jurusanNamaRapor } : {}),
 		fase: murid.kelas?.fase ?? null,
 		semester: murid.semester?.tipe
 			? murid.semester.tipe.charAt(0).toUpperCase() + murid.semester.tipe.slice(1)
@@ -619,15 +629,6 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		semesterData?.id && tahunAjaranData?.id
 			? await computeRaporAttendance(sekolah.id, tahunAjaranData.id, murid.id, semesterData)
 			: { sakit: 0, izin: 0, alfa: 0 };
-
-	const fallbackKodeJurusan = murid.kelas?.nama
-		? parseKelasKelompok(murid.kelas.nama).jurusan
-		: null;
-	const jurusanNamaRapor =
-		murid.kelas?.jurusan?.nama ??
-		(fallbackKodeJurusan
-			? (DEFAULT_SMK_JURUSAN_MAP[normalizeKodeJurusan(fallbackKodeJurusan)] ?? null)
-			: null);
 
 	const raporData: RaporPrintData = {
 		sekolah: {

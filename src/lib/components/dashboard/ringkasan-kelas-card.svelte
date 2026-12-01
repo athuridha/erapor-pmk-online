@@ -5,6 +5,9 @@
 		id: number;
 		nama: string;
 		fase: string | null;
+		jurusanId?: number | null;
+		jurusanKode?: string | null;
+		jurusanNama?: string | null;
 		waliKelas: string | null;
 		jumlahMurid: number;
 		jumlahMapel: number;
@@ -31,6 +34,30 @@
 	} = $props();
 
 	const perluPerhatian = $derived(daftarKelas.filter((kelas) => kelas.perluPerhatian));
+
+	const ringkasanJurusan = $derived.by(() => {
+		const map = new Map<
+			number,
+			{ id: number; kode: string; nama: string | null; jumlahKelas: number; jumlahMurid: number }
+		>();
+		for (const k of daftarKelas) {
+			if (!k.jurusanId || !k.jurusanKode) continue;
+			const prev = map.get(k.jurusanId);
+			if (!prev) {
+				map.set(k.jurusanId, {
+					id: k.jurusanId,
+					kode: k.jurusanKode,
+					nama: k.jurusanNama ?? null,
+					jumlahKelas: 1,
+					jumlahMurid: k.jumlahMurid
+				});
+			} else {
+				prev.jumlahKelas += 1;
+				prev.jumlahMurid += k.jumlahMurid;
+			}
+		}
+		return [...map.values()].sort((a, b) => a.kode.localeCompare(b.kode, 'id'));
+	});
 </script>
 
 <section
@@ -122,6 +149,24 @@
 			</div>
 		</div>
 
+		{#if ringkasanJurusan.length > 0}
+			<div class="flex flex-wrap items-center gap-1.5">
+				<span class="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">Jurusan:</span>
+				{#each ringkasanJurusan as jur (jur.id)}
+					<a
+						href={`/master-data/kelas?filterJurusan=${jur.id}`}
+						title={jur.nama ?? jur.kode}
+						class="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-50/90 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-700 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-200 dark:hover:border-blue-700 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
+					>
+						<span class="font-bold text-slate-900 dark:text-zinc-100">{jur.kode}</span>
+						<span class="text-slate-500 tabular-nums dark:text-zinc-400">
+							{jur.jumlahKelas} kls · {jur.jumlahMurid} murid
+						</span>
+					</a>
+				{/each}
+			</div>
+		{/if}
+
 		{#if perluPerhatian.length > 0}
 			<div
 				class="flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
@@ -180,8 +225,12 @@
 							<tr class="transition-colors hover:bg-slate-50/70 dark:hover:bg-zinc-800/40">
 								<td class="px-2 py-2.5">
 									<div class="font-semibold text-slate-900 dark:text-zinc-100">{kelas.nama}</div>
-									{#if kelas.fase}
-										<div class="text-[11px] text-slate-500 dark:text-zinc-400">{kelas.fase}</div>
+									{#if kelas.fase || kelas.jurusanNama || kelas.jurusanKode}
+										<div class="text-[11px] text-slate-500 dark:text-zinc-400">
+											{[kelas.fase, kelas.jurusanNama ?? kelas.jurusanKode]
+												.filter(Boolean)
+												.join(' · ')}
+										</div>
 									{/if}
 								</td>
 								<td class="px-2 py-2.5 text-slate-700 dark:text-zinc-300">

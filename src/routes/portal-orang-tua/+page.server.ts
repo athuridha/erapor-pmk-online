@@ -11,6 +11,8 @@ import {
 	tableWaliMurid
 } from '$lib/server/db/schema';
 import { ensurePortalOrangtuaSchema } from '$lib/server/db/ensure-portal-orangtua';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import {
 	defaultPortalPassword,
 	hashPortalPassword,
@@ -38,7 +40,7 @@ function activeContext(locals: App.Locals) {
 
 export const load: PageServerLoad = async ({ locals }) => {
 	authority('portal_orang_tua');
-	await ensurePortalOrangtuaSchema();
+	await Promise.all([ensurePortalOrangtuaSchema(), ensureJurusanSchema()]);
 	const sekolahId = activeContext(locals);
 
 	const semester =
@@ -48,6 +50,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const [classRows, studentRows, accountRows, semesterRows] = await Promise.all([
 		semester
 			? db.query.tableKelas.findMany({
+					with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
 					where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semester.id)),
 					orderBy: (table, { asc }) => [asc(table.nama)]
 				})
@@ -92,7 +95,16 @@ export const load: PageServerLoad = async ({ locals }) => {
 			.filter((phone): phone is string => Boolean(phone))
 	);
 
-	const classMap = new Map(classRows.map((row) => [row.id, row.nama]));
+	const classMetaMap = new Map(
+		classRows.map((row) => {
+			const fallbackKode = parseKelasKelompok(row.nama).jurusan;
+			const rawKode = row.jurusan?.kode ?? fallbackKode;
+			const jurusanKode = rawKode ? normalizeKodeJurusan(rawKode) : null;
+			const jurusanNama =
+				row.jurusan?.nama ?? (jurusanKode ? (DEFAULT_SMK_JURUSAN_MAP[jurusanKode] ?? null) : null);
+			return [row.id, { nama: row.nama, jurusanKode, jurusanNama }];
+		})
+	);
 	const accountIds = accountRows.map((row) => row.id);
 	const linkRows = accountIds.length
 		? await queryInChunks(accountIds, (ids) =>
@@ -114,15 +126,26 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	const childrenByAccount = new Map<
 		number,
-		Array<{ muridId: number; nama: string; nis: string; kelas: string; hubungan: string }>
+		Array<{
+			muridId: number;
+			nama: string;
+			nis: string;
+			kelas: string;
+			jurusanKode: string | null;
+			jurusanNama: string | null;
+			hubungan: string;
+		}>
 	>();
 	for (const row of linkRows) {
 		const list = childrenByAccount.get(row.orangtuaId) ?? [];
+		const meta = classMetaMap.get(row.kelasId);
 		list.push({
 			muridId: row.muridId,
 			nama: row.muridNama,
 			nis: row.nis,
-			kelas: row.belumAdaKelas ? 'Belum Ada Kelas' : (classMap.get(row.kelasId) ?? ''),
+			kelas: row.belumAdaKelas ? 'Belum Ada Kelas' : (meta?.nama ?? ''),
+			jurusanKode: row.belumAdaKelas ? null : (meta?.jurusanKode ?? null),
+			jurusanNama: row.belumAdaKelas ? null : (meta?.jurusanNama ?? null),
 			hubungan: row.hubungan
 		});
 		childrenByAccount.set(row.orangtuaId, list);
@@ -139,12 +162,17 @@ export const load: PageServerLoad = async ({ locals }) => {
 		children: childrenByAccount.get(row.id) ?? []
 	}));
 
-	const students = studentRows.map((row) => ({
-		id: row.id,
-		nama: row.nama,
-		nis: row.nis,
-		kelas: classMap.get(row.kelasId) ?? ''
-	}));
+	const students = studentRows.map((row) => {
+		const meta = classMetaMap.get(row.kelasId);
+		return {
+			id: row.id,
+			nama: row.nama,
+			nis: row.nis,
+			kelas: meta?.nama ?? '',
+			jurusanKode: meta?.jurusanKode ?? null,
+			jurusanNama: meta?.jurusanNama ?? null
+		};
+	});
 
 	const lastPublish = accounts
 		.map((account) => account.lastPublishedAt)
@@ -155,7 +183,15 @@ export const load: PageServerLoad = async ({ locals }) => {
 	return {
 		accounts,
 		students,
-		classes: classRows.map((row) => ({ id: row.id, nama: row.nama })),
+		classes: classRows.map((row) => {
+			const meta = classMetaMap.get(row.id);
+			return {
+				id: row.id,
+				nama: row.nama,
+				jurusanKode: meta?.jurusanKode ?? null,
+				jurusanNama: meta?.jurusanNama ?? null
+			};
+		}),
 		semester: semester
 			? {
 					id: semester.id,

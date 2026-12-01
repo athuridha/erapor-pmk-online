@@ -5,6 +5,7 @@ export interface LampiranPrintData {
 	sekolah: { nama: string };
 	mapelNama: string;
 	kelasLabel: string;
+	jurusan?: string | null;
 	penyusun: string;
 	formatif: AsesmenLampiran;
 	sumatif: AsesmenLampiran;
@@ -416,6 +417,15 @@ table.rubrik tbody tr {
 					<td class="c">:</td>
 					<td>${val(d.kelasLabel)}</td>
 				</tr>
+				${
+					d.jurusan?.trim()
+						? `<tr>
+					<td class="k">Jurusan</td>
+					<td class="c">:</td>
+					<td>${val(d.jurusan)}</td>
+				</tr>`
+						: ''
+				}
 				<tr>
 					<td class="k">Mata Pelajaran</td>
 					<td class="c">:</td>

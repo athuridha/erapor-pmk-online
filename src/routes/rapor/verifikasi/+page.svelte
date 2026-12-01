@@ -54,6 +54,14 @@
 							· {payload.fase}{/if}
 					</span>
 				</div>
+				{#if payload.jurusan}
+					<div class="flex justify-between gap-4 py-2.5">
+						<span class="text-slate-500 dark:text-zinc-400">Jurusan</span>
+						<span class="text-right font-semibold text-slate-900 dark:text-zinc-100"
+							>{payload.jurusan}</span
+						>
+					</div>
+				{/if}
 				<div class="flex justify-between gap-4 py-2.5">
 					<span class="text-slate-500 dark:text-zinc-400">Sekolah</span>
 					<span class="text-right font-semibold text-slate-900 dark:text-zinc-100"

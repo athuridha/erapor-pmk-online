@@ -12,6 +12,7 @@ type RpmBody = {
 	mapelNama?: unknown;
 	penyusun?: unknown;
 	kelasLabel?: unknown;
+	jurusan?: unknown;
 	fase?: unknown;
 	karakteristik?: unknown;
 	lingkupMateri?: unknown;
@@ -65,6 +66,7 @@ export const POST = async ({ request, locals }) => {
 		mapelNama: str(payload.mapelNama),
 		penyusun: str(payload.penyusun),
 		kelasLabel: str(payload.kelasLabel),
+		jurusan: str(payload.jurusan) || null,
 		fase: str(payload.fase) || null,
 		karakteristik: str(payload.karakteristik),
 		lingkupMateri: str(payload.lingkupMateri),

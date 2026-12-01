@@ -1,16 +1,28 @@
 <script lang="ts">
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
+	import type { MapelKelasDiampu } from '$lib/server/mapel-tp';
+	import TargetKelasSyncPicker from './target-kelas-sync-picker.svelte';
 
 	interface Props {
 		lingkupMateri: string;
 		ids: number[];
-		kelasDiampuLain?: Array<{ mapelId: number; kelasNama: string }>;
+		kelasDiampuLain?: MapelKelasDiampu[];
+		currentKelasNama?: string;
+		currentJurusanKode?: string | null;
 		onCancel: () => void;
 		onSuccess: () => void;
 	}
 
-	let { lingkupMateri, ids, kelasDiampuLain = [], onCancel, onSuccess }: Props = $props();
+	let {
+		lingkupMateri,
+		ids,
+		kelasDiampuLain = [],
+		currentKelasNama = '',
+		currentJurusanKode = null,
+		onCancel,
+		onSuccess
+	}: Props = $props();
 
 	let submitting = $state(false);
 </script>
@@ -47,20 +59,16 @@
 				>
 			</p>
 			{#if kelasDiampuLain.length > 0}
-				<label
-					class="mt-3 flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-zinc-700 dark:bg-zinc-800/60"
-				>
-					<input
-						type="checkbox"
-						name="terapkanSemuaKelas"
-						value="1"
-						checked
-						class="checkbox checkbox-xs cursor-pointer rounded border-slate-300 checked:border-blue-600 checked:bg-blue-600 checked:text-white dark:border-zinc-600"
+				<div class="mt-3">
+					<TargetKelasSyncPicker
+						formId="form-delete-group"
+						{kelasDiampuLain}
+						{currentKelasNama}
+						{currentJurusanKode}
+						label="Hapus juga butir TP yang sama di kelas lain"
+						tone="slate"
 					/>
-					<span class="font-medium text-slate-800 dark:text-zinc-200">
-						Hapus juga butir TP yang sama pada <strong>{kelasDiampuLain.length} kelas lain</strong>
-					</span>
-				</label>
+				</div>
 			{/if}
 		</FormEnhance>
 

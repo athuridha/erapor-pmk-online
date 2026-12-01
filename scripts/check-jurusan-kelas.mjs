@@ -4,12 +4,15 @@ import {
 	buildGenerateTpPrompt,
 	buildRpmPrompt,
 	formatFaseLabel,
-	formatJurusanLabel
+	formatJurusanLabel,
+	resolveTeknikPenilaianId
 } from '../src/lib/ai-prompts.ts';
 import {
 	buildKelompokKelasList,
 	composeNamaKelas,
 	defaultFaseUntukTingkat,
+	formatJurusanDisplay,
+	groupKelasByJurusan,
 	parseKomponenKelas,
 	tingkatOptionsForJenjang
 } from '../src/lib/tingkat.ts';
@@ -195,4 +198,97 @@ test('buildRpmPrompt supports optional CP and injects SMK jurusan context', () =
 	assert.match(rpmPrompt, /- Jurusan \/ Kompetensi Keahlian: Teknik Kendaraan Ringan \(TKR\)/);
 	assert.match(rpmPrompt, /\(tidak diisi manual; susun selaras dengan Kurikulum Merdeka SMK/);
 	assert.doesNotMatch(rpmPrompt, /Fase Fase/);
+});
+
+test('resolveTeknikPenilaianId resolves exact name, singkatan, id, synonym fallback, and returns null when unknown', () => {
+	const options = [
+		{ id: 1, nama: 'Tes Tulis', singkatan: 'TT', keterangan: 'Soal uraian/PG' },
+		{ id: 2, nama: 'Kinerja / Praktik', singkatan: 'KJ', keterangan: 'Unjuk kerja praktik' },
+		{ id: 3, nama: 'Proyek', singkatan: 'PR', keterangan: 'Tugas berbasis proyek' },
+		{ id: 4, nama: 'Portofolio', singkatan: 'PF', keterangan: 'Kumpulan karya siswa' }
+	];
+
+	assert.equal(resolveTeknikPenilaianId('Tes Tulis', options), 1);
+	assert.equal(resolveTeknikPenilaianId('KJ', options), 2);
+	assert.equal(resolveTeknikPenilaianId(3, options), 3);
+	assert.equal(resolveTeknikPenilaianId('4', options), 4);
+	assert.equal(resolveTeknikPenilaianId('praktikum lab', options), 2);
+	assert.equal(resolveTeknikPenilaianId('ujian uraian', options), 1);
+	assert.equal(resolveTeknikPenilaianId('kumpulan karya', options), 4);
+	assert.equal(resolveTeknikPenilaianId('tidak ada', options), null);
+	assert.equal(resolveTeknikPenilaianId('', options), null);
+	assert.equal(resolveTeknikPenilaianId(null, options), null);
+});
+
+test('buildGenerateTpPrompt emits teknikPenilaianOptions section and object JSON schema', () => {
+	const prompt = buildGenerateTpPrompt({
+		capaianPembelajaran: '',
+		mapelNama: 'Pemrograman Berorientasi Objek',
+		kelasLabel: 'Kelas XI RPL 1 (Fase F)',
+		semesterAktif: 'Semester Ganjil',
+		maxLingkupMateri: 4,
+		maxTujuanPembelajaran: 5,
+		tingkatLabel: 'XI',
+		fase: 'Fase F',
+		jurusanKode: 'RPL',
+		jurusanNama: 'Rekayasa Perangkat Lunak',
+		jenjangLabel: 'SMK',
+		teknikPenilaianOptions: [
+			{ id: 1, nama: 'Tes Tulis', singkatan: 'TT', keterangan: 'Ujian konsep teori' },
+			{ id: 2, nama: 'Kinerja / Praktik', singkatan: 'KJ', keterangan: 'Praktik langsung' }
+		]
+	});
+
+	assert.match(prompt, /PILIHAN TEKNIK PENILAIAN TERSEDIA:/);
+	assert.match(prompt, /- Tes Tulis \(TT\): Ujian konsep teori/);
+	assert.match(prompt, /- Kinerja \/ Praktik \(KJ\): Praktik langsung/);
+	assert.match(prompt, /"deskripsi":"tujuan pembelajaran 1","teknikPenilaian":"Tes Tulis"/);
+});
+
+test('formatJurusanDisplay formats nama and uppercased kode without duplication', () => {
+	assert.equal(
+		formatJurusanDisplay({ kode: 'rpl', nama: 'Rekayasa Perangkat Lunak' }),
+		'Rekayasa Perangkat Lunak (RPL)'
+	);
+	assert.equal(formatJurusanDisplay({ kode: 'rpl', nama: 'RPL' }), 'RPL');
+	assert.equal(formatJurusanDisplay({ kode: 'tkr', nama: '' }), 'TKR');
+	assert.equal(formatJurusanDisplay({ kode: '', nama: 'Teknik Mesin' }), 'Teknik Mesin');
+	assert.equal(formatJurusanDisplay(null), null);
+	assert.equal(formatJurusanDisplay({ kode: '', nama: '' }), null);
+});
+
+test('groupKelasByJurusan groups by DB relation first then heuristic, keeps Umum last, and sorts classes naturally', () => {
+	const grouped = groupKelasByJurusan([
+		{ id: 1, nama: 'XII A', fase: 'Fase F' },
+		{
+			id: 2,
+			nama: 'X RPL 10',
+			fase: 'Fase E',
+			jurusan: { id: 10, kode: 'rpl', nama: 'Rekayasa Perangkat Lunak' }
+		},
+		{
+			id: 3,
+			nama: 'X RPL 2',
+			fase: 'Fase E',
+			jurusan: { id: 10, kode: 'RPL', nama: 'Rekayasa Perangkat Lunak' }
+		},
+		{ id: 4, nama: 'XI TKR 1', fase: 'Fase F' },
+		{ id: 5, nama: 'X mp', fase: 'Fase E' }
+	]);
+
+	assert.deepEqual(
+		grouped.map((g) => g.kode),
+		['MP', 'RPL', 'TKR', null]
+	);
+	assert.equal(grouped[1].label, 'RPL - Rekayasa Perangkat Lunak');
+	assert.deepEqual(
+		grouped[1].items.map((k) => k.nama),
+		['X RPL 2', 'X RPL 10']
+	);
+	assert.equal(grouped[3].key, '__umum__');
+	assert.equal(grouped[3].label, 'Umum');
+	assert.deepEqual(
+		grouped[3].items.map((k) => k.nama),
+		['XII A']
+	);
 });

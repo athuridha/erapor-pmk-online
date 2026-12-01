@@ -12,6 +12,7 @@ const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas'];
 type Body = {
 	mapelNama?: unknown;
 	kelasLabel?: unknown;
+	jurusan?: unknown;
 	penyusun?: unknown;
 	formatif?: unknown;
 	sumatif?: unknown;
@@ -63,6 +64,7 @@ export const POST = async ({ request, locals }) => {
 			sekolah: { nama: sekolah?.nama ?? '' },
 			mapelNama: str(payload.mapelNama),
 			kelasLabel: str(payload.kelasLabel),
+			jurusan: str(payload.jurusan) || null,
 			penyusun: str(payload.penyusun),
 			formatif,
 			sumatif,

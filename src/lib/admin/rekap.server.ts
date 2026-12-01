@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	tableAsesmenSumatif,
 	tableKelas,
@@ -17,6 +18,7 @@ import {
 	type KonfigurasiNilai
 } from '$lib/server/nilai-sumatif';
 import { determinePredikat } from '$lib/rapor-modes';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 
 /**
  * Rekap nilai keseluruhan: nilai tiap murid dari semester pertama ia masuk
@@ -80,6 +82,8 @@ export interface OpsiKelas {
 	nama: string;
 	semesterLabel: string;
 	fase: string | null;
+	jurusanKode?: string | null;
+	jurusanNama?: string | null;
 	semesterId: number;
 	semesterNama: string;
 	tahunAjaranNama: string;
@@ -230,11 +234,13 @@ export async function daftarSemester(sekolahId: number) {
 
 /** Daftar kelas sekolah beserta label semesternya (dipakai untuk pemilih kelas). */
 export async function daftarKelasSekolah(sekolahId: number): Promise<OpsiKelas[]> {
+	await ensureJurusanSchema();
 	const semuaSemester = await daftarSemester(sekolahId);
 	const labelSemester = new Map(semuaSemester.map((sem) => [sem.semesterId, sem.label]));
 	const kelas = await db.query.tableKelas.findMany({
 		columns: { id: true, nama: true, fase: true, semesterId: true },
 		with: {
+			jurusan: { columns: { kode: true, nama: true } },
 			semester: {
 				columns: { id: true, nama: true },
 				with: { tahunAjaran: { columns: { nama: true } } }
@@ -243,15 +249,24 @@ export async function daftarKelasSekolah(sekolahId: number): Promise<OpsiKelas[]
 		where: eq(tableKelas.sekolahId, sekolahId)
 	});
 	return kelas
-		.map((row) => ({
-			id: row.id,
-			nama: row.nama,
-			fase: row.fase ?? null,
-			semesterId: row.semesterId,
-			semesterNama: row.semester?.nama ?? '',
-			tahunAjaranNama: row.semester?.tahunAjaran?.nama ?? '',
-			semesterLabel: labelSemester.get(row.semesterId) ?? '-'
-		}))
+		.map((row) => {
+			const fallbackKode = parseKelasKelompok(row.nama).jurusan;
+			const rawKode = row.jurusan?.kode ?? fallbackKode;
+			const jurusanKode = rawKode ? normalizeKodeJurusan(rawKode) : null;
+			const jurusanNama =
+				row.jurusan?.nama ?? (jurusanKode ? (DEFAULT_SMK_JURUSAN_MAP[jurusanKode] ?? null) : null);
+			return {
+				id: row.id,
+				nama: row.nama,
+				fase: row.fase ?? null,
+				jurusanKode,
+				jurusanNama,
+				semesterId: row.semesterId,
+				semesterNama: row.semester?.nama ?? '',
+				tahunAjaranNama: row.semester?.tahunAjaran?.nama ?? '',
+				semesterLabel: labelSemester.get(row.semesterId) ?? '-'
+			};
+		})
 		.sort(
 			(a, b) =>
 				collator.compare(a.semesterLabel, b.semesterLabel) || collator.compare(a.nama, b.nama)

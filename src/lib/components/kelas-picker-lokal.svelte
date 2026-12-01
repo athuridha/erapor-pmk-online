@@ -2,8 +2,14 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
+	import { groupKelasByJurusan } from '$lib/tingkat';
 
-	type KelasPilihan = { id: number; nama: string; fase: string | null };
+	type KelasPilihan = {
+		id: number;
+		nama: string;
+		fase: string | null;
+		jurusan?: { id?: number | null; kode?: string | null; nama?: string | null } | null;
+	};
 
 	let { variant = 'navbar' }: { variant?: 'navbar' | 'mobile' } = $props();
 
@@ -24,6 +30,10 @@
 		).kelasPicker ?? null
 	);
 	const pilihan = $derived(picker?.pilihan ?? []);
+	const groupedPilihan = $derived(groupKelasByJurusan(pilihan));
+	const useOptgroups = $derived(
+		groupedPilihan.length > 1 || (groupedPilihan.length === 1 && groupedPilihan[0].kode != null)
+	);
 	const selectId = $derived(
 		variant === 'mobile' ? 'kelas-picker-lokal-mobile' : 'kelas-picker-lokal'
 	);
@@ -71,11 +81,23 @@
 					{:else if picker.currentId == null}
 						<option value="" disabled>Pilih Kelas...</option>
 					{/if}
-					{#each pilihan as kelas (kelas.id)}
-						<option value={String(kelas.id)}>
-							{kelas.nama}{kelas.fase ? ` - ${kelas.fase}` : ''}
-						</option>
-					{/each}
+					{#if useOptgroups}
+						{#each groupedPilihan as grp (grp.key)}
+							<optgroup label={grp.label}>
+								{#each grp.items as kelas (kelas.id)}
+									<option value={String(kelas.id)}>
+										{kelas.nama}{kelas.fase ? ` - ${kelas.fase}` : ''}
+									</option>
+								{/each}
+							</optgroup>
+						{/each}
+					{:else}
+						{#each pilihan as kelas (kelas.id)}
+							<option value={String(kelas.id)}>
+								{kelas.nama}{kelas.fase ? ` - ${kelas.fase}` : ''}
+							</option>
+						{/each}
+					{/if}
 				</select>
 				<span
 					aria-hidden="true"
@@ -111,11 +133,23 @@
 					{:else if picker.currentId == null}
 						<option value="" disabled>Pilih Kelas...</option>
 					{/if}
-					{#each pilihan as kelas (kelas.id)}
-						<option value={String(kelas.id)}>
-							{kelas.nama}{kelas.fase ? ` - ${kelas.fase}` : ''}
-						</option>
-					{/each}
+					{#if useOptgroups}
+						{#each groupedPilihan as grp (grp.key)}
+							<optgroup label={grp.label}>
+								{#each grp.items as kelas (kelas.id)}
+									<option value={String(kelas.id)}>
+										{kelas.nama}{kelas.fase ? ` - ${kelas.fase}` : ''}
+									</option>
+								{/each}
+							</optgroup>
+						{/each}
+					{:else}
+						{#each pilihan as kelas (kelas.id)}
+							<option value={String(kelas.id)}>
+								{kelas.nama}{kelas.fase ? ` - ${kelas.fase}` : ''}
+							</option>
+						{/each}
+					{/if}
 				</select>
 				<span
 					aria-hidden="true"
