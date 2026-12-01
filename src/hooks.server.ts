@@ -144,6 +144,7 @@ const PUBLIC_ROUTE_IDS = new Set([
 	'/tamu',
 	'/jadwal-pelajaran',
 	'/api/buku-tamu',
+	'/(informasi-umum)/sekolah/logo',
 	// Verifikasi rapor (publik) — orang tua memindai QR code pada rapor.
 	'/rapor/verifikasi',
 	'/server-limit',

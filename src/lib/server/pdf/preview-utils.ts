@@ -29,14 +29,22 @@ const LOGO_CACHE_TTL = 60_000;
 const logoSrcCache = new Map<number, { src: string; expires: number }>();
 const logoDinasSrcCache = new Map<number, { src: string; expires: number }>();
 
+export type LogoBinaryCacheEntry = { data: Uint8Array; type: string; expires: number };
+export const sekolahLogoBinaryCache = new Map<number, LogoBinaryCacheEntry>();
+export const sekolahLogoDinasBinaryCache = new Map<number, LogoBinaryCacheEntry>();
+
 export function invalidateLogoCache(sekolahId?: number): void {
 	if (typeof sekolahId === 'number') {
 		logoSrcCache.delete(sekolahId);
 		logoDinasSrcCache.delete(sekolahId);
+		sekolahLogoBinaryCache.delete(sekolahId);
+		sekolahLogoDinasBinaryCache.delete(sekolahId);
 		return;
 	}
 	logoSrcCache.clear();
 	logoDinasSrcCache.clear();
+	sekolahLogoBinaryCache.clear();
+	sekolahLogoDinasBinaryCache.clear();
 }
 
 export function formatTanggal(value: string | Date | null | undefined): string {

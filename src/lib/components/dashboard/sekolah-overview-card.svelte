@@ -17,7 +17,11 @@
 		nextEventMessage?: string;
 	} = $props();
 
-	const sekolahLogo = $derived(sekolah?.id ? `/sekolah/logo/${sekolah.id}` : '/sekolah.png');
+	const sekolahLogo = $derived(
+		sekolah?.id
+			? `/sekolah/logo/${sekolah.id}${sekolah.updatedAt ? `?v=${encodeURIComponent(String(sekolah.updatedAt))}` : ''}`
+			: '/logo.png'
+	);
 	const sekolahNama = $derived(sekolah?.nama ?? 'Belum ada sekolah aktif');
 	const sekolahNpsn = $derived(sekolah?.npsn ?? '-');
 </script>

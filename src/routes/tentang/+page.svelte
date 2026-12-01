@@ -64,7 +64,11 @@
 				<span
 					class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-white/30 bg-white p-1.5 shadow-lg sm:h-14 sm:w-14"
 				>
-					<img src="/logo.png" alt="Logo SMK Pratama Mulya" class="h-full w-full object-contain" />
+					<img
+						src={data.meta?.logoUrl || '/sekolah/logo'}
+						alt="Logo SMK Pratama Mulya"
+						class="h-full w-full object-contain"
+					/>
 				</span>
 				<div class="min-w-0">
 					<h1 class="text-lg font-black text-white sm:text-2xl lg:text-3xl">

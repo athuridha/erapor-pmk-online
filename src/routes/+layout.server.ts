@@ -145,14 +145,20 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		throw redirect(307, '/server-limit');
 	}
 
+	const sekolah = locals.sekolah;
+	const logoParams = new URLSearchParams();
+	if (sekolah?.id) logoParams.set('s', String(sekolah.id));
+	if (sekolah?.updatedAt) logoParams.set('v', String(sekolah.updatedAt));
+	const logoQuery = logoParams.toString();
+	const sekolahLogoUrl = logoQuery ? `/sekolah/logo?${logoQuery}` : '/sekolah/logo';
+
 	const meta: PageMeta = {
 		title:
 			url.pathname === '/' ? 'e-Rapor SMK Pratama Mulya Karawang' : findTitleByPath(url.pathname),
 		description: 'Aplikasi Administrasi dan Pelaporan Sekolah Khusus SMK Pratama Mulya Karawang',
-		logoUrl: '/logo.png'
+		logoUrl: sekolahLogoUrl
 	};
 
-	const sekolah = locals.sekolah;
 	const user = locals.user ?? null;
 	const academicContext = sekolah?.id ? await resolveSekolahAcademicContext(sekolah.id) : null;
 

@@ -13,8 +13,8 @@ import { isSecureRequest, resolveRequestProtocol } from '$lib/server/http';
 import { cookieNames } from '$lib/utils';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { tableKelas, tableMataPelajaran } from '$lib/server/db/schema';
-import { and, desc, eq } from 'drizzle-orm';
+import { tableKelas, tableMataPelajaran, tableSekolah } from '$lib/server/db/schema';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -58,13 +58,27 @@ export const load: PageServerLoad = async ({ locals, url, getClientAddress, cook
 		console.warn('[login load] failed to check login lockout', err);
 	}
 
+	let logoUrl = '/sekolah/logo';
+	try {
+		const primarySekolah = await db.query.tableSekolah.findFirst({
+			columns: { id: true, updatedAt: true },
+			orderBy: asc(tableSekolah.id)
+		});
+		if (primarySekolah?.updatedAt) {
+			logoUrl = `/sekolah/logo?v=${encodeURIComponent(String(primarySekolah.updatedAt))}`;
+		}
+	} catch {
+		// Fall back cleanly if primary school table is not initialized yet.
+	}
+
 	const meta: PageMeta = {
 		title: 'Masuk',
 		description:
-			'Masuk ke e-Rapor SMK Pratama Mulya Karawang untuk mengelola data penilaian dan rapor.'
+			'Masuk ke e-Rapor SMK Pratama Mulya Karawang untuk mengelola data penilaian dan rapor.',
+		logoUrl
 	};
 
-	return { meta, appVersion: getAppVersion(), initialRetryAfterSeconds };
+	return { meta, appVersion: getAppVersion(), initialRetryAfterSeconds, logoUrl };
 };
 
 const LOGIN_LOG_PREFIX = '[login action]';

@@ -103,7 +103,7 @@
 		<header class="flex items-center justify-between gap-3">
 			<div class="flex min-w-0 items-center gap-3">
 				<img
-					src="/logo.png"
+					src={data.logoUrl ?? '/sekolah/logo'}
 					alt="Logo SMK Pratama Mulya"
 					class="h-10 w-10 shrink-0 object-contain"
 					width="40"

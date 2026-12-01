@@ -106,7 +106,7 @@
 							>
 								<img
 									class="h-full w-full object-contain"
-									src={`/sekolah/logo/${sekolah.id}`}
+									src={`/sekolah/logo/${sekolah.id}${sekolah.updatedAt ? `?v=${encodeURIComponent(String(sekolah.updatedAt))}` : ''}`}
 									alt={`Logo ${sekolah.nama}`}
 								/>
 							</div>

@@ -24,6 +24,7 @@
 	let { data, children } = $props();
 
 	const appName = 'e-Rapor SMK Pratama Mulya';
+	const sidebarLogoUrl = $derived(data.meta?.logoUrl || '/sekolah/logo');
 	let loggingOut = $state(false);
 	let isStoppingImpersonation = $state(false);
 	let mobileMenuOpen = $state(false);
@@ -444,8 +445,8 @@
 				>
 					<img
 						class="h-11 w-11 shrink-0 object-contain"
-						src="/logo.png"
-						alt="Logo SMK Pratama Mulya"
+						src={sidebarLogoUrl}
+						alt={data.sekolah?.nama ? `Logo ${data.sekolah.nama}` : 'Logo SMK Pratama Mulya'}
 						width="44"
 						height="44"
 					/>

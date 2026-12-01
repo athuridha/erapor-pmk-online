@@ -2,10 +2,10 @@ import db from '$lib/server/db/index.js';
 import { tableSekolah } from '$lib/server/db/schema.js';
 import { eq } from 'drizzle-orm';
 import { garudaPancasilaDataUri, dataUriBytes } from '$lib/server/bundled-assets';
+import { sekolahLogoDinasBinaryCache } from '$lib/server/pdf/preview-utils';
 
 const LOGO_CACHE_TTL = 60_000; // 60 seconds
 let placeholderCache: Uint8Array | null = null;
-const logoDinasCache = new Map<number, { data: Uint8Array; type: string; expires: number }>();
 
 async function getPlaceholder() {
 	if (!placeholderCache) {
@@ -37,7 +37,7 @@ export async function GET({ locals }) {
 		});
 	}
 
-	const cached = logoDinasCache.get(sekolahId);
+	const cached = sekolahLogoDinasBinaryCache.get(sekolahId);
 	if (cached && cached.expires > Date.now()) {
 		return new Response(Buffer.from(cached.data), {
 			headers: {
@@ -56,7 +56,7 @@ export async function GET({ locals }) {
 	if (sekolah?.logoDinas?.length) {
 		const rawType = (sekolah.logoDinasType || 'image/png').toLowerCase();
 		if (SAFE_LOGO_MIMES.has(rawType)) {
-			logoDinasCache.set(sekolahId, {
+			sekolahLogoDinasBinaryCache.set(sekolahId, {
 				data: sekolah.logoDinas,
 				type: rawType,
 				expires: Date.now() + LOGO_CACHE_TTL
