@@ -162,6 +162,132 @@ export function buildKelompokKelasList<T extends { id: number; nama: string }>(
 	});
 }
 
+export const SMK_TINGKAT_OPTIONS = ['X', 'XI', 'XII'] as const;
+
+export function tingkatOptionsForJenjang(jenjang?: string | null): string[] {
+	switch ((jenjang ?? '').toLowerCase()) {
+		case 'sd':
+			return ['I', 'II', 'III', 'IV', 'V', 'VI'];
+		case 'smp':
+			return ['VII', 'VIII', 'IX'];
+		case 'slb':
+		case 'pkbm':
+		case 'srt':
+			return ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+		case 'sma':
+		case 'smk':
+		default:
+			return [...SMK_TINGKAT_OPTIONS];
+	}
+}
+
+export function defaultFaseUntukTingkat(tingkat: string | null | undefined): string {
+	const key = (tingkat ?? '').trim().toUpperCase();
+	switch (key) {
+		case 'I':
+		case 'II':
+		case '1':
+		case '2':
+			return 'Fase A';
+		case 'III':
+		case 'IV':
+		case '3':
+		case '4':
+			return 'Fase B';
+		case 'V':
+		case 'VI':
+		case '5':
+		case '6':
+			return 'Fase C';
+		case 'VII':
+		case 'VIII':
+		case 'IX':
+		case '7':
+		case '8':
+		case '9':
+			return 'Fase D';
+		case 'X':
+		case '10':
+			return 'Fase E';
+		case 'XI':
+		case 'XII':
+		case '11':
+		case '12':
+			return 'Fase F';
+		default:
+			return '';
+	}
+}
+
+export function normalizeKodeJurusan(raw: string): string {
+	return raw.trim().replace(/\s+/g, ' ').toUpperCase();
+}
+
+export function composeNamaKelas(parts: {
+	tingkat?: string | null;
+	kodeJurusan?: string | null;
+	namaTambahan?: string | null;
+}): string {
+	const tingkat = (parts.tingkat ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+	const kodeJurusan = parts.kodeJurusan ? normalizeKodeJurusan(parts.kodeJurusan) : '';
+	const namaTambahan = (parts.namaTambahan ?? '').trim().replace(/\s+/g, ' ');
+	return [tingkat, kodeJurusan, namaTambahan].filter(Boolean).join(' ');
+}
+
+export function parseKomponenKelas(
+	namaKelas: string,
+	knownKodes?: Iterable<string>
+): { tingkat: string; kodeJurusan: string; namaTambahan: string } {
+	const cleaned = namaKelas
+		.replace(/^kelas\s+/i, '')
+		.replace(/\s+/g, ' ')
+		.trim();
+	if (!cleaned) {
+		return { tingkat: '', kodeJurusan: '', namaTambahan: '' };
+	}
+
+	const tokens = cleaned.split(' ').filter(Boolean);
+	const firstNum = parseToken(tokens[0] ?? '');
+	const tingkat = firstNum !== null ? (ARABIC_TO_ROMAN[firstNum] ?? String(firstNum)) : '';
+	const restTokens = firstNum !== null ? tokens.slice(1) : tokens;
+	const restStr = restTokens.join(' ').trim();
+
+	if (restStr && knownKodes) {
+		const sortedKodes = [
+			...new Set([...knownKodes].map(normalizeKodeJurusan).filter(Boolean))
+		].sort((a, b) => b.length - a.length || a.localeCompare(b, 'id'));
+		const restUpper = restStr.toUpperCase();
+		for (const kode of sortedKodes) {
+			if (restUpper === kode || restUpper.startsWith(`${kode} `)) {
+				return {
+					tingkat,
+					kodeJurusan: kode,
+					namaTambahan: restStr.slice(kode.length).trim()
+				};
+			}
+		}
+	}
+
+	const remaining = [...restTokens];
+	const trailing: string[] = [];
+	while (remaining.length > 0 && /^\d+$/.test(remaining[remaining.length - 1])) {
+		trailing.unshift(remaining.pop()!);
+	}
+	if (
+		trailing.length === 0 &&
+		remaining.length > 0 &&
+		/^[A-Za-z]$/.test(remaining[remaining.length - 1])
+	) {
+		trailing.unshift(remaining.pop()!);
+	}
+
+	return {
+		tingkat,
+		kodeJurusan: remaining.length ? normalizeKodeJurusan(remaining.join(' ')) : '',
+		namaTambahan: trailing.join(' ')
+	};
+}
+
 /** Pick active group from explicit query key, fallback kelas id, active class, or first group. */
 export function resolveSelectedKelompok(
 	kelompokList: KelompokKelas[],

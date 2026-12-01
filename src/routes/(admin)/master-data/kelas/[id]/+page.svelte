@@ -108,6 +108,13 @@
 						{kelas.fase}
 					</span>
 				{/if}
+				{#if kelas.jurusanNama}
+					<span
+						class="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/60 dark:text-blue-300"
+					>
+						{kelas.jurusanNama}{kelas.jurusanKode ? ` (${kelas.jurusanKode})` : ''}
+					</span>
+				{/if}
 				<span>{kelas.semester ?? 'Semester belum ditentukan'}</span>
 				{#if kelas.tahunAjaran}
 					<span>· {kelas.tahunAjaran}</span>

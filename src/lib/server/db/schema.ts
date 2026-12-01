@@ -224,6 +224,20 @@ export const tableSemester = sqliteTable(
 	(table) => [unique().on(table.tahunAjaranId, table.tipe)]
 );
 
+export const tableJurusan = sqliteTable(
+	'jurusan',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		kode: text().notNull(),
+		nama: text().notNull(),
+		...audit
+	},
+	(table) => [unique().on(table.sekolahId, table.kode)]
+);
+
 export const tableKelas = sqliteTable(
 	'kelas',
 	{
@@ -239,6 +253,7 @@ export const tableKelas = sqliteTable(
 			.notNull(),
 		nama: text().notNull(),
 		fase: text(),
+		jurusanId: int().references(() => tableJurusan.id, { onDelete: 'set null' }),
 		waliKelasId: int().references(() => tablePegawai.id, { onDelete: 'set null' }),
 		// Per-class rapor criteria. NULL = fall back to school-level values.
 		raporKriteriaCukup: int(),
@@ -270,8 +285,14 @@ export const tableSekolahRelations = relations(tableSekolah, ({ one, many }) => 
 		references: [tablePegawai.id]
 	}),
 	tahunAjaran: many(tableTahunAjaran),
+	jurusan: many(tableJurusan),
 	tasks: many(tableTasks),
 	presensiSettings: one(tablePresensiSettings)
+}));
+
+export const tableJurusanRelations = relations(tableJurusan, ({ one, many }) => ({
+	sekolah: one(tableSekolah, { fields: [tableJurusan.sekolahId], references: [tableSekolah.id] }),
+	kelas: many(tableKelas)
 }));
 
 export const tableTahunAjaranRelations = relations(tableTahunAjaran, ({ one, many }) => ({
@@ -356,6 +377,7 @@ export const tableKelasRelations = relations(tableKelas, ({ one, many }) => ({
 		fields: [tableKelas.semesterId],
 		references: [tableSemester.id]
 	}),
+	jurusan: one(tableJurusan, { fields: [tableKelas.jurusanId], references: [tableJurusan.id] }),
 	waliKelas: one(tablePegawai, { fields: [tableKelas.waliKelasId], references: [tablePegawai.id] }),
 	// many-to-many: kelas bisa diakses oleh multiple guru
 	authUsers: many(tableAuthUserKelas)

@@ -20,6 +20,20 @@ export const appMenuItems: MenuItem[] = [
 				tags: ['akademik', 'jadwal', 'bell', 'sound']
 			},
 			{
+				title: 'Jurusan',
+				path: '/master-data/jurusan',
+				tags: [
+					'jurusan',
+					'kompetensi keahlian',
+					'konsentrasi keahlian',
+					'smk',
+					'rpl',
+					'tkr',
+					'tsm',
+					'mp'
+				]
+			},
+			{
 				title: 'Kelas',
 				path: '/master-data/kelas',
 				tags: ['rekap', 'ringkasan', 'kelas', 'rombel', 'murid', 'pindah', 'kelola']

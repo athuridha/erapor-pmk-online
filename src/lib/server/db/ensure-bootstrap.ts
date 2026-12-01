@@ -28,6 +28,7 @@ import { ensureUserAiSettingsSchema } from './ensure-user-ai-settings';
 import { ensureBukuTamuSettingsSchema } from './ensure-buku-tamu-settings';
 import { ensureCoreSchema } from './ensure-core-schema';
 import { ensureDataCleanup } from './ensure-data-cleanup';
+import { ensureJurusanSchema, backfillJurusanDariKelas } from './ensure-jurusan';
 import { ensureDapodikSchema } from './ensure-dapodik';
 import { ensureJadwalBellSchema } from './ensure-jadwal-bell';
 import { ensureLoginAttemptsSchema } from './ensure-login-attempts';
@@ -58,6 +59,7 @@ export async function runStartupEnsures() {
 async function runStartupEnsuresInternal() {
 	if (startupEnsuresDone) return;
 	await ensureCoreSchema();
+	await ensureJurusanSchema();
 	// Kolom tanda tangan pegawai (database lama) + pindahkan berkas lama ke DB.
 	await ensurePegawaiTtdSchema();
 	await ensurePegawaiProfilSchema();
@@ -96,6 +98,7 @@ async function runStartupEnsuresInternal() {
 	await ensurePermissionMigration();
 	await ensureKepalaSekolahAccounts();
 	await ensureSmkPratamaMulya();
+	await backfillJurusanDariKelas({ force: true });
 	// Pembersihan data uji + normalisasi (fase, NIP placeholder, alamat sekolah
 	// ganda, index unik NIK/NIP). Dijalankan SETELAH seed agar nilai bawaan
 	// ensureSmkPratamaMulya tidak menimpa hasil normalisasi.

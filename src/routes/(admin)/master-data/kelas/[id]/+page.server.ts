@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 
 import db from '$lib/server/db';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	tableAsesmenSumatif,
 	tableAuthUser,
@@ -36,12 +37,17 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		error(400, 'Kelas tidak valid.');
 	}
 
+	if (sekolahId) {
+		await ensureJurusanSchema();
+	}
+
 	const kelas = sekolahId
 		? await db.query.tableKelas.findFirst({
 				where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId)),
 				with: {
 					semester: true,
 					tahunAjaran: true,
+					jurusan: { columns: { id: true, kode: true, nama: true } },
 					waliKelas: { columns: { id: true, nama: true, nip: true } }
 				}
 			})
@@ -268,6 +274,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			id: kelas.id,
 			nama: kelas.nama,
 			fase: kelas.fase,
+			jurusanKode: kelas.jurusan?.kode ?? null,
+			jurusanNama: kelas.jurusan?.nama ?? null,
 			semester: kelas.semester?.nama ?? null,
 			tahunAjaran: kelas.tahunAjaran?.nama ?? null,
 			waliKelas: kelas.waliKelas?.nama ?? null,

@@ -19,6 +19,9 @@
 		id: number;
 		nama: string;
 		fase: string | null;
+		jurusanId: number | null;
+		jurusanKode: string | null;
+		jurusanNama: string | null;
 		waliKelas: string | null;
 		waliKelasNip: string | null;
 		jumlahMurid: number;
@@ -50,7 +53,9 @@
 	const ringkasan = $derived(data.ringkasan ?? null);
 	const semesterOptions = $derived(data.semesterOptions ?? []);
 	const semesterTerpilih = $derived(data.semesterTerpilih ?? null);
+	const jurusanOptions = $derived(data.jurusanOptions ?? []);
 
+	const filterJurusan = $derived(page.url.searchParams.get('filterJurusan') ?? '');
 	const filterFase = $derived(normFase(page.url.searchParams.get('filterFase')));
 	const faseOptions = $derived(
 		[...new Set(daftarKelas.map((kelas) => normFase(kelas.fase)).filter(Boolean))].sort((a, b) =>
@@ -61,12 +66,22 @@
 	const kelasTersaring = $derived.by(() => {
 		const query = cariKelas.trim().toLowerCase();
 		return daftarKelas.filter((kelas) => {
+			if (filterJurusan === 'tanpa' && kelas.jurusanId != null) return false;
+			if (
+				filterJurusan &&
+				filterJurusan !== 'tanpa' &&
+				String(kelas.jurusanId ?? '') !== filterJurusan
+			) {
+				return false;
+			}
 			if (filterFase && normFase(kelas.fase) !== filterFase) return false;
 			if (filterWali === 'terisi' && !kelas.waliKelas) return false;
 			if (filterWali === 'kosong' && kelas.waliKelas) return false;
 			if (!query) return true;
 			return (
 				kelas.nama.toLowerCase().includes(query) ||
+				(kelas.jurusanKode ?? '').toLowerCase().includes(query) ||
+				(kelas.jurusanNama ?? '').toLowerCase().includes(query) ||
 				(kelas.waliKelas ?? '').toLowerCase().includes(query) ||
 				(kelas.waliKelasNip ?? '').toLowerCase().includes(query)
 			);
@@ -92,10 +107,10 @@
 		};
 	}
 
-	function gantiFilterFase(value: string) {
+	function gantiFilterUrl(key: 'filterFase' | 'filterJurusan', value: string) {
 		const params = new URLSearchParams(page.url.search);
-		if (value && value !== 'semua') params.set('filterFase', value);
-		else params.delete('filterFase');
+		if (value && value !== 'semua') params.set(key, value);
+		else params.delete(key);
 		const query = params.toString();
 		goto(`/master-data/kelas${query ? `?${query}` : ''}`, { invalidateAll: true });
 	}
@@ -131,6 +146,13 @@
 					</span>
 				{/if}
 				{#if bisaKelola}
+					<a
+						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+						href="/master-data/jurusan"
+					>
+						<Icon name="layers" class="h-4 w-4" />
+						Kelola Jurusan
+					</a>
 					<a
 						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
 						href="/master-data/kelas/form"
@@ -222,7 +244,7 @@
 		class="rounded-2xl border border-slate-200/75 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
 	>
 		<div class="border-b border-slate-200 p-4 sm:p-5 dark:border-zinc-800">
-			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
 				<div class="min-w-0">
 					<label
 						for="filter-semester"
@@ -258,6 +280,36 @@
 
 				<div class="min-w-0">
 					<label
+						for="filter-jurusan"
+						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+					>
+						Jurusan
+					</label>
+					<div class="relative">
+						<select
+							id="filter-jurusan"
+							class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+							value={filterJurusan || 'semua'}
+							onchange={(e) =>
+								gantiFilterUrl('filterJurusan', (e.currentTarget as HTMLSelectElement).value)}
+						>
+							<option value="semua">Semua jurusan</option>
+							{#each jurusanOptions as jur (jur.id)}
+								<option value={String(jur.id)}>{jur.kode} - {jur.nama}</option>
+							{/each}
+							<option value="tanpa">Tanpa jurusan</option>
+						</select>
+						<span
+							aria-hidden="true"
+							class="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+						>
+							<Icon name="down" class="h-3.5 w-3.5" />
+						</span>
+					</div>
+				</div>
+
+				<div class="min-w-0">
+					<label
 						for="filter-fase"
 						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
 					>
@@ -268,7 +320,8 @@
 							id="filter-fase"
 							class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
 							value={filterFase || 'semua'}
-							onchange={(e) => gantiFilterFase((e.currentTarget as HTMLSelectElement).value)}
+							onchange={(e) =>
+								gantiFilterUrl('filterFase', (e.currentTarget as HTMLSelectElement).value)}
 						>
 							<option value="semua">Semua fase</option>
 							{#each faseOptions as fase (fase)}
@@ -344,7 +397,7 @@
 						Tidak ada kelas yang cocok
 					</p>
 					<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
-						{#if cariKelas || filterFase || filterWali !== 'semua'}
+						{#if cariKelas || filterFase || filterJurusan || filterWali !== 'semua'}
 							Ubah filter atau kata kunci pencarian untuk menampilkan rombel.
 						{:else}
 							Belum ada kelas terdaftar pada semester ini.
@@ -375,6 +428,11 @@
 											</span>
 										{/if}
 									</div>
+									{#if kelas.jurusanNama}
+										<p class="mt-0.5 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+											{kelas.jurusanNama}
+										</p>
+									{/if}
 									<p class="mt-1 text-xs text-slate-700 dark:text-zinc-300">
 										{#if kelas.waliKelas}
 											<span class="font-medium">{kelas.waliKelas}</span>
@@ -492,6 +550,11 @@
 												</span>
 											{/if}
 										</div>
+										{#if kelas.jurusanNama}
+											<div class="mt-0.5 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+												{kelas.jurusanNama}
+											</div>
+										{/if}
 									</td>
 									<td class="px-3.5 py-3">
 										{#if kelas.waliKelas}

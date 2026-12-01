@@ -2,17 +2,20 @@ import { and, eq, inArray } from 'drizzle-orm';
 
 import db from '$lib/server/db';
 import { queryInChunks } from '$lib/server/db/chunk';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
 import {
 	tableAsesmenSumatif,
 	tableAuthUser,
 	tableAuthUserMataPelajaran,
+	tableJurusan,
 	tableKelas,
 	tableMataPelajaran,
 	tableMurid,
 	tablePegawai
 } from '$lib/server/db/schema';
+import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 
 /**
  * Ringkasan seluruh kelas untuk monitoring admin.
@@ -25,6 +28,9 @@ export interface RingkasanKelasRow {
 	id: number;
 	nama: string;
 	fase: string | null;
+	jurusanId: number | null;
+	jurusanKode: string | null;
+	jurusanNama: string | null;
 	waliKelas: string | null;
 	waliKelasNip: string | null;
 	jumlahMurid: number;
@@ -70,14 +76,24 @@ export async function getRingkasanKelas(
 	sekolahId: number,
 	semesterId: number | null
 ): Promise<{ daftarKelas: RingkasanKelasRow[]; ringkasan: RingkasanKelasTotal }> {
+	await ensureJurusanSchema();
+
 	const kelasWhere = semesterId
 		? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semesterId))
 		: eq(tableKelas.sekolahId, sekolahId);
 
-	const kelasRows = await db.query.tableKelas.findMany({
-		where: kelasWhere,
-		columns: { id: true, nama: true, fase: true, waliKelasId: true }
-	});
+	const [kelasRows, jurusanRows] = await Promise.all([
+		db.query.tableKelas.findMany({
+			where: kelasWhere,
+			columns: { id: true, nama: true, fase: true, jurusanId: true, waliKelasId: true }
+		}),
+		db.query.tableJurusan.findMany({
+			where: eq(tableJurusan.sekolahId, sekolahId),
+			columns: { id: true, kode: true, nama: true }
+		})
+	]);
+	const jurusanById = new Map(jurusanRows.map((item) => [item.id, item]));
+	const jurusanByKode = new Map(jurusanRows.map((item) => [normalizeKodeJurusan(item.kode), item]));
 
 	const ringkasan: RingkasanKelasTotal = {
 		totalKelas: 0,
@@ -244,10 +260,17 @@ export async function getRingkasanKelas(
 			const rataNilai = nilai.adaNilai > 0 ? nilai.jumlahNilai / nilai.adaNilai : null;
 
 			const waliRow = kelas.waliKelasId ? pegawaiMap.get(kelas.waliKelasId) : undefined;
+			const fallbackKode = parseKelasKelompok(kelas.nama).jurusan;
+			const jurusanRow =
+				(kelas.jurusanId != null ? jurusanById.get(kelas.jurusanId) : undefined) ??
+				(fallbackKode ? jurusanByKode.get(normalizeKodeJurusan(fallbackKode)) : undefined);
 			return {
 				id: kelas.id,
 				nama: kelas.nama,
 				fase: kelas.fase,
+				jurusanId: jurusanRow?.id ?? kelas.jurusanId ?? null,
+				jurusanKode: jurusanRow?.kode ?? fallbackKode ?? null,
+				jurusanNama: jurusanRow?.nama ?? null,
 				waliKelas: waliRow?.nama ?? null,
 				waliKelasNip: waliRow?.nip || null,
 				jumlahMurid: murid.total,

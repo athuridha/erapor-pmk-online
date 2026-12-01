@@ -1,11 +1,18 @@
 import db from '$lib/server/db';
 import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { tableAuthUser, tableKelas, tableMurid, tableMataPelajaran } from '$lib/server/db/schema';
+import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
+import {
+	tableAuthUser,
+	tableJurusan,
+	tableKelas,
+	tableMurid,
+	tableMataPelajaran
+} from '$lib/server/db/schema';
 import { hapusMasterData } from '$lib/admin/master-data.server';
 import { deletePegawaiIfOrphaned } from '$lib/server/pengguna-merge';
 import { getRingkasanKelas } from '$lib/server/statistik-kelas';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -75,12 +82,22 @@ export const load: PageServerLoad = async ({ url, locals, depends }) => {
 			semesterOptions: [],
 			semesterTerpilih: null,
 			semesterAktifId: null,
+			jurusanOptions: [],
 			ringkasan: null,
 			daftarKelas: []
 		};
 	}
 
-	const academic = await resolveSekolahAcademicContext(sekolahId);
+	await ensureJurusanSchema();
+
+	const [academic, jurusanOptions] = await Promise.all([
+		resolveSekolahAcademicContext(sekolahId),
+		db.query.tableJurusan.findMany({
+			where: eq(tableJurusan.sekolahId, sekolahId),
+			columns: { id: true, kode: true, nama: true },
+			orderBy: asc(tableJurusan.kode)
+		})
+	]);
 	const semesterOptions = academic.tahunAjaranList
 		.flatMap((tahunAjaran) =>
 			tahunAjaran.semester.map((semester) => ({
@@ -105,6 +122,7 @@ export const load: PageServerLoad = async ({ url, locals, depends }) => {
 			semesterOptions,
 			semesterTerpilih: null,
 			semesterAktifId: academic.activeSemesterId,
+			jurusanOptions,
 			ringkasan: null,
 			daftarKelas: []
 		};
@@ -117,6 +135,7 @@ export const load: PageServerLoad = async ({ url, locals, depends }) => {
 		semesterOptions,
 		semesterTerpilih,
 		semesterAktifId: academic.activeSemesterId,
+		jurusanOptions,
 		ringkasan: perkayaRingkasanKelas({ daftarKelas, ringkasan }),
 		daftarKelas
 	};

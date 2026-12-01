@@ -1,25 +1,33 @@
 import db from '$lib/server/db';
-import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import type { AcademicContext } from '$lib/server/db/academic';
+import { ensureJurusanSchema, simpanJurusanSekolah } from '$lib/server/db/ensure-jurusan';
 import {
 	tableAuthUser,
+	tableJurusan,
 	tableKelas,
 	tablePegawai,
 	tableSemester,
 	tableTahunAjaran
 } from '$lib/server/db/schema.js';
+import {
+	composeNamaKelas,
+	defaultFaseUntukTingkat,
+	parseKomponenKelas,
+	tingkatOptionsForJenjang
+} from '$lib/tingkat';
 import { unflattenFormData } from '$lib/utils.js';
 import { deletePegawaiIfOrphaned } from '$lib/server/pengguna-merge.js';
 import { error, fail } from '@sveltejs/kit';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import { authority } from '../../../../../pengguna/utils.server';
 import { isAdminUser } from '../../../../../pengguna/permissions';
 
 type TingkatOption = { fase: string; label: string };
 
-// Include 'slb' and 'srt' explicitly so those schools get the correct phase options
+// Include 'slb', 'srt', and 'smk' explicitly so those schools get the correct phase options
 const tingkatOptionsByJenjang: Record<
-	'sd' | 'smp' | 'sma' | 'slb' | 'pkbm' | 'srt',
+	'sd' | 'smp' | 'sma' | 'smk' | 'slb' | 'pkbm' | 'srt',
 	TingkatOption[]
 > = {
 	sd: [
@@ -56,11 +64,19 @@ const tingkatOptionsByJenjang: Record<
 	sma: [
 		{ fase: 'Fase E', label: 'Fase E (Kelas X)' },
 		{ fase: 'Fase F', label: 'Fase F (Kelas XI & XII)' }
+	],
+	smk: [
+		{ fase: 'Fase E', label: 'Fase E (Kelas X)' },
+		{ fase: 'Fase F', label: 'Fase F (Kelas XI & XII)' }
 	]
 };
 
 type KelasFormInput = {
 	rombel?: string;
+	tingkat?: string;
+	jurusanId?: string | number;
+	namaTambahan?: string;
+	modeManual?: string;
 	fase?: string;
 	waliKelasId?: string | number;
 	waliKelas?: Partial<Pick<Pegawai, 'nama' | 'nip'>>;
@@ -120,19 +136,32 @@ export async function load({ params, locals }) {
 	authority('informasi_umum_kelas');
 
 	const meta: PageMeta = { title: 'Form Kelas' };
-	const jenjang = locals.sekolah?.jenjangPendidikan as
-		keyof typeof tingkatOptionsByJenjang | undefined;
+	const jenjangRaw = (locals.sekolah?.jenjangPendidikan ?? '').toLowerCase();
+	const jenjang =
+		jenjangRaw in tingkatOptionsByJenjang
+			? (jenjangRaw as keyof typeof tingkatOptionsByJenjang)
+			: undefined;
 	const tingkatOptions = jenjang ? tingkatOptionsByJenjang[jenjang] : [];
 
 	if (!locals.sekolah?.id) error(400, `Sekolah aktif tidak ditemukan`);
 
 	const sekolahId = locals.sekolah.id;
-	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	await ensureJurusanSchema();
+
+	const [academicContext, daftarJurusan] = await Promise.all([
+		resolveSekolahAcademicContext(sekolahId),
+		db.query.tableJurusan.findMany({
+			where: eq(tableJurusan.sekolahId, sekolahId),
+			columns: { id: true, kode: true, nama: true },
+			orderBy: asc(tableJurusan.kode)
+		})
+	]);
 	const tahunAjaranOptions = academicContext.tahunAjaranList as TahunAjaranOption[];
 
 	let kelas = null as
 		| (typeof tableKelas.$inferSelect & {
 				waliKelas: Pegawai | null;
+				jurusan?: typeof tableJurusan.$inferSelect | null;
 				semester?: typeof tableSemester.$inferSelect | null;
 				tahunAjaran?: typeof tableTahunAjaran.$inferSelect | null;
 		  })
@@ -141,11 +170,60 @@ export async function load({ params, locals }) {
 	if (params?.id) {
 		const kelasRow = await db.query.tableKelas.findFirst({
 			where: and(eq(tableKelas.id, +params.id), eq(tableKelas.sekolahId, sekolahId)),
-			with: { waliKelas: true, semester: true, tahunAjaran: true }
+			with: { waliKelas: true, jurusan: true, semester: true, tahunAjaran: true }
 		});
 		if (!kelasRow) error(404, `Data kelas tidak ditemukan`);
 		kelas = kelasRow;
 	}
+
+	const tingkatKelasOptions = tingkatOptionsForJenjang(jenjangRaw || 'smk');
+	const structuredInit = (() => {
+		if (!kelas) {
+			const defaultTingkat = tingkatKelasOptions[0] ?? 'X';
+			const defaultFase = defaultFaseUntukTingkat(defaultTingkat);
+			return {
+				tingkat: defaultTingkat,
+				jurusanId: '' as number | string,
+				namaTambahan: '',
+				fase: tingkatOptions.some((o) => o.fase === defaultFase) ? defaultFase : '',
+				rombelManual: '',
+				modeManual: false
+			};
+		}
+
+		const parsed = parseKomponenKelas(
+			kelas.nama,
+			daftarJurusan.map((j) => j.kode)
+		);
+		const matchedJurusan =
+			(kelas.jurusanId != null ? daftarJurusan.find((j) => j.id === kelas.jurusanId) : undefined) ??
+			(parsed.kodeJurusan
+				? daftarJurusan.find((j) => j.kode.toUpperCase() === parsed.kodeJurusan.toUpperCase())
+				: undefined);
+		const expected = composeNamaKelas({
+			tingkat: parsed.tingkat,
+			kodeJurusan: matchedJurusan?.kode ?? '',
+			namaTambahan: parsed.namaTambahan
+		});
+		const normalizedExisting = kelas.nama.trim().replace(/\s+/g, ' ').toLowerCase();
+		const modeManual =
+			!parsed.tingkat ||
+			!tingkatKelasOptions.includes(parsed.tingkat) ||
+			expected.toLowerCase() !== normalizedExisting;
+		const tingkatInit = tingkatKelasOptions.includes(parsed.tingkat)
+			? parsed.tingkat
+			: (tingkatKelasOptions[0] ?? 'X');
+		const faseInit = kelas.fase ?? defaultFaseUntukTingkat(tingkatInit);
+
+		return {
+			tingkat: tingkatInit,
+			jurusanId: (matchedJurusan?.id ?? '') as number | string,
+			namaTambahan: parsed.namaTambahan,
+			fase: faseInit,
+			rombelManual: kelas.nama,
+			modeManual
+		};
+	})();
 
 	const defaultTahunAjaranId = resolveEffectiveTahunAjaranId(
 		kelas?.tahunAjaranId,
@@ -227,6 +305,9 @@ export async function load({ params, locals }) {
 	return {
 		meta,
 		tingkatOptions,
+		tingkatKelasOptions,
+		daftarJurusan,
+		structuredInit,
 		kelas,
 		academicLock,
 		formInit,
@@ -236,6 +317,33 @@ export async function load({ params, locals }) {
 }
 
 export const actions = {
+	async tambahJurusan({ request, locals }) {
+		if (!locals.user || !isAdminUser(locals.user)) {
+			return fail(403, { fail: 'Hanya admin dan kepala sekolah yang dapat menambah jurusan.' });
+		}
+		authority('informasi_umum_kelas');
+
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) {
+			return fail(401, { fail: 'Sekolah aktif tidak ditemukan.' });
+		}
+
+		const formData = await request.formData();
+		const hasil = await simpanJurusanSekolah({
+			sekolahId,
+			kode: String(formData.get('kode') ?? ''),
+			nama: String(formData.get('nama') ?? '')
+		});
+		if (!hasil.ok) {
+			return fail(hasil.status, { fail: hasil.fail });
+		}
+
+		return {
+			message: `Jurusan ${hasil.jurusan.kode} berhasil ditambahkan.`,
+			jurusan: hasil.jurusan
+		};
+	},
+
 	async save({ request, params, locals }) {
 		if (!locals.user || !isAdminUser(locals.user)) {
 			return fail(403, { fail: 'Hanya admin dan kepala sekolah yang dapat mengelola kelas.' });
@@ -244,8 +352,43 @@ export const actions = {
 
 		if (!locals.sekolah?.id) error(400, `Sekolah aktif tidak ditemukan`);
 
+		const sekolahId = locals.sekolah.id;
+		await ensureJurusanSchema();
+
 		const formData = unflattenFormData<KelasFormInput>(await request.formData());
-		const rombel = formData.rombel?.trim();
+		const modeManual = String(formData.modeManual ?? '') === '1';
+		const tingkat = String(formData.tingkat ?? '').trim();
+		const namaTambahan = String(formData.namaTambahan ?? '').trim();
+		const jurusanIdRaw = Number(formData.jurusanId ?? 0);
+		const targetJurusanId =
+			Number.isInteger(jurusanIdRaw) && jurusanIdRaw > 0 ? jurusanIdRaw : null;
+
+		let targetJurusan: { id: number; kode: string; nama: string } | null = null;
+		if (targetJurusanId) {
+			const row = await db.query.tableJurusan.findFirst({
+				columns: { id: true, kode: true, nama: true },
+				where: and(eq(tableJurusan.id, targetJurusanId), eq(tableJurusan.sekolahId, sekolahId))
+			});
+			if (!row) {
+				return fail(400, { fail: 'Jurusan tidak ditemukan di sekolah aktif.' });
+			}
+			targetJurusan = row;
+		}
+
+		let rombel = '';
+		if (modeManual) {
+			rombel = formData.rombel?.trim() ?? '';
+		} else {
+			if (!tingkat) {
+				return fail(400, { fail: 'Tingkat kelas wajib dipilih.' });
+			}
+			rombel = composeNamaKelas({
+				tingkat,
+				kodeJurusan: targetJurusan?.kode ?? '',
+				namaTambahan
+			});
+		}
+
 		const fase = formData.fase?.trim() || null;
 		const waliPegawaiIdRaw = Number(formData.waliKelasId ?? 0);
 		const targetWaliKelasId =
@@ -256,7 +399,6 @@ export const actions = {
 		}
 
 		const timestamp = new Date().toISOString();
-		const sekolahId = locals.sekolah.id;
 
 		if (targetWaliKelasId) {
 			const waliRow = await db.query.tablePegawai.findFirst({
@@ -326,6 +468,25 @@ export const actions = {
 			return fail(400, { fail: `Semester tidak valid untuk sekolah aktif.` });
 		}
 
+		const duplikatKelas = await db.query.tableKelas.findFirst({
+			columns: { id: true, nama: true },
+			where: existingKelas
+				? and(
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, semesterId),
+						sql`LOWER(trim(${tableKelas.nama})) = ${rombel.toLowerCase()}`,
+						ne(tableKelas.id, existingKelas.id)
+					)
+				: and(
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, semesterId),
+						sql`LOWER(trim(${tableKelas.nama})) = ${rombel.toLowerCase()}`
+					)
+		});
+		if (duplikatKelas) {
+			return fail(400, { fail: `Kelas "${rombel}" sudah terdaftar pada semester ini.` });
+		}
+
 		const replacedPegawaiIds: number[] = [];
 		await db.transaction(async (tx) => {
 			let savedKelasId: number;
@@ -349,6 +510,7 @@ export const actions = {
 					.set({
 						nama: rombel,
 						fase,
+						jurusanId: targetJurusan?.id ?? null,
 						sekolahId,
 						waliKelasId: targetWaliKelasId,
 						tahunAjaranId,
@@ -364,6 +526,7 @@ export const actions = {
 					.values({
 						nama: rombel,
 						fase,
+						jurusanId: targetJurusan?.id ?? null,
 						sekolahId,
 						tahunAjaranId,
 						semesterId,
@@ -395,6 +558,7 @@ export const actions = {
 		for (const id of replacedPegawaiIds) {
 			await deletePegawaiIfOrphaned(id);
 		}
+		invalidateAcademicCache(sekolahId);
 		return { message: `Data kelas berhasil disimpan` };
 	},
 
