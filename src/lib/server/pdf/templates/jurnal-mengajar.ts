@@ -14,10 +14,13 @@ export interface JurnalMengajarPrintData {
 		tanggalMulai: string;
 		tanggalSelesai: string;
 	};
+	kelasNama?: string | null;
+	mataPelajaranNama?: string | null;
 	rows: Array<{
 		tanggal: string;
 		kelas: string;
 		mataPelajaran: string;
+		guru?: string;
 		jamPelajaran: string;
 		lingkupMateri: string;
 		tujuanPembelajaran: string;
@@ -58,6 +61,7 @@ export function renderJurnalMengajarHTML(data: JurnalMengajarPrintData): string 
 			<td class="text-center">${formatValue(row.tanggal)}</td>
 			<td class="text-center">${formatValue(row.kelas)}</td>
 			<td>${formatValue(row.mataPelajaran)}</td>
+			<td>${formatValue(row.guru)}</td>
 			<td class="text-center">${formatValue(row.jamPelajaran)}</td>
 			<td>${formatValue(row.lingkupMateri)}</td>
 			<td>${formatValue(row.tujuanPembelajaran)}</td>
@@ -191,6 +195,8 @@ tr.striped td {
 
 	<div class="filter-info">
 		<strong>Pendidik:</strong> ${formatValue(data.murid.nama)} &nbsp;&nbsp;
+		${data.kelasNama ? `<strong>Kelas:</strong> ${formatValue(data.kelasNama)} &nbsp;&nbsp;` : ''}
+		${data.mataPelajaranNama ? `<strong>Mata Pelajaran:</strong> ${formatValue(data.mataPelajaranNama)} &nbsp;&nbsp;` : ''}
 		<strong>Periode:</strong> ${formatValue(data.periode.tanggalMulai)} s.d. ${formatValue(data.periode.tanggalSelesai)}
 	</div>
 
@@ -198,17 +204,18 @@ tr.striped td {
 		<thead>
 			<tr>
 				<th style="width: 8%;">Tanggal</th>
-				<th style="width: 8%;">Kelas</th>
+				<th style="width: 7%;">Kelas</th>
 				<th style="width: 12%;">Mata Pelajaran</th>
+				<th style="width: 11%;">Guru</th>
 				<th style="width: 6%;">Jam</th>
-				<th style="width: 13%;">Materi</th>
-				<th style="width: 22%;">Tujuan Pembelajaran</th>
+				<th style="width: 12%;">Materi</th>
+				<th style="width: 18%;">Tujuan Pembelajaran</th>
 				<th style="width: 10%;">Kehadiran (H/S/I/TK)</th>
-				<th style="width: 21%;">Catatan</th>
+				<th style="width: 16%;">Catatan</th>
 			</tr>
 		</thead>
 		<tbody>
-			${tableRows || '<tr><td colspan="8" class="text-center" style="padding:20px;">Tidak ada data jurnal mengajar</td></tr>'}
+			${tableRows || '<tr><td colspan="9" class="text-center" style="padding:20px;">Tidak ada data jurnal mengajar</td></tr>'}
 		</tbody>
 	</table>
 

@@ -114,9 +114,18 @@
 		};
 	});
 
-	// Jurnal mengajar date range
+	// Jurnal mengajar date range & subject filter
 	let jurnalTanggalMulai = $state('');
 	let jurnalTanggalSelesai = $state('');
+	let jurnalMapelId = $state('');
+
+	const daftarMapelJurnal = $derived(data.daftarMapelJurnal ?? []);
+
+	$effect(() => {
+		if (jurnalMapelId && !daftarMapelJurnal.some((m) => String(m.id) === jurnalMapelId)) {
+			jurnalMapelId = '';
+		}
+	});
 
 	// Buku tamu date range
 	let bukuTamuTanggalMulai = $state('');
@@ -253,6 +262,12 @@
 			tanggal_mulai: jurnalTanggalMulai,
 			tanggal_selesai: jurnalTanggalSelesai
 		});
+		if (data.kelasId != null && String(data.kelasId).trim() !== '') {
+			params.set('kelas_id', String(data.kelasId));
+		}
+		if (jurnalMapelId) {
+			params.set('mapel_id', jurnalMapelId);
+		}
 		window.open(`/api/pdf/jurnal-mengajar?${params}`, '_blank', 'noopener,noreferrer');
 	}
 
@@ -401,6 +416,8 @@
 		{downloadLoading}
 		bind:jurnalTanggalMulai
 		bind:jurnalTanggalSelesai
+		bind:jurnalMapelId
+		{daftarMapelJurnal}
 		bind:bukuTamuTanggalMulai
 		bind:bukuTamuTanggalSelesai
 		muridCount={daftarMurid.length}

@@ -35,6 +35,14 @@
 		nilaiRataRata: number | null;
 	};
 
+	type MapelJurnalOption = {
+		id: number;
+		nama: string;
+		kelasId: number;
+		kelasNama: string | null;
+		pengampuNama: string | null;
+	};
+
 	let {
 		selectedDocument = $bindable(''),
 		selectedTemplate = $bindable<'1' | '2'>('1'),
@@ -68,6 +76,8 @@
 		downloadLoading = false,
 		jurnalTanggalMulai = $bindable(''),
 		jurnalTanggalSelesai = $bindable(''),
+		jurnalMapelId = $bindable(''),
+		daftarMapelJurnal = [],
 		showTable = true,
 		// preview footer props
 		isRaporSelected = false,
@@ -113,6 +123,8 @@
 		downloadLoading?: boolean;
 		jurnalTanggalMulai?: string;
 		jurnalTanggalSelesai?: string;
+		jurnalMapelId?: string;
+		daftarMapelJurnal?: MapelJurnalOption[];
 		showTable?: boolean;
 		muridCount?: number;
 		isRaporSelected?: boolean;
@@ -193,11 +205,20 @@
 		return `/cetak/${doc}.pdf?${params.toString()}`;
 	}
 
-	const jurnalPreviewHref = $derived(
-		jurnalTanggalMulai && jurnalTanggalSelesai
-			? `/api/pdf/jurnal-mengajar?${new URLSearchParams({ tanggal_mulai: jurnalTanggalMulai, tanggal_selesai: jurnalTanggalSelesai }).toString()}`
-			: null
-	);
+	const jurnalPreviewHref = $derived.by(() => {
+		if (!jurnalTanggalMulai || !jurnalTanggalSelesai) return null;
+		const params = new URLSearchParams({
+			tanggal_mulai: jurnalTanggalMulai,
+			tanggal_selesai: jurnalTanggalSelesai
+		});
+		if (kelasId != null && String(kelasId).trim() !== '') {
+			params.set('kelas_id', String(kelasId));
+		}
+		if (jurnalMapelId) {
+			params.set('mapel_id', jurnalMapelId);
+		}
+		return `/api/pdf/jurnal-mengajar?${params.toString()}`;
+	});
 	const bukuTamuPreviewHref = $derived(
 		bukuTamuTanggalMulai && bukuTamuTanggalSelesai
 			? `/api/pdf/buku-tamu?${new URLSearchParams({ tanggal_mulai: bukuTamuTanggalMulai, tanggal_selesai: bukuTamuTanggalSelesai }).toString()}`
@@ -311,7 +332,7 @@
 </script>
 
 <div class="flex flex-col gap-4">
-	<div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+	<div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end lg:flex-nowrap">
 		<div class="relative flex min-w-0 flex-1 items-center">
 			<select
 				class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
@@ -438,11 +459,36 @@
 			</div>
 		{/if}
 		{#if isJurnalMengajar}
+			<label class="flex min-w-0 flex-1 flex-col gap-1 lg:flex-[1.5]">
+				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Mata pelajaran</span>
+				<div class="relative flex w-full min-w-0 items-center">
+					<select
+						class="h-11 w-full min-w-0 appearance-none overflow-hidden rounded-xl border border-[#7e8b9b] bg-white pr-11 pl-3 text-xs font-medium text-ellipsis whitespace-nowrap text-slate-900 transition-colors focus:border-blue-600 focus:outline-none sm:h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+						bind:value={jurnalMapelId}
+						title="Pilih mata pelajaran jurnal mengajar"
+					>
+						<option value="">Semua mata pelajaran</option>
+						{#each daftarMapelJurnal as mapel (mapel.id)}
+							<option value={String(mapel.id)}>
+								{mapel.nama}{!kelasId && mapel.kelasNama
+									? ` (${mapel.kelasNama})`
+									: ''}{mapel.pengampuNama ? ` - ${mapel.pengampuNama}` : ''}
+							</option>
+						{/each}
+					</select>
+					<span
+						aria-hidden="true"
+						class="pointer-events-none absolute top-px right-px bottom-px flex items-center rounded-r-[11px] bg-gradient-to-r from-transparent via-white via-35% to-white pr-2.5 pl-4 text-slate-500 dark:via-zinc-900 dark:to-zinc-900 dark:text-zinc-400"
+					>
+						<Icon name="down" class="h-3.5 w-3.5" />
+					</span>
+				</div>
+			</label>
 			<label class="flex min-w-0 flex-1 flex-col gap-1">
 				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tanggal mulai</span>
 				<input
 					type="date"
-					class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					class="h-11 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none sm:h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
 					bind:value={jurnalTanggalMulai}
 				/>
 			</label>
@@ -450,7 +496,7 @@
 				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tanggal selesai</span>
 				<input
 					type="date"
-					class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					class="h-11 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none sm:h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
 					bind:value={jurnalTanggalSelesai}
 				/>
 			</label>

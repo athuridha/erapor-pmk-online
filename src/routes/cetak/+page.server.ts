@@ -1,9 +1,27 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { loadCustomCetak } from '$lib/server/cetak/customization';
+import { queryInChunks } from '$lib/server/db/chunk';
+import { getAksesMapelUser } from '$lib/server/mapel-access';
+import { resolveFallbackTeachersByMapel } from '$lib/server/mapel-teacher';
 import { computeNilaiAkhirRekap } from '$lib/server/nilai-akhir';
-import { tableP5Projek, tablePklKelompok } from '$lib/server/db/schema';
+import {
+	tableKelas,
+	tableMataPelajaran,
+	tableP5Projek,
+	tablePegawai,
+	tablePklKelompok
+} from '$lib/server/db/schema';
 import { buildKelasContext, fetchMuridList } from '$lib/server/route-utils';
+import { isAdminUser } from '../pengguna/permissions';
+
+export type MapelJurnalCetakOption = {
+	id: number;
+	nama: string;
+	kelasId: number;
+	kelasNama: string | null;
+	pengampuNama: string | null;
+};
 
 export type PklKelompokCetakItem = {
 	id: number;
@@ -50,6 +68,7 @@ export async function load({ locals, url, depends, parent }) {
 			piagamRankingOptions: [],
 			pklKelompokList: [] as PklKelompokCetakItem[],
 			p5ProjekList: [] as P5ProjekCetakItem[],
+			daftarMapelJurnal: [] as MapelJurnalCetakOption[],
 			tanggalMasuk: '',
 			tanggalBagiRaport: '',
 			defaultShowPkl
@@ -160,6 +179,80 @@ export async function load({ locals, url, depends, parent }) {
 		p5ProjekList = [];
 	}
 
+	// Load subjects available for Jurnal Mengajar preview dropdown.
+	const targetKelasIds = Array.from(targetKelasSet);
+	let daftarMapelJurnal: MapelJurnalCetakOption[] = [];
+	if (targetKelasIds.length > 0) {
+		const rawMapel = await queryInChunks(targetKelasIds, (ids) =>
+			db
+				.select({
+					id: tableMataPelajaran.id,
+					nama: tableMataPelajaran.nama,
+					namaLokal: tableMataPelajaran.namaLokal,
+					urutan: tableMataPelajaran.urutan,
+					kelasId: tableMataPelajaran.kelasId,
+					kelasNama: tableKelas.nama,
+					pengampuNama: tablePegawai.nama
+				})
+				.from(tableMataPelajaran)
+				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+				.leftJoin(tablePegawai, eq(tableMataPelajaran.pengampuId, tablePegawai.id))
+				.where(inArray(tableMataPelajaran.kelasId, ids))
+		);
+
+		let scopedMapel = rawMapel;
+		const currentUser = locals.user as {
+			id?: number;
+			type?: string;
+			pegawaiId?: number | null;
+			mataPelajaranId?: number | null;
+		} | null;
+		if (
+			currentUser?.type === 'user' &&
+			!isAdminUser(locals.user) &&
+			typeof currentUser.id === 'number'
+		) {
+			const akses = await getAksesMapelUser(
+				{
+					id: currentUser.id,
+					pegawaiId: currentUser.pegawaiId,
+					mataPelajaranId: currentUser.mataPelajaranId
+				},
+				kelasId ? Number(kelasId) : null,
+				{ sekolahId, semesterId: activeSemesterId }
+			);
+			scopedMapel = rawMapel.filter(
+				(m) => akses.ids.has(m.id) || akses.names.has(m.nama.trim().toLowerCase())
+			);
+		}
+
+		// Fill fallback teacher names from auth_user_mata_pelajaran (exact ID or cross-semester name match).
+		const missingPengampu = scopedMapel
+			.filter((m) => !m.pengampuNama?.trim())
+			.map((m) => ({ id: m.id, nama: m.nama }));
+		const fallbackGuruByMapel = await resolveFallbackTeachersByMapel(sekolahId, missingPengampu);
+
+		daftarMapelJurnal = scopedMapel
+			.sort((a, b) => {
+				const ua = a.urutan ?? 9999;
+				const ub = b.urutan ?? 9999;
+				if (ua !== ub) return ua - ub;
+				const nameCmp = (a.namaLokal?.trim() || a.nama).localeCompare(
+					b.namaLokal?.trim() || b.nama,
+					'id'
+				);
+				if (nameCmp !== 0) return nameCmp;
+				return (a.kelasNama ?? '').localeCompare(b.kelasNama ?? '', 'id');
+			})
+			.map((m) => ({
+				id: m.id,
+				nama: m.namaLokal?.trim() || m.nama,
+				kelasId: m.kelasId,
+				kelasNama: m.kelasNama ?? null,
+				pengampuNama: m.pengampuNama?.trim() || fallbackGuruByMapel.get(m.id)?.nama || null
+			}));
+	}
+
 	// Default date range for jurnal mengajar from active academic context
 	let tanggalMasuk = '';
 	let tanggalBagiRaport = '';
@@ -184,6 +277,7 @@ export async function load({ locals, url, depends, parent }) {
 		piagamRankingOptions,
 		pklKelompokList,
 		p5ProjekList,
+		daftarMapelJurnal,
 		tanggalMasuk,
 		tanggalBagiRaport,
 		defaultShowPkl
