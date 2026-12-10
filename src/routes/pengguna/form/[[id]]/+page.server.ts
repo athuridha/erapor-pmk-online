@@ -1,3 +1,4 @@
+import { CACHE_TAGS, invalidateCache, invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import {
 	tableAuthUser,
@@ -304,6 +305,7 @@ async function createUser(request: Request, actor: App.Locals['user']) {
 				.update(tableSekolah)
 				.set({ kepalaSekolahId: pegawaiId })
 				.where(eq(tableSekolah.id, sekolahId));
+			invalidateCache(CACHE_TAGS.sekolah);
 		}
 
 		console.info(`[pengguna] Created user: ${username} -> id=${created.id}, role=${roleValue}`);
@@ -452,6 +454,7 @@ async function updateUser(request: Request, id: number, actor: App.Locals['user'
 			}
 		});
 
+		invalidatePegawaiMasterCache();
 		if (hashedPassword) {
 			await deleteSessionsForUser(id);
 		} else {

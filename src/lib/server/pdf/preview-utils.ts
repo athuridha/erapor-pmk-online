@@ -1,3 +1,4 @@
+import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
 import { error } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -167,6 +168,7 @@ async function migrateLegacyLogoBytesToBlob(
 					: { logoDinas: null, updatedAt: new Date().toISOString() }
 			)
 			.where(eq(tableSekolah.id, sekolahId));
+		invalidateCache(CACHE_TAGS.sekolah);
 	} catch (err) {
 		console.warn(`[blob] lazy migration for sekolah#${sekolahId} ${kind} skipped:`, err);
 	} finally {

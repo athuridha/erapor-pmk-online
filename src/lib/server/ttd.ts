@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { eq, like } from 'drizzle-orm';
+import { and, eq, like, sql } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { dataRoot } from '$lib/server/data-dirs';
 import {
@@ -172,8 +172,15 @@ export async function personSignatureDataUrl(
 
 /** True bila pegawai sudah punya tanda tangan tersimpan. */
 export async function hasPersonSignature(pegawaiId: number): Promise<boolean> {
-	const stored = await readPersonSignature(pegawaiId);
-	if (stored) return true;
+	try {
+		const signed = await db.query.tablePegawai.findFirst({
+			columns: { id: true },
+			where: and(eq(tablePegawai.id, pegawaiId), sql`trim(${tablePegawai.tandaTangan}) <> ''`)
+		});
+		if (signed) return true;
+	} catch {
+		// Legacy databases may still store signatures as files.
+	}
 	const buf = await readSignatureFile(personSignatureRelPath(pegawaiId));
 	return Boolean(buf && buf.length > 0);
 }

@@ -13,7 +13,7 @@ declare global {
 		};
 		// interface Error {}
 		interface Locals {
-			sekolah?: Omit<Sekolah, 'logo'>;
+			sekolah?: SekolahProfile;
 			sekolahDirty?: boolean;
 			activeSemesterId?: number | null;
 			activeTahunAjaranId?: number | null;
@@ -50,7 +50,7 @@ declare global {
 		};
 		interface PageData {
 			meta: PageMeta;
-			sekolah?: Omit<Sekolah, 'logo'>;
+			sekolah?: SekolahProfile;
 			daftarKelas?: Array<
 				Pick<Kelas, 'id' | 'nama' | 'fase'> & { waliKelas?: Pick<Pegawai, 'id' | 'nama'> | null }
 			>;

@@ -1,3 +1,4 @@
+import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import { tableAuthUser, tablePegawai, tableSekolah } from '$lib/server/db/schema';
 import { and, eq, inArray, ne } from 'drizzle-orm';
@@ -118,6 +119,7 @@ export async function ensureKepalaSekolahUser(sekolahId: number, kepalaSekolahId
 				.update(tableSekolah)
 				.set({ kepalaSekolahId: matched.id })
 				.where(eq(tableSekolah.id, sekolahId));
+			invalidateCache(CACHE_TAGS.sekolah);
 			repointedOldPegawaiId = kepalaSekolahId;
 		}
 

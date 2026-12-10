@@ -1,5 +1,5 @@
 import db from '$lib/server/db';
-import { ensureSchema } from './ensure-helper';
+import { ensureSchema, isStartupSchemaReady } from './ensure-helper';
 
 async function columnExists(table: string, column: string): Promise<boolean> {
 	try {
@@ -15,6 +15,7 @@ async function columnExists(table: string, column: string): Promise<boolean> {
  * untuk menandai pembina kokurikuler yang berwenang menginput nilai.
  */
 export async function ensureKokurikulerSchema() {
+	if (isStartupSchemaReady()) return;
 	await ensureSchema('kokurikuler', [
 		`CREATE TABLE IF NOT EXISTS "kokurikuler" (
 			"id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,

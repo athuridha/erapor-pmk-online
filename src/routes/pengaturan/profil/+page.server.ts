@@ -1,3 +1,4 @@
+import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import { tableAuthUser, tablePegawai } from '$lib/server/db/schema';
 import { resolveProfileFields } from '$lib/profile';
@@ -195,6 +196,7 @@ export const actions: Actions = {
 			return fail(500, { message: 'Gagal menyimpan profil. Coba lagi.' });
 		}
 
+		invalidatePegawaiMasterCache();
 		return { message: 'Profil berhasil diperbarui.' };
 	}
 };

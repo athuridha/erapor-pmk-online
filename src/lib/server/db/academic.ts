@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import db from '$lib/server/db';
-import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
+import { cached, CACHE_TAGS, invalidateCache } from '$lib/server/cache';
 import { tableSemester, tableTahunAjaran } from '$lib/server/db/schema';
 import { desc, eq, inArray } from 'drizzle-orm';
 
@@ -57,9 +57,6 @@ type CachedSchoolAcademicMeta = {
 	defaultSemesterId: number | null;
 };
 
-// In-process TTL cache for school-wide academic metadata (never stores user cookie choice).
-const CACHE_TTL_MS = 10_000;
-const academicCache = new Map<number, { data: CachedSchoolAcademicMeta; expiresAt: number }>();
 const cacheInvalidateListeners: Array<(sekolahId?: number) => void> = [];
 
 export function onAcademicCacheInvalidate(listener: (sekolahId?: number) => void) {
@@ -67,11 +64,6 @@ export function onAcademicCacheInvalidate(listener: (sekolahId?: number) => void
 }
 
 export function invalidateAcademicCache(sekolahId?: number) {
-	if (sekolahId != null) {
-		academicCache.delete(sekolahId);
-	} else {
-		academicCache.clear();
-	}
 	for (const listener of cacheInvalidateListeners) {
 		listener(sekolahId);
 	}
@@ -91,16 +83,13 @@ function cloneTahunAjaranList(
 }
 
 async function loadSchoolAcademicMeta(sekolahId: number): Promise<CachedSchoolAcademicMeta> {
-	const now = Date.now();
-	const cached = academicCache.get(sekolahId);
-	if (cached && cached.expiresAt > now) {
-		return {
-			tahunAjaranList: cloneTahunAjaranList(cached.data.tahunAjaranList),
-			defaultTahunAjaranId: cached.data.defaultTahunAjaranId,
-			defaultSemesterId: cached.data.defaultSemesterId
-		};
-	}
+	const meta = await cached(`${CACHE_TAGS.akademik}:${sekolahId}`, () =>
+		querySchoolAcademicMeta(sekolahId)
+	);
+	return { ...meta, tahunAjaranList: cloneTahunAjaranList(meta.tahunAjaranList) };
+}
 
+async function querySchoolAcademicMeta(sekolahId: number): Promise<CachedSchoolAcademicMeta> {
 	const rawList = await db.query.tableTahunAjaran.findMany({
 		where: eq(tableTahunAjaran.sekolahId, sekolahId),
 		orderBy: [desc(tableTahunAjaran.nama), desc(tableTahunAjaran.id)],
@@ -125,17 +114,10 @@ async function loadSchoolAcademicMeta(sekolahId: number): Promise<CachedSchoolAc
 			null)
 		: null;
 
-	const meta: CachedSchoolAcademicMeta = {
+	return {
 		tahunAjaranList,
 		defaultTahunAjaranId: defaultTahunAjaran?.id ?? null,
 		defaultSemesterId: defaultSemester?.id ?? null
-	};
-
-	academicCache.set(sekolahId, { data: meta, expiresAt: now + CACHE_TTL_MS });
-	return {
-		tahunAjaranList: cloneTahunAjaranList(meta.tahunAjaranList),
-		defaultTahunAjaranId: meta.defaultTahunAjaranId,
-		defaultSemesterId: meta.defaultSemesterId
 	};
 }
 

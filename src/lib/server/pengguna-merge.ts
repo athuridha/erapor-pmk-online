@@ -1,3 +1,4 @@
+import { CACHE_TAGS, invalidateCache, invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import {
 	tableAuthSession,
@@ -135,6 +136,7 @@ export async function deletePegawaiIfOrphaned(pegawaiId: number): Promise<boolea
 	]);
 	if (kelasWaliRef || authRef || sekolahRef) return false;
 	await db.delete(tablePegawai).where(eq(tablePegawai.id, pegawaiId));
+	invalidatePegawaiMasterCache();
 	return true;
 }
 
@@ -157,10 +159,12 @@ export async function repointPegawaiReferences(
 		.update(tableKelas)
 		.set({ waliKelasId: toPegawaiId })
 		.where(and(eq(tableKelas.waliKelasId, fromPegawaiId), eq(tableKelas.sekolahId, sekolahId)));
+	invalidateCache(CACHE_TAGS.kelas);
 	await db
 		.update(tableSekolah)
 		.set({ kepalaSekolahId: toPegawaiId })
 		.where(and(eq(tableSekolah.kepalaSekolahId, fromPegawaiId), eq(tableSekolah.id, sekolahId)));
+	invalidateCache(CACHE_TAGS.sekolah);
 }
 
 /**

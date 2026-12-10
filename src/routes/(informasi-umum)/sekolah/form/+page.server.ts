@@ -1,3 +1,5 @@
+import { invalidatePegawaiMasterCache } from '$lib/server/cache';
+import { loadSekolahProfile } from '$lib/server/sekolah-profile';
 import db from '$lib/server/db/index.js';
 import { tableAlamat, tablePegawai, tableSekolah } from '$lib/server/db/schema.js';
 import {
@@ -33,26 +35,18 @@ export async function load({ url, locals }) {
 	const activeUser = locals.user as { type?: string; operatorLevel?: string | null } | null;
 	const isKepalaSekolah = !isFullAdmin(activeUser);
 
-	let sekolahToEdit: Sekolah | Omit<Sekolah, 'logo'> | undefined = undefined;
+	let sekolahToEdit: SekolahProfile | undefined = undefined;
 	if (sekolahIdParam && !isNew && !isKepalaSekolah) {
 		const sekolahId = Number(sekolahIdParam);
 		if (Number.isInteger(sekolahId) && sekolahId > 0) {
-			const sekolah = await db.query.tableSekolah.findFirst({
-				where: eq(tableSekolah.id, sekolahId),
-				with: {
-					alamat: true,
-					kepalaSekolah: true
-				}
-			});
+			const sekolah = await loadSekolahProfile(sekolahId);
 			if (!sekolah) {
 				error(404, 'Sekolah tidak ditemukan');
 			}
-			// eslint-disable-next-line @typescript-eslint/no-unused-vars
-			const { logo, logoType, logoDinas, logoDinasType, ...sekolahData } = sekolah;
-			sekolahToEdit = sekolahData as Sekolah;
+			sekolahToEdit = sekolah;
 		}
 	} else if (!isNew) {
-		sekolahToEdit = locals.sekolah;
+		sekolahToEdit = locals.sekolah ? await loadSekolahProfile(locals.sekolah.id) : undefined;
 	}
 
 	return {
@@ -246,6 +240,7 @@ export const actions = {
 				.where(eq(tableSekolah.id, sekolah.id));
 		});
 
+		invalidatePegawaiMasterCache();
 		await ensureKepalaSekolahUser(sekolahId, resolvedKepalaSekolahId);
 		if (orphanedKepalaSekolahPegawaiId != null) {
 			await deletePegawaiIfOrphaned(orphanedKepalaSekolahPegawaiId);

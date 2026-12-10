@@ -1,34 +1,27 @@
 import db, { isD1Runtime } from '$lib/server/db';
+import { cached, CACHE_TAGS } from '$lib/server/cache';
 import { getAppVersion } from '$lib/server/app-info';
 import { isVercel } from '$lib/server/vercel-env';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureSemesterRosterSynced } from '$lib/server/semester-roster';
-import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
-import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
+import { loadSekolahProfile } from '$lib/server/sekolah-profile';
 import {
 	tableKelas,
 	tableKokurikuler,
 	tablePegawai,
 	tableAuthUserKelas,
-	tableAuthUserMataPelajaran,
-	tableMataPelajaran
+	tableAuthUserMataPelajaran
 } from '$lib/server/db/schema';
 import { cookieNames, findTitleByPath } from '$lib/utils.js';
 import { redirect } from '@sveltejs/kit';
 import type { LayoutServerLoad } from './$types';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import {
 	isAdminUser,
 	resolveRoutePermission,
 	WALI_KELAS_ONLY_PERMISSIONS
 } from './pengguna/permissions';
-import {
-	canAccessKelas,
-	kelasDiampuSet,
-	kelasKontenSet,
-	resolveKelasKonten,
-	type KelasLite
-} from '$lib/server/kelas-akses';
+import { kelasDiampuSet, type KelasLite } from '$lib/server/kelas-akses';
 import {
 	buildWaliReminderSummary,
 	resolveWaliSignatureRequirement
@@ -84,73 +77,21 @@ const KELAS_PICKER_SENDIRI_PREFIXES = [
 	'/intrakurikuler'
 ];
 
-type WaliKelasUser = {
-	type?: string;
-	id?: number;
-	kelasId?: number;
-	pegawaiId?: number;
-	permissions?: string[];
-};
-
-/**
- * Verify whether a wali_kelas user is allowed to access the given kelas.
- * Returns true if the kelas is their own, or if they have kelas_pindah
- * permission AND the kelas is linked to them via waliKelasId or auth_user_kelas.
- */
-async function verifyWaliKelasAccess(
-	user: WaliKelasUser,
-	targetKelasId: number,
-	ownKelasIds: number[],
-	sekolahId: number,
-	allowedKelasIds?: Set<number>,
-	activeSemesterId?: number | null,
-	legacyKelasIdInSemester?: number | null
-): Promise<boolean> {
-	const requestedKelas = await db.query.tableKelas.findFirst({
-		columns: { id: true, waliKelasId: true },
-		where: activeSemesterId
-			? and(
-					eq(tableKelas.id, targetKelasId),
-					eq(tableKelas.sekolahId, sekolahId),
-					eq(tableKelas.semesterId, activeSemesterId)
-				)
-			: and(eq(tableKelas.id, targetKelasId), eq(tableKelas.sekolahId, sekolahId))
-	});
-	if (!requestedKelas) return false;
-
-	if (allowedKelasIds && allowedKelasIds.has(targetKelasId)) return true;
-
-	const ownIds =
-		ownKelasIds.length > 0
-			? ownKelasIds
-			: legacyKelasIdInSemester != null
-				? [legacyKelasIdInSemester]
-				: [];
-	if (ownIds.includes(targetKelasId)) return true;
-
-	if (requestedKelas.waliKelasId && requestedKelas.waliKelasId === user.pegawaiId) return true;
-
-	if (user.pegawaiId) {
-		const isPengampu = await db.query.tableMataPelajaran.findFirst({
-			columns: { id: true },
+function loadDaftarKelas(sekolahId: number, semesterId: number | null) {
+	return cached(`${CACHE_TAGS.kelas}:layout:${sekolahId}:${semesterId ?? 'all'}`, () =>
+		db.query.tableKelas.findMany({
+			columns: { id: true, nama: true, fase: true },
+			with: {
+				waliKelas: { columns: { id: true, nama: true } },
+				jurusan: { columns: { id: true, kode: true, nama: true } }
+			},
 			where: and(
-				eq(tableMataPelajaran.kelasId, targetKelasId),
-				eq(tableMataPelajaran.pengampuId, user.pegawaiId)
-			)
-		});
-		if (isPengampu) return true;
-	}
-
-	const hasKelasLink = await db.query.tableAuthUserKelas.findFirst({
-		columns: { id: true },
-		where: and(
-			eq(tableAuthUserKelas.authUserId, user.id!),
-			eq(tableAuthUserKelas.kelasId, targetKelasId)
-		)
-	});
-	if (hasKelasLink) return true;
-
-	return false;
+				eq(tableKelas.sekolahId, sekolahId),
+				semesterId == null ? undefined : eq(tableKelas.semesterId, semesterId)
+			),
+			orderBy: asc(tableKelas.nama)
+		})
+	);
 }
 
 export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
@@ -164,7 +105,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		throw redirect(307, '/server-limit');
 	}
 
-	const sekolah = locals.sekolah;
+	const sekolah = locals.sekolah ? await loadSekolahProfile(locals.sekolah.id) : undefined;
 	const logoParams = new URLSearchParams();
 	if (sekolah?.id) logoParams.set('s', String(sekolah.id));
 	if (sekolah?.updatedAt) logoParams.set('v', String(sekolah.updatedAt));
@@ -187,239 +128,107 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		await ensureSemesterRosterSynced(sekolah.id, academicContext.activeSemesterId);
 	}
 
-	// Started early as Promises so they run in parallel with other queries below.
-	const pegawaiPromise = user?.pegawaiId
-		? db.query.tablePegawai.findFirst({
-				columns: { id: true, nama: true },
-				where: eq(tablePegawai.id, Number(user.pegawaiId))
-			})
-		: null;
-
-	const hasMapelPromise =
-		user?.type === 'user' &&
-		!(user as { mataPelajaranId?: number | null }).mataPelajaranId &&
-		user.id
-			? db.query.tableAuthUserMataPelajaran.findMany({
-					columns: { id: true },
-					where: eq(tableAuthUserMataPelajaran.authUserId, user.id),
-					limit: 1
-				})
-			: null;
-
-	// Query daftarKelas: for wali_kelas, get ALL kelas they manage (not just active semester)
-	// For user type (guru), get kelas from tableAuthUserKelas join table
-	// For other users, get kelas from active semester only
-	let daftarKelas: Array<{
-		id: number;
-		nama: string;
-		fase: string | null;
-		waliKelas: { id: number; nama: string } | null;
-		jurusan?: { id: number; kode: string; nama: string } | null;
-	}> = [];
-	// Resolved wali kelas IDs for the active semester
-	let resolvedWaliOwnKelasIds: number[] = [];
-	let legacyUserKelasInSemester: number | null = null;
-	let allUserAllowedKelasIds = new Set<number>();
-	let activeModulAllowedKelasIds = new Set<number>();
-	let isWaliModulRestricted = false;
-	const teachingKelasIds = new Set<number>();
-
+	const sekolahId = sekolah?.id;
+	const semesterId = academicContext?.activeSemesterId ?? null;
 	const canAccessAdmin = isAdminUser(user);
-	let canAccessWaliKelas = canAccessAdmin || user?.type === 'wali_kelas';
-	let activeModul: 'admin' | 'wali_kelas' | 'guru' | 'pembina_eskul' = canAccessAdmin
-		? 'admin'
-		: user?.type === 'pembina_eskul'
-			? 'pembina_eskul'
-			: 'guru';
+	const isTeacherOrWali = user?.type === 'user' || user?.type === 'wali_kelas';
+	const isPembinaEskul = user?.type === 'pembina_eskul';
+	const modulCookie = cookies.get(cookieNames.ACTIVE_MODUL);
+	const adminPreviewGuru = canAccessAdmin && modulCookie === 'guru';
+	const scopeKelas = sekolahId
+		? and(
+				eq(tableKelas.sekolahId, sekolahId),
+				semesterId == null ? undefined : eq(tableKelas.semesterId, semesterId)
+			)
+		: undefined;
 
-	if (sekolah?.id) {
-		await ensureJurusanSchema();
-		const userWithType = user as {
-			type?: string;
-			id?: number;
-			pegawaiId?: number;
-			kelasId?: number | null;
-			mataPelajaranId?: number | null;
-		} | null;
-		const isPembinaEskul = userWithType?.type === 'pembina_eskul';
-		const isTeacherOrWali = userWithType?.type === 'wali_kelas' || userWithType?.type === 'user';
-
-		if (isPembinaEskul) {
-			activeModul = 'pembina_eskul';
-			canAccessWaliKelas = false;
-			daftarKelas = [];
-		} else if (userWithType?.id) {
-			const ownKelasPromise = userWithType.pegawaiId
+	const [kelasSemester, ownKelasRows, teachingKelasIds, linkedKelas, legacyKelas, hasMapelRecord] =
+		await Promise.all([
+			sekolahId && !isPembinaEskul ? loadDaftarKelas(sekolahId, semesterId) : [],
+			sekolahId && user?.pegawaiId && !canAccessAdmin && !isPembinaEskul
 				? db.query.tableKelas.findMany({
 						columns: { id: true },
-						where: academicContext?.activeSemesterId
-							? and(
-									eq(tableKelas.sekolahId, sekolah.id),
-									eq(tableKelas.waliKelasId, userWithType.pegawaiId),
-									eq(tableKelas.semesterId, academicContext.activeSemesterId)
-								)
-							: and(
-									eq(tableKelas.sekolahId, sekolah.id),
-									eq(tableKelas.waliKelasId, userWithType.pegawaiId)
-								)
+						where: and(scopeKelas, eq(tableKelas.waliKelasId, user.pegawaiId))
 					})
-				: Promise.resolve([]);
-
-			const diampuKelasPromise = kelasDiampuSet(
-				userWithType,
-				sekolah.id,
-				academicContext?.activeSemesterId ?? null
-			);
-
-			const allowedKelasPromise = isTeacherOrWali
+				: [],
+			sekolahId && user?.id && !isPembinaEskul && (!canAccessAdmin || adminPreviewGuru)
+				? kelasDiampuSet(user, sekolahId, semesterId)
+				: new Set<number>(),
+			sekolahId && isTeacherOrWali && user.id
 				? db
 						.select({ kelasId: tableAuthUserKelas.kelasId })
 						.from(tableAuthUserKelas)
 						.innerJoin(tableKelas, eq(tableKelas.id, tableAuthUserKelas.kelasId))
-						.where(
-							academicContext?.activeSemesterId
-								? and(
-										eq(tableAuthUserKelas.authUserId, userWithType.id),
-										eq(tableKelas.sekolahId, sekolah.id),
-										eq(tableKelas.semesterId, academicContext.activeSemesterId)
-									)
-								: and(
-										eq(tableAuthUserKelas.authUserId, userWithType.id),
-										eq(tableKelas.sekolahId, sekolah.id)
-									)
-						)
-				: Promise.resolve([]);
-
-			const legacyKelasPromise = userWithType.kelasId
+						.where(and(scopeKelas, eq(tableAuthUserKelas.authUserId, user.id)))
+				: [],
+			sekolahId && user?.kelasId && !canAccessAdmin && !isPembinaEskul
 				? db.query.tableKelas.findFirst({
 						columns: { id: true },
-						where: academicContext?.activeSemesterId
-							? and(
-									eq(tableKelas.id, Number(userWithType.kelasId)),
-									eq(tableKelas.sekolahId, sekolah.id),
-									eq(tableKelas.semesterId, academicContext.activeSemesterId)
-								)
-							: and(
-									eq(tableKelas.id, Number(userWithType.kelasId)),
-									eq(tableKelas.sekolahId, sekolah.id)
-								)
+						where: and(scopeKelas, eq(tableKelas.id, user.kelasId))
 					})
-				: Promise.resolve(null);
+				: undefined,
+			user?.type === 'user' && !user.mataPelajaranId
+				? db.query.tableAuthUserMataPelajaran.findFirst({
+						columns: { id: true },
+						where: eq(tableAuthUserMataPelajaran.authUserId, user.id)
+					})
+				: undefined
+		]);
 
-			const [ownKelasRows, diampuKelasIds, allowedKelasRecords, legacyKelasRow] = await Promise.all(
-				[ownKelasPromise, diampuKelasPromise, allowedKelasPromise, legacyKelasPromise]
-			);
-
-			legacyUserKelasInSemester = legacyKelasRow?.id ?? null;
-
-			const ownKelasIds = new Set(ownKelasRows.map((r) => r.id));
-			resolvedWaliOwnKelasIds = [...ownKelasIds];
-
-			if (resolvedWaliOwnKelasIds.length > 0) {
-				canAccessWaliKelas = true;
-			}
-
-			const waliModulKelasIds = new Set<number>(ownKelasIds);
-			if (
-				waliModulKelasIds.size === 0 &&
-				userWithType.type === 'wali_kelas' &&
-				legacyUserKelasInSemester != null
-			) {
-				waliModulKelasIds.add(legacyUserKelasInSemester);
-			}
-
-			for (const id of diampuKelasIds) {
-				teachingKelasIds.add(id);
-			}
-
-			allUserAllowedKelasIds = new Set([
-				...waliModulKelasIds,
-				...allowedKelasRecords.map((r) => r.kelasId),
-				...teachingKelasIds
-			]);
-
-			const activeModulCookie = cookies.get(cookieNames.ACTIVE_MODUL);
-			if (activeModulCookie === 'admin' && canAccessAdmin) {
-				activeModul = 'admin';
-			} else if (activeModulCookie === 'wali_kelas' && canAccessWaliKelas) {
-				activeModul = 'wali_kelas';
-			} else if (activeModulCookie === 'guru') {
-				activeModul = 'guru';
-			} else {
-				activeModul = canAccessAdmin ? 'admin' : canAccessWaliKelas ? 'wali_kelas' : 'guru';
-			}
-
-			isWaliModulRestricted = !canAccessAdmin && isTeacherOrWali && activeModul === 'wali_kelas';
-			activeModulAllowedKelasIds = isWaliModulRestricted
-				? waliModulKelasIds
-				: !canAccessAdmin && isTeacherOrWali && activeModul === 'guru' && teachingKelasIds.size > 0
-					? teachingKelasIds
-					: allUserAllowedKelasIds;
-
-			// Scope classes to the active module:
-			// - Modul Wali Kelas: homeroom classes only (or all active classes when admin previews without assignment)
-			// - Modul Guru: taught classes (or allUserAllowed/active classes as fallback)
-			const targetKelasSet =
-				activeModul === 'wali_kelas' && waliModulKelasIds.size > 0
-					? waliModulKelasIds
-					: activeModul === 'guru' && teachingKelasIds.size > 0
-						? teachingKelasIds
-						: isTeacherOrWali
-							? allUserAllowedKelasIds
-							: new Set<number>();
-
-			if (targetKelasSet.size > 0) {
-				daftarKelas = await db.query.tableKelas.findMany({
-					columns: { id: true, nama: true, fase: true },
-					with: {
-						waliKelas: { columns: { id: true, nama: true } },
-						jurusan: { columns: { id: true, kode: true, nama: true } }
-					},
-					where: academicContext?.activeSemesterId
-						? and(
-								eq(tableKelas.sekolahId, sekolah.id),
-								inArray(tableKelas.id, [...targetKelasSet]),
-								eq(tableKelas.semesterId, academicContext.activeSemesterId)
-							)
-						: and(
-								eq(tableKelas.sekolahId, sekolah.id),
-								inArray(tableKelas.id, [...targetKelasSet])
-							),
-					orderBy: asc(tableKelas.nama)
-				});
-			} else {
-				daftarKelas = await db.query.tableKelas.findMany({
-					columns: { id: true, nama: true, fase: true },
-					with: {
-						waliKelas: { columns: { id: true, nama: true } },
-						jurusan: { columns: { id: true, kode: true, nama: true } }
-					},
-					where: academicContext?.activeSemesterId
-						? and(
-								eq(tableKelas.sekolahId, sekolah.id),
-								eq(tableKelas.semesterId, academicContext.activeSemesterId)
-							)
-						: eq(tableKelas.sekolahId, sekolah.id),
-					orderBy: asc(tableKelas.nama)
-				});
-			}
-		} else {
-			daftarKelas = await db.query.tableKelas.findMany({
-				columns: { id: true, nama: true, fase: true },
-				with: {
-					waliKelas: { columns: { id: true, nama: true } },
-					jurusan: { columns: { id: true, kode: true, nama: true } }
-				},
-				where: academicContext?.activeSemesterId
-					? and(
-							eq(tableKelas.sekolahId, sekolah.id),
-							eq(tableKelas.semesterId, academicContext.activeSemesterId)
-						)
-					: eq(tableKelas.sekolahId, sekolah.id),
-				orderBy: asc(tableKelas.nama)
-			});
-		}
+	const resolvedWaliOwnKelasIds =
+		canAccessAdmin && user?.pegawaiId
+			? kelasSemester
+					.filter((kelas) => kelas.waliKelas?.id === user.pegawaiId)
+					.map((kelas) => kelas.id)
+					.sort((a, b) => a - b)
+			: ownKelasRows.map(({ id }) => id);
+	const legacyUserKelasInSemester = canAccessAdmin
+		? (kelasSemester.find((kelas) => kelas.id === user?.kelasId)?.id ?? null)
+		: (legacyKelas?.id ?? null);
+	const waliModulKelasIds = new Set(resolvedWaliOwnKelasIds);
+	if (
+		waliModulKelasIds.size === 0 &&
+		user?.type === 'wali_kelas' &&
+		legacyUserKelasInSemester != null
+	) {
+		waliModulKelasIds.add(legacyUserKelasInSemester);
 	}
+	const allUserAllowedKelasIds = new Set([
+		...waliModulKelasIds,
+		...linkedKelas.map(({ kelasId }) => kelasId),
+		...teachingKelasIds
+	]);
+	const canAccessWaliKelas =
+		canAccessAdmin || user?.type === 'wali_kelas' || resolvedWaliOwnKelasIds.length > 0;
+	let activeModul: 'admin' | 'wali_kelas' | 'guru' | 'pembina_eskul';
+	if (isPembinaEskul) {
+		activeModul = 'pembina_eskul';
+	} else if (modulCookie === 'wali_kelas' && canAccessWaliKelas) {
+		activeModul = 'wali_kelas';
+	} else if (modulCookie === 'guru') {
+		activeModul = 'guru';
+	} else {
+		activeModul = canAccessAdmin ? 'admin' : canAccessWaliKelas ? 'wali_kelas' : 'guru';
+	}
+
+	const isWaliModulRestricted = isTeacherOrWali && activeModul === 'wali_kelas';
+	const activeModulAllowedKelasIds = isWaliModulRestricted
+		? waliModulKelasIds
+		: isTeacherOrWali && activeModul === 'guru' && teachingKelasIds.size > 0
+			? teachingKelasIds
+			: allUserAllowedKelasIds;
+	const targetKelasSet =
+		activeModul === 'wali_kelas' && waliModulKelasIds.size > 0
+			? waliModulKelasIds
+			: activeModul === 'guru' && teachingKelasIds.size > 0
+				? teachingKelasIds
+				: isTeacherOrWali
+					? allUserAllowedKelasIds
+					: new Set<number>();
+	const daftarKelas =
+		targetKelasSet.size > 0
+			? kelasSemester.filter((kelas) => targetKelasSet.has(kelas.id))
+			: kelasSemester;
 
 	const kelasIdParam = url.searchParams.get('kelas_id');
 
@@ -479,27 +288,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		if (!Number.isInteger(overrideId) || overrideId <= 0) {
 			paramKelasValid = false;
 		} else {
-			let kandidat: (typeof daftarKelas)[number] | null =
-				daftarKelas.find((kelas) => kelas.id === overrideId) ?? null;
-			// Modul guru/wali bisa memuat subset kelas; kelas ampu lain di luar
-			// subset tetap valid — ambil langsung dari DB.
-			if (!kandidat && sekolah?.id) {
-				kandidat =
-					(await db.query.tableKelas.findFirst({
-						columns: { id: true, nama: true, fase: true },
-						with: {
-							waliKelas: { columns: { id: true, nama: true } },
-							jurusan: { columns: { id: true, kode: true, nama: true } }
-						},
-						where: academicContext?.activeSemesterId
-							? and(
-									eq(tableKelas.id, overrideId),
-									eq(tableKelas.sekolahId, sekolah.id),
-									eq(tableKelas.semesterId, academicContext.activeSemesterId)
-								)
-							: and(eq(tableKelas.id, overrideId), eq(tableKelas.sekolahId, sekolah.id))
-					})) ?? null;
-			}
+			const kandidat = kelasSemester.find((kelas) => kelas.id === overrideId);
 			if (!kandidat) {
 				paramKelasValid = false;
 			} else if (isAdminUser(user)) {
@@ -510,8 +299,6 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 				} else if (!allUserAllowedKelasIds.has(overrideId)) {
 					paramKelasValid = false;
 				}
-			} else if (user && sekolah?.id && (await canAccessKelas(user, sekolah.id, overrideId))) {
-				kelasOverride = kandidat;
 			} else {
 				paramKelasValid = false;
 			}
@@ -531,23 +318,6 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	if (kelasIdParam != null && !pilihSemuaKelas && paramKelasValid) {
 		const kelasIdNumber = Number(kelasIdParam);
 		if (Number.isInteger(kelasIdNumber)) {
-			if (user) {
-				const userWithType = user as WaliKelasUser;
-				if (userWithType.type === 'wali_kelas' && legacyUserKelasInSemester != null) {
-					const isAllowed = await verifyWaliKelasAccess(
-						userWithType,
-						kelasIdNumber,
-						resolvedWaliOwnKelasIds,
-						sekolah!.id,
-						allUserAllowedKelasIds,
-						academicContext?.activeSemesterId ?? null,
-						legacyUserKelasInSemester
-					);
-					if (!isAllowed) {
-						throw redirect(303, `/forbidden?required=kelas_id&src=verify`);
-					}
-				}
-			}
 			if (
 				isAdminUser(user) ||
 				activeModulAllowedKelasIds.size === 0 ||
@@ -572,32 +342,8 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		}
 	}
 
-	// 3.5) A kepala_sekolah who also serves as wali kelas (PLT keeping teaching
-	// hours) defaults to their assigned class on first login (no cookie yet).
-	// Runs after the cookie step so a manually chosen kelas is always respected.
-	if (!kelasAktif && user && sekolah?.id && !pilihSemuaKelas) {
-		const userWithType = user as { type?: string; pegawaiId?: number };
-		if (userWithType.type === 'kepala_sekolah' && userWithType.pegawaiId) {
-			const waliKelasRecord = await db.query.tableKelas.findFirst({
-				columns: { id: true, nama: true, fase: true },
-				where: academicContext?.activeSemesterId
-					? and(
-							eq(tableKelas.sekolahId, sekolah.id),
-							eq(tableKelas.waliKelasId, userWithType.pegawaiId),
-							eq(tableKelas.semesterId, academicContext.activeSemesterId)
-						)
-					: and(
-							eq(tableKelas.sekolahId, sekolah.id),
-							eq(tableKelas.waliKelasId, userWithType.pegawaiId)
-						)
-			});
-			if (waliKelasRecord) {
-				kelasAktif = daftarKelas.find((kelas) => kelas.id === waliKelasRecord.id) ?? null;
-				if (!kelasAktif) {
-					kelasAktif = daftarKelas.find((kelas) => kelas.nama === waliKelasRecord.nama) ?? null;
-				}
-			}
-		}
+	if (!kelasAktif && !pilihSemuaKelas && user?.type === 'kepala_sekolah') {
+		kelasAktif = daftarKelas.find((kelas) => kelas.id === resolvedWaliOwnKelasIds[0]) ?? null;
 	}
 
 	if (!kelasAktif && daftarKelas.length && !pilihSemuaKelas) {
@@ -645,10 +391,33 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	// otherwise. Also attach a small permission flag so client can easily
 	// disable UI for restricted 'user' accounts.
 	let userForClient = user;
-	let hasMataPelajaran = false;
-
-	// Resolve all parallel promises at once
-	const [pegawaiRecord, hasMapelRecords] = await Promise.all([pegawaiPromise, hasMapelPromise]);
+	const hasMataPelajaran = user?.type === 'user' && Boolean(user.mataPelajaranId || hasMapelRecord);
+	const pegawaiId = user?.pegawaiId;
+	const [pegawaiRecord, signatureReq, assignedKokurikuler] = await Promise.all([
+		pegawaiId
+			? cached(`${CACHE_TAGS.pegawai}:layout:${pegawaiId}`, () =>
+					db.query.tablePegawai.findFirst({
+						columns: { nama: true },
+						where: eq(tablePegawai.id, pegawaiId)
+					})
+				)
+			: undefined,
+		resolveWaliSignatureRequirement({
+			user,
+			impersonator: locals.impersonator ?? null,
+			sekolahId,
+			activeSemesterId: semesterId,
+			ownKelasIds: resolvedWaliOwnKelasIds
+		}),
+		user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
+			? db
+					.select({ id: tableKokurikuler.id })
+					.from(tableKokurikuler)
+					.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
+					.where(and(scopeKelas, eq(tableKokurikuler.pembinaUserId, user.id)))
+					.limit(1)
+			: []
+	]);
 
 	if (user) {
 		const userType = (user as { type?: string }).type;
@@ -683,12 +452,6 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		});
 	}
 
-	if (user?.type === 'user') {
-		const u = user as { id?: number; mataPelajaranId?: number | null };
-		hasMataPelajaran =
-			!!u.mataPelajaranId || (hasMapelRecords ? hasMapelRecords.length > 0 : false);
-	}
-
 	// Kompatibilitas: aksi impor/ekspor lama masih membaca cookie ini. Cookie
 	// TIDAK lagi dipakai untuk menentukan konteks halaman (itu hanya `?kelas_id`).
 	const secureCookie = locals.requestIsSecure ?? url.protocol === 'https:';
@@ -721,56 +484,34 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	let kelasKontenPilihan: Array<
 		KelasLite & { jurusan?: { id: number; kode: string; nama: string } | null }
 	> = [];
-	const pathname = url.pathname.replace(/\/+$/, '');
-	const pakaiKelasKonten =
-		sekolah?.id != null &&
-		user != null &&
-		KELAS_KONTEN_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + '/'));
-	if (pakaiKelasKonten && sekolah?.id) {
-		if (isAdminUser(user) || isWaliModulRestricted) {
-			kelasKontenPilihan =
-				isWaliModulRestricted && activeModulAllowedKelasIds.size === 0
-					? []
-					: daftarKelas.map(({ id, nama, fase, jurusan }) => ({
-							id,
-							nama,
-							fase,
-							jurusan: jurusan ?? null
-						}));
-		} else if (user.type === 'user' || user.type === 'wali_kelas') {
-			const ids = await kelasKontenSet(user, sekolah.id, academicContext?.activeSemesterId ?? null);
-			if (ids.size > 0) {
-				const pilihanFilter = academicContext?.activeSemesterId
-					? and(
-							inArray(tableKelas.id, [...ids]),
-							eq(tableKelas.semesterId, academicContext.activeSemesterId)
-						)
-					: inArray(tableKelas.id, [...ids]);
-				kelasKontenPilihan = await db.query.tableKelas.findMany({
-					columns: { id: true, nama: true, fase: true },
-					with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
-					where: pilihanFilter,
-					orderBy: asc(tableKelas.nama)
-				});
-			}
-		}
-		const requested = Number(url.searchParams.get('kelas')) || null;
-		const kelasAktifLite = kelasAktif
-			? { id: kelasAktif.id, nama: kelasAktif.nama, fase: kelasAktif.fase }
-			: null;
-		if (isWaliModulRestricted) {
-			const matched =
-				requested != null ? kelasKontenPilihan.find((k) => k.id === requested) : undefined;
-			kelasKonten = matched ?? kelasAktifLite;
-		} else {
-			kelasKonten = await resolveKelasKonten(
-				user as NonNullable<App.Locals['user']>,
-				sekolah.id,
-				requested,
-				kelasAktifLite,
-				academicContext?.activeSemesterId ?? null
-			);
-		}
+	const pathname = pathKonteks;
+	if (diKelasKonten && sekolahId && user) {
+		const kelasKontenIds = new Set([...teachingKelasIds, ...resolvedWaliOwnKelasIds]);
+		const pilihan = canAccessAdmin
+			? daftarKelas
+			: isWaliModulRestricted
+				? waliModulKelasIds.size > 0
+					? daftarKelas
+					: []
+				: isTeacherOrWali
+					? kelasSemester.filter((kelas) => kelasKontenIds.has(kelas.id))
+					: [];
+		kelasKontenPilihan = pilihan.map(({ id, nama, fase, jurusan }) => ({
+			id,
+			nama,
+			fase,
+			jurusan
+		}));
+
+		const requested = Number(url.searchParams.get('kelas'));
+		const match = canAccessAdmin
+			? kelasSemester.find((kelas) => kelas.id === requested)
+			: kelasKontenPilihan.find((kelas) => kelas.id === requested);
+		const selected = match ?? kelasAktif;
+		kelasKonten =
+			isWaliModulRestricted && match
+				? match
+				: selected && { id: selected.id, nama: selected.nama, fase: selected.fase };
 	}
 
 	const activeSemesterNama = academicContext?.activeSemesterNama ?? null;
@@ -798,13 +539,6 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		}))
 	};
 
-	const signatureReq = await resolveWaliSignatureRequirement({
-		user,
-		impersonator: locals.impersonator ?? null,
-		sekolahId: sekolah?.id ?? null,
-		activeSemesterId: academicContext?.activeSemesterId ?? null,
-		ownKelasIds: resolvedWaliOwnKelasIds
-	});
 	const signatureSetup = {
 		required: false,
 		optionalMissing: signatureReq.optionalMissing,
@@ -825,27 +559,6 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		ownKelasIds: resolvedWaliOwnKelasIds,
 		signatureMissing: signatureReq.optionalMissing
 	});
-
-	let isPembinaKokurikuler = false;
-	if (user?.id && sekolah?.id) {
-		await ensureKokurikulerSchema();
-		const [assignedKokurikuler] = await db
-			.select({ id: tableKokurikuler.id })
-			.from(tableKokurikuler)
-			.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
-			.where(
-				academicContext?.activeSemesterId
-					? and(
-							eq(tableKokurikuler.pembinaUserId, user.id),
-							eq(tableKelas.sekolahId, sekolah.id),
-							eq(tableKelas.semesterId, academicContext.activeSemesterId)
-						)
-					: and(eq(tableKokurikuler.pembinaUserId, user.id), eq(tableKelas.sekolahId, sekolah.id))
-			)
-			.limit(1);
-		isPembinaKokurikuler = Boolean(assignedKokurikuler);
-	}
-
 	return {
 		sekolah,
 		meta,
@@ -857,7 +570,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		user: userForClient,
 		impersonator: locals.impersonator ?? null,
 		hasMataPelajaran,
-		isPembinaKokurikuler,
+		isPembinaKokurikuler: assignedKokurikuler.length > 0,
 		activeSemesterId: academicContext?.activeSemesterId ?? null,
 		activeTahunAjaranId: academicContext?.activeTahunAjaranId ?? null,
 		activeSemesterTipe: academicContext?.activeSemesterTipe ?? null,

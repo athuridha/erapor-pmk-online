@@ -4,11 +4,12 @@ import { timingSafeEqual } from 'node:crypto';
 import { env } from '$env/dynamic/private';
 import { applySessionCookie, resolveSession } from '$lib/server/auth';
 import db from '$lib/server/db';
+import { loadSekolahProfile } from '$lib/server/sekolah-profile';
 import {
 	resolveSekolahAcademicContext,
 	runWithAcademicRequestContext
 } from '$lib/server/db/academic';
-import { tableKelas, tableKokurikuler, tableSekolah } from '$lib/server/db/schema';
+import { tableKelas, tableKokurikuler } from '$lib/server/db/schema';
 import { isSecureRequest, resolveRequestProtocol } from '$lib/server/http';
 import { cookieNames } from '$lib/utils';
 import { error, redirect, type Handle } from '@sveltejs/kit';
@@ -19,7 +20,6 @@ import {
 	normalizeOrigin as normalizeFileOrigin
 } from '$lib/server/csrf-origins';
 import { runStartupEnsures } from '$lib/server/db/ensure-bootstrap';
-import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
 import {
 	isAuthorizedUser,
 	isFullAdmin,
@@ -34,13 +34,12 @@ if (!building) {
 		if (!isVercel()) {
 			// Scheduler bel sekolah (setInterval + spawn pemutar audio) hanya relevan
 			// di server lokal/installer — di Vercel instance-nya ephemeral & tanpa speaker.
-			startBellScheduler().catch((e) => {
-				console.error('[hooks] bell scheduler failed to start:', e);
-			});
+			runStartupEnsures()
+				.then(startBellScheduler)
+				.catch((e) => {
+					console.error('[hooks] local startup failed:', e);
+				});
 		}
-		runStartupEnsures().catch((e) => {
-			console.error('[hooks] startup ensures failed:', e);
-		});
 	}, 1000);
 
 	// Log combined trusted origins at startup to aid debugging in packaged prod builds.
@@ -189,6 +188,10 @@ function resolveFormActionName(url: URL): string {
 }
 
 const authGuard: Handle = async ({ event, resolve }) => {
+	if (!building && event.route.id && !['/server-limit', '/limit'].includes(event.route.id)) {
+		await runStartupEnsures();
+	}
+
 	const sessionToken = event.cookies.get(cookieNames.AUTH_SESSION);
 	const resolvedProtocol = resolveRequestProtocol(event.request, event.url);
 	const secure = isSecureRequest(event.request, event.url);
@@ -372,7 +375,6 @@ const authGuard: Handle = async ({ event, resolve }) => {
 			if (required && !isAuthorizedUser([required], event.locals.user)) {
 				let allowPembinaKokurikuler = false;
 				if (required === 'input_nilai_asesmen_kokurikuler' && event.locals.user.id) {
-					await ensureKokurikulerSchema();
 					const assigned = await db.query.tableKokurikuler.findFirst({
 						columns: { id: true },
 						where: eq(tableKokurikuler.pembinaUserId, event.locals.user.id)
@@ -415,30 +417,17 @@ const cookieParser: Handle = async ({ event, resolve }) => {
 	}
 
 	if (!(sekolahId === event.locals.sekolah?.id && !event.locals.sekolahDirty)) {
-		let sekolah = await db.query.tableSekolah.findFirst({
-			columns: { logo: false, logoDinas: false },
-			with: { alamat: true, kepalaSekolah: true },
-			where: sekolahId ? eq(tableSekolah.id, sekolahId) : undefined
-		});
+		const sekolah =
+			(await loadSekolahProfile(sekolahId)) ??
+			(sekolahId ? await loadSekolahProfile(0) : undefined);
 
-		if (!sekolah) {
-			sekolah = await db.query.tableSekolah.findFirst({
-				columns: { logo: false, logoDinas: false },
-				with: { alamat: true, kepalaSekolah: true }
-			});
-			if (sekolah?.id) {
-				event.cookies.set(cookieNames.ACTIVE_SEKOLAH_ID, String(sekolah.id), {
-					path: '/',
-					secure
-				});
-			} else if (sekolahId) {
-				event.cookies.delete(cookieNames.ACTIVE_SEKOLAH_ID, { path: '/', secure });
-			}
-		} else if (!sekolahId) {
+		if (sekolah && sekolah.id !== sekolahId) {
 			event.cookies.set(cookieNames.ACTIVE_SEKOLAH_ID, String(sekolah.id), {
 				path: '/',
 				secure
 			});
+		} else if (!sekolah && sekolahId) {
+			event.cookies.delete(cookieNames.ACTIVE_SEKOLAH_ID, { path: '/', secure });
 		}
 
 		if (
@@ -454,7 +443,7 @@ const cookieParser: Handle = async ({ event, resolve }) => {
 			throw redirect(303, `/sekolah/form?init`);
 		}
 
-		event.locals.sekolah = sekolah as Omit<Sekolah, 'logo'> | undefined;
+		event.locals.sekolah = sekolah ? structuredClone(sekolah) : undefined;
 	}
 
 	if (event.locals.sekolah?.id) {

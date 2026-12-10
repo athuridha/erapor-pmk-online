@@ -1,3 +1,4 @@
+import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import { fail } from '@sveltejs/kit';
 import { count, eq, and } from 'drizzle-orm';
 import db from '$lib/server/db/index.js';
@@ -199,6 +200,7 @@ export const actions = {
 		const hasil = await jalankanImpor(rencana);
 		hapusBerkas(token);
 		invalidateAcademicCache(konteks.sekolahId);
+		invalidatePegawaiMasterCache();
 
 		const bagian = [
 			hasil.dibuat ? `${hasil.dibuat} data baru` : '',

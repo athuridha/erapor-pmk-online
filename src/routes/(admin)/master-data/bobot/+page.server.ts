@@ -139,6 +139,7 @@ export const actions = {
 			})
 			.where(eq(tableSekolah.id, sekolahId));
 
+		invalidateCache(CACHE_TAGS.sekolah);
 		invalidateCache(CACHE_TAGS.konfigurasi);
 		invalidateCache(CACHE_TAGS.ringkasan);
 
@@ -179,6 +180,7 @@ export const actions = {
 			})
 			.where(eq(tableSekolah.id, sekolahId));
 
+		invalidateCache(CACHE_TAGS.sekolah);
 		invalidateCache(CACHE_TAGS.konfigurasi);
 		invalidateCache(CACHE_TAGS.ringkasan);
 

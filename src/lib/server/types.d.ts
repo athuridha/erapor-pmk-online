@@ -12,6 +12,10 @@ type Sekolah = typeof import('$lib/server/db/schema').tableSekolah.$inferSelect 
 	tahunAjaran?: TahunAjaran[];
 };
 
+type SekolahProfile = Omit<Sekolah, 'logo' | 'logoDinas' | 'kepalaSekolah'> & {
+	kepalaSekolah: Pick<Pegawai, 'id' | 'nama' | 'nip'>;
+};
+
 type TahunAjaran = typeof import('$lib/server/db/schema').tableTahunAjaran.$inferSelect & {
 	sekolah: Sekolah;
 	semester: Semester[];

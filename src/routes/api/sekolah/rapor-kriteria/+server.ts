@@ -1,3 +1,4 @@
+import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import { tableSekolah, tableKelas } from '$lib/server/db/schema';
 import { isAuthorizedUser } from '../../../pengguna/permissions';
@@ -154,6 +155,7 @@ export async function PUT({ request, locals }) {
 				updatedAt: new Date().toISOString()
 			})
 			.where(eq(tableSekolah.id, sekolah.id));
+		invalidateCache(CACHE_TAGS.sekolah);
 		return json({ message: 'Kriteria rapor berhasil diperbarui.' });
 	} catch (err) {
 		console.error('Gagal menyimpan kriteria rapor', err);

@@ -2,6 +2,9 @@ import { json, error } from '@sveltejs/kit';
 import { timingSafeEqual } from 'node:crypto';
 import { env } from '$env/dynamic/private';
 import { reloadDbClient } from '$lib/server/db';
+import { invalidateAcademicCache } from '$lib/server/db/academic';
+import { invalidateAllMasterCache } from '$lib/server/cache';
+import { resetStartupEnsures, runStartupEnsures } from '$lib/server/db/ensure-bootstrap';
 import { isFullAdmin } from '../../../../pengguna/permissions';
 
 export async function POST({ request, locals }) {
@@ -24,6 +27,10 @@ export async function POST({ request, locals }) {
 
 	try {
 		await reloadDbClient();
+		invalidateAcademicCache();
+		invalidateAllMasterCache();
+		resetStartupEnsures({ force: false });
+		await runStartupEnsures();
 		return json({ success: true, message: 'DB client reloaded' });
 	} catch (e) {
 		console.error('[internal/db/reload] reload failed', e);

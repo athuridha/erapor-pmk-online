@@ -4,7 +4,7 @@ import { insertInChunks, runInChunks } from '$lib/server/db/chunk';
 import { tableJurusan, tableKelas } from '$lib/server/db/schema';
 import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { ensureSchema } from './ensure-helper';
+import { ensureSchema, isStartupSchemaReady } from './ensure-helper';
 
 export const DEFAULT_SMK_JURUSAN_MAP: Record<string, string> = {
 	RPL: 'Rekayasa Perangkat Lunak',
@@ -36,6 +36,7 @@ async function columnExists(table: string, column: string): Promise<boolean> {
 }
 
 export async function ensureJurusanSchema() {
+	if (isStartupSchemaReady()) return;
 	await ensureSchema('jurusan', [
 		`CREATE TABLE IF NOT EXISTS "jurusan" (
 			"id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -133,6 +134,7 @@ export async function backfillJurusanDariKelas(opts: { force?: boolean } = {}) {
 		);
 	}
 
+	for (const sekolahId of sekolahIds) invalidateAcademicCache(sekolahId);
 	backfillDone = true;
 }
 

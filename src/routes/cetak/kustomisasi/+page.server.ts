@@ -1,3 +1,4 @@
+import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
 import { fail, error } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -201,6 +202,7 @@ export const actions = {
 				const singleLine = custom.teks.alamat.trim();
 				keepSingleLineAlamat = Boolean(singleLine) && !sama(singleLine, composed);
 
+				invalidateCache(CACHE_TAGS.sekolah);
 				locals.sekolahDirty = true;
 				invalidateLogoCache(sekolahDb.id);
 			}

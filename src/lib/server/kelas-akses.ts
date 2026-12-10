@@ -246,32 +246,27 @@ export async function kelasDiampuSet(
 	if (!user || sekolahId <= 0) return new Set();
 	const effectiveSemesterId = await resolveEffectiveSemesterId(sekolahId, semesterId);
 
-	const mapelIds = new Set<number>();
-	if (user.mataPelajaranId) mapelIds.add(user.mataPelajaranId);
-	if (user.id) {
-		const assigned = await db.query.tableAuthUserMataPelajaran.findMany({
-			columns: { mataPelajaranId: true },
-			where: eq(tableAuthUserMataPelajaran.authUserId, user.id)
-		});
-		for (const row of assigned) mapelIds.add(row.mataPelajaranId);
-	}
-
-	const kelasIdRows = new Set<number>();
 	const kelasSekolahFilter = effectiveSemesterId
 		? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, effectiveSemesterId))
 		: eq(tableKelas.sekolahId, sekolahId);
 	const orConditions = [];
 	if (user.pegawaiId) orConditions.push(eq(tableMataPelajaran.pengampuId, user.pegawaiId));
-	if (mapelIds.size) orConditions.push(inArray(tableMataPelajaran.id, [...mapelIds]));
-	if (orConditions.length) {
-		const rows = await db
-			.select({ kelasId: tableMataPelajaran.kelasId })
-			.from(tableMataPelajaran)
-			.innerJoin(tableKelas, eq(tableKelas.id, tableMataPelajaran.kelasId))
-			.where(and(kelasSekolahFilter, or(...orConditions)));
-		for (const row of rows) kelasIdRows.add(row.kelasId);
+	if (user.mataPelajaranId) orConditions.push(eq(tableMataPelajaran.id, user.mataPelajaranId));
+	if (user.id) {
+		const assignedMapel = db
+			.select({ id: tableAuthUserMataPelajaran.mataPelajaranId })
+			.from(tableAuthUserMataPelajaran)
+			.where(eq(tableAuthUserMataPelajaran.authUserId, user.id));
+		orConditions.push(inArray(tableMataPelajaran.id, assignedMapel));
 	}
-	return kelasIdRows;
+	if (!orConditions.length) return new Set();
+
+	const rows = await db
+		.selectDistinct({ kelasId: tableMataPelajaran.kelasId })
+		.from(tableMataPelajaran)
+		.innerJoin(tableKelas, eq(tableKelas.id, tableMataPelajaran.kelasId))
+		.where(and(kelasSekolahFilter, or(...orConditions)));
+	return new Set(rows.map(({ kelasId }) => kelasId));
 }
 
 /**

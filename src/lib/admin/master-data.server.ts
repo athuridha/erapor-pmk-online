@@ -1,3 +1,4 @@
+import { CACHE_TAGS, invalidateCache, invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import {
 	activateSchoolSemester,
@@ -1241,6 +1242,7 @@ export async function simpanMasterData(
 					.update(tablePegawai)
 					.set(values)
 					.where(and(eq(tablePegawai.id, id), eq(tablePegawai.sekolahId, sekolahId)));
+				invalidatePegawaiMasterCache();
 				return { message: 'Data pegawai diperbarui.' };
 			}
 			await db.insert(tablePegawai).values({ ...values, sekolahId, createdAt: now });
@@ -1413,6 +1415,7 @@ export async function simpanMasterData(
 				updatedAt: now
 			};
 			await db.update(tableSekolah).set(values).where(eq(tableSekolah.id, sekolahId));
+			invalidateCache(CACHE_TAGS.sekolah);
 			return { message: 'Profil & konfigurasi sekolah diperbarui.' };
 		}
 		default:
@@ -1650,6 +1653,7 @@ export async function hapusMasterData(
 			await db
 				.delete(tableKelas)
 				.where(and(eq(tableKelas.id, id), eq(tableKelas.sekolahId, sekolahId)));
+			invalidateAcademicCache(sekolahId);
 			return { message: 'Kelas dihapus.' };
 		}
 		case 'mata_pelajaran': {
@@ -1893,6 +1897,7 @@ export async function hapusMasterData(
 			await db
 				.delete(tablePegawai)
 				.where(and(eq(tablePegawai.id, id), eq(tablePegawai.sekolahId, sekolahId)));
+			invalidatePegawaiMasterCache();
 			return { message: 'Data pegawai dihapus.' };
 		}
 		case 'murid': {

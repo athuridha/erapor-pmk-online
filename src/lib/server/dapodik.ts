@@ -1,3 +1,4 @@
+import { CACHE_TAGS, invalidateCache, invalidatePegawaiMasterCache } from '$lib/server/cache';
 import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import db from '$lib/server/db';
@@ -513,6 +514,7 @@ async function createSekolahFromDapodik(
 			...(dapodikSekolahId ? { dapodikSekolahId } : {})
 		})
 		.returning({ id: tableSekolah.id });
+	invalidateCache(CACHE_TAGS.sekolah);
 	return sekolah!.id;
 }
 
@@ -828,6 +830,8 @@ async function syncSekolahProfile(
 			status: 'gagal',
 			detail: (e as Error).message
 		});
+	} finally {
+		invalidateCache(CACHE_TAGS.sekolah);
 	}
 }
 
@@ -968,6 +972,8 @@ async function syncPtk(
 			status: 'gagal',
 			detail: `${(e as Error).message} (endpoint getGtk)`
 		});
+	} finally {
+		invalidatePegawaiMasterCache();
 	}
 	return index;
 }
@@ -1362,9 +1368,9 @@ async function upsertKelasFromRombel(
 		anggotaMap: new Map(),
 		pembelajaranItems: []
 	};
+	let created = 0;
+	let updated = 0;
 	try {
-		let created = 0;
-		let updated = 0;
 		let skipped = 0;
 
 		for (const row of rows) {
@@ -1465,6 +1471,8 @@ async function upsertKelasFromRombel(
 			status: 'gagal',
 			detail: (e as Error).message
 		});
+	} finally {
+		if (created > 0 || updated > 0) invalidateCache(CACHE_TAGS.kelas);
 	}
 	return result;
 }

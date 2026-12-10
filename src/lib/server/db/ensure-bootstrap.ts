@@ -1,4 +1,10 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { and, eq } from 'drizzle-orm';
 import { ensureDefaultAdmin } from '$lib/server/auth';
+import { invalidateAllMasterCache } from '$lib/server/cache';
+import db from './index';
+import { tableAppMeta } from './schema';
 import { ensureSmkPratamaMulya, resetSmkPratamaMulyaCache } from './ensure-smk-pratama-mulya';
 import { ensureAcademicModulesSchema } from './ensure-academic-modules';
 import { ensureAbsensiSchema } from './ensure-absensi';
@@ -29,7 +35,7 @@ import { ensurePegawaiConsolidation } from '$lib/server/pengguna-consolidation';
 import { ensureAiSettingsSchema } from './ensure-ai-settings';
 import { ensureUserAiSettingsSchema } from './ensure-user-ai-settings';
 import { ensureBukuTamuSettingsSchema } from './ensure-buku-tamu-settings';
-import { ensureCoreSchema } from './ensure-core-schema';
+import { ensureAppMetaSchema, ensureCoreSchema } from './ensure-core-schema';
 import { ensureDataCleanup } from './ensure-data-cleanup';
 import { ensureJurusanSchema, backfillJurusanDariKelas } from './ensure-jurusan';
 import { ensureDapodikSchema } from './ensure-dapodik';
@@ -41,10 +47,27 @@ import { ensureEkspansiModulSchema } from './ensure-ekspansi-modul';
 import { ensureTeknikPenilaianSchema } from './ensure-teknik-penilaian';
 import { ensureMataPelajaranKategoriSchema } from './ensure-mata-pelajaran-kategori';
 import { ensureProgramUnggulanSchema } from './ensure-program-unggulan';
-import { resetEnsuredSchemas } from './ensure-helper';
+import { markStartupSchemaReady, resetEnsuredSchemas } from './ensure-helper';
+
+const migrationSources = import.meta.glob<string>(
+	['./schema.ts', './ensure-*.ts', '../kepala-sekolah.ts', '../pengguna-consolidation.ts'],
+	{ eager: true, query: '?raw', import: 'default' }
+);
+const schemaVersion = createHash('sha256')
+	.update(
+		JSON.stringify(
+			Object.keys(migrationSources)
+				.sort()
+				.map((file) => [file, migrationSources[file].replace(/\r\n/g, '\n')])
+		)
+	)
+	.digest('hex');
+const SCHEMA_VERSION_KEY = `schema.bootstrap.version:${schemaVersion}`;
+const LEASE_MS = 5 * 60_000;
 
 let startupEnsuresDone = false;
 let startupPromise: Promise<void> | null = null;
+let forceStartupEnsures = false;
 
 /**
  * Apply the startup schema/bootstrap migrations. Idempotent: runs only once per
@@ -54,14 +77,89 @@ let startupPromise: Promise<void> | null = null;
 export async function runStartupEnsures() {
 	if (startupEnsuresDone) return;
 	if (startupPromise) return startupPromise;
-	startupPromise = runStartupEnsuresInternal().finally(() => {
-		startupPromise = null;
-	});
+	startupPromise = ensureCurrentSchema()
+		.then(() => {
+			markStartupSchemaReady();
+			startupEnsuresDone = true;
+			forceStartupEnsures = false;
+		})
+		.finally(() => {
+			startupPromise = null;
+		});
 	return startupPromise;
 }
 
-async function runStartupEnsuresInternal() {
-	if (startupEnsuresDone) return;
+async function readSchemaVersion(): Promise<string | undefined> {
+	try {
+		const marker = await db.query.tableAppMeta.findFirst({
+			columns: { value: true },
+			where: eq(tableAppMeta.key, SCHEMA_VERSION_KEY)
+		});
+		return marker?.value;
+	} catch (error) {
+		const cause = error instanceof Error ? error.cause : undefined;
+		if (!/no such table:\s*(?:main\.)?app_meta\b/i.test(`${error} ${cause ?? ''}`)) throw error;
+		await ensureAppMetaSchema();
+		return undefined;
+	}
+}
+
+async function ensureCurrentSchema() {
+	let force = forceStartupEnsures;
+	while (true) {
+		const version = await readSchemaVersion();
+		if (!force && version === schemaVersion) return;
+		const now = Date.now();
+		const activeLease = version?.startsWith('running:') && Number(version.split(':')[1]) > now;
+		if (activeLease) {
+			force = false;
+			await delay(1000);
+			continue;
+		}
+
+		const lease = `running:${now + LEASE_MS}:${randomUUID()}`;
+		const timestamp = new Date(now).toISOString();
+		const insert = db
+			.insert(tableAppMeta)
+			.values({ key: SCHEMA_VERSION_KEY, value: lease, createdAt: timestamp });
+		const claim =
+			version === undefined
+				? insert.onConflictDoNothing()
+				: insert.onConflictDoUpdate({
+						target: tableAppMeta.key,
+						set: { value: lease, updatedAt: timestamp },
+						setWhere: eq(tableAppMeta.value, version)
+					});
+		const [claimed] = await claim.returning({ key: tableAppMeta.key });
+		if (!claimed) {
+			force = false;
+			await delay(1000);
+			continue;
+		}
+
+		const ownsLease = and(eq(tableAppMeta.key, SCHEMA_VERSION_KEY), eq(tableAppMeta.value, lease));
+		try {
+			await applyStartupEnsures();
+			const [completed] = await db
+				.update(tableAppMeta)
+				.set({ value: schemaVersion, updatedAt: new Date().toISOString() })
+				.where(ownsLease)
+				.returning({ key: tableAppMeta.key });
+			if (!completed) throw new Error('Database startup migration lease expired');
+			invalidateAllMasterCache();
+			return;
+		} catch (error) {
+			await db
+				.delete(tableAppMeta)
+				.where(ownsLease)
+				.catch(() => {});
+			resetEnsuredSchemas();
+			throw error;
+		}
+	}
+}
+
+async function applyStartupEnsures() {
 	await ensureCoreSchema();
 	await ensureJurusanSchema();
 	// Kolom tanda tangan pegawai (database lama) + pindahkan berkas lama ke DB.
@@ -114,12 +212,12 @@ async function runStartupEnsuresInternal() {
 	// Dedup pegawai + pembuatan/promosi akun wali kelas. Dahulu dipicu dari load
 	// halaman /pengguna (efek samping GET); kini cukup sekali per proses di sini.
 	await ensurePegawaiConsolidation();
-	startupEnsuresDone = true;
 }
 
 /** Reset the bootstrap cache so `runStartupEnsures()` re-runs against the current DB. */
-export function resetStartupEnsures() {
+export function resetStartupEnsures({ force = true } = {}) {
 	startupEnsuresDone = false;
+	forceStartupEnsures = force;
 	resetEnsuredSchemas();
 	resetSmkPratamaMulyaCache();
 }

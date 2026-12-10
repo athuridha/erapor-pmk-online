@@ -1,3 +1,4 @@
+import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import { tableSekolah, tableMataPelajaran, tableKelas } from '$lib/server/db/schema';
 import { recalcMapelSumatifScores } from '$lib/server/nilai-sumatif';
@@ -98,6 +99,8 @@ export async function PUT({ request, locals }) {
 					updatedAt: new Date().toISOString()
 				})
 				.where(eq(tableSekolah.id, sekolah.id));
+			invalidateCache(CACHE_TAGS.sekolah);
+			invalidateCache(CACHE_TAGS.konfigurasi);
 		} catch (err) {
 			console.error('Gagal menyimpan bobot sumatif RTS', err);
 			return json({ error: 'Gagal menyimpan bobot.' }, { status: 500 });
@@ -148,6 +151,8 @@ export async function PUT({ request, locals }) {
 				updatedAt: new Date().toISOString()
 			})
 			.where(eq(tableSekolah.id, sekolah.id));
+		invalidateCache(CACHE_TAGS.sekolah);
+		invalidateCache(CACHE_TAGS.konfigurasi);
 	} catch (err) {
 		console.error('Gagal menyimpan bobot penilaian', err);
 		return json({ error: 'Gagal menyimpan bobot.' }, { status: 500 });

@@ -3,6 +3,17 @@ import { ensureSchema } from './ensure-helper';
 
 const CORE = 'core';
 
+export async function ensureAppMetaSchema() {
+	await ensureSchema('app_meta', [
+		`CREATE TABLE IF NOT EXISTS app_meta (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT
+		)`
+	]);
+}
+
 export async function ensureCoreSchema() {
 	await ensureSchema(CORE, [
 		`CREATE TABLE IF NOT EXISTS alamat (
@@ -407,17 +418,5 @@ export async function ensureCoreSchema() {
 		// table already exists
 	}
 
-	// Create app_meta table (key-value store for app-level migration markers)
-	try {
-		await db.$client.execute(`
-			CREATE TABLE IF NOT EXISTS app_meta (
-				key TEXT PRIMARY KEY,
-				value TEXT NOT NULL,
-				created_at TEXT NOT NULL,
-				updated_at TEXT
-			)
-		`);
-	} catch {
-		// table already exists
-	}
+	await ensureAppMetaSchema();
 }

@@ -15,6 +15,7 @@
 type Entry = { value: unknown; expiresAt: number };
 
 const store = new Map<string, Entry>();
+const pendingLoads = new Map<string, Promise<unknown>>();
 
 const DEFAULT_TTL_MS = 60_000;
 
@@ -43,25 +44,41 @@ export async function cached<T>(
 ): Promise<T> {
 	const hit = cacheGet<T>(key);
 	if (hit !== undefined) return hit;
-	const value = await loader();
-	cacheSet(key, value, ttlMs);
-	return value;
+	const pending = pendingLoads.get(key);
+	if (pending) return pending as Promise<T>;
+
+	const load = Promise.resolve()
+		.then(loader)
+		.then((value) => {
+			if (value !== undefined && pendingLoads.get(key) === load) cacheSet(key, value, ttlMs);
+			return value;
+		})
+		.finally(() => {
+			if (pendingLoads.get(key) === load) pendingLoads.delete(key);
+		});
+	pendingLoads.set(key, load);
+	return load;
 }
 
 /** Hapus semua entri yang key-nya diawali `tag:`, atau seluruh cache bila kosong. */
 export function invalidateCache(tag?: string) {
 	if (tag == null) {
 		store.clear();
+		pendingLoads.clear();
 		return;
 	}
 	const prefix = `${tag}:`;
 	for (const key of store.keys()) {
 		if (key.startsWith(prefix)) store.delete(key);
 	}
+	for (const key of pendingLoads.keys()) {
+		if (key.startsWith(prefix)) pendingLoads.delete(key);
+	}
 }
 
 /** Tag cache yang dipakai aplikasi. Ubah data di satu area → hapus tag terkait. */
 export const CACHE_TAGS = {
+	sekolah: 'sekolah',
 	akademik: 'akademik',
 	kelas: 'kelas',
 	mapel: 'mapel',
@@ -70,9 +87,15 @@ export const CACHE_TAGS = {
 	ringkasan: 'ringkasan'
 } as const;
 
+export function invalidatePegawaiMasterCache() {
+	invalidateCache(CACHE_TAGS.pegawai);
+	invalidateCache(CACHE_TAGS.sekolah);
+	invalidateCache(CACHE_TAGS.kelas);
+}
+
 /** Bersihkan seluruh cache data master (dipakai setelah impor/restore database). */
 export function invalidateAllMasterCache() {
-	store.clear();
+	invalidateCache();
 }
 
 export function cacheStats() {

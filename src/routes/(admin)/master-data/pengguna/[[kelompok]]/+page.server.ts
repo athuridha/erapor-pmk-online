@@ -1,3 +1,4 @@
+import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import { error, fail } from '@sveltejs/kit';
 import {
 	and,
@@ -418,6 +419,7 @@ export const actions = {
 					: [];
 				if (perbaruiNama && pegawai) {
 					await db.update(tablePegawai).set(profilPatch).where(eq(tablePegawai.id, pegawai.id));
+					invalidatePegawaiMasterCache();
 					diperbarui += 1;
 				} else if (perbaruiNama && !ada.pegawaiId && ada.sekolahId === sekolahId) {
 					await db
@@ -464,6 +466,7 @@ export const actions = {
 					if (terpakai) {
 						if (perbaruiNama) {
 							await db.update(tablePegawai).set(profilPatch).where(eq(tablePegawai.id, orang.id));
+							invalidatePegawaiMasterCache();
 							diperbarui += 1;
 						} else {
 							dilewati.push(`${username}: ${nama} sudah punya akun`);
@@ -471,6 +474,7 @@ export const actions = {
 						continue;
 					}
 					await db.update(tablePegawai).set(profilPatch).where(eq(tablePegawai.id, orang.id));
+					invalidatePegawaiMasterCache();
 				}
 			}
 

@@ -1,3 +1,4 @@
+import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import { error, fail } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -295,6 +296,7 @@ export const actions = {
 			})
 			.where(and(eq(tablePegawai.id, id), eq(tablePegawai.sekolahId, activeSekolahId)));
 
+		invalidatePegawaiMasterCache();
 		return { success: true, message: 'Profil guru diperbarui' };
 	}
 };

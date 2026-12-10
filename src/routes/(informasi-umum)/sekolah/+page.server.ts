@@ -1,3 +1,5 @@
+import { invalidateAcademicCache } from '$lib/server/db/academic';
+import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import {
 	tableAlamat,
@@ -462,6 +464,9 @@ export const actions: Actions = {
 			return fail(400, {
 				fail: 'Gagal menghapus sekolah. Pastikan tidak ada data terkait yang masih tersisa.'
 			});
+		} finally {
+			invalidateAcademicCache(sekolahId);
+			invalidatePegawaiMasterCache();
 		}
 
 		return {
