@@ -173,6 +173,12 @@ export async function load({ params, locals }) {
 			with: { waliKelas: true, jurusan: true, semester: true, tahunAjaran: true }
 		});
 		if (!kelasRow) error(404, `Data kelas tidak ditemukan`);
+		if (
+			academicContext.activeSemesterId &&
+			kelasRow.semesterId !== academicContext.activeSemesterId
+		) {
+			error(404, `Data kelas tidak ditemukan pada semester aktif`);
+		}
 		kelas = kelasRow;
 	}
 
@@ -432,6 +438,12 @@ export const actions = {
 					where: and(eq(tableKelas.id, +params.id), eq(tableKelas.sekolahId, sekolahId))
 				})) ?? null;
 			if (!existingKelas) error(404, `Data kelas tidak ditemukan`);
+			if (
+				academicContext.activeSemesterId &&
+				existingKelas.semesterId !== academicContext.activeSemesterId
+			) {
+				return fail(403, { fail: 'Data kelas bukan bagian dari semester aktif.' });
+			}
 		}
 
 		const tahunAjaranId = resolveEffectiveTahunAjaranId(
@@ -574,15 +586,22 @@ export const actions = {
 		if (!namaGuru) return fail(400, { fail: `Nama guru wajib diisi.` });
 
 		const sekolahId = locals.sekolah.id;
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
 		let oldWaliPegawaiId: number | null = null;
 		let newWaliPegawaiId: number | null = null;
 
 		await db.transaction(async (tx) => {
 			const kelas = await tx.query.tableKelas.findFirst({
-				columns: { id: true, waliKelasId: true },
+				columns: { id: true, waliKelasId: true, semesterId: true },
 				where: and(eq(tableKelas.id, +params.id!), eq(tableKelas.sekolahId, sekolahId))
 			});
 			if (!kelas) error(404, `Data kelas tidak ditemukan`);
+			if (
+				academicContext.activeSemesterId &&
+				kelas.semesterId !== academicContext.activeSemesterId
+			) {
+				error(403, `Data kelas bukan bagian dari semester aktif`);
+			}
 			oldWaliPegawaiId = kelas.waliKelasId;
 
 			// Find-or-create pegawai berdasarkan nama (hindari duplikat person).
@@ -621,6 +640,7 @@ export const actions = {
 		if (oldWaliPegawaiId && oldWaliPegawaiId !== newWaliPegawaiId) {
 			await deletePegawaiIfOrphaned(oldWaliPegawaiId);
 		}
+		invalidateAcademicCache(sekolahId);
 
 		return { message: `Wali kelas berhasil direset ke ${namaGuru}.` };
 	}

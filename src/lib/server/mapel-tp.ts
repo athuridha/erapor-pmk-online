@@ -14,10 +14,9 @@ import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ens
 import { normMapelName } from '$lib/server/dapodik';
 import { kelasKontenSet } from '$lib/server/kelas-akses';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
-import { ensureAgamaMapelForClasses } from '$lib/server/mapel-agama';
 import { ensurePksMapelForClasses } from '$lib/server/mapel-pks';
 import { planTpSync, tpEntryKey } from '$lib/server/tp-sync-plan';
-import { agamaMapelNames, pksMapelNames } from '$lib/statics';
+import { pksMapelNames } from '$lib/statics';
 import { compareNamaKelas, normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { and, asc, count, eq, inArray, ne } from 'drizzle-orm';
 import { isAdminUser } from '../../routes/pengguna/permissions';
@@ -32,7 +31,6 @@ export type MapelKelasDiampu = {
 	jurusanNama: string | null;
 };
 
-const AGAMA_NAME_SET = new Set<string>(agamaMapelNames);
 const PKS_NAME_SET = new Set<string>(pksMapelNames);
 
 /**
@@ -85,8 +83,8 @@ export async function getKelasDiampuLainForMapel(
 		}
 	}
 
-	// Pastikan varian Agama/PKS sudah tersedia di kelas sasaran sebelum mencocokkan nama.
-	if (AGAMA_NAME_SET.has(current.nama) || PKS_NAME_SET.has(current.nama)) {
+	// Pastikan varian PKS sudah tersedia di kelas sasaran sebelum mencocokkan nama.
+	if (PKS_NAME_SET.has(current.nama)) {
 		const semesterKelasRows = await db.query.tableKelas.findMany({
 			columns: { id: true },
 			where: and(
@@ -99,11 +97,7 @@ export async function getKelasDiampuLainForMapel(
 			.map((k) => k.id)
 			.filter((id) => (allowedKelasIds ? allowedKelasIds.has(id) : true));
 		if (candidateKelasIds.length > 0) {
-			if (AGAMA_NAME_SET.has(current.nama)) {
-				await ensureAgamaMapelForClasses(candidateKelasIds);
-			} else {
-				await ensurePksMapelForClasses(candidateKelasIds);
-			}
+			await ensurePksMapelForClasses(candidateKelasIds);
 		}
 	}
 

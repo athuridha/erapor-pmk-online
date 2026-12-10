@@ -4,6 +4,7 @@ import { Readable } from 'stream';
 import db from '$lib/server/db/index.js';
 import { tableMurid } from '$lib/server/db/schema.js';
 import { uploadsDir } from '$lib/server/data-dirs';
+import { deleteBlobFile, isBlobEnabled, isBlobUrl, uploadBlobFile } from '$lib/server/blob-storage';
 import { json } from '@sveltejs/kit';
 import { eq, inArray } from 'drizzle-orm';
 import { isAdminUser } from '../../pengguna/permissions';
@@ -195,8 +196,11 @@ export async function POST({
 			);
 		}
 
+		const useBlob = isBlobEnabled();
 		const uploadsPath = uploadsDir();
-		await fs.mkdir(uploadsPath, { recursive: true });
+		if (!useBlob) {
+			await fs.mkdir(uploadsPath, { recursive: true });
+		}
 
 		let uploadedCount = 0;
 		let failedCount = 0;
@@ -219,6 +223,35 @@ export async function POST({
 				// Use NISN as filename (guaranteed unique per murid)
 				const safeNisn = (murid.nisn || '').replace(/[^a-zA-Z0-9._-]/g, '_');
 				const filename = `${safeNisn}${photo.ext}`;
+				const mime = photo.ext === '.png' ? 'image/png' : 'image/jpeg';
+
+				if (useBlob) {
+					const uploaded = await uploadBlobFile(`murid-photo/${filename}`, photo.buffer, mime, {
+						addRandomSuffix: true
+					});
+					await db
+						.update(tableMurid)
+						.set({ foto: uploaded.url })
+						.where(eq(tableMurid.id, murid.id));
+					if (murid.foto && murid.foto !== uploaded.url) {
+						if (isBlobUrl(murid.foto)) {
+							await deleteBlobFile(murid.foto);
+						} else {
+							try {
+								const oldPath = path.resolve(uploadsPath, murid.foto);
+								if (oldPath.startsWith(path.resolve(uploadsPath) + path.sep)) {
+									await fs.unlink(oldPath);
+								}
+							} catch {
+								// ignore
+							}
+						}
+					}
+					uploadedCount++;
+					processedNisn.add(murid.nisn);
+					continue;
+				}
+
 				const resolvedPath = path.resolve(uploadsPath, filename);
 				if (!resolvedPath.startsWith(path.resolve(uploadsPath) + path.sep)) {
 					throw new Error(`Path traversal attempt detected for NISN: ${murid.nisn}`);
@@ -226,13 +259,17 @@ export async function POST({
 
 				// Remove old file if exists and has different name
 				if (murid.foto && murid.foto !== filename) {
-					try {
-						const oldPath = path.resolve(uploadsPath, murid.foto);
-						if (oldPath.startsWith(path.resolve(uploadsPath) + path.sep)) {
-							await fs.unlink(oldPath);
+					if (isBlobUrl(murid.foto)) {
+						await deleteBlobFile(murid.foto);
+					} else {
+						try {
+							const oldPath = path.resolve(uploadsPath, murid.foto);
+							if (oldPath.startsWith(path.resolve(uploadsPath) + path.sep)) {
+								await fs.unlink(oldPath);
+							}
+						} catch {
+							// ignore if file doesn't exist
 						}
-					} catch {
-						// ignore if file doesn't exist
 					}
 				}
 

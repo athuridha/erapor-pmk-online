@@ -2,6 +2,7 @@ import {
 	applySessionCookie,
 	createSession,
 	deleteSessionsForUser,
+	invalidateSessionCache,
 	updateUserPassword,
 	verifyUserPassword
 } from '$lib/server/auth';
@@ -22,9 +23,10 @@ import {
 	maskApiKey,
 	saveAiSettings
 } from '$lib/server/ai';
+import { getBackupConfigOverview, loadStoredBackupStatus } from '$lib/server/db-backup-sync';
 import { isAuthorizedUser } from '../pengguna/permissions';
 
-export const load: PageServerLoad = async ({ url, locals }) => {
+export const load: PageServerLoad = async ({ locals }) => {
 	const meta: PageMeta = {
 		title: 'Pengaturan',
 		description: 'Pengaturan Aplikasi Administrasi Guru Terpadu'
@@ -34,15 +36,23 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	const isAdminOrKepalaSekolah = isAdminUser(locals.user);
 	const isCloudD1 = isD1Runtime() || isVercel();
 
-	const forcePasswordChange =
-		url.searchParams.get('force') === '1' || Boolean(locals.user?.mustChangePassword);
+	const forcePasswordChange = Boolean(locals.user?.mustChangePassword);
 
 	const bukuTamuPasskeySet =
 		isAdminOrKepalaSekolah && locals.sekolah?.id
 			? await isBukuTamuPasskeySet(locals.sekolah.id)
 			: false;
 
-	const storedGemini = isAdmin ? await getStoredAiSettings() : null;
+	const [storedGemini, cloudBackupStatus] = await Promise.all([
+		isAdmin ? getStoredAiSettings() : Promise.resolve(null),
+		isAdmin ? loadStoredBackupStatus() : Promise.resolve(null)
+	]);
+	const cloudBackup = isAdmin
+		? {
+				config: getBackupConfigOverview(),
+				status: cloudBackupStatus ?? { lastRun: null, lastByTarget: {}, history: [] }
+			}
+		: null;
 
 	return {
 		meta,
@@ -52,6 +62,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 		canManageUsers: isAdminOrKepalaSekolah,
 		canManageDatabase: isAdmin,
 		isCloudD1,
+		cloudBackup,
 		canManageBukuTamu: isAdminOrKepalaSekolah,
 		canManageAi: isAdmin,
 		canCheckUpdate: isAuthorizedUser(['app_check_update'], locals.user),
@@ -82,11 +93,12 @@ export const actions: Actions = {
 		}
 
 		const formData = await request.formData();
+		const isForcedFirstLogin = Boolean(locals.user.mustChangePassword && !locals.impersonator);
 		const currentPassword = String(formData.get('currentPassword') ?? '');
 		const newPassword = String(formData.get('newPassword') ?? '');
 		const confirmPassword = String(formData.get('confirmPassword') ?? '');
 
-		if (!currentPassword || !newPassword || !confirmPassword) {
+		if ((!isForcedFirstLogin && !currentPassword) || !newPassword || !confirmPassword) {
 			console.warn('[change-password] missing fields', logContext);
 			return fail(400, { message: 'Semua kolom kata sandi wajib diisi.' });
 		}
@@ -102,29 +114,29 @@ export const actions: Actions = {
 			return fail(400, { message: 'Konfirmasi kata sandi tidak cocok.' });
 		}
 
-		const valid = await verifyUserPassword(locals.user.id, currentPassword);
-		if (!valid) {
-			console.warn('[change-password] invalid current password', logContext);
-			return fail(400, { message: 'Kata sandi lama tidak sesuai.' });
+		if (!isForcedFirstLogin) {
+			const valid = await verifyUserPassword(locals.user.id, currentPassword);
+			if (!valid) {
+				console.warn('[change-password] invalid current password', logContext);
+				return fail(400, { message: 'Kata sandi lama tidak sesuai.' });
+			}
 		}
 
 		await updateUserPassword(locals.user.id, newPassword);
+
+		// Clear mustChangePassword before rotating sessions so the refreshed
+		// session always reads the updated flag and unlocks navigation.
+		await db
+			.update(tableAuthUser)
+			.set({ mustChangePassword: false, updatedAt: new Date().toISOString() })
+			.where(eq(tableAuthUser.id, locals.user.id));
+
 		await deleteSessionsForUser(locals.user.id);
 		const session = await createSession(locals.user.id, {
 			userAgent: request.headers.get('user-agent'),
 			ipAddress: getClientAddress()
 		});
-
-		// If the account was forced to change its password (default admin), clear
-		// the flag so normal navigation is unlocked again.
-		try {
-			await db
-				.update(tableAuthUser)
-				.set({ mustChangePassword: false, updatedAt: new Date().toISOString() })
-				.where(eq(tableAuthUser.id, locals.user.id));
-		} catch (err) {
-			console.warn('[change-password] failed to clear mustChangePassword flag', err);
-		}
+		invalidateSessionCache(locals.user.id);
 
 		console.info('[change-password] success', {
 			...logContext,

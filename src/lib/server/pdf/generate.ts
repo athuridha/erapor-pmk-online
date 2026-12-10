@@ -9,6 +9,8 @@ import { renderBiodataHTML } from './templates/biodata';
 import { renderPiagamHTML } from './templates/piagam';
 import { renderJurnalMengajarHTML } from './templates/jurnal-mengajar';
 import { renderBukuTamuHTML } from './templates/buku-tamu';
+import { renderBukuIndukHTML } from './templates/buku-induk';
+import { renderTranskripNilaiHTML } from './templates/transkrip-nilai';
 import {
 	customCss,
 	DOKUMEN_CETAK,
@@ -19,7 +21,14 @@ import {
 } from '$lib/server/cetak/customization';
 
 export type DocumentType =
-	'cover' | 'rapor' | 'biodata' | 'piagam' | 'jurnal-mengajar' | 'buku-tamu';
+	| 'cover'
+	| 'rapor'
+	| 'biodata'
+	| 'piagam'
+	| 'jurnal-mengajar'
+	| 'buku-tamu'
+	| 'buku-induk'
+	| 'transkrip-nilai';
 
 export function renderHTML(
 	docType: DocumentType,
@@ -39,6 +48,10 @@ export function renderHTML(
 			return renderJurnalMengajarHTML(data as never);
 		case 'buku-tamu':
 			return renderBukuTamuHTML(data as never);
+		case 'buku-induk':
+			return renderBukuIndukHTML(data as never);
+		case 'transkrip-nilai':
+			return renderTranskripNilaiHTML(data as never);
 		default:
 			throw new Error(`Unknown document type: ${docType}`);
 	}

@@ -1,12 +1,11 @@
 import { and, eq, inArray } from 'drizzle-orm';
 
 import db from '$lib/server/db';
+import { loadRekapKelasAgregat, refreshRekapKelas } from '$lib/server/rekap-nilai';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
-import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
 import {
-	tableAsesmenSumatif,
 	tableAuthUser,
 	tableAuthUserMataPelajaran,
 	tableJurusan,
@@ -111,141 +110,119 @@ export async function getRingkasanKelas(
 
 	const kelasIds = kelasRows.map((kelas) => kelas.id);
 
-	const muridWhere = semesterId
-		? and(
-				eq(tableMurid.sekolahId, sekolahId),
-				eq(tableMurid.semesterId, semesterId),
-				muridAktifDiKelas()
-			)
-		: and(eq(tableMurid.sekolahId, sekolahId), muridAktifDiKelas());
-	const muridRows = await db.query.tableMurid.findMany({
-		where: muridWhere,
-		columns: { id: true, kelasId: true, semesterId: true, jenisKelamin: true }
-	});
-	const muridIds = muridRows.map((murid) => murid.id);
-	const muridKelas = new Map(muridRows.map((murid) => [murid.id, murid.kelasId]));
+	// Tidak perlu membaca mapel hanya untuk mengambil id-nya: JOIN guru di bawah
+	// memakai `kelasId` langsung, jadi 460 baris mapel tidak ikut tersapu tiap load.
 
-	const mapelRows = await db.query.tableMataPelajaran.findMany({
-		where: inArray(tableMataPelajaran.kelasId, kelasIds),
-		columns: { id: true, kelasId: true }
-	});
-	const mapelIds = mapelRows.map((mapel) => mapel.id);
-	const mapelKelas = new Map(mapelRows.map((mapel) => [mapel.id, mapel.kelasId]));
+	// Rekap tersimpan per kelas: satu baris per kelas berisi agregat nilai &
+	// kehadiran. Sebelumnya di sini seluruh `asesmen_sumatif` semua murid
+	// sekolah ditarik lalu dijumlah per kelas — ribuan baris per page load.
+	let rekapKelasRows = semesterId
+		? await loadRekapKelasAgregat(sekolahId, semesterId)
+		: await loadRekapKelasAgregat(sekolahId, null);
+	let rekapKelasByKelas = new Map(rekapKelasRows.map((row) => [row.kelasId, row]));
 
-	const sumatifRows = await queryInChunks(muridIds, (ids) =>
-		db.query.tableAsesmenSumatif.findMany({
-			where: inArray(tableAsesmenSumatif.muridId, ids),
-			columns: { muridId: true, mataPelajaranId: true, nilaiAkhir: true }
-		})
-	);
+	if (semesterId != null) {
+		const missingRekapIds = kelasIds.filter((id) => !rekapKelasByKelas.has(id));
+		if (missingRekapIds.length > 0) {
+			const muridDiMissing = await queryInChunks(missingRekapIds, (ids) =>
+				db
+					.select({ kelasId: tableMurid.kelasId })
+					.from(tableMurid)
+					.where(
+						and(
+							eq(tableMurid.sekolahId, sekolahId),
+							eq(tableMurid.semesterId, semesterId),
+							inArray(tableMurid.kelasId, ids),
+							muridAktifDiKelas()
+						)
+					)
+					.groupBy(tableMurid.kelasId)
+			);
+			const kelasToRefresh = muridDiMissing.map((row) => row.kelasId);
+			if (kelasToRefresh.length > 0) {
+				for (const kelasId of kelasToRefresh) {
+					await refreshRekapKelas({ sekolahId, kelasId, semesterId });
+				}
+				rekapKelasRows = await loadRekapKelasAgregat(sekolahId, semesterId);
+				rekapKelasByKelas = new Map(rekapKelasRows.map((row) => [row.kelasId, row]));
+			}
+		}
+	}
 
-	const kehadiranMap = await loadKetidakhadiranSummaryForMurids(
-		muridRows.map((murid) => ({ id: murid.id, semesterId: murid.semesterId ?? semesterId }))
-	);
-
-	const assignmentRows = await queryInChunks(mapelIds, (ids) =>
-		db.query.tableAuthUserMataPelajaran.findMany({
-			where: inArray(tableAuthUserMataPelajaran.mataPelajaranId, ids),
-			columns: { authUserId: true, mataPelajaranId: true }
-		})
-	);
-
-	const authUserIds = [...new Set(assignmentRows.map((row) => row.authUserId))];
-	const authUsers = authUserIds.length
-		? await db.query.tableAuthUser.findMany({
-				where: inArray(tableAuthUser.id, authUserIds),
-				columns: { id: true, username: true, namaLengkap: true, pegawaiId: true }
+	// Nama guru per kelas lewat satu JOIN, bukan tiga pembacaan terpisah
+	// (mapel 460 baris + auth_user 33 + pegawai 33 hanya untuk melabeli guru).
+	const guruRows = await queryInChunks(kelasIds, (ids) =>
+		db
+			.select({
+				kelasId: tableMataPelajaran.kelasId,
+				pegawaiNama: tablePegawai.nama,
+				namaLengkap: tableAuthUser.namaLengkap,
+				username: tableAuthUser.username
 			})
-		: [];
-	const authUserMap = new Map(authUsers.map((user) => [user.id, user]));
+			.from(tableAuthUserMataPelajaran)
+			.innerJoin(
+				tableMataPelajaran,
+				eq(tableAuthUserMataPelajaran.mataPelajaranId, tableMataPelajaran.id)
+			)
+			.innerJoin(tableAuthUser, eq(tableAuthUserMataPelajaran.authUserId, tableAuthUser.id))
+			.leftJoin(tablePegawai, eq(tableAuthUser.pegawaiId, tablePegawai.id))
+			.where(inArray(tableMataPelajaran.kelasId, ids))
+	);
 
-	const pegawaiIds = [
-		...new Set(
-			[
-				...kelasRows.map((kelas) => kelas.waliKelasId),
-				...authUsers.map((user) => user.pegawaiId)
-			].filter((value): value is number => typeof value === 'number')
-		)
+	const guruPerKelas = new Map<number, Set<string>>();
+	for (const row of guruRows) {
+		const nama = row.pegawaiNama || row.namaLengkap || row.username;
+		if (!nama) continue;
+		const set = guruPerKelas.get(row.kelasId) ?? new Set<string>();
+		set.add(nama);
+		guruPerKelas.set(row.kelasId, set);
+	}
+
+	// Nama wali kelas: satu query untuk seluruh kelas (bukan per kelas).
+	const waliIds = [
+		...new Set(kelasRows.map((kelas) => kelas.waliKelasId).filter((id): id is number => id != null))
 	];
-	const pegawaiRows = pegawaiIds.length
+	const waliRows = waliIds.length
 		? await db.query.tablePegawai.findMany({
-				where: inArray(tablePegawai.id, pegawaiIds),
+				where: inArray(tablePegawai.id, waliIds),
 				columns: { id: true, nama: true, nip: true }
 			})
 		: [];
-	const pegawaiMap = new Map(pegawaiRows.map((pegawai) => [pegawai.id, pegawai]));
+	const pegawaiMap = new Map(waliRows.map((pegawai) => [pegawai.id, pegawai]));
 
-	function namaGuru(authUserId: number) {
-		const user = authUserMap.get(authUserId);
-		if (!user) return null;
-		if (user.pegawaiId) {
-			const pegawai = pegawaiMap.get(user.pegawaiId);
-			if (pegawai?.nama) return pegawai.nama;
-		}
-		return user.namaLengkap || user.username;
-	}
-
-	const mapelPerKelas = new Map<number, number>();
-	for (const mapel of mapelRows) {
-		mapelPerKelas.set(mapel.kelasId, (mapelPerKelas.get(mapel.kelasId) ?? 0) + 1);
-	}
-
-	const muridPerKelas = new Map<number, { total: number; lakiLaki: number; perempuan: number }>();
-	for (const murid of muridRows) {
-		const entry = muridPerKelas.get(murid.kelasId) ?? { total: 0, lakiLaki: 0, perempuan: 0 };
-		entry.total += 1;
-		if (murid.jenisKelamin === 'L') entry.lakiLaki += 1;
-		else entry.perempuan += 1;
-		muridPerKelas.set(murid.kelasId, entry);
-	}
-
-	const guruPerKelas = new Map<number, Set<string>>();
-	for (const assignment of assignmentRows) {
-		const kelasId = mapelKelas.get(assignment.mataPelajaranId);
-		if (kelasId == null) continue;
-		const nama = namaGuru(assignment.authUserId);
-		if (!nama) continue;
-		const set = guruPerKelas.get(kelasId) ?? new Set<string>();
-		set.add(nama);
-		guruPerKelas.set(kelasId, set);
-	}
-
+	// Agregat nilai & kehadiran per kelas diambil dari `rekap_kelas`
+	// (hasil tersimpan), sisanya dihitung dari peta kecil di atas.
 	const nilaiPerKelas = new Map<
 		number,
 		{ terisi: number; jumlahNilai: number; adaNilai: number }
 	>();
-	for (const row of sumatifRows) {
-		const kelasId = muridKelas.get(row.muridId);
-		if (kelasId == null) continue;
-		const entry = nilaiPerKelas.get(kelasId) ?? { terisi: 0, jumlahNilai: 0, adaNilai: 0 };
-		entry.terisi += 1;
-		if (typeof row.nilaiAkhir === 'number' && Number.isFinite(row.nilaiAkhir)) {
-			entry.jumlahNilai += row.nilaiAkhir;
-			entry.adaNilai += 1;
-		}
-		nilaiPerKelas.set(kelasId, entry);
-	}
-
 	const kehadiranPerKelas = new Map<
 		number,
 		{ sakit: number; izin: number; alfa: number; murid: number }
 	>();
-	for (const murid of muridRows) {
-		const row = kehadiranMap.get(murid.id);
-		if (!row?.hasRecord) continue;
-		const kelasId = murid.kelasId;
-		const entry = kehadiranPerKelas.get(kelasId) ?? { sakit: 0, izin: 0, alfa: 0, murid: 0 };
-		entry.sakit += row.sakit;
-		entry.izin += row.izin;
-		entry.alfa += row.alfa;
-		entry.murid += 1;
-		kehadiranPerKelas.set(kelasId, entry);
+	for (const [kelasId, rekap] of rekapKelasByKelas) {
+		nilaiPerKelas.set(kelasId, {
+			terisi: rekap.nilaiTerisi,
+			jumlahNilai: rekap.jumlahNilai,
+			adaNilai: rekap.adaNilai
+		});
+		kehadiranPerKelas.set(kelasId, {
+			sakit: rekap.sakit,
+			izin: rekap.izin,
+			alfa: rekap.alfa,
+			murid: rekap.muridDenganPresensi
+		});
 	}
 
 	const daftarKelas = kelasRows
 		.map((kelas) => {
-			const murid = muridPerKelas.get(kelas.id) ?? { total: 0, lakiLaki: 0, perempuan: 0 };
-			const jumlahMapel = mapelPerKelas.get(kelas.id) ?? 0;
+			const rekap = rekapKelasByKelas.get(kelas.id);
+			const murid = {
+				total: rekap?.jumlahMurid ?? 0,
+				lakiLaki: rekap?.jumlahLakiLaki ?? 0,
+				perempuan: rekap?.jumlahPerempuan ?? 0
+			};
+			const jumlahMapel = rekap?.jumlahMapel ?? 0;
 			const guru = [...(guruPerKelas.get(kelas.id) ?? new Set<string>())].sort(namaNatural);
 			const nilai = nilaiPerKelas.get(kelas.id) ?? { terisi: 0, jumlahNilai: 0, adaNilai: 0 };
 			const kehadiran = kehadiranPerKelas.get(kelas.id) ?? {
@@ -255,7 +232,7 @@ export async function getRingkasanKelas(
 				murid: 0
 			};
 
-			const expected = murid.total * jumlahMapel;
+			const expected = rekap?.nilaiDiharapkan || murid.total * jumlahMapel;
 			const persenNilai = hitungPersen(nilai.terisi, expected);
 			const rataNilai = nilai.adaNilai > 0 ? nilai.jumlahNilai / nilai.adaNilai : null;
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import Icon from '$lib/components/icon.svelte';
-	import { compareNamaKelas } from '$lib/tingkat';
+	import { compareNamaKelas, parseKelasKelompok } from '$lib/tingkat';
 
 	let {
 		currentMapelId = 0,
@@ -40,11 +40,12 @@
 		isEditingBobot,
 		hasGroups,
 		toggleBobotEditing,
-		kelasDiampuLain = [],
-		onOpenSyncModal
+		kelasDiampuLain = []
 	} = $props();
 
 	let agamaEl = $state<HTMLSelectElement | null>(null);
+	const uid = $props.id();
+	const kelasSelectId = `${uid}-kelas`;
 
 	const semuaKelasMapel = $derived.by(() => {
 		const list: Array<{ mapelId: number; kelasNama: string; tpCount: number; isCurrent: boolean }> =
@@ -72,6 +73,24 @@
 		}
 		return list.sort((a, b) => compareNamaKelas(a.kelasNama, b.kelasNama));
 	});
+
+	const kelasGroups = $derived.by(() => {
+		const map = new Map<string, { label: string; order: number; items: typeof semuaKelasMapel }>();
+		for (const item of semuaKelasMapel) {
+			const parsed = parseKelasKelompok(item.kelasNama);
+			let group = map.get(parsed.tingkatLabel);
+			if (!group) {
+				group = { label: parsed.tingkatLabel, order: parsed.tingkatOrder, items: [] };
+				map.set(parsed.tingkatLabel, group);
+			}
+			group.items.push(item);
+		}
+		return [...map.values()].sort(
+			(a, b) => a.order - b.order || a.label.localeCompare(b.label, 'id')
+		);
+	});
+
+	const useKelasOptgroups = $derived(kelasGroups.length > 1);
 
 	const bobotGenapSeratus = $derived(Math.abs(totalBobot - 100) <= 0.01);
 	const totalBobotLabel = $derived(
@@ -159,29 +178,55 @@
 	</div>
 
 	{#if semuaKelasMapel.length > 1 && onSelectKelasMapel}
-		<div class="flex flex-wrap items-center gap-1.5">
-			<span class="mr-1 text-xs font-semibold text-slate-600 dark:text-zinc-400">Kelas:</span>
-			{#each semuaKelasMapel as item (item.mapelId)}
-				<button
-					type="button"
-					disabled={isInteractionLocked && !item.isCurrent}
-					onclick={() => !item.isCurrent && onSelectKelasMapel(item.mapelId)}
-					class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 {item.isCurrent
-						? 'border-blue-600 bg-blue-600 text-white shadow-2xs'
-						: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+		<div class="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2.5">
+			<label for={kelasSelectId} class="text-xs font-semibold text-slate-600 dark:text-zinc-400">
+				Kelas
+			</label>
+			<div class="relative flex w-full items-center sm:w-64">
+				<select
+					id={kelasSelectId}
+					class="min-h-11 w-full cursor-pointer appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-semibold text-slate-900 transition-colors hover:border-slate-500 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500 dark:focus:border-blue-400"
+					value={String(currentMapelId)}
+					disabled={isInteractionLocked}
+					aria-disabled={isInteractionLocked}
+					title={isInteractionLocked
+						? 'Selesaikan atau batalkan perubahan terlebih dahulu untuk berpindah kelas.'
+						: 'Pilih kelas'}
+					onchange={(e) => {
+						const nextId = Number((e.currentTarget as HTMLSelectElement).value);
+						if (Number.isInteger(nextId) && nextId > 0 && nextId !== currentMapelId) {
+							onSelectKelasMapel(nextId);
+						}
+					}}
 				>
-					<span>{item.kelasNama}</span>
-					<span
-						class="rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums {item.isCurrent
-							? 'bg-white/20 text-white'
-							: item.tpCount > 0
-								? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-								: 'bg-slate-100 text-slate-500 dark:bg-zinc-800 dark:text-zinc-400'}"
-					>
-						{item.tpCount} TP
-					</span>
-				</button>
-			{/each}
+					{#if useKelasOptgroups}
+						{#each kelasGroups as grp (grp.label)}
+							<optgroup label={`Kelas ${grp.label}`}>
+								{#each grp.items as item (item.mapelId)}
+									<option value={String(item.mapelId)}>
+										{item.kelasNama} ({item.tpCount} TP)
+									</option>
+								{/each}
+							</optgroup>
+						{/each}
+					{:else}
+						{#each semuaKelasMapel as item (item.mapelId)}
+							<option value={String(item.mapelId)}>
+								{item.kelasNama} ({item.tpCount} TP)
+							</option>
+						{/each}
+					{/if}
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+			<span class="text-[11px] text-slate-500 dark:text-zinc-400">
+				{semuaKelasMapel.length} kelas tersedia
+			</span>
 		</div>
 	{/if}
 
@@ -238,18 +283,6 @@
 				>
 					<Icon name="sparkles" class="h-3.5 w-3.5" />
 					<span>Generate</span>
-				</button>
-			{/if}
-
-			{#if onOpenSyncModal && kelasDiampuLain && kelasDiampuLain.length > 0}
-				<button
-					class="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-					type="button"
-					onclick={() => onOpenSyncModal && onOpenSyncModal()}
-					title="Sinkronkan TP dari kelas ini ke {kelasDiampuLain.length} kelas lain yang diampu"
-				>
-					<Icon name="repeat" class="h-3.5 w-3.5" />
-					<span>Sinkronkan ({kelasDiampuLain.length} Kelas)</span>
 				</button>
 			{/if}
 		</div>

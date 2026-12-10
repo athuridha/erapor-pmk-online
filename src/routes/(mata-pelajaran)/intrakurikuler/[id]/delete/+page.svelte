@@ -3,12 +3,7 @@
 	import { page } from '$app/state';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
-	import {
-		agamaMapelLabelByName,
-		agamaMapelNames,
-		agamaParentName,
-		jenisMapel
-	} from '$lib/statics.js';
+	import { jenisMapel } from '$lib/statics.js';
 
 	let { data } = $props();
 	let confirmDelete = $state(false);
@@ -19,11 +14,6 @@
 	// svelte-ignore state_referenced_locally
 	let applyToGroup = $state((data?.kelompokInfo?.matchedKelasNames?.length ?? 0) > 1);
 	const invalidateTargets = ['app:mapel', 'app:mapel_tp-rl', 'app:asesmen-sumatif'];
-	const AGAMA_MAPEL_NAME_SET = new Set<string>(agamaMapelNames);
-	// svelte-ignore state_referenced_locally
-	const isAgamaMapel = AGAMA_MAPEL_NAME_SET.has(data.mapel.nama);
-	// svelte-ignore state_referenced_locally
-	const agamaLabel = agamaMapelLabelByName[data.mapel.nama] ?? '';
 
 	// Dapatkan jenjang varian dari sekolah (misalnya 'SMK')
 	const jenjangVariant = $derived.by(() => {
@@ -75,26 +65,6 @@
 				</dd>
 			</div>
 		</dl>
-
-		{#if isAgamaMapel}
-			<div
-				class="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
-				role="alert"
-			>
-				<Icon name="warning" class="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-				<div class="space-y-1">
-					<p class="font-semibold">Perhatian: mata pelajaran ini memiliki perlakuan khusus.</p>
-					<p>
-						Terdapat beberapa sub-mata pelajaran Pendidikan Agama
-						{#if data.mapel.nama !== agamaParentName && agamaLabel}
-							(<strong>{agamaLabel}</strong>)
-						{/if}
-						yang saling terhubung dengan data agama siswa. Menghapus mata pelajaran ini dapat merusak
-						logika nilai dan keterkaitan tersebut.
-					</p>
-				</div>
-			</div>
-		{/if}
 
 		{#if kelompokInfo}
 			<input type="hidden" name="groupKey" value={kelompokInfo.key} />

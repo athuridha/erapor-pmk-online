@@ -1,9 +1,13 @@
 ﻿import { buildRekapKeseluruhan } from '$lib/admin/rekap.server';
+import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { tableKelas } from '$lib/server/db/schema';
 import { rekapKeExcel } from '$lib/server/rekap-export';
 import { canAccessKelas, ownedKelasIdSet } from '$lib/server/kelas-akses';
 import { cookieNames } from '$lib/utils.js';
 import { isAdminUser, isAuthorizedUser } from '../../../../pengguna/permissions';
 import { error } from '@sveltejs/kit';
+import { and, eq } from 'drizzle-orm';
 
 export async function GET({ cookies, locals, url }) {
 	const sekolahId = locals.sekolah?.id;
@@ -24,13 +28,34 @@ export async function GET({ cookies, locals, url }) {
 	if (!kelasAktifId) {
 		throw error(400, 'Pilih kelas aktif terlebih dahulu');
 	}
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+	const kelasRow = await db.query.tableKelas.findFirst({
+		columns: { id: true, semesterId: true },
+		where: and(
+			eq(tableKelas.id, kelasAktifId),
+			eq(tableKelas.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+		)
+	});
+	if (!kelasRow) {
+		throw error(404, 'Kelas tidak ditemukan pada semester aktif.');
+	}
 	if (!(await canAccessKelas(locals.user, sekolahId, kelasAktifId))) {
 		throw error(403, 'Anda tidak memiliki akses ke kelas ini.');
 	}
 	if (!isAdminUser(locals.user) && cookies.get(cookieNames.ACTIVE_MODUL) === 'wali_kelas') {
 		const ownSet = await ownedKelasIdSet(locals.user);
 		if (ownSet.size === 0 && locals.user.type === 'wali_kelas' && locals.user.kelasId) {
-			ownSet.add(Number(locals.user.kelasId));
+			const legacyKelas = await db.query.tableKelas.findFirst({
+				columns: { id: true },
+				where: and(
+					eq(tableKelas.id, Number(locals.user.kelasId)),
+					eq(tableKelas.sekolahId, sekolahId),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+				)
+			});
+			if (legacyKelas) ownSet.add(legacyKelas.id);
 		}
 		if (ownSet.size > 0 && !ownSet.has(kelasAktifId)) {
 			throw error(403, 'Kelas ini bukan kelas perwalian Anda.');
@@ -44,7 +69,8 @@ export async function GET({ cookies, locals, url }) {
 	const rekap = await buildRekapKeseluruhan(sekolahId, {
 		kelasId: kelasAktifId,
 		filterMapel,
-		pengampuId
+		pengampuId,
+		semesterId: activeSemesterId
 	});
 
 	const buffer = await rekapKeExcel(rekap, 'Rekap Nilai Keseluruhan');

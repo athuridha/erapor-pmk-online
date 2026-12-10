@@ -2,6 +2,8 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import BulkFillModal from '$lib/components/catatan-wali/bulk-fill-modal.svelte';
+	import AiCatatanModal from '$lib/components/catatan-wali/ai-catatan-modal.svelte';
+	import ExcelQuickImport from '$lib/components/excel-quick-import.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { hideModal, showModal } from '$lib/components/global-modal.svelte';
@@ -19,6 +21,8 @@
 	let editingCatatan = $state('');
 	let editingOriginal = $state('');
 	let editingSubmitting = $state(false);
+	let aiSingleLoading = $state(false);
+	let aiBatchOpen = $state(false);
 	let bulkCatatan = $state('');
 	const bulkFormId = 'bulk-catatan-form';
 
@@ -33,6 +37,9 @@
 	});
 
 	const canEdit = $derived(Boolean(page.data.user));
+	const excelKelasId = $derived(
+		data.page.kelasId ? String(data.page.kelasId) : kelasAktif?.id ? String(kelasAktif.id) : ''
+	);
 
 	const editingSaveDisabled = $derived.by(
 		() =>
@@ -260,7 +267,54 @@
 		hideModal();
 		await invalidate('app:catatan-wali-kelas');
 	}
+
+	async function generateSingleWithAi(muridId: number) {
+		if (aiSingleLoading || editingSubmitting) return;
+		aiSingleLoading = true;
+		try {
+			const resp = await fetch('/api/ai/catatan-wali', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					muridIds: [muridId],
+					gaya: 'seimbang',
+					arahan: editingCatatan.trim()
+						? `Sempurnakan catatan awal berikut agar lebih natural dan personal: ${editingCatatan.trim()}`
+						: ''
+				})
+			});
+			const payload = await resp.json().catch(() => ({}));
+			if (!resp.ok) {
+				toast(
+					typeof payload?.message === 'string'
+						? payload.message
+						: 'Gagal menyusun catatan dengan AI.',
+					'error'
+				);
+				return;
+			}
+			const first = Array.isArray(payload?.items) ? payload.items[0] : null;
+			if (first?.catatan) {
+				editingCatatan = String(first.catatan);
+				toast('Draf catatan AI siap. Silakan periksa lalu simpan.', 'success');
+			} else {
+				toast('AI tidak mengembalikan catatan.', 'warning');
+			}
+		} catch {
+			toast('Gagal menghubungi layanan AI.', 'error');
+		} finally {
+			aiSingleLoading = false;
+		}
+	}
 </script>
+
+<AiCatatanModal
+	bind:open={aiBatchOpen}
+	muridList={data.daftarCatatan}
+	onSaved={async () => {
+		await invalidate('app:catatan-wali-kelas');
+	}}
+/>
 
 <div
 	class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
@@ -276,19 +330,43 @@
 				<p class="mt-0.5 block text-xs text-slate-500 dark:text-zinc-400">{kelasAktifLabel}</p>
 			{/if}
 		</div>
-		<button
-			type="button"
-			class="inline-flex h-9 items-center justify-center gap-2 self-start rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full sm:self-center dark:bg-blue-500 dark:hover:bg-blue-600"
-			onclick={openBulkDialog}
-			disabled={!bulkTargetCount || editingRowId !== null || !canEdit}
-			aria-disabled={!bulkTargetCount || editingRowId !== null || !canEdit}
-			title={!canEdit
-				? 'Anda tidak memiliki izin untuk mengedit'
-				: 'Isi catatan yang sama untuk seluruh murid pada halaman ini'}
-		>
-			<Icon name="copy" class="h-4 w-4" />
-			<span>Isi Sekaligus</span>
-		</button>
+		<div class="flex flex-wrap items-center gap-2 max-sm:w-full">
+			<ExcelQuickImport
+				templateUrl={`/api/catatan-wali-kelas/template?kelas_id=${excelKelasId}`}
+				importUrl={`/api/catatan-wali-kelas/import?kelas_id=${excelKelasId}`}
+				disabled={!excelKelasId || editingRowId !== null || !canEdit}
+				disabledTitle={!excelKelasId
+					? 'Pilih satu kelas terlebih dahulu untuk unduh/impor Excel'
+					: 'Anda tidak memiliki izin untuk mengedit'}
+				onSuccess={() => invalidate('app:catatan-wali-kelas')}
+			/>
+			<button
+				type="button"
+				class="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9 sm:flex-initial dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+				onclick={() => (aiBatchOpen = true)}
+				disabled={!bulkTargetCount || editingRowId !== null || !canEdit}
+				aria-disabled={!bulkTargetCount || editingRowId !== null || !canEdit}
+				title={!canEdit
+					? 'Anda tidak memiliki izin untuk mengedit'
+					: 'Susun catatan personal per murid otomatis dengan AI'}
+			>
+				<Icon name="sparkles" class="h-4 w-4 text-blue-600 dark:text-blue-400" />
+				<span>Buat dengan AI</span>
+			</button>
+			<button
+				type="button"
+				class="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9 sm:flex-initial dark:bg-blue-500 dark:hover:bg-blue-600"
+				onclick={openBulkDialog}
+				disabled={!bulkTargetCount || editingRowId !== null || !canEdit}
+				aria-disabled={!bulkTargetCount || editingRowId !== null || !canEdit}
+				title={!canEdit
+					? 'Anda tidak memiliki izin untuk mengedit'
+					: 'Isi catatan yang sama untuk seluruh murid pada halaman ini'}
+			>
+				<Icon name="copy" class="h-4 w-4" />
+				<span>Isi Sekaligus</span>
+			</button>
+		</div>
 	</div>
 
 	<!-- Filter Status Catatan -->
@@ -435,9 +513,32 @@
 											placeholder={`Tuliskan catatan untuk ${item.nama}`}
 											spellcheck="false"
 											aria-invalid={invalid}></textarea>
-										<small class="text-[11px] text-slate-500 dark:text-zinc-400">
-											Kosongkan catatan dan simpan untuk menghapus.
-										</small>
+										<div class="flex flex-wrap items-center justify-between gap-2">
+											<small class="text-[11px] text-slate-600 dark:text-zinc-400">
+												Kosongkan catatan dan simpan untuk menghapus.
+											</small>
+											<button
+												type="button"
+												class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#7e8b9b] bg-white px-2.5 text-[11px] font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+												onclick={() => generateSingleWithAi(item.id)}
+												disabled={aiSingleLoading || submitting}
+												aria-disabled={aiSingleLoading || submitting}
+												aria-busy={aiSingleLoading}
+												title="Susun atau rapikan catatan murid ini berdasarkan rekap nilai dan kehadiran"
+											>
+												{#if aiSingleLoading}
+													<span class="loading loading-spinner loading-xs" aria-hidden="true"
+													></span>
+													<span>Menyusun...</span>
+												{:else}
+													<Icon
+														name="sparkles"
+														class="h-3.5 w-3.5 text-blue-600 dark:text-blue-400"
+													/>
+													<span>{editingCatatan.trim() ? 'Rapikan dengan AI' : 'Bantu AI'}</span>
+												{/if}
+											</button>
+										</div>
 									</label>
 								{/snippet}
 							</FormEnhance>

@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableP5Anggota, tableP5Nilai, tableP5Projek } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, desc, eq } from 'drizzle-orm';
@@ -92,14 +93,19 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	let tableReady = true;
 
 	if (sekolahId) {
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 		try {
 			const projekRow = await db.query.tableP5Projek.findFirst({
 				where: and(eq(tableP5Projek.id, projekId), eq(tableP5Projek.sekolahId, sekolahId)),
 				with: {
-					kelas: { columns: { id: true, nama: true, fase: true } },
+					kelas: { columns: { id: true, nama: true, fase: true, semesterId: true } },
 					pembina: { columns: { id: true, nama: true } }
 				}
 			});
+			if (projekRow && activeSemesterId && projekRow.kelas?.semesterId !== activeSemesterId) {
+				throw redirect(303, '/p5');
+			}
 			if (
 				projekRow &&
 				!isAdminUser(locals.user) &&
@@ -177,11 +183,17 @@ export const actions: Actions = {
 			return fail(400, { fail: 'ID projek tidak valid' });
 		}
 
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 		const projekRow = await db.query.tableP5Projek.findFirst({
 			columns: { id: true, kelasId: true, pembinaPegawaiId: true },
+			with: { kelas: { columns: { semesterId: true } } },
 			where: and(eq(tableP5Projek.id, projekIdRaw), eq(tableP5Projek.sekolahId, sekolahId))
 		});
-		if (!projekRow) return fail(404, { fail: 'Projek tidak ditemukan atau sudah dihapus' });
+		if (!projekRow || (activeSemesterId && projekRow.kelas?.semesterId !== activeSemesterId)) {
+			return fail(404, { fail: 'Projek tidak ditemukan atau sudah dihapus' });
+		}
 		if (
 			!isAdminUser(locals.user) &&
 			!(projekRow.pembinaPegawaiId && locals.user?.pegawaiId === projekRow.pembinaPegawaiId) &&

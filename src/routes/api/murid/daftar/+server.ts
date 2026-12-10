@@ -3,7 +3,7 @@ import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { isKeluargaAgama, isKeluargaPks, muridAgamaKey } from '$lib/server/mapel-picker';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
-import { agamaMapelOptions, pksMapelOptions } from '$lib/statics';
+import { pksMapelOptions } from '$lib/statics';
 import { tableKelas, tableMataPelajaran, tableMurid } from '$lib/server/db/schema';
 import { error, json } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
@@ -42,8 +42,7 @@ export async function GET({ url, locals }) {
 		orderBy: asc(tableMurid.nama)
 	});
 
-	// Guru mapel ('user'): pada mapel keluarga agama/PKS (varian maupun induk),
-	// hanya murid dengan agama varian yang diajarnya.
+	// Guru mapel ('user'): pada mapel PKS, hanya murid dengan agama varian yang diajarnya.
 	const user = locals.user as
 		{ id?: number; type?: string; mataPelajaranId?: number | null } | undefined;
 	const mapelIdParam = url.searchParams.get('mapel_id');
@@ -60,7 +59,7 @@ export async function GET({ url, locals }) {
 		if (!mapel || mapel.kelasId !== kelasId) {
 			throw error(400, 'Invalid mapel_id');
 		}
-		if (isKeluargaAgama(mapel.nama) || isKeluargaPks(mapel.nama)) {
+		if (isKeluargaPks(mapel.nama)) {
 			const akses = await getAksesMapelUser(
 				{
 					id: user.id,
@@ -68,13 +67,12 @@ export async function GET({ url, locals }) {
 				},
 				kelasId
 			);
-			const options = isKeluargaPks(mapel.nama) ? pksMapelOptions : agamaMapelOptions;
 			const keys = new Set<string>(
-				options
+				pksMapelOptions
 					.filter((o) => o.key !== 'umum' && akses.names.has(o.name.trim().toLowerCase()))
 					.map((o) => o.key)
 			);
-			const punyaVarianKeluarga = [...agamaMapelOptions, ...pksMapelOptions].some(
+			const punyaVarianKeluarga = pksMapelOptions.some(
 				(o) => o.key !== 'umum' && akses.names.has(o.name.trim().toLowerCase())
 			);
 			// Varian cocok → hanya murid seagama. Guru terikat varian keluarga lain

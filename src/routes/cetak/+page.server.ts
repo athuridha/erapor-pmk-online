@@ -1,18 +1,16 @@
-import db from '$lib/server/db';
+import { loadCustomCetak } from '$lib/server/cetak/customization';
 import { computeNilaiAkhirRekap } from '$lib/server/nilai-akhir';
 import { buildKelasContext, fetchMuridList } from '$lib/server/route-utils';
-import { tableSemester, tableTahunAjaran } from '$lib/server/db/schema';
-import { and, eq } from 'drizzle-orm';
 
 export async function load({ locals, url, depends, parent }) {
 	depends('app:cetak');
 
 	const parentData = await parent();
-	const { sekolahId, kelasId, kelasIds, academicContext } = await buildKelasContext(
-		locals,
-		parentData,
-		url
-	);
+	const [{ sekolahId, kelasId, kelasIds, academicContext }, customCetak] = await Promise.all([
+		buildKelasContext(locals, parentData, url),
+		loadCustomCetak()
+	]);
+	const defaultShowPkl = customCetak.teks.tampilkanPkl;
 
 	if (!sekolahId || !kelasIds.length) {
 		return {
@@ -21,7 +19,8 @@ export async function load({ locals, url, depends, parent }) {
 			daftarMurid: [],
 			muridCount: 0,
 			tanggalMasuk: '',
-			tanggalBagiRaport: ''
+			tanggalBagiRaport: '',
+			defaultShowPkl
 		};
 	}
 
@@ -48,20 +47,16 @@ export async function load({ locals, url, depends, parent }) {
 			}));
 	}
 
-	// Default date range for jurnal mengajar
+	// Default date range for jurnal mengajar from active academic context
 	let tanggalMasuk = '';
 	let tanggalBagiRaport = '';
-	if (sekolahId) {
-		const activeSemester = await db
-			.select({
-				tanggalMasuk: tableSemester.tanggalMasuk,
-				tanggalBagiRaport: tableSemester.tanggalBagiRaport
-			})
-			.from(tableSemester)
-			.innerJoin(tableTahunAjaran, eq(tableSemester.tahunAjaranId, tableTahunAjaran.id))
-			.where(and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableSemester.isAktif, true)))
-			.limit(1)
-			.then((r) => r[0]);
+	if (academicContext?.activeTahunAjaranId && academicContext?.activeSemesterId) {
+		const activeTa = academicContext.tahunAjaranList.find(
+			(ta) => ta.id === academicContext.activeTahunAjaranId
+		);
+		const activeSemester = activeTa?.semester.find(
+			(sem) => sem.id === academicContext.activeSemesterId
+		);
 		if (activeSemester) {
 			tanggalMasuk = activeSemester.tanggalMasuk ?? '';
 			tanggalBagiRaport = activeSemester.tanggalBagiRaport ?? '';
@@ -75,6 +70,7 @@ export async function load({ locals, url, depends, parent }) {
 		muridCount: daftarMurid.length,
 		piagamRankingOptions,
 		tanggalMasuk,
-		tanggalBagiRaport
+		tanggalBagiRaport,
+		defaultShowPkl
 	};
 }

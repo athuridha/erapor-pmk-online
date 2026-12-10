@@ -4,17 +4,19 @@ import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pe
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { normMapelName } from '$lib/server/dapodik';
 import { groupMapelForRapor, isSmkJenjang, normalizeKelompokRaporInput } from '$lib/rapor-kelompok';
+import {
+	loadKelompokRaporConfig,
+	simpanKelompokRaporConfig
+} from '$lib/server/rapor-kelompok-config';
 import { buildKelompokKelasList, resolveSelectedKelompok, type KelompokKelas } from '$lib/tingkat';
 import { tableKelas, tableMataPelajaran } from '$lib/server/db/schema';
-import { agamaVariantNames, pksVariantNames } from '$lib/statics';
+import { pksVariantNames } from '$lib/statics';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 import { isAdminUser } from '../../pengguna/permissions';
 
-const AGAMA_VARIANT_NAME_SET = new Set<string>(agamaVariantNames);
 const PKS_VARIANT_NAME_SET = new Set<string>(pksVariantNames);
-const AGAMA_PARENT_NAME = 'Pendidikan Agama dan Budi Pekerti';
 const PKS_PARENT_NAME = 'Pendalaman Kitab Suci';
 
 const JENIS_URUTAN = [
@@ -95,7 +97,7 @@ export const load: PageServerLoad = async ({ depends, locals, parent, url }) => 
 	const seenNormNames = new Set<string>();
 	const visibleMapel: typeof rawMapel = [];
 	for (const m of sortedRaw) {
-		if (AGAMA_VARIANT_NAME_SET.has(m.nama) || PKS_VARIANT_NAME_SET.has(m.nama)) continue;
+		if (PKS_VARIANT_NAME_SET.has(m.nama)) continue;
 		const key = normMapelName(m.nama);
 		if (seenNormNames.has(key)) continue;
 		seenNormNames.add(key);
@@ -117,6 +119,7 @@ export const load: PageServerLoad = async ({ depends, locals, parent, url }) => 
 	});
 
 	const grouped = groupMapelForRapor(sortedBase, { isSmk, includeBelumDipetakan: true });
+	const kelompokRaporConfig = await loadKelompokRaporConfig(sekolahId);
 	const mapelList = grouped.flatMap((section) =>
 		section.items.map((entry) => ({
 			id: entry.item.id,
@@ -131,9 +134,19 @@ export const load: PageServerLoad = async ({ depends, locals, parent, url }) => 
 		}))
 	);
 
+	// Label kelompok yang benar-benar muncul di rapor, dipakai UI pengaturan huruf.
+	const labelKelompok = grouped.map((section) => ({
+		key: section.key,
+		label: section.label,
+		letter: section.letter,
+		jumlahMapel: section.items.length
+	}));
+
 	return {
 		meta: { title: 'Urutan Mapel Rapor' },
 		kelompokList,
+		kelompokRaporConfig,
+		labelKelompok,
 		selectedGroupKey: selectedGroup?.key ?? null,
 		selectedGroup,
 		mapelList,
@@ -142,6 +155,33 @@ export const load: PageServerLoad = async ({ depends, locals, parent, url }) => 
 };
 
 export const actions: Actions = {
+	/** Simpan urutan & huruf kelompok rapor (format Dapodik). */
+	async simpanKelompok({ request, locals }) {
+		const user = locals.user;
+		const sekolahId = locals.sekolah?.id ?? null;
+		if (!user || !isAdminUser(user)) {
+			return fail(403, { fail: 'Hanya admin yang dapat mengatur kelompok rapor.' });
+		}
+		if (!sekolahId) {
+			return fail(400, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
+		}
+
+		const formData = await request.formData();
+		let payload: unknown;
+		try {
+			payload = JSON.parse(String(formData.get('kelompok') ?? '{}'));
+		} catch {
+			return fail(400, { fail: 'Format pengaturan kelompok tidak valid.' });
+		}
+
+		const config = await simpanKelompokRaporConfig(sekolahId, payload);
+		return {
+			success: true,
+			message: `Pengaturan ${config.entries.length} kelompok disimpan.`,
+			kelompokRaporConfig: config
+		};
+	},
+
 	async simpan({ request, locals }) {
 		const user = locals.user;
 		const sekolahId = locals.sekolah?.id ?? null;
@@ -216,7 +256,6 @@ export const actions: Actions = {
 			});
 		});
 
-		const agamaParentKey = normMapelName(AGAMA_PARENT_NAME);
 		const pksParentKey = normMapelName(PKS_PARENT_NAME);
 		const now = new Date().toISOString();
 
@@ -231,8 +270,7 @@ export const actions: Actions = {
 
 			for (const row of rows) {
 				let key = normMapelName(row.nama);
-				if (AGAMA_VARIANT_NAME_SET.has(row.nama)) key = agamaParentKey;
-				else if (PKS_VARIANT_NAME_SET.has(row.nama)) key = pksParentKey;
+				if (PKS_VARIANT_NAME_SET.has(row.nama)) key = pksParentKey;
 
 				const match = orderByName.get(key);
 				if (!match) continue;

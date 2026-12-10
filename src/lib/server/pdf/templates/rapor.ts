@@ -6,7 +6,7 @@ import {
 	getTutwuriBwDataUri,
 	customDoc
 } from './shared';
-import { groupMapelForRapor, isSmkJenjang } from '$lib/rapor-kelompok';
+import { groupMapelForRapor, isSmkJenjang, terapkanKelompokConfig } from '$lib/rapor-kelompok';
 import { parseTingkat, lastGradeOfFase, isGraduatingFase, isGraduatingGrade } from '$lib/tingkat';
 
 export interface RaporPrintData {
@@ -57,6 +57,23 @@ export interface RaporPrintData {
 	}>;
 	kokurikuler: string;
 	hasKokurikuler: boolean;
+	/**
+	 * Nilai Praktik Kerja Lapangan (PKL), dirinci per tujuan pembelajaran dan
+	 * dicetak sebagai tabel tersendiri di bawah kokurikuler. Dikosongkan bila
+	 * sekolah tidak menyelenggarakan PKL pada semester ini.
+	 */
+	pkl?: Array<{
+		urutan: number | null;
+		deskripsi: string;
+		nilai: string;
+		predikat: string | null;
+	}> | null;
+	/** Keterangan tempat/periode PKL di atas tabel nilai. */
+	pklInfo?: {
+		tempat?: string | null;
+		periode?: string | null;
+		catatan?: string | null;
+	} | null;
 	ekstrakurikuler: Array<{
 		nama: string;
 		deskripsi: string;
@@ -81,6 +98,15 @@ export interface RaporPrintData {
 
 	tpMode?: 'compact' | 'full-desc';
 	showBgLogo?: boolean;
+	showPkl?: boolean;
+	/**
+	 * Urutan & huruf kelompok rapor yang diatur admin (format Dapodik).
+	 * Kosong = huruf otomatis mengikuti urutan kelompok.
+	 */
+	kelompokRaporConfig?: {
+		entries: Array<{ label: string; order: number; letter: string }>;
+		hidden: string[];
+	} | null;
 }
 
 export function renderRaporHTML(data: RaporPrintData): string {
@@ -97,14 +123,16 @@ export function renderRaporHTML(data: RaporPrintData): string {
 	const { sakit, izin, tanpaKeterangan } = data.ketidakhadiran;
 
 	const isSMK = isSmkJenjang(data.sekolah.jenjangVariant, data.sekolah.jenjangPendidikan);
-	const raporSections = groupMapelForRapor(data.nilaiIntrakurikuler, {
-		isSmk: isSMK
-	});
+	const raporSections = terapkanKelompokConfig(
+		groupMapelForRapor(data.nilaiIntrakurikuler, { isSmk: isSMK }),
+		data.kelompokRaporConfig ?? { entries: [], hidden: [] }
+	);
 
 	const kepalaStatus =
 		data.kepalaSekolah.statusKepalaSekolah === 'plt' ? 'Plt. Kepala Sekolah' : 'Kepala Sekolah';
 
 	const hasKeputusan = isGenap && data.raporPeriode !== 'rts';
+	const pklItems = (data.showPkl ?? custom.tampilkanPkl) && data.pkl?.length ? data.pkl : null;
 
 	function renderDeskripsi(deskripsi: string): string {
 		return formatValue(deskripsi)
@@ -424,6 +452,53 @@ ${
 		</tr>
 	</tbody>
 </table>`
+		: ''
+}
+
+${
+	pklItems
+		? `
+<!-- Praktik Kerja Lapangan (PKL) -->
+<table class="pdf-table breakable" data-ref="pkl" style="margin-top:12pt;">
+	<thead>
+		<tr>
+			<th style="width:6%;">No</th>
+			<th style="width:58%;">Praktik Kerja Lapangan</th>
+			<th style="width:14%;">Nilai</th>
+			<th style="width:22%;">Predikat</th>
+		</tr>
+	</thead>
+	<tbody>
+		${
+			data.pklInfo?.tempat || data.pklInfo?.periode
+				? `<tr>
+			<td class="text-center align-top">&mdash;</td>
+			<td class="align-top">
+				${formatValue(data.pklInfo?.tempat ?? '')}
+				${data.pklInfo?.periode ? `<br /><span style="font-size:8pt;">${formatValue(data.pklInfo.periode)}</span>` : ''}
+			</td>
+			<td class="text-center align-top">&mdash;</td>
+			<td class="text-center align-top">&mdash;</td>
+		</tr>`
+				: ''
+		}
+${pklItems
+	.map(
+		(entry, index) => `		<tr>
+			<td class="text-center align-top">${entry.urutan ?? index + 1}</td>
+			<td class="align-top text-justify">${formatValue(entry.deskripsi)}</td>
+			<td class="text-center align-top">${formatValue(entry.nilai)}</td>
+			<td class="align-top">${formatValue(entry.predikat ?? '')}</td>
+		</tr>`
+	)
+	.join('\n')}
+	</tbody>
+</table>
+${
+	data.pklInfo?.catatan
+		? `<div class="pdf-note" style="margin-top:4pt;">Catatan PKL: ${formatValue(data.pklInfo.catatan)}</div>`
+		: ''
+}`
 		: ''
 }
 

@@ -1,4 +1,6 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { tableKelas, tableMataPelajaran } from '$lib/server/db/schema';
 import { error, json } from '@sveltejs/kit';
@@ -6,7 +8,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 
 export async function GET({ url, locals }) {
 	const sekolahId = locals.sekolah?.id;
-	if (!sekolahId) {
+	if (!locals.user || !sekolahId) {
 		throw error(401, 'Unauthorized');
 	}
 
@@ -19,13 +21,23 @@ export async function GET({ url, locals }) {
 		throw error(400, 'Invalid kelas_id');
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const kelas = await db.query.tableKelas.findFirst({
-		columns: { id: true, sekolahId: true },
-		where: eq(tableKelas.id, kelasId)
+		columns: { id: true, sekolahId: true, semesterId: true },
+		where: and(
+			eq(tableKelas.id, kelasId),
+			eq(tableKelas.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+		)
 	});
 
-	if (!kelas || kelas.sekolahId !== sekolahId) {
+	if (!kelas) {
 		throw error(404, 'Kelas tidak ditemukan');
+	}
+	if (!(await canAccessKelas(locals.user, sekolahId, kelasId))) {
+		throw error(403, 'Akses kelas ditolak');
 	}
 
 	let where = eq(tableMataPelajaran.kelasId, kelasId);

@@ -18,6 +18,7 @@
 		username: string;
 		pegawaiId?: number | null;
 		bisaHapus: boolean;
+		bisaReset?: boolean;
 		nik: string | null;
 		nik_username: string;
 		kelasDiampu: string | null;
@@ -34,6 +35,14 @@
 	let searchTerm = $state(data.filter?.q ?? '');
 	let terpilih = $state<number[]>([]);
 	let hapusId = $state<number | null>(null);
+	let resetTarget = $state<Baris | null>(null);
+	let resetMode = $state<'username' | 'custom'>('username');
+	let resetPasswordBaru = $state('');
+	let resetWajibGanti = $state(true);
+	let resetIzinBawaan = $state(false);
+	let resetMassalTerbuka = $state(false);
+	let resetMassalWajibGanti = $state(true);
+	let resetMassalIzinBawaan = $state(false);
 	let tambahTerbuka = $state(false);
 	let imporTerbuka = $state(false);
 	let sandiImport = $state<'username' | 'tetap'>('username');
@@ -152,6 +161,8 @@
 		await invalidate('app:master-data');
 		terpilih = [];
 		hapusId = null;
+		resetTarget = null;
+		resetMassalTerbuka = false;
 		tambahTerbuka = false;
 		imporTerbuka = false;
 		namaFileImport = '';
@@ -159,6 +170,22 @@
 			message: typeof hasil?.message === 'string' ? hasil.message : 'Tersimpan',
 			type: 'success'
 		});
+	}
+
+	function bukaResetAkun(row: Baris) {
+		resetTarget = row;
+		resetMode = 'username';
+		resetPasswordBaru = '';
+		resetWajibGanti = true;
+		resetIzinBawaan = false;
+	}
+
+	function tutupResetAkun() {
+		resetTarget = null;
+		resetMode = 'username';
+		resetPasswordBaru = '';
+		resetWajibGanti = true;
+		resetIzinBawaan = false;
 	}
 
 	/** Penolakan hapus akun (masih berelasi) harus tampil sebagai pesan, bukan diam (B5). */
@@ -243,6 +270,18 @@
 		</div>
 		<div class="flex shrink-0 flex-wrap items-center gap-2">
 			{#if terpilih.length}
+				<button
+					type="button"
+					class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/50"
+					onclick={() => {
+						resetMassalWajibGanti = true;
+						resetMassalIzinBawaan = false;
+						resetMassalTerbuka = true;
+					}}
+				>
+					<Icon name="key" class="h-4 w-4" />
+					Reset {terpilih.length} Terpilih
+				</button>
 				<FormEnhance
 					action="?/hapusMassal"
 					showToast={false}
@@ -541,6 +580,19 @@
 									{/if}
 									<button
 										type="button"
+										class="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 text-xs font-medium whitespace-nowrap text-amber-800 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/50"
+										title={row.bisaReset !== false
+											? 'Reset akun & kata sandi'
+											: 'Tidak dapat mereset akun yang sedang dipakai login'}
+										aria-disabled={row.bisaReset === false}
+										disabled={row.bisaReset === false}
+										onclick={() => bukaResetAkun(row)}
+									>
+										<Icon name="key" class="h-3.5 w-3.5" />
+										Reset
+									</button>
+									<button
+										type="button"
 										class="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-red-300 bg-red-50 text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-900/50"
 										title={row.bisaHapus ? 'Hapus akun' : 'Akun utama admin tidak bisa dihapus'}
 										aria-disabled={!row.bisaHapus}
@@ -619,10 +671,29 @@
 			<h3 class="mb-2 shrink-0 text-lg font-bold">Impor Daftar Guru</h3>
 
 			<div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-0.5">
-				<p class="text-xs text-slate-600 dark:text-zinc-400">
-					Unggah file Excel (.xlsx) atau CSV dengan kolom <strong>Pengguna/Password</strong> dan
-					<strong>Nama</strong>. Akun yang sudah ada akan dilewati.
-				</p>
+				<div
+					class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200/80 bg-blue-50/75 px-3.5 py-3 text-xs dark:border-blue-900/60 dark:bg-blue-950/35"
+				>
+					<div class="min-w-0 flex-1 space-y-0.5">
+						<p class="font-semibold text-slate-900 dark:text-zinc-100">
+							Template Excel Lengkap (20 Kolom)
+						</p>
+						<p class="text-[11px] leading-relaxed text-slate-600 dark:text-zinc-400">
+							Memuat Username, Nama Lengkap, NIK, NIP, NUPTK, JK, Tempat/Tanggal Lahir, Alamat, No
+							HP, Email, Status Kepegawaian, Jabatan, Pangkat/Golongan, Status Aktif, TMT,
+							Pendidikan, Prodi, Peran, dan Kata Sandi. Berkas 2 kolom lama maupun ekspor GTK
+							Dapodik juga didukung.
+						</p>
+					</div>
+					<a
+						href="/api/impor/template/guru"
+						download="Template Impor Daftar Guru.xlsx"
+						class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-blue-300 bg-white px-3 text-xs font-semibold text-blue-700 shadow-2xs transition-colors hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 sm:min-h-9 dark:border-blue-800 dark:bg-zinc-900 dark:text-blue-300 dark:hover:bg-zinc-800"
+					>
+						<Icon name="download" class="h-3.5 w-3.5" />
+						Unduh Template Excel
+					</a>
+				</div>
 
 				<div class="overflow-x-auto rounded-xl border border-slate-200 dark:border-zinc-800">
 					<table class="w-full border-collapse text-xs">
@@ -630,18 +701,24 @@
 							<tr
 								class="border-b border-slate-200 bg-slate-50 text-left font-semibold text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300"
 							>
-								<th class="px-3 py-2">Pengguna/Password</th>
-								<th class="px-3 py-2">Nama</th>
+								<th class="px-3 py-2">Username</th>
+								<th class="px-3 py-2">Nama Lengkap</th>
+								<th class="px-3 py-2">NIK</th>
+								<th class="px-3 py-2">NIP</th>
+								<th class="px-3 py-2">Status Kepegawaian</th>
 							</tr>
 						</thead>
 						<tbody class="divide-y divide-slate-200 dark:divide-zinc-800">
 							<tr>
 								<td class="px-3 py-2 font-mono font-medium">201207002</td>
 								<td class="px-3 py-2">Asmin Mulyana, S.Kom., M.M.</td>
-							</tr>
-							<tr>
-								<td class="px-3 py-2 font-mono font-medium">201207003</td>
-								<td class="px-3 py-2">Oos Bukhori, S.Pd., M.M.</td>
+								<td class="px-3 py-2 font-mono text-slate-600 dark:text-zinc-400">
+									3215010101850001
+								</td>
+								<td class="px-3 py-2 font-mono text-slate-600 dark:text-zinc-400">
+									198501012010011001
+								</td>
+								<td class="px-3 py-2 text-slate-600 dark:text-zinc-400">GTY</td>
 							</tr>
 						</tbody>
 					</table>
@@ -676,9 +753,9 @@
 										(namaFileImport =
 											(event.currentTarget as HTMLInputElement).files?.[0]?.name ?? '')}
 								/>
-								<p class="mt-1.5 text-xs text-slate-500 dark:text-zinc-400">
-									Maksimal 2 MB. Pastikan kolom <strong>Pengguna/Password</strong> dan
-									<strong>Nama</strong> tersedia.
+								<p class="mt-1.5 text-xs text-slate-600 dark:text-zinc-400">
+									Maksimal 2 MB. Kolom wajib hanya <strong>Nama Lengkap</strong> dan
+									<strong>Username</strong> (atau NIK/NIP); kolom profil lainnya opsional.
 									{#if namaFileImport}
 										<span class="font-medium text-slate-900 dark:text-zinc-100">
 											Dipilih: <strong>{namaFileImport}</strong>
@@ -757,7 +834,7 @@
 										onchange={(event) =>
 											(perbaruiNamaImport = (event.currentTarget as HTMLInputElement).checked)}
 									/>
-									<span>Perbarui nama akun yang sudah ada</span>
+									<span>Perbarui profil dan data guru untuk akun yang sudah ada</span>
 								</label>
 							</div>
 						</div>
@@ -1016,6 +1093,246 @@
 		</div>
 		<div class="modal-backdrop bg-transparent">
 			<button type="button" onclick={() => (tambahTerbuka = false)}>close</button>
+		</div>
+	</dialog>
+{/if}
+
+{#if resetTarget}
+	<dialog class="modal bg-slate-950/45 backdrop-blur-[2px]" open onclose={tutupResetAkun}>
+		<div
+			class="modal-box max-w-md rounded-2xl border border-slate-200/80 bg-white p-5 text-slate-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+		>
+			<div class="mb-3 border-b border-slate-100 pb-3 dark:border-zinc-800">
+				<h3 class="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-zinc-100">
+					<Icon name="key" class="h-4 w-4 text-amber-600 dark:text-amber-400" />
+					Reset Akun Pengguna
+				</h3>
+				<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
+					<strong class="text-slate-800 dark:text-zinc-200">{resetTarget.nama}</strong>
+					(@{resetTarget.username})
+				</p>
+			</div>
+
+			<FormEnhance
+				action="?/resetAkun"
+				showToast={false}
+				onsuccess={handleSimpan}
+				onfailure={handleGagalHapus}
+			>
+				{#snippet children({ submitting })}
+					<input type="hidden" name="id" value={resetTarget?.id ?? ''} />
+					<div class="space-y-3.5 text-xs">
+						<div>
+							<span class="mb-1.5 block font-semibold text-slate-700 dark:text-zinc-300">
+								Kata sandi setelah direset
+							</span>
+							<div class="space-y-2">
+								<label
+									class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-800/50"
+								>
+									<input
+										type="radio"
+										name="mode"
+										value="username"
+										class="radio radio-xs"
+										checked={resetMode === 'username'}
+										onchange={() => (resetMode = 'username')}
+										disabled={submitting}
+									/>
+									<span>
+										Sama dengan username (<strong class="font-mono">{resetTarget?.username}</strong
+										>)
+									</span>
+								</label>
+								<label
+									class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-800/50"
+								>
+									<input
+										type="radio"
+										name="mode"
+										value="custom"
+										class="radio radio-xs"
+										checked={resetMode === 'custom'}
+										onchange={() => (resetMode = 'custom')}
+										disabled={submitting}
+									/>
+									<span>Atur kata sandi baru secara manual</span>
+								</label>
+							</div>
+							{#if resetMode === 'custom'}
+								<input
+									type="text"
+									name="password_baru"
+									bind:value={resetPasswordBaru}
+									required
+									disabled={submitting}
+									placeholder="Minimal 8 karakter (huruf dan angka)"
+									class="mt-2 h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+								/>
+							{/if}
+						</div>
+
+						<div
+							class="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 dark:border-zinc-800 dark:bg-zinc-800/40"
+						>
+							<input type="hidden" name="wajib_ganti" value={resetWajibGanti ? 'ya' : 'tidak'} />
+							<label class="flex cursor-pointer items-start gap-2">
+								<input
+									type="checkbox"
+									class="checkbox checkbox-xs mt-0.5"
+									bind:checked={resetWajibGanti}
+									disabled={submitting}
+								/>
+								<span class="text-slate-700 dark:text-zinc-300">
+									Wajib membuat kata sandi baru saat login berikutnya
+								</span>
+							</label>
+
+							<input type="hidden" name="reset_izin" value={resetIzinBawaan ? 'ya' : 'tidak'} />
+							<label class="flex cursor-pointer items-start gap-2">
+								<input
+									type="checkbox"
+									class="checkbox checkbox-xs mt-0.5"
+									bind:checked={resetIzinBawaan}
+									disabled={submitting}
+								/>
+								<span class="text-slate-700 dark:text-zinc-300">
+									Kembalikan hak akses (izin) ke bawaan peran
+								</span>
+							</label>
+						</div>
+
+						<p class="text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
+							Semua sesi login aktif pada akun ini akan langsung dikeluarkan.
+						</p>
+					</div>
+
+					<div
+						class="mt-5 flex items-center justify-end gap-2 border-t border-slate-200 pt-3 dark:border-zinc-800"
+					>
+						<button
+							type="button"
+							class="inline-flex h-9 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+							onclick={tutupResetAkun}
+							disabled={submitting}
+						>
+							Batal
+						</button>
+						<button
+							type="submit"
+							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
+							disabled={submitting || (resetMode === 'custom' && !resetPasswordBaru.trim())}
+						>
+							{#if submitting}
+								<span class="loading loading-spinner loading-xs"></span>
+								Mereset...
+							{:else}
+								<Icon name="key" class="h-3.5 w-3.5" />
+								Reset Akun
+							{/if}
+						</button>
+					</div>
+				{/snippet}
+			</FormEnhance>
+		</div>
+		<div class="modal-backdrop bg-transparent">
+			<button type="button" onclick={tutupResetAkun}>close</button>
+		</div>
+	</dialog>
+{/if}
+
+{#if resetMassalTerbuka}
+	<dialog
+		class="modal bg-slate-950/45 backdrop-blur-[2px]"
+		open
+		onclose={() => (resetMassalTerbuka = false)}
+	>
+		<div
+			class="modal-box max-w-md rounded-2xl border border-slate-200/80 bg-white p-5 text-slate-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+		>
+			<div class="mb-3 border-b border-slate-100 pb-3 dark:border-zinc-800">
+				<h3 class="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-zinc-100">
+					<Icon name="key" class="h-4 w-4 text-amber-600 dark:text-amber-400" />
+					Reset {terpilih.length} Akun Terpilih
+				</h3>
+				<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
+					Kata sandi setiap akun terpilih akan dikembalikan sama dengan username masing-masing dan
+					seluruh sesi aktifnya dikeluarkan.
+				</p>
+			</div>
+
+			<FormEnhance
+				action="?/resetMassal"
+				showToast={false}
+				onsuccess={handleSimpan}
+				onfailure={handleGagalHapus}
+			>
+				{#snippet children({ submitting })}
+					<input type="hidden" name="ids" value={JSON.stringify(terpilih)} />
+					<div
+						class="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-800/40"
+					>
+						<input
+							type="hidden"
+							name="wajib_ganti"
+							value={resetMassalWajibGanti ? 'ya' : 'tidak'}
+						/>
+						<label class="flex cursor-pointer items-start gap-2">
+							<input
+								type="checkbox"
+								class="checkbox checkbox-xs mt-0.5"
+								bind:checked={resetMassalWajibGanti}
+								disabled={submitting}
+							/>
+							<span class="text-slate-700 dark:text-zinc-300">
+								Wajib membuat kata sandi baru saat login berikutnya
+							</span>
+						</label>
+
+						<input type="hidden" name="reset_izin" value={resetMassalIzinBawaan ? 'ya' : 'tidak'} />
+						<label class="flex cursor-pointer items-start gap-2">
+							<input
+								type="checkbox"
+								class="checkbox checkbox-xs mt-0.5"
+								bind:checked={resetMassalIzinBawaan}
+								disabled={submitting}
+							/>
+							<span class="text-slate-700 dark:text-zinc-300">
+								Kembalikan hak akses (izin) ke bawaan peran
+							</span>
+						</label>
+					</div>
+
+					<div
+						class="mt-5 flex items-center justify-end gap-2 border-t border-slate-200 pt-3 dark:border-zinc-800"
+					>
+						<button
+							type="button"
+							class="inline-flex h-9 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+							onclick={() => (resetMassalTerbuka = false)}
+							disabled={submitting}
+						>
+							Batal
+						</button>
+						<button
+							type="submit"
+							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
+							disabled={submitting}
+						>
+							{#if submitting}
+								<span class="loading loading-spinner loading-xs"></span>
+								Mereset...
+							{:else}
+								<Icon name="key" class="h-3.5 w-3.5" />
+								Reset {terpilih.length} Akun
+							{/if}
+						</button>
+					</div>
+				{/snippet}
+			</FormEnhance>
+		</div>
+		<div class="modal-backdrop bg-transparent">
+			<button type="button" onclick={() => (resetMassalTerbuka = false)}>close</button>
 		</div>
 	</dialog>
 {/if}

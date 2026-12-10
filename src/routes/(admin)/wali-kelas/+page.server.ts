@@ -3,7 +3,7 @@ import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableKelas, tablePegawai, tableAuthUser } from '$lib/server/db/schema';
 import { and, asc, eq } from 'drizzle-orm';
 import { error, fail, redirect } from '@sveltejs/kit';
-import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { isAdminUser } from '../../pengguna/permissions';
 import type { Actions, PageServerLoad } from './$types';
 import { defaultPermissionsByType } from '../../pengguna/permissions';
@@ -80,26 +80,48 @@ export const actions: Actions = {
 		});
 		if (!pegawai) return fail(404, { fail: 'Pegawai tidak ditemukan di sekolah ini.' });
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const semesterId = academic.activeSemesterId;
+		if (!semesterId) {
+			return fail(400, { fail: 'Semester aktif belum diatur.' });
+		}
+
 		if (kelasId) {
 			const kelas = await db.query.tableKelas.findFirst({
 				columns: { id: true, nama: true },
-				where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+				where: and(
+					eq(tableKelas.id, kelasId),
+					eq(tableKelas.sekolahId, sekolahId),
+					eq(tableKelas.semesterId, semesterId)
+				)
 			});
-			if (!kelas) return fail(404, { fail: 'Kelas tidak ditemukan di sekolah ini.' });
+			if (!kelas) return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
 		}
 
 		const now = new Date().toISOString();
-		// Lepas penugasan lama agar satu guru hanya menjadi wali satu kelas.
+		// Lepas penugasan lama pada semester aktif agar satu guru hanya menjadi wali satu kelas per semester.
 		await db
 			.update(tableKelas)
 			.set({ waliKelasId: null, updatedAt: now })
-			.where(and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.waliKelasId, pegawaiId)));
+			.where(
+				and(
+					eq(tableKelas.sekolahId, sekolahId),
+					eq(tableKelas.semesterId, semesterId),
+					eq(tableKelas.waliKelasId, pegawaiId)
+				)
+			);
 
 		if (kelasId) {
 			await db
 				.update(tableKelas)
 				.set({ waliKelasId: pegawaiId, updatedAt: now })
-				.where(and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId)));
+				.where(
+					and(
+						eq(tableKelas.id, kelasId),
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, semesterId)
+					)
+				);
 
 			// Wali kelas otomatis mendapat izin template wali kelas.
 			const akun = await db.query.tableAuthUser.findFirst({
@@ -117,6 +139,8 @@ export const actions: Actions = {
 					.where(eq(tableAuthUser.id, akun.id));
 			}
 		}
+
+		invalidateAcademicCache(sekolahId);
 
 		return {
 			message: kelasId

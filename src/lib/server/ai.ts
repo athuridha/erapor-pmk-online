@@ -412,7 +412,7 @@ export async function generateTujuanPembelajaran(
 	return parseGeneratedTpPayload(text, input.teknikPenilaianOptions ?? []);
 }
 
-function resolveBaseUrl(baseUrl: string | null): string {
+export function resolveBaseUrl(baseUrl: string | null): string {
 	const url = (baseUrl ?? '').trim();
 	if (!url)
 		throw new Error('Base URL API belum dikonfigurasi. Silakan atur di halaman Pengaturan.');

@@ -1,6 +1,8 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { tableKelas, tableTasks } from '$lib/server/db/schema';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { json, type RequestHandler } from '@sveltejs/kit';
 import { isAdminUser } from '../../pengguna/permissions';
 
@@ -50,19 +52,72 @@ const parsePositiveInteger = (value: unknown) => {
 	return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 };
 
+async function getActiveSemesterKelasIds(sekolahId: number): Promise<number[]> {
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const rows = await db
+		.select({ id: tableKelas.id })
+		.from(tableKelas)
+		.where(
+			academic.activeSemesterId
+				? and(
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, academic.activeSemesterId)
+					)
+				: eq(tableKelas.sekolahId, sekolahId)
+		);
+	return rows.map((r) => r.id);
+}
+
+async function verifyActiveKelasAccess(
+	locals: App.Locals,
+	sekolahId: number,
+	kelasId: number
+): Promise<Response | null> {
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const kelas = await db.query.tableKelas.findFirst({
+		columns: { id: true },
+		where: academic.activeSemesterId
+			? and(
+					eq(tableKelas.id, kelasId),
+					eq(tableKelas.sekolahId, sekolahId),
+					eq(tableKelas.semesterId, academic.activeSemesterId)
+				)
+			: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+	});
+	if (!kelas) {
+		return json({ message: 'Kelas tidak ditemukan pada semester aktif.' }, { status: 404 });
+	}
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
+		return json({ message: 'Anda tidak memiliki akses ke kelas ini.' }, { status: 403 });
+	}
+	return null;
+}
+
 export const GET: RequestHandler = async ({ locals, url }) => {
 	const sekolahError = ensureSekolah(locals.sekolah);
 	if (sekolahError) return sekolahError;
+	const sekolahId = locals.sekolah!.id;
 
 	const kelasId = parsePositiveInteger(url.searchParams.get('kelasId'));
 	if (!kelasId && !isAdminUser(locals.user)) {
 		return json({ message: 'Kelas tidak valid.' }, { status: 400 });
 	}
 
+	if (kelasId) {
+		const kelasErr = await verifyActiveKelasAccess(locals, sekolahId, kelasId);
+		if (kelasErr) return kelasErr;
+	}
+
+	const activeKelasIds = kelasId ? [] : await getActiveSemesterKelasIds(sekolahId);
 	const tasks = await db.query.tableTasks.findMany({
 		where: kelasId
-			? and(eq(tableTasks.sekolahId, locals.sekolah!.id), eq(tableTasks.kelasId, kelasId))
-			: eq(tableTasks.sekolahId, locals.sekolah!.id),
+			? and(eq(tableTasks.sekolahId, sekolahId), eq(tableTasks.kelasId, kelasId))
+			: and(
+					eq(tableTasks.sekolahId, sekolahId),
+					activeKelasIds.length
+						? or(isNull(tableTasks.kelasId), inArray(tableTasks.kelasId, activeKelasIds))
+						: isNull(tableTasks.kelasId)
+				),
 		orderBy: [desc(tableTasks.createdAt), desc(tableTasks.id)]
 	});
 
@@ -72,6 +127,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 export const POST: RequestHandler = async ({ locals, request }) => {
 	const sekolahError = ensureSekolah(locals.sekolah);
 	if (sekolahError) return sekolahError;
+	const sekolahId = locals.sekolah!.id;
 
 	const { title, kelasId } = await parseBody(request);
 	const normalizedTitle = (title ?? '').trim();
@@ -86,14 +142,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 	}
 
 	if (normalizedKelasId) {
-		const kelas = await db.query.tableKelas.findFirst({
-			columns: { id: true },
-			where: and(eq(tableKelas.id, normalizedKelasId), eq(tableKelas.sekolahId, locals.sekolah!.id))
-		});
-
-		if (!kelas) {
-			return json({ message: 'Kelas tidak ditemukan.' }, { status: 404 });
-		}
+		const kelasErr = await verifyActiveKelasAccess(locals, sekolahId, normalizedKelasId);
+		if (kelasErr) return kelasErr;
 	}
 
 	const now = new Date().toISOString();
@@ -101,7 +151,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 	const [task] = await db
 		.insert(tableTasks)
 		.values({
-			sekolahId: locals.sekolah!.id,
+			sekolahId,
 			kelasId: normalizedKelasId,
 			title: normalizedTitle,
 			status: 'active',
@@ -115,6 +165,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 export const PATCH: RequestHandler = async ({ locals, request }) => {
 	const sekolahError = ensureSekolah(locals.sekolah);
 	if (sekolahError) return sekolahError;
+	const sekolahId = locals.sekolah!.id;
 
 	const { id, status, kelasId } = await parseBody(request);
 	const normalizedId = Number(id || 0);
@@ -125,18 +176,24 @@ export const PATCH: RequestHandler = async ({ locals, request }) => {
 		return json({ message: 'Data tugas tidak valid.' }, { status: 400 });
 	}
 
+	if (normalizedKelasId) {
+		const kelasErr = await verifyActiveKelasAccess(locals, sekolahId, normalizedKelasId);
+		if (kelasErr) return kelasErr;
+	}
+
+	const activeKelasIds = normalizedKelasId ? [] : await getActiveSemesterKelasIds(sekolahId);
+	const scopeCond = normalizedKelasId
+		? eq(tableTasks.kelasId, normalizedKelasId)
+		: activeKelasIds.length
+			? or(isNull(tableTasks.kelasId), inArray(tableTasks.kelasId, activeKelasIds))
+			: isNull(tableTasks.kelasId);
+
 	const now = new Date().toISOString();
 
 	const [task] = await db
 		.update(tableTasks)
 		.set({ status: normalizedStatus, updatedAt: now })
-		.where(
-			and(
-				eq(tableTasks.id, normalizedId),
-				eq(tableTasks.sekolahId, locals.sekolah!.id),
-				...(normalizedKelasId ? [eq(tableTasks.kelasId, normalizedKelasId)] : [])
-			)
-		)
+		.where(and(eq(tableTasks.id, normalizedId), eq(tableTasks.sekolahId, sekolahId), scopeCond))
 		.returning();
 
 	if (!task) {
@@ -149,6 +206,7 @@ export const PATCH: RequestHandler = async ({ locals, request }) => {
 export const DELETE: RequestHandler = async ({ locals, request }) => {
 	const sekolahError = ensureSekolah(locals.sekolah);
 	if (sekolahError) return sekolahError;
+	const sekolahId = locals.sekolah!.id;
 
 	const { id, scope, kelasId } = await parseBody(request);
 	const normalizedId = Number(id || 0);
@@ -158,21 +216,33 @@ export const DELETE: RequestHandler = async ({ locals, request }) => {
 		return json({ message: 'Kelas tidak valid.' }, { status: 400 });
 	}
 
-	const kelasConditions = normalizedKelasId ? [eq(tableTasks.kelasId, normalizedKelasId)] : [];
+	if (normalizedKelasId) {
+		const kelasErr = await verifyActiveKelasAccess(locals, sekolahId, normalizedKelasId);
+		if (kelasErr) return kelasErr;
+	}
+
+	const activeKelasIds = normalizedKelasId ? [] : await getActiveSemesterKelasIds(sekolahId);
+	const kelasConditions = normalizedKelasId
+		? [eq(tableTasks.kelasId, normalizedKelasId)]
+		: [
+				activeKelasIds.length
+					? or(isNull(tableTasks.kelasId), inArray(tableTasks.kelasId, activeKelasIds))
+					: isNull(tableTasks.kelasId)
+			];
 	let deleted: number;
 
 	try {
 		if (scope === 'all') {
 			const result = await db
 				.delete(tableTasks)
-				.where(and(eq(tableTasks.sekolahId, locals.sekolah!.id), ...kelasConditions));
+				.where(and(eq(tableTasks.sekolahId, sekolahId), ...kelasConditions));
 			deleted = result.rowsAffected ?? 0;
 		} else if (scope === 'completed') {
 			const result = await db
 				.delete(tableTasks)
 				.where(
 					and(
-						eq(tableTasks.sekolahId, locals.sekolah!.id),
+						eq(tableTasks.sekolahId, sekolahId),
 						...kelasConditions,
 						eq(tableTasks.status, 'completed')
 					)
@@ -184,7 +254,7 @@ export const DELETE: RequestHandler = async ({ locals, request }) => {
 				.where(
 					and(
 						eq(tableTasks.id, normalizedId),
-						eq(tableTasks.sekolahId, locals.sekolah!.id),
+						eq(tableTasks.sekolahId, sekolahId),
 						...kelasConditions
 					)
 				);

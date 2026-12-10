@@ -1,3 +1,6 @@
+import { and, eq } from 'drizzle-orm';
+import db from '$lib/server/db';
+import { tableKelas } from '$lib/server/db/schema';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
 import { kelasKontenSet, ownedKelasIdSet, resolveKelasKonten } from '$lib/server/kelas-akses';
 import {
@@ -66,10 +69,22 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		if (activeModul === 'wali_kelas') {
 			allowedSet = await ownedKelasIdSet(user);
 			if (allowedSet.size === 0 && user?.type === 'wali_kelas' && user.kelasId) {
-				allowedSet.add(Number(user.kelasId));
+				const fallbackKelas = await db.query.tableKelas.findFirst({
+					columns: { id: true },
+					where: semesterId
+						? and(
+								eq(tableKelas.id, Number(user.kelasId)),
+								eq(tableKelas.sekolahId, sekolahId),
+								eq(tableKelas.semesterId, semesterId)
+							)
+						: and(eq(tableKelas.id, Number(user.kelasId)), eq(tableKelas.sekolahId, sekolahId))
+				});
+				if (fallbackKelas) {
+					allowedSet.add(fallbackKelas.id);
+				}
 			}
 		} else {
-			allowedSet = await kelasKontenSet(user, sekolahId, null);
+			allowedSet = await kelasKontenSet(user, sekolahId, semesterId);
 		}
 	}
 	if (allowedSet && kelasAktif?.id) {
@@ -92,7 +107,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 			sekolahId,
 			paramKelasId,
 			kelasAktif ? { id: kelasAktif.id, nama: kelasAktif.nama, fase: kelasAktif.fase } : null,
-			null
+			semesterId
 		);
 		if (fallbackResolved) {
 			kelasDipilihMeta = daftarKelas.find((k) => k.id === fallbackResolved.id) ?? null;

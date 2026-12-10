@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { goto, invalidate } from '$app/navigation';
+	import { goto, invalidate, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
+	import TingkatJurusanKelasPicker from '$lib/components/tingkat-jurusan-kelas-picker.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import { buildPageNumbers, OPSI_BARIS_PER_HALAMAN } from '$lib/utils/pagination';
 	import { groupMapelForRapor } from '$lib/rapor-kelompok';
@@ -51,28 +52,8 @@
 	const isSmk = $derived((data as { isSmk?: boolean }).isSmk ?? false);
 	const scopeKelasIdsJson = $derived(JSON.stringify(selectedGroup?.kelasIds ?? []));
 
-	const tingkatTabs = $derived.by(() => {
-		const map = new Map<string, { label: string; order: number; groups: KelompokKelas[] }>();
-		for (const g of kelompokList) {
-			let entry = map.get(g.tingkatLabel);
-			if (!entry) {
-				entry = { label: g.tingkatLabel, order: g.tingkatOrder, groups: [] };
-				map.set(g.tingkatLabel, entry);
-			}
-			entry.groups.push(g);
-		}
-		return [...map.values()].sort((a, b) => a.order - b.order);
-	});
-
 	const activeTingkatLabel = $derived(
-		selectedGroupKey === 'semua'
-			? null
-			: (selectedGroup?.tingkatLabel ?? tingkatTabs[0]?.label ?? null)
-	);
-	const jurusanInActiveTingkat = $derived(
-		activeTingkatLabel
-			? (tingkatTabs.find((t) => t.label === activeTingkatLabel)?.groups ?? [])
-			: []
+		selectedGroupKey === 'semua' ? null : (selectedGroup?.tingkatLabel ?? null)
 	);
 
 	async function selectKelompok(key: string) {
@@ -82,11 +63,6 @@
 		params.set('kelompok', key);
 		params.delete('page');
 		await goto(`${page.url.pathname}?${params.toString()}`, { keepFocus: true });
-	}
-
-	async function selectTingkat(tingkatLabel: string) {
-		const match = kelompokList.find((g) => g.tingkatLabel === tingkatLabel);
-		if (match) await selectKelompok(match.key);
 	}
 
 	const groupedMapelSections = $derived.by(() => {
@@ -164,6 +140,8 @@
 	}
 
 	let mapelKelasTerpilih = $state<number[]>([]);
+	let showMapelKelasGrid = $state(false);
+	let cariMapelKelas = $state('');
 
 	/**
 	 * FormEnhance menyimpan status validitas internal dan hanya memperbaruinya
@@ -181,6 +159,8 @@
 	function bukaTambah() {
 		barisEdit = null;
 		localKelompokRapor = '';
+		showMapelKelasGrid = false;
+		cariMapelKelas = '';
 		if (entitas?.key === 'mata_pelajaran' && selectedGroup?.kelasIds?.length) {
 			mapelKelasTerpilih = [...selectedGroup.kelasIds];
 		} else {
@@ -193,6 +173,8 @@
 	function bukaUbah(row: Record<string, string | number | null>) {
 		barisEdit = row;
 		localKelompokRapor = String(row.kelompok_rapor ?? '');
+		showMapelKelasGrid = false;
+		cariMapelKelas = '';
 		if (entitas?.key === 'mata_pelajaran') {
 			let parsedIds: number[] = [];
 			try {
@@ -271,10 +253,25 @@
 
 	async function handleSimpan({ data: hasil }: { data?: Record<string, unknown> }) {
 		await invalidate('app:master-data');
+		if (entitas?.key === 'semester' || entitas?.key === 'tahun_ajaran') {
+			await invalidateAll();
+		}
 		tutupForm();
 		bulkTerbuka = false;
 		toast({
 			message: typeof hasil?.message === 'string' ? hasil.message : 'Tersimpan',
+			type: 'success'
+		});
+	}
+
+	async function handleAktifkan({ data: hasil }: { data?: Record<string, unknown> }) {
+		await invalidate('app:master-data');
+		await invalidateAll();
+		toast({
+			message:
+				typeof hasil?.message === 'string'
+					? hasil.message
+					: 'Status aktif sekolah berhasil diperbarui.',
 			type: 'success'
 		});
 	}
@@ -325,7 +322,7 @@
 		<div class="flex items-start justify-between gap-3 max-sm:flex-col sm:flex-row">
 			<div>
 				<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-					{entitas?.judul ?? 'Master Data'}
+					{entitas?.judul ?? 'Data Sekolah'}
 				</h1>
 				{#if entitas?.key === 'mata_pelajaran' && selectedGroup}
 					<p class="mt-0.5 block text-xs text-slate-600 dark:text-zinc-400">
@@ -414,59 +411,14 @@
 		</div>
 
 		{#if entitas?.key === 'mata_pelajaran' && kelompokList.length > 0}
-			<div class="mt-3 space-y-2">
-				<div class="flex flex-wrap items-center gap-2">
-					<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tingkat:</span>
-					<div class="flex flex-wrap gap-1.5">
-						{#each tingkatTabs as t (t.label)}
-							<button
-								type="button"
-								class="inline-flex h-8 items-center rounded-xl border px-3 text-xs font-semibold transition-colors {activeTingkatLabel ===
-								t.label
-									? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-									: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
-								onclick={() => selectTingkat(t.label)}
-							>
-								Kelas {t.label}
-							</button>
-						{/each}
-						<button
-							type="button"
-							class="inline-flex h-8 items-center rounded-xl border px-3 text-xs font-semibold transition-colors {selectedGroupKey ===
-							'semua'
-								? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-								: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
-							onclick={() => selectKelompok('semua')}
-						>
-							Semua Kelas
-						</button>
-					</div>
-				</div>
-
-				{#if jurusanInActiveTingkat.length > 0}
-					<div class="flex flex-wrap items-center gap-2">
-						<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Jurusan:</span>
-						<div class="flex flex-wrap gap-1.5">
-							{#each jurusanInActiveTingkat as g (g.key)}
-								<button
-									type="button"
-									title={g.jurusanNama ?? undefined}
-									class="inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors {selectedGroupKey ===
-									g.key
-										? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
-										: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
-									onclick={() => selectKelompok(g.key)}
-								>
-									<span>{g.jurusan ?? 'Umum'}</span>
-									<span class="text-[11px] font-normal opacity-75">
-										({g.kelasNames.join(', ')})
-									</span>
-								</button>
-							{/each}
-						</div>
-					</div>
-				{/if}
-			</div>
+			<TingkatJurusanKelasPicker
+				{kelompokList}
+				{selectedGroupKey}
+				{activeTingkatLabel}
+				includeSemua
+				showKelasNamesInJurusan
+				onSelectGroup={(key) => void selectKelompok(key)}
+			/>
 		{/if}
 	</div>
 
@@ -592,7 +544,7 @@
 							>
 						{/each}
 						{#if !ringkas}
-							<th class="px-3 py-2.5 text-center" style="width: 150px;">Aksi</th>
+							<th class="px-3 py-2.5 text-center" style="min-width: 195px;">Aksi</th>
 						{/if}
 					</tr>
 				</thead>
@@ -636,6 +588,15 @@
 									{/if}
 									{#if kolom.key === 'kelompok_rapor' && !row[kolom.key]}
 										<span class="text-slate-400 italic dark:text-zinc-500">Ikuti Jenis</span>
+									{:else if kolom.key === 'is_aktif'}
+										{@const aktif = row[kolom.key] === 'Ya'}
+										<span
+											class="inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold {aktif
+												? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
+												: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'}"
+										>
+											{aktif ? 'Aktif' : 'Nonaktif'}
+										</span>
 									{:else}
 										{formatNilai(kolom.key, row[kolom.key])}
 									{/if}
@@ -675,6 +636,45 @@
 												{/snippet}
 											</FormEnhance>
 										{:else}
+											{#if entitas?.key === 'semester' || entitas?.key === 'tahun_ajaran'}
+												{@const currentStatus = row.is_aktif === 'Ya' ? 'aktif' : 'nonaktif'}
+												<FormEnhance
+													action="?/aktifkan"
+													showToast={false}
+													onsuccess={handleAktifkan}
+													onfailure={handleGagalSimpan}
+												>
+													{#snippet children({ submitting })}
+														<input type="hidden" name="id" value={row.id} />
+														<div class="relative inline-flex items-center">
+															<select
+																name="status"
+																aria-label={`Status aktif ${String(row.nama ?? entitas.judul)}`}
+																value={currentStatus}
+																disabled={submitting}
+																onchange={(e) => {
+																	if (e.currentTarget.value !== currentStatus) {
+																		e.currentTarget.form?.requestSubmit();
+																	}
+																}}
+																class="h-8 cursor-pointer appearance-none rounded-lg border pr-7 pl-2.5 text-xs font-semibold transition-colors focus:border-blue-600 focus:outline-none disabled:cursor-wait disabled:opacity-50 dark:focus:border-blue-400 {currentStatus ===
+																'aktif'
+																	? 'border-emerald-600/50 bg-emerald-50 text-emerald-900 dark:border-emerald-700/70 dark:bg-emerald-950/50 dark:text-emerald-200'
+																	: 'border-[#7e8b9b] bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800'}"
+															>
+																<option value="aktif">Aktif</option>
+																<option value="nonaktif">Nonaktif</option>
+															</select>
+															<span
+																aria-hidden="true"
+																class="pointer-events-none absolute right-2 flex items-center text-slate-500 dark:text-zinc-400"
+															>
+																<Icon name="down" class="h-3.5 w-3.5" />
+															</span>
+														</div>
+													{/snippet}
+												</FormEnhance>
+											{/if}
 											{#if entitas?.key === 'ekstrakurikuler'}
 												<button
 													type="button"
@@ -884,113 +884,153 @@
 								{:else if field.tipe === 'relasi'}
 									{#if entitas.key === 'mata_pelajaran' && field.key === 'kelas_id'}
 										{@const semuaOpsiKelas = relasi[field.relasi ?? 'kelas'] ?? []}
+										{@const kelasFilterQuery = cariMapelKelas.trim().toLowerCase()}
+										{@const opsiKelasTersaring = kelasFilterQuery
+											? semuaOpsiKelas.filter((k) =>
+													k.label.toLowerCase().includes(kelasFilterQuery)
+												)
+											: semuaOpsiKelas}
 										<div
 											class="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-800/40"
 										>
-											<div
-												class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-zinc-700"
-											>
-												<label class="flex cursor-pointer items-center gap-2 text-xs font-semibold">
-													<input
-														type="checkbox"
-														name="semua_kelas"
-														value="1"
-														class="checkbox checkbox-xs checkbox-primary"
-														checked={semuaOpsiKelas.length > 0 &&
-															mapelKelasTerpilih.length === semuaOpsiKelas.length}
-														onchange={(e) => {
-															if ((e.currentTarget as HTMLInputElement).checked) {
-																mapelKelasTerpilih = semuaOpsiKelas.map((k) => Number(k.value));
-															} else {
-																mapelKelasTerpilih = [];
-															}
+											{#each mapelKelasTerpilih as kid (kid)}
+												<input type="hidden" name="kelas_ids" value={kid} />
+											{/each}
+
+											<div class="flex flex-wrap items-center gap-1.5">
+												{#if selectedGroup && selectedGroup.kelasIds.length > 0}
+													{@const isGroupExact =
+														mapelKelasTerpilih.length === selectedGroup.kelasIds.length &&
+														selectedGroup.kelasIds.every((id) => mapelKelasTerpilih.includes(id))}
+													<button
+														type="button"
+														class="inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {isGroupExact
+															? 'border-blue-600 bg-blue-600 text-white'
+															: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+														onclick={() => {
+															mapelKelasTerpilih = [...selectedGroup.kelasIds];
+															sinkronValiditasForm();
 														}}
+													>
+														Kelompok {selectedGroup.label} ({selectedGroup.kelasIds.length})
+													</button>
+												{/if}
+												<button
+													type="button"
+													class="inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {semuaOpsiKelas.length >
+														0 && mapelKelasTerpilih.length === semuaOpsiKelas.length
+														? 'border-blue-600 bg-blue-600 text-white'
+														: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+													onclick={() => {
+														mapelKelasTerpilih = semuaOpsiKelas.map((k) => Number(k.value));
+														sinkronValiditasForm();
+													}}
+												>
+													Semua Kelas ({semuaOpsiKelas.length})
+												</button>
+												<button
+													type="button"
+													class="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+													onclick={() => (showMapelKelasGrid = !showMapelKelasGrid)}
+												>
+													<span
+														>{showMapelKelasGrid
+															? 'Tutup Pilihan Manual'
+															: 'Pilih Kelas Manual'}</span
+													>
+													<Icon
+														name="down"
+														class="h-3.5 w-3.5 transition-transform {showMapelKelasGrid
+															? 'rotate-180'
+															: ''}"
 													/>
-													<span>Pilih Semua Kelas ({semuaOpsiKelas.length} kelas)</span>
-												</label>
-												<div class="flex items-center gap-2">
-													<button
-														type="button"
-														class="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
-														onclick={() => {
-															mapelKelasTerpilih = semuaOpsiKelas.map((k) => Number(k.value));
-															sinkronValiditasForm();
-														}}
-													>
-														Pilih Semua
-													</button>
-													<button
-														type="button"
-														class="text-xs font-semibold text-red-600 hover:underline dark:text-red-400"
-														onclick={() => {
-															mapelKelasTerpilih = [];
-															sinkronValiditasForm();
-														}}
-													>
-														Kosongkan
-													</button>
-												</div>
+												</button>
 											</div>
 
-											<!-- Pilih Cepat Kelompok Tingkat & Jurusan -->
-											{#if kelompokList.length > 0}
-												<div class="flex flex-wrap items-center gap-1.5">
-													<span class="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-														Kelompok:
-													</span>
-													{#each kelompokList as grp (grp.key)}
-														{@const isGrpActive =
-															grp.kelasIds.length > 0 &&
-															grp.kelasIds.every((id) => mapelKelasTerpilih.includes(id))}
+											{#if showMapelKelasGrid}
+												<div class="space-y-2 border-t border-slate-200 pt-2 dark:border-zinc-700">
+													<div class="flex flex-wrap items-center justify-between gap-2">
+														<input
+															type="search"
+															bind:value={cariMapelKelas}
+															placeholder="Cari nama kelas..."
+															class="h-8 w-full max-w-xs rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
+														/>
 														<button
 															type="button"
-															title={grp.jurusanNama ?? undefined}
-															class="rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors {isGrpActive
-																? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
-																: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+															class="text-xs font-semibold text-red-700 hover:underline dark:text-red-400"
 															onclick={() => {
-																mapelKelasTerpilih = [...grp.kelasIds];
+																mapelKelasTerpilih = [];
 																sinkronValiditasForm();
 															}}
 														>
-															{grp.tingkatLabel}
-															{grp.jurusan ?? 'Umum'} ({grp.kelasIds.length})
+															Kosongkan semua
 														</button>
-													{/each}
+													</div>
+
+													{#if kelompokList.length > 0}
+														<div class="flex flex-wrap items-center gap-1.5">
+															<span
+																class="text-[11px] font-medium text-slate-600 dark:text-zinc-400"
+															>
+																Kelompok:
+															</span>
+															{#each kelompokList as grp (grp.key)}
+																{@const isGrpActive =
+																	grp.kelasIds.length > 0 &&
+																	grp.kelasIds.every((id) => mapelKelasTerpilih.includes(id))}
+																<button
+																	type="button"
+																	title={grp.jurusanNama ?? undefined}
+																	class="rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors {isGrpActive
+																		? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
+																		: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+																	onclick={() => {
+																		mapelKelasTerpilih = [...grp.kelasIds];
+																		sinkronValiditasForm();
+																	}}
+																>
+																	{grp.tingkatLabel}
+																	{grp.jurusan ?? 'Umum'} ({grp.kelasIds.length})
+																</button>
+															{/each}
+														</div>
+													{/if}
+
+													<div
+														class="grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-4 dark:border-zinc-700 dark:bg-zinc-900"
+													>
+														{#each opsiKelasTersaring as k (k.value)}
+															<label
+																class="flex cursor-pointer items-center gap-1.5 rounded-md p-1.5 text-xs transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800"
+															>
+																<input
+																	type="checkbox"
+																	class="checkbox checkbox-xs"
+																	checked={mapelKelasTerpilih.includes(Number(k.value))}
+																	onchange={(e) => {
+																		const val = Number(k.value);
+																		if ((e.currentTarget as HTMLInputElement).checked) {
+																			mapelKelasTerpilih = [
+																				...new Set([...mapelKelasTerpilih, val])
+																			];
+																		} else {
+																			mapelKelasTerpilih = mapelKelasTerpilih.filter(
+																				(id) => id !== val
+																			);
+																		}
+																		sinkronValiditasForm();
+																	}}
+																/>
+																<span class="truncate">{k.label}</span>
+															</label>
+														{/each}
+													</div>
 												</div>
 											{/if}
 
-											<!-- Daftar Pilihan Kelas Selalu Ditampilkan -->
-											<div
-												class="grid max-h-48 grid-cols-2 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-4 dark:border-zinc-700 dark:bg-zinc-900"
-											>
-												{#each semuaOpsiKelas as k (k.value)}
-													<label
-														class="flex cursor-pointer items-center gap-1.5 rounded-md p-1.5 text-xs transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800"
-													>
-														<input
-															type="checkbox"
-															name="kelas_ids"
-															value={k.value}
-															class="checkbox checkbox-xs"
-															checked={mapelKelasTerpilih.includes(Number(k.value))}
-															onchange={(e) => {
-																const val = Number(k.value);
-																if ((e.currentTarget as HTMLInputElement).checked) {
-																	mapelKelasTerpilih = [...mapelKelasTerpilih, val];
-																} else {
-																	mapelKelasTerpilih = mapelKelasTerpilih.filter(
-																		(id) => id !== val
-																	);
-																}
-															}}
-														/>
-														<span class="truncate">{k.label}</span>
-													</label>
-												{/each}
-											</div>
 											<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-												<span class="text-slate-600 tabular-nums dark:text-zinc-400">
+												<span class="text-slate-700 tabular-nums dark:text-zinc-300">
 													Terpilih: <strong class="text-slate-900 dark:text-zinc-100"
 														>{mapelKelasTerpilih.length}</strong
 													>
@@ -998,20 +1038,20 @@
 												</span>
 												{#if semuaOpsiKelas.length > 0 && mapelKelasTerpilih.length === semuaOpsiKelas.length}
 													<span
-														class="inline-flex items-center rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+														class="inline-flex items-center rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
 													>
 														Semua Kelas Terpilih
 													</span>
 												{:else if mapelKelasTerpilih.length === 0}
 													{#if barisEdit}
 														<span
-															class="inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+															class="inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-300"
 														>
 															Tanpa kelas: simpan untuk melepas mapel dari semua kelas
 														</span>
 													{:else}
 														<span
-															class="inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+															class="inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-300"
 														>
 															Pilih minimal 1 kelas tujuan
 														</span>
@@ -1019,10 +1059,9 @@
 												{/if}
 											</div>
 											{#if barisEdit}
-												<p class="text-[11px] text-slate-500 dark:text-zinc-400">
+												<p class="text-[11px] text-slate-600 dark:text-zinc-400">
 													Menghapus centang semua kelas lalu menekan Simpan akan melepas mapel ini
-													dari seluruh kelas. Baris mapel dihapus; bila kelas tersebut sudah punya
-													nilai/relasi, penyimpanan dibatalkan dengan rincian alasannya.
+													dari seluruh kelas bila belum memiliki nilai/relasi.
 												</p>
 											{/if}
 										</div>

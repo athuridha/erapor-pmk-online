@@ -4,6 +4,7 @@
 // Dengan begitu hasil pratinjau dan hasil simpan tidak mungkin berbeda aturan.
 
 import db from '$lib/server/db/index.js';
+import { queryInChunks } from '$lib/server/db/chunk';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	tableAlamat,
@@ -69,7 +70,26 @@ export function kePratinjau(rencana: Rencana): Pratinjau {
 
 const KOSONG = 'Belum diisi';
 
-type PegawaiAda = { id: number; nama: string; nuptk: string | null; sekolahId: number | null };
+type PegawaiAda = {
+	id: number;
+	nama: string;
+	nik: string | null;
+	nuptk: string | null;
+	jenisKelamin: 'L' | 'P' | null;
+	tempatLahir: string | null;
+	tanggalLahir: string | null;
+	alamat: string | null;
+	noHp: string | null;
+	email: string | null;
+	statusKepegawaian: string | null;
+	jabatan: string | null;
+	pangkatGolongan: string | null;
+	statusAktif: string | null;
+	tanggalMulaiTugas: string | null;
+	pendidikanTerakhir: string | null;
+	programStudi: string | null;
+	sekolahId: number | null;
+};
 type KelasAda = {
 	id: number;
 	nama: string;
@@ -118,7 +138,21 @@ export async function susunRencana(
 			id: tablePegawai.id,
 			nama: tablePegawai.nama,
 			nip: tablePegawai.nip,
+			nik: tablePegawai.nik,
 			nuptk: tablePegawai.nuptk,
+			jenisKelamin: tablePegawai.jenisKelamin,
+			tempatLahir: tablePegawai.tempatLahir,
+			tanggalLahir: tablePegawai.tanggalLahir,
+			alamat: tablePegawai.alamat,
+			noHp: tablePegawai.noHp,
+			email: tablePegawai.email,
+			statusKepegawaian: tablePegawai.statusKepegawaian,
+			jabatan: tablePegawai.jabatan,
+			pangkatGolongan: tablePegawai.pangkatGolongan,
+			statusAktif: tablePegawai.statusAktif,
+			tanggalMulaiTugas: tablePegawai.tanggalMulaiTugas,
+			pendidikanTerakhir: tablePegawai.pendidikanTerakhir,
+			programStudi: tablePegawai.programStudi,
 			sekolahId: tablePegawai.sekolahId
 		})
 		.from(tablePegawai)
@@ -128,7 +162,26 @@ export async function susunRencana(
 	for (const p of pegawaiRows) {
 		const kunci = normalKolom(p.nip);
 		if (kunci && !pegawaiByNip.has(kunci)) {
-			pegawaiByNip.set(kunci, { id: p.id, nama: p.nama, nuptk: p.nuptk, sekolahId: p.sekolahId });
+			pegawaiByNip.set(kunci, {
+				id: p.id,
+				nama: p.nama,
+				nik: p.nik,
+				nuptk: p.nuptk,
+				jenisKelamin: p.jenisKelamin,
+				tempatLahir: p.tempatLahir,
+				tanggalLahir: p.tanggalLahir,
+				alamat: p.alamat,
+				noHp: p.noHp,
+				email: p.email,
+				statusKepegawaian: p.statusKepegawaian,
+				jabatan: p.jabatan,
+				pangkatGolongan: p.pangkatGolongan,
+				statusAktif: p.statusAktif,
+				tanggalMulaiTugas: p.tanggalMulaiTugas,
+				pendidikanTerakhir: p.pendidikanTerakhir,
+				programStudi: p.programStudi,
+				sekolahId: p.sekolahId
+			});
 		}
 	}
 
@@ -204,18 +257,20 @@ export async function susunRencana(
 
 	const kelasIds = kelasRows.map((k) => k.id);
 	const mapelRows = kelasIds.length
-		? await db
-				.select({
-					id: tableMataPelajaran.id,
-					kelasId: tableMataPelajaran.kelasId,
-					nama: tableMataPelajaran.nama,
-					kode: tableMataPelajaran.kode,
-					kkm: tableMataPelajaran.kkm,
-					jenis: tableMataPelajaran.jenis,
-					pengampuId: tableMataPelajaran.pengampuId
-				})
-				.from(tableMataPelajaran)
-				.where(inArray(tableMataPelajaran.kelasId, kelasIds))
+		? await queryInChunks(kelasIds, (part) =>
+				db
+					.select({
+						id: tableMataPelajaran.id,
+						kelasId: tableMataPelajaran.kelasId,
+						nama: tableMataPelajaran.nama,
+						kode: tableMataPelajaran.kode,
+						kkm: tableMataPelajaran.kkm,
+						jenis: tableMataPelajaran.jenis,
+						pengampuId: tableMataPelajaran.pengampuId
+					})
+					.from(tableMataPelajaran)
+					.where(inArray(tableMataPelajaran.kelasId, part))
+			)
 		: [];
 
 	const mapelByKunci = new Map<string, MapelAda>();
@@ -226,16 +281,18 @@ export async function susunRencana(
 	// Alamat murid ikut dibandingkan supaya baris yang benar-benar sama ditandai "tetap".
 	const alamatIds = muridRows.map((m) => m.alamatId).filter((id): id is number => id != null);
 	const alamatRows = alamatIds.length
-		? await db
-				.select({
-					id: tableAlamat.id,
-					jalan: tableAlamat.jalan,
-					desa: tableAlamat.desa,
-					kecamatan: tableAlamat.kecamatan,
-					kabupaten: tableAlamat.kabupaten
-				})
-				.from(tableAlamat)
-				.where(inArray(tableAlamat.id, alamatIds))
+		? await queryInChunks(alamatIds, (part) =>
+				db
+					.select({
+						id: tableAlamat.id,
+						jalan: tableAlamat.jalan,
+						desa: tableAlamat.desa,
+						kecamatan: tableAlamat.kecamatan,
+						kabupaten: tableAlamat.kabupaten
+					})
+					.from(tableAlamat)
+					.where(inArray(tableAlamat.id, part))
+			)
 		: [];
 	const alamatById = new Map(alamatRows.map((a) => [a.id, a]));
 
@@ -243,10 +300,12 @@ export async function susunRencana(
 		.flatMap((m) => [m.ayahId, m.ibuId])
 		.filter((id): id is number => id != null);
 	const waliRows = waliIds.length
-		? await db
-				.select({ id: tableWaliMurid.id, nama: tableWaliMurid.nama })
-				.from(tableWaliMurid)
-				.where(inArray(tableWaliMurid.id, waliIds))
+		? await queryInChunks(waliIds, (part) =>
+				db
+					.select({ id: tableWaliMurid.id, nama: tableWaliMurid.nama })
+					.from(tableWaliMurid)
+					.where(inArray(tableWaliMurid.id, part))
+			)
 		: [];
 	const waliById = new Map(waliRows.map((w) => [w.id, w]));
 
@@ -300,24 +359,102 @@ export async function susunRencana(
 					baris.push(gagal(sheet.key, no, `${nip} · ${nama}`, 'NIP ganda di berkas ini.'));
 					continue;
 				}
+				const nik = (nilai.nik ?? '').trim() || null;
+				if (nik && !/^\d{16}$/.test(nik)) {
+					baris.push(gagal(sheet.key, no, `${nip} · ${nama}`, 'NIK harus 16 digit angka.'));
+					continue;
+				}
 				const nuptk = (nilai.nuptk ?? '').trim() || null;
+				const jenisKelamin = (nilai.jenis_kelamin ?? '').trim()
+					? keJenisKelamin(nilai.jenis_kelamin)
+					: null;
+				const tempatLahir = (nilai.tempat_lahir ?? '').trim() || null;
+				const tanggalLahir = (nilai.tanggal_lahir ?? '').trim()
+					? (keTanggalIso(nilai.tanggal_lahir) ?? nilai.tanggal_lahir.trim())
+					: null;
+				const alamat = (nilai.alamat ?? '').trim() || null;
+				const noHp = (nilai.no_hp ?? '').trim() || null;
+				const email = (nilai.email ?? '').trim() || null;
+				const statusKepegawaian = (nilai.status_kepegawaian ?? '').trim() || null;
+				const jabatan = (nilai.jabatan ?? '').trim() || null;
+				const pangkatGolongan = (nilai.pangkat_golongan ?? '').trim() || null;
+				const statusAktifRaw = (nilai.status_aktif ?? '').trim().toLowerCase();
+				const statusAktif =
+					statusAktifRaw === 'nonaktif' || statusAktifRaw === 'tidak aktif'
+						? 'nonaktif'
+						: statusAktifRaw === 'aktif'
+							? 'aktif'
+							: null;
+				const tanggalMulaiTugas = (nilai.tanggal_mulai_tugas ?? '').trim()
+					? (keTanggalIso(nilai.tanggal_mulai_tugas) ?? nilai.tanggal_mulai_tugas.trim())
+					: null;
+				const pendidikanTerakhir = (nilai.pendidikan_terakhir ?? '').trim() || null;
+				const programStudi = (nilai.program_studi ?? '').trim() || null;
+
 				const ada = pegawaiByNip.get(normalKolom(nip));
 				const kunci = `${nip} · ${nama}`;
 
 				if (!ada) {
+					const detailRingkas = [
+						nik ? `NIK ${nik}` : '',
+						nuptk ? `NUPTK ${nuptk}` : '',
+						jabatan ?? ''
+					]
+						.filter(Boolean)
+						.join(' · ');
 					baris.push({
 						sheet: 'guru',
 						no,
 						kunci,
 						aksi: 'baru',
-						ringkas: nuptk ? `NUPTK ${nuptk}` : 'tanpa NUPTK',
+						ringkas: detailRingkas || 'pegawai baru',
 						jalankan: async (tx) => {
 							const insert = await tx
 								.insert(tablePegawai)
-								.values({ nama, nip, nuptk, sekolahId, createdAt: now(), updatedAt: now() })
+								.values({
+									nama,
+									nip,
+									nik,
+									nuptk,
+									jenisKelamin,
+									tempatLahir,
+									tanggalLahir,
+									alamat,
+									noHp,
+									email,
+									statusKepegawaian,
+									jabatan,
+									pangkatGolongan,
+									statusAktif: statusAktif ?? 'aktif',
+									tanggalMulaiTugas,
+									pendidikanTerakhir,
+									programStudi,
+									sekolahId,
+									createdAt: now(),
+									updatedAt: now()
+								})
 								.returning({ id: tablePegawai.id });
 							const idBaru = insert[0]?.id ?? 0;
-							pegawaiByNip.set(normalKolom(nip), { id: idBaru, nama, nuptk, sekolahId });
+							pegawaiByNip.set(normalKolom(nip), {
+								id: idBaru,
+								nama,
+								nik,
+								nuptk,
+								jenisKelamin,
+								tempatLahir,
+								tanggalLahir,
+								alamat,
+								noHp,
+								email,
+								statusKepegawaian,
+								jabatan,
+								pangkatGolongan,
+								statusAktif: statusAktif ?? 'aktif',
+								tanggalMulaiTugas,
+								pendidikanTerakhir,
+								programStudi,
+								sekolahId
+							});
 							nipPegawaiBaru.set(normalKolom(nip), idBaru);
 						}
 					});
@@ -325,8 +462,74 @@ export async function susunRencana(
 				}
 
 				const ubah: string[] = [];
-				if (ada.nama !== nama) ubah.push('nama');
-				if ((ada.nuptk ?? '') !== (nuptk ?? '')) ubah.push('NUPTK');
+				const patch: Partial<typeof tablePegawai.$inferInsert> = {
+					sekolahId,
+					updatedAt: now()
+				};
+				if (ada.nama !== nama) {
+					ubah.push('nama');
+					patch.nama = nama;
+				}
+				if (nik && ada.nik !== nik) {
+					ubah.push('NIK');
+					patch.nik = nik;
+				}
+				if (nuptk && ada.nuptk !== nuptk) {
+					ubah.push('NUPTK');
+					patch.nuptk = nuptk;
+				}
+				if (jenisKelamin && ada.jenisKelamin !== jenisKelamin) {
+					ubah.push('JK');
+					patch.jenisKelamin = jenisKelamin;
+				}
+				if (tempatLahir && ada.tempatLahir !== tempatLahir) {
+					ubah.push('tempat lahir');
+					patch.tempatLahir = tempatLahir;
+				}
+				if (tanggalLahir && ada.tanggalLahir !== tanggalLahir) {
+					ubah.push('tanggal lahir');
+					patch.tanggalLahir = tanggalLahir;
+				}
+				if (alamat && ada.alamat !== alamat) {
+					ubah.push('alamat');
+					patch.alamat = alamat;
+				}
+				if (noHp && ada.noHp !== noHp) {
+					ubah.push('no HP');
+					patch.noHp = noHp;
+				}
+				if (email && ada.email !== email) {
+					ubah.push('email');
+					patch.email = email;
+				}
+				if (statusKepegawaian && ada.statusKepegawaian !== statusKepegawaian) {
+					ubah.push('kepegawaian');
+					patch.statusKepegawaian = statusKepegawaian;
+				}
+				if (jabatan && ada.jabatan !== jabatan) {
+					ubah.push('jabatan');
+					patch.jabatan = jabatan;
+				}
+				if (pangkatGolongan && ada.pangkatGolongan !== pangkatGolongan) {
+					ubah.push('golongan');
+					patch.pangkatGolongan = pangkatGolongan;
+				}
+				if (statusAktif && ada.statusAktif !== statusAktif) {
+					ubah.push('status aktif');
+					patch.statusAktif = statusAktif;
+				}
+				if (tanggalMulaiTugas && ada.tanggalMulaiTugas !== tanggalMulaiTugas) {
+					ubah.push('TMT');
+					patch.tanggalMulaiTugas = tanggalMulaiTugas;
+				}
+				if (pendidikanTerakhir && ada.pendidikanTerakhir !== pendidikanTerakhir) {
+					ubah.push('pendidikan');
+					patch.pendidikanTerakhir = pendidikanTerakhir;
+				}
+				if (programStudi && ada.programStudi !== programStudi) {
+					ubah.push('prodi');
+					patch.programStudi = programStudi;
+				}
 				if (ada.sekolahId == null) ubah.push('sekolah');
 				if (!ubah.length) {
 					baris.push({ sheet: 'guru', no, kunci, aksi: 'tetap', ringkas: 'tidak ada perubahan' });
@@ -339,11 +542,28 @@ export async function susunRencana(
 					aksi: 'ubah',
 					ringkas: `ubah: ${ubah.join(', ')}`,
 					jalankan: async (tx) => {
-						await tx
-							.update(tablePegawai)
-							.set({ nama, nuptk, sekolahId, updatedAt: now() })
-							.where(eq(tablePegawai.id, ada.id));
-						pegawaiByNip.set(normalKolom(nip), { id: ada.id, nama, nuptk, sekolahId });
+						await tx.update(tablePegawai).set(patch).where(eq(tablePegawai.id, ada.id));
+						pegawaiByNip.set(normalKolom(nip), {
+							...ada,
+							nama: patch.nama ?? ada.nama,
+							nik: patch.nik ?? ada.nik,
+							nuptk: patch.nuptk ?? ada.nuptk,
+							jenisKelamin:
+								(patch.jenisKelamin as 'L' | 'P' | null | undefined) ?? ada.jenisKelamin,
+							tempatLahir: patch.tempatLahir ?? ada.tempatLahir,
+							tanggalLahir: patch.tanggalLahir ?? ada.tanggalLahir,
+							alamat: patch.alamat ?? ada.alamat,
+							noHp: patch.noHp ?? ada.noHp,
+							email: patch.email ?? ada.email,
+							statusKepegawaian: patch.statusKepegawaian ?? ada.statusKepegawaian,
+							jabatan: patch.jabatan ?? ada.jabatan,
+							pangkatGolongan: patch.pangkatGolongan ?? ada.pangkatGolongan,
+							statusAktif: patch.statusAktif ?? ada.statusAktif,
+							tanggalMulaiTugas: patch.tanggalMulaiTugas ?? ada.tanggalMulaiTugas,
+							pendidikanTerakhir: patch.pendidikanTerakhir ?? ada.pendidikanTerakhir,
+							programStudi: patch.programStudi ?? ada.programStudi,
+							sekolahId
+						});
 					}
 				});
 				continue;

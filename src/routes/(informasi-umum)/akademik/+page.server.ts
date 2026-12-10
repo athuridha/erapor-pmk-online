@@ -1,11 +1,18 @@
 import db from '$lib/server/db';
 import type { AcademicContext } from '$lib/server/db/academic';
-import { resolveSekolahAcademicContext, invalidateAcademicCache } from '$lib/server/db/academic';
+import {
+	activateSchoolSemester,
+	activateSchoolTahunAjaran,
+	invalidateAcademicCache,
+	resolveSekolahAcademicContext
+} from '$lib/server/db/academic';
+import { copySemesterRoster, ensureSemesterRosterSynced } from '$lib/server/semester-roster';
 import { backfillJurusanDariKelas, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensurePresensiSettingsSchema } from '$lib/server/db/ensure-presensi-settings';
 import { parseHariSekolahCustom } from '$lib/hari-sekolah';
 import {
 	tableAlamat,
+	tableJadwalPelajaran,
 	tableKelas,
 	tableKelasPresensi,
 	tableMurid,
@@ -23,10 +30,10 @@ import {
 	type KelasPresensiConfig
 } from '$lib/server/absen/hari-efektif';
 import { cookieNames, unflattenFormData } from '$lib/utils';
-import { chunk, insertInChunks, queryInChunks } from '$lib/server/db/chunk';
+import { chunk, queryInChunks } from '$lib/server/db/chunk';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 import { error, fail } from '@sveltejs/kit';
-import { isFullAdmin, isKepalaSekolahUser } from '../../pengguna/permissions';
+import { isAdminUser, isFullAdmin, isKepalaSekolahUser } from '../../pengguna/permissions';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -73,6 +80,13 @@ function ensureJenisKelamin(value: unknown): 'L' | 'P' {
 	return str === 'P' ? 'P' : 'L';
 }
 
+class ImportValidationError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'ImportValidationError';
+	}
+}
+
 async function importKelasDanMuridFromExcel(
 	file: File,
 	opts: {
@@ -83,13 +97,18 @@ async function importKelasDanMuridFromExcel(
 	}
 ) {
 	if (!opts.tahunAjaranId || !opts.semesterId) {
-		throw fail(400, { fail: 'Pilih tahun ajaran dan semester sebelum mengimpor data.' });
+		throw new ImportValidationError('Pilih tahun ajaran dan semester sebelum mengimpor data.');
 	}
 	const buffer = await file.arrayBuffer();
-	const rows = await readBufferToAoA(buffer as ArrayBuffer);
+	let rows: (string | number)[][];
+	try {
+		rows = await readBufferToAoA(buffer as ArrayBuffer);
+	} catch {
+		throw new ImportValidationError('File Excel tidak valid atau rusak.');
+	}
 
 	if (!Array.isArray(rows) || rows.length === 0) {
-		throw fail(400, { fail: 'Sheet pertama pada file tidak ditemukan.' });
+		throw new ImportValidationError('Sheet pertama pada file tidak ditemukan.');
 	}
 
 	const headerIndex = rows.findIndex(
@@ -100,7 +119,7 @@ async function importKelasDanMuridFromExcel(
 	);
 
 	if (headerIndex === -1) {
-		throw fail(400, { fail: 'Header kolom tidak ditemukan pada file.' });
+		throw new ImportValidationError('Header kolom tidak ditemukan pada file.');
 	}
 
 	const header = rows[headerIndex].map((cell) => normalize(cell));
@@ -136,7 +155,7 @@ async function importKelasDanMuridFromExcel(
 	const idxNipd = findColumnIndex('NIPD', 'NIS', 'Nomor Induk', 'No Induk');
 	const idxRombel = findColumnByPredicate((canonical) => canonical.startsWith('rombel'));
 	if (idxNama === undefined || idxNipd === undefined || idxRombel === undefined) {
-		throw fail(400, { fail: 'Kolom Nama, NIPD/NIS, atau Rombel tidak lengkap.' });
+		throw new ImportValidationError('Kolom Nama, NIPD/NIS, atau Rombel tidak lengkap.');
 	}
 
 	const idxNisn = findColumnIndex('NISN');
@@ -369,7 +388,7 @@ async function importKelasDanMuridFromExcel(
 	};
 
 	if (!students.length) {
-		throw fail(400, { fail: 'Tidak ada baris data valid pada file.' });
+		throw new ImportValidationError('Tidak ada baris data valid pada file.');
 	}
 
 	const rombelNames = Array.from(rombelMap.values());
@@ -528,171 +547,32 @@ async function copyKelasDanMuridDariGanjilKeGenap(opts: {
 	sourceSemester: SemesterRow;
 	targetSemester: SemesterRow;
 }): Promise<CopySummary> {
-	const timestamp = new Date().toISOString();
+	const summary = await db.transaction((tx) =>
+		copySemesterRoster(tx, {
+			sekolahId: opts.sekolahId,
+			sourceSemesterId: opts.sourceSemester.id,
+			targetSemesterId: opts.targetSemester.id,
+			targetTahunAjaranId: opts.targetSemester.tahunAjaranId,
+			syncExistingKelasMetadata: true,
+			includeMurid: true,
+			includeMapel: true
+		})
+	);
+	invalidateAcademicCache(opts.sekolahId);
+	return {
+		insertedKelas: summary.insertedKelas,
+		updatedKelas: summary.updatedKelas,
+		insertedMurid: summary.insertedMurid,
+		skippedMurid: summary.skippedMurid,
+		totalSourceMurid: summary.totalSourceMurid,
+		totalSourceKelas: summary.totalSourceKelas
+	};
+}
 
-	return db.transaction(async (tx) => {
-		const sourceKelas = await tx.query.tableKelas.findMany({
-			where: and(
-				eq(tableKelas.sekolahId, opts.sekolahId),
-				eq(tableKelas.semesterId, opts.sourceSemester.id)
-			),
-			columns: {
-				id: true,
-				nama: true,
-				fase: true,
-				jurusanId: true,
-				waliKelasId: true
-			}
-		});
-
-		if (!sourceKelas.length) {
-			return {
-				insertedKelas: 0,
-				updatedKelas: 0,
-				updatedMurid: 0,
-				insertedMurid: 0,
-				skippedMurid: 0,
-				totalSourceMurid: 0,
-				totalSourceKelas: 0
-			};
-		}
-
-		const targetKelas = await tx.query.tableKelas.findMany({
-			where: and(
-				eq(tableKelas.sekolahId, opts.sekolahId),
-				eq(tableKelas.semesterId, opts.targetSemester.id)
-			),
-			columns: {
-				id: true,
-				nama: true,
-				fase: true,
-				jurusanId: true,
-				waliKelasId: true
-			}
-		});
-
-		const targetByName = new Map<string, (typeof targetKelas)[number]>();
-		for (const kelas of targetKelas) {
-			targetByName.set(kelas.nama.toLowerCase(), kelas);
-		}
-
-		const sourceToTarget = new Map<number, number>();
-		let insertedKelas = 0;
-		let updatedKelas = 0;
-
-		for (const kelas of sourceKelas) {
-			const key = kelas.nama.toLowerCase();
-			const existing = targetByName.get(key);
-			if (existing) {
-				const needsUpdate =
-					(existing.fase ?? '') !== (kelas.fase ?? '') ||
-					(existing.jurusanId ?? null) !== (kelas.jurusanId ?? null) ||
-					(existing.waliKelasId ?? null) !== (kelas.waliKelasId ?? null);
-				if (needsUpdate) {
-					await tx
-						.update(tableKelas)
-						.set({
-							fase: kelas.fase,
-							jurusanId: kelas.jurusanId,
-							waliKelasId: kelas.waliKelasId,
-							updatedAt: timestamp
-						})
-						.where(eq(tableKelas.id, existing.id));
-					updatedKelas += 1;
-				}
-				sourceToTarget.set(kelas.id, existing.id);
-				continue;
-			}
-
-			const [inserted] = await tx
-				.insert(tableKelas)
-				.values({
-					nama: kelas.nama,
-					fase: kelas.fase,
-					jurusanId: kelas.jurusanId,
-					waliKelasId: kelas.waliKelasId,
-					sekolahId: opts.sekolahId,
-					tahunAjaranId: opts.targetSemester.tahunAjaranId,
-					semesterId: opts.targetSemester.id,
-					updatedAt: timestamp
-				})
-				.returning({ id: tableKelas.id });
-
-			if (inserted) {
-				sourceToTarget.set(kelas.id, inserted.id);
-				insertedKelas += 1;
-			}
-		}
-
-		let insertedMurid = 0;
-		let skippedMurid = 0;
-		let totalSourceMurid = 0;
-
-		for (const [sourceId, targetId] of sourceToTarget) {
-			const sourceMuridList = await tx.query.tableMurid.findMany({
-				where: and(
-					eq(tableMurid.sekolahId, opts.sekolahId),
-					eq(tableMurid.semesterId, opts.sourceSemester.id),
-					eq(tableMurid.kelasId, sourceId)
-				)
-			});
-			totalSourceMurid += sourceMuridList.length;
-			if (!sourceMuridList.length) continue;
-
-			const existingTargetMurid = await tx.query.tableMurid.findMany({
-				where: and(
-					eq(tableMurid.sekolahId, opts.sekolahId),
-					eq(tableMurid.semesterId, opts.targetSemester.id),
-					eq(tableMurid.kelasId, targetId)
-				),
-				columns: { nis: true }
-			});
-
-			const existingNis = new Set(existingTargetMurid.map((row) => row.nis));
-			const values: (typeof tableMurid.$inferInsert)[] = [];
-
-			for (const murid of sourceMuridList) {
-				if (existingNis.has(murid.nis)) {
-					skippedMurid += 1;
-					continue;
-				}
-				existingNis.add(murid.nis);
-				values.push({
-					sekolahId: opts.sekolahId,
-					kelasId: targetId,
-					semesterId: opts.targetSemester.id,
-					nama: murid.nama,
-					nis: murid.nis,
-					nisn: murid.nisn,
-					tempatLahir: murid.tempatLahir,
-					tanggalLahir: murid.tanggalLahir,
-					jenisKelamin: murid.jenisKelamin,
-					agama: murid.agama,
-					pendidikanSebelumnya: murid.pendidikanSebelumnya,
-					tanggalMasuk: murid.tanggalMasuk,
-					alamatId: murid.alamatId,
-					ibuId: murid.ibuId,
-					ayahId: murid.ayahId,
-					waliId: murid.waliId,
-					updatedAt: timestamp
-				});
-			}
-
-			if (values.length) {
-				await insertInChunks(values, 18, (part) => tx.insert(tableMurid).values(part));
-				insertedMurid += values.length;
-			}
-		}
-
-		return {
-			insertedKelas,
-			updatedKelas,
-			insertedMurid,
-			skippedMurid,
-			totalSourceMurid,
-			totalSourceKelas: sourceKelas.length
-		};
-	});
+function canManageAkademikUser(user: App.Locals['user'] | null | undefined): boolean {
+	if (!user) return false;
+	const permissions = (user as { permissions?: string[] }).permissions ?? [];
+	return isAdminUser(user) || permissions.includes('informasi_umum_akademik');
 }
 
 export const load: PageServerLoad = async ({ locals, depends }) => {
@@ -707,6 +587,8 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 	let tahunAjaranList: Array<TahunAjaranRow & { semester: SemesterRow[] }> = [];
 	let activeTahunAjaranId: number | null = null;
 	let activeSemesterId: number | null = null;
+	let defaultTahunAjaranId: number | null = null;
+	let defaultSemesterId: number | null = null;
 	let tanggalBagiRaport: AcademicContext['tanggalBagiRaport'] = {};
 	let tanggalMasuk: AcademicContext['tanggalMasuk'] = {};
 
@@ -719,8 +601,15 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 	]);
 
 	if (academicContext) {
-		({ tahunAjaranList, activeTahunAjaranId, activeSemesterId, tanggalBagiRaport, tanggalMasuk } =
-			academicContext);
+		({
+			tahunAjaranList,
+			activeTahunAjaranId,
+			activeSemesterId,
+			defaultTahunAjaranId,
+			defaultSemesterId,
+			tanggalBagiRaport,
+			tanggalMasuk
+		} = academicContext);
 	}
 
 	let presensiSettingsList: (typeof tablePresensiSettings.$inferSelect)[] = [];
@@ -753,6 +642,8 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 		tahunAjaranList,
 		activeTahunAjaranId,
 		activeSemesterId,
+		defaultTahunAjaranId,
+		defaultSemesterId,
 		tanggalBagiRaport,
 		tanggalMasuk,
 		presensiSettingsList,
@@ -813,7 +704,12 @@ export const actions: Actions = {
 			console.warn('[akademik.switch] failed to persist sekolahId to user record', err);
 		}
 
-		const context = await resolveSekolahAcademicContext(sekolah.id);
+		const context = await resolveSekolahAcademicContext(sekolah.id, null);
+		cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
+		const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+		if (!(currentKelasCookie === 'semua' && isAdminUser(locals.user))) {
+			cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+		}
 
 		return {
 			message: `Sekolah aktif: ${sekolah.nama}`,
@@ -821,7 +717,10 @@ export const actions: Actions = {
 			...context
 		};
 	},
-	save: async ({ request, locals }) => {
+	save: async ({ request, locals, cookies }) => {
+		if (!canManageAkademikUser(locals.user)) {
+			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah pengaturan akademik.' });
+		}
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu' });
@@ -881,57 +780,26 @@ export const actions: Actions = {
 				return fail(400, { fail: 'Pilih tahun ajaran dan semester sebelum mengimpor data.' });
 			}
 
-			const { message } = await importKelasDanMuridFromExcel(fileField, {
-				sekolahId,
-				tahunAjaranId: resolvedTahunAjaranId,
-				semesterId: resolvedSemesterId,
-				kabupatenFallback: locals.sekolah?.alamat?.kabupaten ?? undefined
-			});
-			importMessage = message;
+			try {
+				const { message } = await importKelasDanMuridFromExcel(fileField, {
+					sekolahId,
+					tahunAjaranId: resolvedTahunAjaranId,
+					semesterId: resolvedSemesterId,
+					kabupatenFallback: locals.sekolah?.alamat?.kabupaten ?? undefined
+				});
+				importMessage = message;
+			} catch (err) {
+				if (err instanceof ImportValidationError) {
+					return fail(400, { fail: err.message });
+				}
+				throw err;
+			}
 		}
 
 		if (semesterRecord) {
-			const semesterRow = semesterRecord;
-			await db.transaction(async (tx) => {
-				await tx
-					.update(tableTahunAjaran)
-					.set({ isAktif: false })
-					.where(eq(tableTahunAjaran.sekolahId, sekolahId));
-				await tx
-					.update(tableTahunAjaran)
-					.set({ isAktif: true })
-					.where(eq(tableTahunAjaran.id, semesterRow.tahunAjaranId));
-				await tx
-					.update(tableSemester)
-					.set({ isAktif: false })
-					.where(eq(tableSemester.tahunAjaranId, semesterRow.tahunAjaranId));
-				await tx
-					.update(tableSemester)
-					.set({ isAktif: true })
-					.where(eq(tableSemester.id, semesterRow.id));
-			});
+			await activateSchoolSemester(sekolahId, semesterRecord.id);
 		} else if (tahunAjaranRecord) {
-			const tahunRow = tahunAjaranRecord;
-			await db.transaction(async (tx) => {
-				await tx
-					.update(tableTahunAjaran)
-					.set({ isAktif: false })
-					.where(eq(tableTahunAjaran.sekolahId, sekolahId));
-				await tx
-					.update(tableTahunAjaran)
-					.set({ isAktif: true })
-					.where(eq(tableTahunAjaran.id, tahunRow.id));
-
-				if (!tahunRow.semester.some((item) => item.isAktif)) {
-					const ganjil = tahunRow.semester.find((item) => item.tipe === 'ganjil');
-					if (ganjil) {
-						await tx
-							.update(tableSemester)
-							.set({ isAktif: true })
-							.where(eq(tableSemester.id, ganjil.id));
-					}
-				}
-			});
+			await activateSchoolTahunAjaran(sekolahId, tahunAjaranRecord.id);
 		}
 
 		const form = unflattenFormData<{
@@ -969,7 +837,26 @@ export const actions: Actions = {
 		}
 
 		invalidateAcademicCache(sekolahId);
-		const context = await resolveSekolahAcademicContext(sekolahId);
+		const targetPreferred = semesterRecord
+			? semesterRecord.id
+			: tahunAjaranRecord
+				? null
+				: undefined;
+		const context = await resolveSekolahAcademicContext(sekolahId, targetPreferred);
+		if ((semesterRecord || tahunAjaranRecord) && context.activeSemesterId) {
+			const secure = locals.requestIsSecure ?? false;
+			cookies.set(cookieNames.ACTIVE_SEMESTER_ID, String(context.activeSemesterId), {
+				path: '/',
+				maxAge: 31536000,
+				sameSite: 'lax',
+				httpOnly: false,
+				secure
+			});
+			const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+			if (!(currentKelasCookie === 'semua' && isAdminUser(locals.user))) {
+				cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+			}
+		}
 
 		return {
 			message: importMessage ? `Pengaturan tersimpan. ${importMessage}` : 'Pengaturan tersimpan',
@@ -978,6 +865,9 @@ export const actions: Actions = {
 		};
 	},
 	'copy-semester': async ({ request, locals }) => {
+		if (!canManageAkademikUser(locals.user)) {
+			return fail(403, { fail: 'Anda tidak memiliki izin untuk menyalin semester.' });
+		}
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu' });
@@ -1077,7 +967,10 @@ export const actions: Actions = {
 			...context
 		};
 	},
-	'set-tahun-ajaran': async ({ request, locals }) => {
+	'set-tahun-ajaran': async ({ request, locals, cookies }) => {
+		if (!canManageAkademikUser(locals.user)) {
+			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah tahun ajaran aktif.' });
+		}
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu' });
@@ -1089,40 +982,41 @@ export const actions: Actions = {
 			return fail(400, { fail: 'Tahun ajaran tidak valid' });
 		}
 
-		const tahunAjaran = await db.query.tableTahunAjaran.findFirst({
-			where: and(eq(tableTahunAjaran.id, tahunAjaranId), eq(tableTahunAjaran.sekolahId, sekolahId)),
-			with: { semester: true }
-		});
-
-		if (!tahunAjaran) {
+		const activated = await activateSchoolTahunAjaran(sekolahId, tahunAjaranId);
+		if (!activated) {
 			return fail(404, { fail: 'Data tahun ajaran tidak ditemukan' });
 		}
+		if (activated.semester?.id) {
+			await ensureSemesterRosterSynced(sekolahId, activated.semester.id);
+		}
 
-		await db.transaction(async (tx) => {
-			await tx
-				.update(tableTahunAjaran)
-				.set({ isAktif: false })
-				.where(eq(tableTahunAjaran.sekolahId, sekolahId));
-			await tx
-				.update(tableTahunAjaran)
-				.set({ isAktif: true })
-				.where(eq(tableTahunAjaran.id, tahunAjaranId));
-
-			if (!tahunAjaran.semester.some((item) => item.isAktif)) {
-				const ganjil = tahunAjaran.semester.find((item) => item.tipe === 'ganjil');
-				if (ganjil) {
-					await tx
-						.update(tableSemester)
-						.set({ isAktif: true })
-						.where(eq(tableSemester.id, ganjil.id));
-				}
-			}
-		});
-
-		invalidateAcademicCache(sekolahId);
-		return { message: 'Tahun ajaran aktif diperbarui' };
+		const context = await resolveSekolahAcademicContext(sekolahId, null);
+		const secure = locals.requestIsSecure ?? false;
+		if (context.activeSemesterId) {
+			cookies.set(cookieNames.ACTIVE_SEMESTER_ID, String(context.activeSemesterId), {
+				path: '/',
+				maxAge: 31536000,
+				sameSite: 'lax',
+				httpOnly: false,
+				secure
+			});
+		} else {
+			cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
+		}
+		const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+		if (!(currentKelasCookie === 'semua' && isAdminUser(locals.user))) {
+			cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+		}
+		return {
+			message: 'Tahun ajaran aktif diperbarui',
+			activeSekolahId: sekolahId,
+			...context
+		};
 	},
-	'set-semester': async ({ request, locals }) => {
+	'set-semester': async ({ request, locals, cookies }) => {
+		if (!canManageAkademikUser(locals.user)) {
+			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah semester aktif.' });
+		}
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu' });
@@ -1134,37 +1028,35 @@ export const actions: Actions = {
 			return fail(400, { fail: 'Semester tidak valid' });
 		}
 
-		const semester = await db.query.tableSemester.findFirst({
-			where: eq(tableSemester.id, semesterId),
-			with: {
-				tahunAjaran: true
-			}
-		});
-
-		if (!semester || semester.tahunAjaran.sekolahId !== sekolahId) {
+		const activated = await activateSchoolSemester(sekolahId, semesterId);
+		if (!activated) {
 			return fail(404, { fail: 'Data semester tidak ditemukan' });
 		}
+		await ensureSemesterRosterSynced(sekolahId, activated.semester.id);
 
-		await db.transaction(async (tx) => {
-			await tx
-				.update(tableTahunAjaran)
-				.set({ isAktif: false })
-				.where(eq(tableTahunAjaran.sekolahId, sekolahId));
-			await tx
-				.update(tableTahunAjaran)
-				.set({ isAktif: true })
-				.where(eq(tableTahunAjaran.id, semester.tahunAjaranId));
-			await tx
-				.update(tableSemester)
-				.set({ isAktif: false })
-				.where(eq(tableSemester.tahunAjaranId, semester.tahunAjaranId));
-			await tx.update(tableSemester).set({ isAktif: true }).where(eq(tableSemester.id, semesterId));
+		const context = await resolveSekolahAcademicContext(sekolahId, activated.semester.id);
+		const secure = locals.requestIsSecure ?? false;
+		cookies.set(cookieNames.ACTIVE_SEMESTER_ID, String(activated.semester.id), {
+			path: '/',
+			maxAge: 31536000,
+			sameSite: 'lax',
+			httpOnly: false,
+			secure
 		});
-
-		invalidateAcademicCache(sekolahId);
-		return { message: 'Semester aktif diperbarui' };
+		const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+		if (!(currentKelasCookie === 'semua' && isAdminUser(locals.user))) {
+			cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+		}
+		return {
+			message: `Semester aktif sekolah ditetapkan ke ${activated.tahunAjaran.nama} · ${activated.semester.nama}.`,
+			activeSekolahId: sekolahId,
+			...context
+		};
 	},
 	'update-rapor': async ({ request, locals }) => {
+		if (!canManageAkademikUser(locals.user)) {
+			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah tanggal rapor.' });
+		}
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu' });
@@ -1314,12 +1206,35 @@ export const actions: Actions = {
 		}
 
 		if (jenisPresensiEnum === 'tiap_mapel') {
-			const jadwalCount = await db.$client.execute({
-				sql: `SELECT COUNT(*) as cnt FROM jadwal_pelajaran WHERE sekolah_id = ?`,
-				args: [sekolahId]
-			});
-			const row = (jadwalCount.rows as unknown as Array<{ cnt: number }>)[0];
-			if (!row || Number(row.cnt) === 0) {
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = academic.activeSemesterId;
+			const activeSemesterKelas = activeSemesterId
+				? await db.query.tableKelas.findMany({
+						columns: { id: true },
+						where: and(
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, activeSemesterId)
+						)
+					})
+				: [];
+			const activeSemesterKelasIds = activeSemesterKelas.map((k) => k.id);
+			let hasJadwal = false;
+			if (activeSemesterKelasIds.length > 0) {
+				const jadwalRows = await queryInChunks(activeSemesterKelasIds, (part) =>
+					db
+						.select({ id: tableJadwalPelajaran.id })
+						.from(tableJadwalPelajaran)
+						.where(
+							and(
+								eq(tableJadwalPelajaran.sekolahId, sekolahId),
+								inArray(tableJadwalPelajaran.kelasId, part)
+							)
+						)
+						.limit(1)
+				);
+				hasJadwal = jadwalRows.length > 0;
+			}
+			if (!hasJadwal) {
 				return fail(400, {
 					fail: 'Jadwal pelajaran harus diisi terlebih dahulu agar dapat menggunakan presensi tiap mapel'
 				});

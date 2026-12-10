@@ -1,5 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableAsesmenKokurikuler,
 	tableKelas,
@@ -12,6 +13,7 @@ import { profilPelajarPancasilaDimensionLabelByKey } from '$lib/statics';
 import { and, eq } from 'drizzle-orm';
 import { json } from '@sveltejs/kit';
 import { isAuthorizedUser } from '../../../pengguna/permissions';
+import { excelCellText, loadExcelWorkbook, normalizeNameKey } from '$lib/server/excel-helpers';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
 	try {
@@ -37,9 +39,17 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			return json({ success: false, message: 'ID tidak valid' }, { status: 400 });
 		}
 
+		const activeSemesterId =
+			locals.activeSemesterId ??
+			(await resolveSekolahAcademicContext(locals.sekolah.id)).activeSemesterId;
+
 		const kelas = await db.query.tableKelas.findFirst({
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, locals.sekolah.id)),
-			columns: { id: true }
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, locals.sekolah.id),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			),
+			columns: { id: true, semesterId: true }
 		});
 		if (!kelas) {
 			return json({ success: false, message: 'Kelas tidak ditemukan' }, { status: 404 });
@@ -64,25 +74,19 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			(key) => profilPelajarPancasilaDimensionLabelByKey[key] ?? key
 		);
 
-		const arrayBuffer = await file.arrayBuffer();
-		const exceljsMod = await import('exceljs');
-		const ExcelJSImport = (exceljsMod.default ?? exceljsMod) as unknown as {
-			Workbook: { new (): unknown };
-		};
-		const workbook = new ExcelJSImport.Workbook() as {
-			xlsx: { load: (buf: Buffer) => Promise<void> };
-			worksheets: unknown[];
-		};
-		await workbook.xlsx.load(Buffer.from(arrayBuffer));
+		const loaded = await loadExcelWorkbook(file);
+		if (!loaded.ok) {
+			return json({ success: false, message: loaded.error }, { status: loaded.status });
+		}
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const worksheet: any = workbook.worksheets?.[0];
+		const worksheet: any = loaded.sheet;
 
 		if (!worksheet) {
 			return json({ success: false, message: 'File Excel tidak valid' }, { status: 400 });
 		}
 
 		// Validate file name matches selected kokurikuler (Row 1)
-		const fileTujuan = worksheet.getCell(1, 1).value?.toString().trim();
+		const fileTujuan = excelCellText(worksheet.getCell(1, 1).value);
 		if (fileTujuan && fileTujuan !== kokurikuler.tujuan) {
 			return json(
 				{
@@ -97,7 +101,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const headerRow = worksheet.getRow(3);
 		const headers: string[] = [];
 		headerRow?.eachCell((cell: { value: unknown }) => {
-			headers.push(String(cell.value ?? ''));
+			headers.push(excelCellText(cell.value));
 		});
 
 		if (headers.length < 2) {
@@ -126,10 +130,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		// Get all murid to find by name
 		const allMurid = await db.query.tableMurid.findMany({
 			columns: { id: true, nama: true },
-			where: eq(tableMurid.kelasId, kelasId)
+			where: and(eq(tableMurid.kelasId, kelasId), eq(tableMurid.semesterId, kelas.semesterId))
 		});
 
-		const muridByName = new Map(allMurid.map((m) => [m.nama.trim().toLowerCase(), m.id]));
+		const muridByName = new Map(allMurid.map((m) => [normalizeNameKey(m.nama), m.id]));
 
 		let importedCount = 0;
 		let skippedCount = 0;
@@ -146,20 +150,20 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		worksheet.eachRow((row: any, rowNumber: number) => {
 			if (rowNumber <= 3) return;
 
-			const muridNama = row.getCell(2).value?.toString().trim();
+			const muridNama = excelCellText(row.getCell(2).value);
 			if (!muridNama) {
 				skippedCount++;
 				return;
 			}
 
-			const muridId = muridByName.get(muridNama.toLowerCase());
+			const muridId = muridByName.get(normalizeNameKey(muridNama));
 			if (!muridId) {
 				skippedCount++;
 				return;
 			}
 
 			for (const [col, dimensiKey] of colToDimensiMap) {
-				const kategoriRaw = row.getCell(col).value?.toString().trim().toLowerCase() ?? '';
+				const kategoriRaw = excelCellText(row.getCell(col).value).toLowerCase();
 				if (!kategoriRaw) continue;
 
 				let kategori: string;

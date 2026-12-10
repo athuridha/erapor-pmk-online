@@ -973,16 +973,20 @@ export const tableAsesmenEkstrakurikuler = sqliteTable(
 	]
 );
 
-export const tableKokurikuler = sqliteTable('kokurikuler', {
-	id: int().primaryKey({ autoIncrement: true }),
-	kelasId: int()
-		.references(() => tableKelas.id)
-		.notNull(),
-	kode: text().notNull().unique(),
-	dimensi: text({ mode: 'json' }).$type<string[]>().notNull(),
-	tujuan: text().notNull(),
-	...audit
-});
+export const tableKokurikuler = sqliteTable(
+	'kokurikuler',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		kelasId: int()
+			.references(() => tableKelas.id)
+			.notNull(),
+		kode: text().notNull(),
+		dimensi: text({ mode: 'json' }).$type<string[]>().notNull(),
+		tujuan: text().notNull(),
+		...audit
+	},
+	(table) => [uniqueIndex('kokurikuler_kelas_kode_unique').on(table.kelasId, table.kode)]
+);
 
 export const tableEkstrakurikulerRelations = relations(tableEkstrakurikuler, ({ one, many }) => ({
 	kelas: one(tableKelas, {
@@ -2049,4 +2053,127 @@ export const tableKelasPresensiRelations = relations(tableKelasPresensi, ({ one 
 		references: [tableSekolah.id]
 	}),
 	kelas: one(tableKelas, { fields: [tableKelasPresensi.kelasId], references: [tableKelas.id] })
+}));
+
+/**
+ * Rekap nilai per murid per semester — hasil hitungan yang disimpan, bukan
+ * dihitung ulang setiap halaman rekap/cetak dibuka.
+ *
+ * Sebelumnya halaman rekap menyapu seluruh `asesmen_sumatif` satu kelas (plus
+ * riwayat semester lain) untuk menghitung rata-rata dan peringkat setiap kali
+ * dibuka; dengan Cloudflare D1 yang menagih baris ter-scan, itu jadi pemakan
+ * jatah utama. Tabel ini membuat pembacaan rekap jatuh ke satu baris per siswa.
+ *
+ * Baris ditulis ulang saat nilai/absensi berubah (`refreshRekapMurid`), dan
+ * ditandai `stale` bila ada perubahan yang belum sempat dihitung.
+ */
+export const tableRekapMurid = sqliteTable(
+	'rekap_murid',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		muridId: int()
+			.references(() => tableMurid.id, { onDelete: 'cascade' })
+			.notNull(),
+		kelasId: int()
+			.references(() => tableKelas.id, { onDelete: 'cascade' })
+			.notNull(),
+		semesterId: int()
+			.references(() => tableSemester.id, { onDelete: 'cascade' })
+			.notNull(),
+		/** Jumlah mapel yang punya nilai untuk murid ini. */
+		mapelDinilai: int().notNull().default(0),
+		/** Jumlah mapel relevan (setelah varian agama/PKS dipilih). */
+		mapelRelevan: int().notNull().default(0),
+		/** Rata-rata nilai akhir mapel relevan. */
+		nilaiRataRata: real(),
+		/** Peringkat dalam kelas; 0 = belum dihitung. */
+		peringkat: int().notNull().default(0),
+		/** Kehadiran rekap (dari isian manual atau agregat harian). */
+		sakit: int().notNull().default(0),
+		izin: int().notNull().default(0),
+		alfa: int().notNull().default(0),
+		hadir: int().notNull().default(0),
+		punyaPresensi: int({ mode: 'boolean' }).notNull().default(false),
+		/** Pertemuan/hari belajar pada rentang rapor (penyebut persentase). */
+		totalHariBelajar: int().notNull().default(0),
+		/** 1 bila nilai berubah setelah baris ini ditulis dan belum dihitung ulang. */
+		stale: int({ mode: 'boolean' }).notNull().default(false),
+		dihitungPada: text(),
+		...audit
+	},
+	(table) => [
+		uniqueIndex('rekap_murid_murid_semester_idx').on(table.muridId, table.semesterId),
+		index('rekap_murid_kelas_semester_idx').on(table.kelasId, table.semesterId),
+		index('rekap_murid_sekolah_idx').on(table.sekolahId)
+	]
+);
+
+export const tableRekapMuridRelations = relations(tableRekapMurid, ({ one }) => ({
+	sekolah: one(tableSekolah, {
+		fields: [tableRekapMurid.sekolahId],
+		references: [tableSekolah.id]
+	}),
+	murid: one(tableMurid, { fields: [tableRekapMurid.muridId], references: [tableMurid.id] }),
+	kelas: one(tableKelas, { fields: [tableRekapMurid.kelasId], references: [tableKelas.id] }),
+	semester: one(tableSemester, {
+		fields: [tableRekapMurid.semesterId],
+		references: [tableSemester.id]
+	})
+}));
+
+/**
+ * Ringkasan per kelas per semester — agregat dari `rekap_murid`.
+ * Dipakai dashboard dan halaman "Semua Kelas" supaya tidak perlu menyapu
+ * tabel nilai sama sekali.
+ */
+export const tableRekapKelas = sqliteTable(
+	'rekap_kelas',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		kelasId: int()
+			.references(() => tableKelas.id, { onDelete: 'cascade' })
+			.notNull(),
+		semesterId: int()
+			.references(() => tableSemester.id, { onDelete: 'cascade' })
+			.notNull(),
+		jumlahMurid: int().notNull().default(0),
+		jumlahLakiLaki: int().notNull().default(0),
+		jumlahPerempuan: int().notNull().default(0),
+		jumlahMapel: int().notNull().default(0),
+		jumlahGuru: int().notNull().default(0),
+		/** Sel nilai terisi vs sel yang diharapkan (murid × baris mapel). */
+		nilaiTerisi: int().notNull().default(0),
+		nilaiDiharapkan: int().notNull().default(0),
+		jumlahNilai: real().notNull().default(0),
+		adaNilai: int().notNull().default(0),
+		sakit: int().notNull().default(0),
+		izin: int().notNull().default(0),
+		alfa: int().notNull().default(0),
+		muridDenganPresensi: int().notNull().default(0),
+		stale: int({ mode: 'boolean' }).notNull().default(false),
+		dihitungPada: text(),
+		...audit
+	},
+	(table) => [
+		uniqueIndex('rekap_kelas_kelas_semester_idx').on(table.kelasId, table.semesterId),
+		index('rekap_kelas_sekolah_semester_idx').on(table.sekolahId, table.semesterId)
+	]
+);
+
+export const tableRekapKelasRelations = relations(tableRekapKelas, ({ one }) => ({
+	sekolah: one(tableSekolah, {
+		fields: [tableRekapKelas.sekolahId],
+		references: [tableSekolah.id]
+	}),
+	kelas: one(tableKelas, { fields: [tableRekapKelas.kelasId], references: [tableKelas.id] }),
+	semester: one(tableSemester, {
+		fields: [tableRekapKelas.semesterId],
+		references: [tableSemester.id]
+	})
 }));

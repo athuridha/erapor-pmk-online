@@ -3,6 +3,13 @@ import path from 'node:path';
 import { eq, like } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { dataRoot } from '$lib/server/data-dirs';
+import {
+	deleteBlobFile,
+	isBlobEnabled,
+	isBlobUrl,
+	readBlobFile,
+	uploadBlobFile
+} from '$lib/server/blob-storage';
 import { tableBukuTamu, tablePegawai } from '$lib/server/db/schema';
 
 export type TtdKategori = 'tamu' | 'pegawai';
@@ -44,15 +51,31 @@ export async function saveSignatureFile(
 	if (!buf.length) {
 		throw new Error('Tanda tangan kosong.');
 	}
+	const relPath = `${kategori}/${filename}`;
+	if (isBlobEnabled()) {
+		await uploadBlobFile(`ttd/${relPath}`, buf, 'image/png', {
+			addRandomSuffix: false,
+			allowOverwrite: true
+		});
+		return relPath;
+	}
 	const dir = path.join(DATA_DIR, kategori);
 	await fs.mkdir(dir, { recursive: true });
 	await fs.writeFile(path.join(dir, filename), buf);
-	return `${kategori}/${filename}`;
+	return relPath;
 }
 
 export async function readSignatureFile(relPath: string): Promise<Buffer | null> {
+	if (isBlobUrl(relPath)) {
+		const blob = await readBlobFile(relPath);
+		return blob?.data ?? null;
+	}
 	const safe = safeRelPath(relPath);
 	if (!safe) return null;
+	if (isBlobEnabled()) {
+		const blob = await readBlobFile(`ttd/${safe}`);
+		if (blob?.data.length) return blob.data;
+	}
 	try {
 		return await fs.readFile(path.join(DATA_DIR, safe));
 	} catch {
@@ -61,8 +84,15 @@ export async function readSignatureFile(relPath: string): Promise<Buffer | null>
 }
 
 export async function deleteSignatureFile(relPath: string): Promise<void> {
+	if (isBlobUrl(relPath)) {
+		await deleteBlobFile(relPath);
+		return;
+	}
 	const safe = safeRelPath(relPath);
 	if (!safe) return;
+	if (isBlobEnabled()) {
+		await deleteBlobFile(`ttd/${safe}`);
+	}
 	await fs.rm(path.join(DATA_DIR, safe), { force: true }).catch(() => {});
 }
 

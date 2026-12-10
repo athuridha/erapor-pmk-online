@@ -1,5 +1,5 @@
 ﻿<script lang="ts">
-	import { enhance } from '$app/forms';
+	import { deserialize, enhance } from '$app/forms';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 
@@ -75,11 +75,15 @@
 				headers: { Accept: 'application/json' },
 				body: dataForm
 			});
-			const hasil = await response.json();
-			if (hasil?.type === 'success') {
-				toast(hasil.data?.message ?? 'Nilai tersimpan.', 'success');
+			const hasil = deserialize(await response.text());
+			if (hasil.type === 'success') {
+				const msg = (hasil.data as { message?: string } | undefined)?.message;
+				toast(msg ?? 'Nilai tersimpan.', 'success');
+			} else if (hasil.type === 'failure') {
+				const err = (hasil.data as { fail?: string } | undefined)?.fail;
+				toast(err ?? 'Gagal menyimpan nilai.', 'error');
 			} else {
-				toast(hasil?.data?.fail ?? 'Gagal menyimpan nilai.', 'error');
+				toast('Gagal menyimpan nilai.', 'error');
 			}
 		} catch (error) {
 			console.error(error);

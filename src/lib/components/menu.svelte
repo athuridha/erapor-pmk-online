@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { cookieNames, searchQueryMarker } from '$lib/utils';
 	import Icon from './icon.svelte';
+	import SemesterSwitcher from './semester-switcher.svelte';
 	import { appMenuItems, menuModulGuru, menuModulPembinaEskul, menuModulWaliKelas } from './menu';
 	import { tick } from 'svelte';
 
@@ -11,6 +12,8 @@
 	let railSearch = $state('');
 	let modulDropdownOpen = $state(false);
 	let modulMenuFocusIdx = $state(-1);
+	let semesterSidebarOpen = $state(false);
+	let semesterRailOpen = $state(false);
 
 	const modulOptions = $derived.by(() => {
 		const list: Array<{
@@ -74,6 +77,7 @@
 
 	async function openModulMenuWithFocus(idx: number) {
 		if (isSwitchingModul || modulOptions.length === 0) return;
+		semesterSidebarOpen = false;
 		const bounded = ((idx % modulOptions.length) + modulOptions.length) % modulOptions.length;
 		modulDropdownOpen = true;
 		modulMenuFocusIdx = bounded;
@@ -121,10 +125,18 @@
 	}
 
 	$effect(() => {
+		if (openKey !== null) {
+			semesterRailOpen = false;
+		}
+	});
+
+	$effect(() => {
 		if (collapsed) {
 			modulDropdownOpen = false;
+			semesterSidebarOpen = false;
 		} else {
 			openKey = null;
+			semesterRailOpen = false;
 		}
 	});
 
@@ -211,18 +223,21 @@
 				!diMurid &&
 				isMatchPrefix([
 					'/master-data/kelas',
+					'/master-data/jurusan',
 					'/pengaturan',
 					'/pengguna',
 					'/sekolah',
 					'/akademik',
 					'/master-data/pengampu',
+					'/master-data/pengguna',
+					'/master-data/ortu',
 					'/master-data/bobot',
 					'/master-data/tahun_ajaran',
 					'/master-data/semester',
 					'/master-data/mata_pelajaran',
 					'/master-data/pegawai',
+					'/master-data/sekolah',
 					'/import-data',
-					'/impor',
 					'/portal-orang-tua',
 					'/buku-tamu',
 					'/sppd',
@@ -244,7 +259,9 @@
 				'/cetak/rapor',
 				'/cetak/cover',
 				'/cetak/biodata',
-				'/cetak/piagam'
+				'/cetak/piagam',
+				'/cetak/buku-induk',
+				'/cetak/transkrip-nilai'
 			]);
 			const isGuruFocusedOnly = isMatchPrefix([
 				'/asesmen-formatif',
@@ -486,13 +503,22 @@
 <svelte:window
 	onpointerdown={(event) => {
 		const target = event.target as Element | null;
-		if (!target?.closest('[data-sidebar-rail]')) openKey = null;
+		if (!target?.closest('[data-sidebar-rail]')) {
+			openKey = null;
+			semesterRailOpen = false;
+		}
 		if (!target?.closest('[data-modul-dropdown]')) modulDropdownOpen = false;
+		if (!target?.closest('[data-semester-dropdown]')) {
+			semesterSidebarOpen = false;
+			semesterRailOpen = false;
+		}
 	}}
 	onkeydown={(event) => {
 		if (event.key === 'Escape') {
 			openKey = null;
 			modulDropdownOpen = false;
+			semesterSidebarOpen = false;
+			semesterRailOpen = false;
 		}
 	}}
 />
@@ -577,6 +603,14 @@
 			? 'lg:pointer-events-none lg:opacity-0'
 			: ''}"
 	>
+		<SemesterSwitcher
+			bind:open={semesterSidebarOpen}
+			onBeforeOpen={() => {
+				modulDropdownOpen = false;
+				openKey = null;
+			}}
+		/>
+
 		{#if hasMultipleModules && activeModulOption}
 			<div class="relative mb-2.5 shrink-0" data-modul-dropdown>
 				<span id="sidebar-modul-label" class="sr-only">Pilih modul kerja</span>
@@ -589,6 +623,7 @@
 					aria-controls="sidebar-modul-listbox"
 					disabled={isSwitchingModul}
 					onclick={() => {
+						semesterSidebarOpen = false;
 						if (!modulDropdownOpen) {
 							modulMenuFocusIdx = Math.max(
 								0,
@@ -747,6 +782,15 @@
 			? 'pointer-events-auto opacity-100'
 			: 'pointer-events-none opacity-0'}"
 	>
+		<SemesterSwitcher
+			variant="rail"
+			bind:open={semesterRailOpen}
+			onBeforeOpen={() => {
+				openKey = null;
+				modulDropdownOpen = false;
+			}}
+		/>
+
 		{#if hasMultipleModules}
 			<div class="group/rail relative" role="none">
 				<button
@@ -758,7 +802,10 @@
 					aria-label="Ganti modul kerja"
 					aria-haspopup="menu"
 					aria-expanded={openKey === '__modul'}
-					onclick={() => (openKey = openKey === '__modul' ? null : '__modul')}
+					onclick={() => {
+						semesterRailOpen = false;
+						openKey = openKey === '__modul' ? null : '__modul';
+					}}
 				>
 					<Icon name="layers" class="h-[18px] w-[18px]" />
 				</button>

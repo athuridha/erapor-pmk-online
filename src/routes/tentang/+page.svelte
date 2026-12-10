@@ -3,7 +3,7 @@
 	import type { PageData } from './$types';
 
 	const { data } = $props<{ data: PageData }>();
-	const appVersion = $derived(data.appVersion ?? '0.1.0');
+	const appVersion = $derived(data.appVersion ?? '1.0.0');
 
 	// Tiga fitur pendukung ditampilkan ringkas; Dapodik dipisah karena satu-satunya
 	// kemampuan yang menyentuh sistem di luar aplikasi ini.

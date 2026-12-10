@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { soundsDir } from '$lib/server/data-dirs';
 import {
 	tableBellSettings,
@@ -9,8 +10,7 @@ import {
 	tableKegiatanCustom,
 	tablePresensiSettings,
 	tableKelas,
-	tableMataPelajaran,
-	tableTahunAjaran
+	tableMataPelajaran
 } from '$lib/server/db/schema';
 import { ensureJadwalBellSchema } from '$lib/server/db/ensure-jadwal-bell';
 import { ensurePresensiSettingsSchema } from '$lib/server/db/ensure-presensi-settings';
@@ -29,11 +29,7 @@ function parseAmixerPercent(stdout: string): number {
 
 const SAFE_TIPE_RE = /^[a-z0-9_-]{1,40}$/i;
 
-function execFileAsyncOutput(
-	file: string,
-	args: string[],
-	timeout = 10_000
-): Promise<string> {
+function execFileAsyncOutput(file: string, args: string[], timeout = 10_000): Promise<string> {
 	return new Promise((resolve) => {
 		execFile(file, args, { timeout }, (err, stdout) => {
 			resolve(err ? '' : stdout);
@@ -156,9 +152,13 @@ export function playSoundOnServer(sekolahId: number, tipe: string) {
 	}
 }
 
-async function getSekolahKelasMap(sekolahId: number): Promise<Array<{ id: number }>> {
+async function getSekolahKelasMap(
+	sekolahId: number,
+	semesterId: number | null
+): Promise<Array<{ id: number }>> {
+	if (!semesterId) return [];
 	const rows = await db.query.tableKelas.findMany({
-		where: eq(tableKelas.sekolahId, sekolahId),
+		where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semesterId)),
 		columns: { id: true }
 	});
 	return rows;
@@ -206,25 +206,33 @@ async function checkSekolah(
 	const durasiIstirahat = setting.durasiIstirahat ?? 30;
 	const durasiUpacara = setting.durasiUpacara ?? 70;
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeTahunAjaranId = academicContext.activeTahunAjaranId;
+	const activeSemesterId = academicContext.activeSemesterId;
+	if (!activeTahunAjaranId || !activeSemesterId) return;
+
 	let presensiSettings = await db.query.tablePresensiSettings.findFirst({
-		where: eq(tablePresensiSettings.sekolahId, sekolahId),
-		orderBy: (t, { desc }) => [desc(t.id)]
+		where: and(
+			eq(tablePresensiSettings.sekolahId, sekolahId),
+			eq(tablePresensiSettings.tahunAjaranId, activeTahunAjaranId)
+		)
 	});
 	if (!presensiSettings) {
-		const ta = await db.query.tableTahunAjaran.findFirst({
-			where: and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableTahunAjaran.isAktif, true))
-		});
-		if (!ta) return;
-		await db.insert(tablePresensiSettings).values({
-			sekolahId,
-			tahunAjaranId: ta.id,
-			createdAt: new Date().toISOString()
+		await db
+			.insert(tablePresensiSettings)
+			.values({
+				sekolahId,
+				tahunAjaranId: activeTahunAjaranId,
+				createdAt: new Date().toISOString()
+			})
+			.onConflictDoNothing();
+		presensiSettings = await db.query.tablePresensiSettings.findFirst({
+			where: and(
+				eq(tablePresensiSettings.sekolahId, sekolahId),
+				eq(tablePresensiSettings.tahunAjaranId, activeTahunAjaranId)
+			)
 		});
 	}
-	presensiSettings = await db.query.tablePresensiSettings.findFirst({
-		where: eq(tablePresensiSettings.sekolahId, sekolahId),
-		orderBy: (t, { desc }) => [desc(t.id)]
-	});
 	if (!presensiSettings) return;
 
 	const jamPulang = presensiSettings.jamPulang ?? '15:00';
@@ -255,11 +263,15 @@ async function checkSekolah(
 		if (dateStr >= range.start && dateStr <= range.end) return;
 	}
 
-	const kelasTerurut = await getSekolahKelasMap(sekolahId);
+	const kelasTerurut = await getSekolahKelasMap(sekolahId, activeSemesterId);
 	if (kelasTerurut.length === 0) return;
 
+	const kelasIds = kelasTerurut.map((k) => k.id);
 	const jadwal = await db.query.tableJadwalPelajaran.findMany({
-		where: eq(tableJadwalPelajaran.sekolahId, sekolahId)
+		where: and(
+			eq(tableJadwalPelajaran.sekolahId, sekolahId),
+			inArray(tableJadwalPelajaran.kelasId, kelasIds)
+		)
 	});
 
 	const kegiatanCustom = await db.query.tableKegiatanCustom.findMany({

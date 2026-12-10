@@ -106,8 +106,13 @@
 	onMount(() => {
 		loadingFav = true;
 		const ssrFavorites = page.data.favorites;
+		const mustChangePassword = Boolean(
+			page.data.user?.mustChangePassword && !page.data.impersonator
+		);
 		if (Array.isArray(ssrFavorites) && ssrFavorites.length > 0) {
 			favoritesStore.items = ssrFavorites;
+			loadingFav = false;
+		} else if (mustChangePassword) {
 			loadingFav = false;
 		} else {
 			fetch('/api/favorites')
@@ -235,7 +240,7 @@
 <header
 	class="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/85"
 >
-	<div class="flex h-13 items-center gap-2 px-3 sm:px-6">
+	<div class="flex h-13 items-center gap-1.5 px-2 min-[375px]:gap-2 min-[375px]:px-3 sm:px-6">
 		<button
 			type="button"
 			onclick={onOpenMobileMenu}
@@ -285,7 +290,7 @@
 			{/if}
 		</div>
 
-		<div class="flex shrink-0 items-center gap-1 sm:gap-1.5">
+		<div class="flex shrink-0 items-center gap-0.5 min-[375px]:gap-1 sm:gap-1.5">
 			<!-- Menu Favorit Popover -->
 			<div class="navbar-favorites-dropdown relative">
 				<button

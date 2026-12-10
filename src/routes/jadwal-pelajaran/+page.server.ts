@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { ensureJadwalBellSchema } from '$lib/server/db/ensure-jadwal-bell';
 import { ensurePresensiSettingsSchema } from '$lib/server/db/ensure-presensi-settings';
@@ -14,7 +15,7 @@ import {
 } from '$lib/server/db/schema';
 import { cookieNames } from '$lib/utils';
 import { agamaMapelNames } from '$lib/statics';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, cookies }) => {
@@ -56,32 +57,54 @@ export const load: PageServerLoad = async ({ locals, cookies }) => {
 		where: eq(tableSekolah.id, sekolahId)
 	});
 
-	const [bellSettings, kegiatanCustom, jadwalPelajaran, presensiSettings, kelasRows] =
-		await Promise.all([
-			db.query.tableBellSettings.findFirst({
-				where: eq(tableBellSettings.sekolahId, sekolahId)
-			}),
-			db.query.tableKegiatanCustom.findMany({
-				where: eq(tableKegiatanCustom.sekolahId, sekolahId)
-			}),
-			db.query.tableJadwalPelajaran.findMany({
-				where: eq(tableJadwalPelajaran.sekolahId, sekolahId)
-			}),
-			db.query.tablePresensiSettings.findFirst({
-				where: eq(tablePresensiSettings.sekolahId, sekolahId),
-				orderBy: [desc(tablePresensiSettings.id)]
-			}),
-			db.query.tableKelas.findMany({
-				where: eq(tableKelas.sekolahId, sekolahId),
-				columns: { id: true, nama: true }
-			})
-		]);
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+	const activeTahunAjaranId = academicContext.activeTahunAjaranId;
+
+	const [bellSettings, kegiatanCustom, presensiSettings, kelasRows] = await Promise.all([
+		db.query.tableBellSettings.findFirst({
+			where: eq(tableBellSettings.sekolahId, sekolahId)
+		}),
+		db.query.tableKegiatanCustom.findMany({
+			where: eq(tableKegiatanCustom.sekolahId, sekolahId)
+		}),
+		db.query.tablePresensiSettings.findFirst({
+			where: activeTahunAjaranId
+				? and(
+						eq(tablePresensiSettings.sekolahId, sekolahId),
+						eq(tablePresensiSettings.tahunAjaranId, activeTahunAjaranId)
+					)
+				: eq(tablePresensiSettings.sekolahId, sekolahId),
+			orderBy: [desc(tablePresensiSettings.id)]
+		}),
+		activeSemesterId
+			? db.query.tableKelas.findMany({
+					where: and(
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, activeSemesterId)
+					),
+					columns: { id: true, nama: true }
+				})
+			: Promise.resolve([])
+	]);
+
+	const kelasIdList = kelasRows.map((k) => k.id);
+	const jadwalPelajaran =
+		kelasIdList.length > 0
+			? await queryInChunks(kelasIdList, (ids) =>
+					db.query.tableJadwalPelajaran.findMany({
+						where: and(
+							eq(tableJadwalPelajaran.sekolahId, sekolahId),
+							inArray(tableJadwalPelajaran.kelasId, ids)
+						)
+					})
+				)
+			: [];
 
 	const hariSekolah = presensiSettings?.hariSekolah ?? 6;
 	const hariSekolahCustom = presensiSettings?.hariSekolahCustom ?? null;
 	const jamPulang = presensiSettings?.jamPulang ?? '15:00';
 
-	const kelasIdList = kelasRows.map((k) => k.id);
 	const [daftarMapel, daftarKokurikulerRows] = await Promise.all([
 		kelasIdList.length > 0
 			? queryInChunks(kelasIdList, (ids) =>

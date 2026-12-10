@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableMurid } from '$lib/server/db/schema';
 import { uploadsDir } from '$lib/server/data-dirs';
+import { isBlobUrl, readBlobDataUri } from '$lib/server/blob-storage';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { jenisKelamin } from '$lib/statics';
 import { isAdminUser } from '../../pengguna/permissions';
@@ -85,8 +87,11 @@ function composeOrangTuaAlamat(
 	};
 }
 
-function readFotoDataUri(filename: string | null | undefined): string | null {
+async function readFotoDataUri(filename: string | null | undefined): Promise<string | null> {
 	if (!filename) return null;
+	if (isBlobUrl(filename)) {
+		return readBlobDataUri(filename, 'image/jpeg');
+	}
 	try {
 		const filePath = path.join(uploadsDir(), filename);
 		const buffer = fs.readFileSync(filePath);
@@ -106,6 +111,9 @@ export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) 
 	if (!sekolah?.id) {
 		throw error(404, 'Sekolah tidak ditemukan.');
 	}
+
+	const academicContext = await resolveSekolahAcademicContext(sekolah.id);
+	const activeSemesterId = locals.activeSemesterId ?? academicContext.activeSemesterId;
 
 	const muridId = requireInteger('murid_id', url.searchParams.get('murid_id'));
 	const kelasId = optionalInteger('kelas_id', url.searchParams.get('kelas_id'));
@@ -128,11 +136,17 @@ export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) 
 	if (!murid) {
 		throw error(404, 'Data murid tidak ditemukan.');
 	}
+	if (activeSemesterId && murid.semesterId !== activeSemesterId) {
+		throw error(403, 'Murid tidak berada pada semester aktif.');
+	}
 
 	if (kelasId && murid.kelasId !== kelasId) {
 		throw error(400, 'Murid tidak terdaftar pada kelas yang diminta.');
 	}
-	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolah.id, murid.kelasId))) {
+	if (
+		!isAdminUser(locals.user) &&
+		!(await canAccessKelas(locals.user, sekolah.id, murid.kelasId))
+	) {
 		throw error(403, 'Anda tidak berwenang mengakses biodata murid ini.');
 	}
 
@@ -159,7 +173,7 @@ export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) 
 		showBgLogo,
 		murid: {
 			id: murid.id,
-			foto: readFotoDataUri(murid.foto),
+			foto: await readFotoDataUri(murid.foto),
 			nama: murid.nama,
 			nis: murid.nis,
 			nisn: murid.nisn,

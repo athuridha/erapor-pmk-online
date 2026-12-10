@@ -1,7 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import { count, eq, and } from 'drizzle-orm';
 import db from '$lib/server/db/index.js';
-import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKelas, tableMurid, tablePegawai } from '$lib/server/db/schema.js';
 import { jalankanImpor } from '$lib/server/import-data/apply';
 import { bacaWorkbook } from '$lib/server/import-data/parse';
@@ -52,7 +52,17 @@ export async function load({ locals }) {
 	const semester = tahunAjaran?.semester.find((s) => s.id === ctx.activeSemesterId) ?? null;
 
 	const [kelas, murid, pegawai] = await Promise.all([
-		db.select({ jumlah: count() }).from(tableKelas).where(eq(tableKelas.sekolahId, sekolahId)),
+		db
+			.select({ jumlah: count() })
+			.from(tableKelas)
+			.where(
+				ctx.activeSemesterId
+					? and(
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, ctx.activeSemesterId)
+						)
+					: eq(tableKelas.sekolahId, sekolahId)
+			),
 		db
 			.select({ jumlah: count() })
 			.from(tableMurid)
@@ -188,6 +198,7 @@ export const actions = {
 		);
 		const hasil = await jalankanImpor(rencana);
 		hapusBerkas(token);
+		invalidateAcademicCache(konteks.sekolahId);
 
 		const bagian = [
 			hasil.dibuat ? `${hasil.dibuat} data baru` : '',

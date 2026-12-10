@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { cookieNames } from '$lib/utils';
 import {
 	tableKelas,
@@ -50,14 +51,23 @@ function dateStr(year: number, month: number, day: number) {
 	return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export async function POST({ cookies, locals, request }) {
+export async function POST({ cookies, locals, request, url }) {
 	const sekolahId = locals.sekolah?.id;
 	if (!sekolahId) {
 		throw error(401, 'Sekolah tidak ditemukan');
 	}
 
-	const kelasAktifId = Number(cookies.get(cookieNames.ACTIVE_KELAS_ID) || '');
-	if (!kelasAktifId) {
+	const body = await request.json();
+	const queryKelasId = Number(url.searchParams.get('kelas_id') || '');
+	const bodyKelasId = Number(body.kelasId || '');
+	const cookieKelasId = Number(cookies.get(cookieNames.ACTIVE_KELAS_ID) || '');
+	const kelasAktifId =
+		Number.isInteger(queryKelasId) && queryKelasId > 0
+			? queryKelasId
+			: Number.isInteger(bodyKelasId) && bodyKelasId > 0
+				? bodyKelasId
+				: cookieKelasId;
+	if (!Number.isInteger(kelasAktifId) || kelasAktifId <= 0) {
 		throw error(400, 'Pilih kelas aktif terlebih dahulu');
 	}
 
@@ -79,7 +89,6 @@ export async function POST({ cookies, locals, request }) {
 		throw error(403, 'Anda tidak memiliki izin untuk kelas ini.');
 	}
 
-	const body = await request.json();
 	const bulan = Number(body.bulan);
 	const tahun = Number(body.tahun);
 
@@ -92,11 +101,20 @@ export async function POST({ cookies, locals, request }) {
 
 	const daysInMonth = getDaysInMonth(tahun, bulan);
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+
 	const kelasRecordTa = await db.query.tableKelas.findFirst({
-		columns: { tahunAjaranId: true },
-		where: eq(tableKelas.id, kelasAktifId)
+		columns: { tahunAjaranId: true, semesterId: true },
+		where: and(eq(tableKelas.id, kelasAktifId), eq(tableKelas.sekolahId, sekolahId))
 	});
-	const tahunAjaranId = kelasRecordTa?.tahunAjaranId ?? null;
+	if (!kelasRecordTa) {
+		throw error(404, 'Kelas tidak ditemukan');
+	}
+	if (activeSemesterId && kelasRecordTa.semesterId !== activeSemesterId) {
+		throw error(403, 'Kelas tidak berada pada semester aktif.');
+	}
+	const tahunAjaranId = kelasRecordTa.tahunAjaranId ?? academicContext.activeTahunAjaranId ?? null;
 
 	const presensiSettings = tahunAjaranId
 		? await db.query.tablePresensiSettings.findFirst({
@@ -105,9 +123,7 @@ export async function POST({ cookies, locals, request }) {
 					eq(tablePresensiSettings.tahunAjaranId, tahunAjaranId)
 				)
 			})
-		: await db.query.tablePresensiSettings.findFirst({
-				where: eq(tablePresensiSettings.sekolahId, sekolahId)
-			});
+		: null;
 	const hariSekolah = presensiSettings?.hariSekolah ?? 6;
 	const hariSekolahCustom = presensiSettings?.hariSekolahCustom ?? null;
 	const jenisPresensi = presensiSettings?.jenisPresensi ?? 'wali_kelas_saja';

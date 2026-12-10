@@ -1,12 +1,15 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
+	tableMurid,
 	tablePklKelompok,
 	tablePklMurid,
 	tablePklNilai,
 	tablePklTujuan
 } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 
@@ -55,6 +58,9 @@ export async function load({ locals, depends, url }) {
 		};
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const kelompok = await db.query.tablePklKelompok.findFirst({
 		columns: {
 			id: true,
@@ -67,7 +73,7 @@ export async function load({ locals, depends, url }) {
 			catatan: true
 		},
 		with: {
-			kelas: { columns: { nama: true, fase: true } },
+			kelas: { columns: { nama: true, fase: true, semesterId: true } },
 			perusahaan: { columns: { nama: true } },
 			pembimbing: { columns: { nama: true } },
 			anggota: {
@@ -77,8 +83,13 @@ export async function load({ locals, depends, url }) {
 		},
 		where: and(eq(tablePklKelompok.id, kelompokId), eq(tablePklKelompok.sekolahId, sekolahId))
 	});
-	if (!kelompok) redirect(303, '/prakerin');
-	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelompok.kelasId))) {
+	if (!kelompok || (activeSemesterId && kelompok.kelas?.semesterId !== activeSemesterId)) {
+		redirect(303, '/prakerin');
+	}
+	if (
+		!isAdminUser(locals.user) &&
+		!(await canAccessKelas(locals.user, sekolahId, kelompok.kelasId))
+	) {
 		redirect(303, '/forbidden?required=input_nilai_pkl');
 	}
 
@@ -88,19 +99,21 @@ export async function load({ locals, depends, url }) {
 		db.query.tablePklTujuan.findMany({
 			columns: { id: true, urutan: true, deskripsi: true },
 			where: eq(tablePklTujuan.sekolahId, sekolahId),
-			orderBy: asc(tablePklTujuan.urutan)
+			orderBy: [asc(tablePklTujuan.urutan), asc(tablePklTujuan.id)]
 		}),
 		memberIds.length
-			? db
-					.select({
-						muridId: tablePklNilai.muridId,
-						tujuanId: tablePklNilai.tujuanId,
-						nilais: tablePklNilai.nilais,
-						predikat: tablePklNilai.predikat,
-						catatan: tablePklNilai.catatan
-					})
-					.from(tablePklNilai)
-					.where(inArray(tablePklNilai.muridId, memberIds))
+			? queryInChunks(memberIds, (ids) =>
+					db
+						.select({
+							muridId: tablePklNilai.muridId,
+							tujuanId: tablePklNilai.tujuanId,
+							nilais: tablePklNilai.nilais,
+							predikat: tablePklNilai.predikat,
+							catatan: tablePklNilai.catatan
+						})
+						.from(tablePklNilai)
+						.where(and(eq(tablePklNilai.sekolahId, sekolahId), inArray(tablePklNilai.muridId, ids)))
+				)
 			: Promise.resolve([])
 	]);
 
@@ -146,19 +159,36 @@ export const actions = {
 		const kelompokId = intParam(formData.get('kelompokId'));
 		if (!kelompokId) return fail(400, { fail: 'ID kelompok tidak valid.' });
 
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 		const kelompok = await db.query.tablePklKelompok.findFirst({
 			columns: { id: true, kelasId: true },
+			with: { kelas: { columns: { semesterId: true } } },
 			where: and(eq(tablePklKelompok.id, kelompokId), eq(tablePklKelompok.sekolahId, sekolahId))
 		});
-		if (!kelompok) return fail(404, { fail: 'Kelompok tidak ditemukan.' });
-		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelompok.kelasId))) {
+		if (!kelompok || (activeSemesterId && kelompok.kelas?.semesterId !== activeSemesterId)) {
+			return fail(404, { fail: 'Kelompok tidak ditemukan pada semester aktif.' });
+		}
+		if (
+			!isAdminUser(locals.user) &&
+			!(await canAccessKelas(locals.user, sekolahId, kelompok.kelasId))
+		) {
 			return fail(403, { fail: 'Anda tidak berwenang mengelola nilai kelompok kelas ini.' });
 		}
 
+		const targetSemesterId = kelompok.kelas?.semesterId ?? activeSemesterId;
 		const anggota = await db
 			.select({ muridId: tablePklMurid.muridId })
 			.from(tablePklMurid)
-			.where(and(eq(tablePklMurid.sekolahId, sekolahId), eq(tablePklMurid.kelompokId, kelompokId)));
+			.innerJoin(tableMurid, eq(tablePklMurid.muridId, tableMurid.id))
+			.where(
+				and(
+					eq(tablePklMurid.sekolahId, sekolahId),
+					eq(tablePklMurid.kelompokId, kelompokId),
+					targetSemesterId ? eq(tableMurid.semesterId, targetSemesterId) : undefined
+				)
+			);
 		if (!anggota.length) return fail(400, { fail: 'Kelompok belum memiliki anggota.' });
 		const memberIds = new Set(anggota.map((a) => a.muridId));
 
@@ -168,15 +198,32 @@ export const actions = {
 			.where(eq(tablePklTujuan.sekolahId, sekolahId));
 		const tujuanIds = new Set(tujuanRows.map((t) => t.id));
 
-		// Collect filled `nilai_<muridId>_<tujuanId>` inputs (0-100). Empty or
-		// invalid cells are skipped silently.
+		// Collect filled `nilai_<muridId>_<tujuanId>` (0-100) and optional
+		// `deskripsi_<muridId>_<tujuanId>` per-TP description inputs.
+		const renderedPairs = new Set<string>();
+		const deskripsiMap = new Map<string, string | null>();
+		for (const [key, value] of formData.entries()) {
+			const match = /^deskripsi_(\d+)_(\d+)$/.exec(key);
+			if (!match) continue;
+			const muridId = Number(match[1]);
+			const tujuanId = Number(match[2]);
+			if (!memberIds.has(muridId) || !tujuanIds.has(tujuanId)) continue;
+			if (typeof value !== 'string') continue;
+			const pairKey = `${muridId}_${tujuanId}`;
+			renderedPairs.add(pairKey);
+			const trimmed = value.trim();
+			deskripsiMap.set(pairKey, trimmed ? trimmed : null);
+		}
+
 		type NilaiUpsert = {
 			muridId: number;
 			tujuanId: number;
 			nilais: string;
 			predikat: string;
+			catatan: string | null;
 		};
 		const nilaiRows: NilaiUpsert[] = [];
+		const submittedNilaiKeys = new Set<string>();
 		for (const [key, value] of formData.entries()) {
 			const match = /^nilai_(\d+)_(\d+)$/.exec(key);
 			if (!match) continue;
@@ -184,15 +231,21 @@ export const actions = {
 			const tujuanId = Number(match[2]);
 			if (!memberIds.has(muridId) || !tujuanIds.has(tujuanId)) continue;
 			if (typeof value !== 'string') continue;
+			const pairKey = `${muridId}_${tujuanId}`;
+			renderedPairs.add(pairKey);
 			const trimmed = value.trim();
 			if (!trimmed) continue;
 			const n = Number(trimmed.replace(',', '.'));
-			if (!Number.isFinite(n) || n < 0 || n > 100) continue;
+			if (!Number.isFinite(n) || n < 0 || n > 100) {
+				return fail(400, { fail: 'Nilai PKL harus berupa angka 0 sampai 100.' });
+			}
+			submittedNilaiKeys.add(pairKey);
 			nilaiRows.push({
 				muridId,
 				tujuanId,
 				nilais: String(n),
-				predikat: predikatOf(n)
+				predikat: predikatOf(n),
+				catatan: deskripsiMap.get(pairKey) ?? null
 			});
 		}
 
@@ -208,46 +261,113 @@ export const actions = {
 			catatanRows.push({ muridId, catatan: trimmed ? trimmed : null });
 		}
 
-		if (!nilaiRows.length && !catatanRows.length) {
-			return fail(400, { fail: 'Tidak ada perubahan.' });
-		}
-
 		try {
-			for (const row of nilaiRows) {
-				await db
-					.insert(tablePklNilai)
-					.values({
-						sekolahId,
-						muridId: row.muridId,
-						tujuanId: row.tujuanId,
-						nilais: row.nilais,
-						predikat: row.predikat
+			const existingRows = await queryInChunks(Array.from(memberIds), (ids) =>
+				db
+					.select({
+						id: tablePklNilai.id,
+						muridId: tablePklNilai.muridId,
+						tujuanId: tablePklNilai.tujuanId
 					})
-					// Unique (muridId, tujuanId) — keep the existing row catatan intact.
-					.onConflictDoUpdate({
-						target: [tablePklNilai.muridId, tablePklNilai.tujuanId],
-						set: { nilais: row.nilais, predikat: row.predikat }
-					});
+					.from(tablePklNilai)
+					.where(and(eq(tablePklNilai.sekolahId, sekolahId), inArray(tablePklNilai.muridId, ids)))
+			);
+			const existingPairKeys = new Set(existingRows.map((r) => `${r.muridId}_${r.tujuanId}`));
+
+			const deskripsiOnlyRows: { muridId: number; tujuanId: number; catatan: string | null }[] = [];
+			for (const [pairKey, catatan] of deskripsiMap.entries()) {
+				if (submittedNilaiKeys.has(pairKey)) continue;
+				if (!catatan || !existingPairKeys.has(pairKey)) continue;
+				const [mStr, tStr] = pairKey.split('_');
+				deskripsiOnlyRows.push({ muridId: Number(mStr), tujuanId: Number(tStr), catatan });
 			}
 
-			for (const row of catatanRows) {
-				await db
-					.update(tablePklMurid)
-					.set({ catatan: row.catatan })
-					.where(
-						and(
-							eq(tablePklMurid.sekolahId, sekolahId),
-							eq(tablePklMurid.kelompokId, kelompokId),
-							eq(tablePklMurid.muridId, row.muridId)
-						)
+			const deleteIds = existingRows
+				.filter((r) => {
+					const pairKey = `${r.muridId}_${r.tujuanId}`;
+					return (
+						renderedPairs.has(pairKey) &&
+						!submittedNilaiKeys.has(pairKey) &&
+						!deskripsiMap.get(pairKey)
 					);
+				})
+				.map((r) => r.id);
+
+			if (
+				!nilaiRows.length &&
+				!catatanRows.length &&
+				!deskripsiOnlyRows.length &&
+				!deleteIds.length
+			) {
+				return fail(400, { fail: 'Belum ada nilai atau catatan yang diubah.' });
 			}
+
+			await db.transaction(async (tx) => {
+				if (nilaiRows.length) {
+					await insertInChunks(nilaiRows, 6, (part) =>
+						tx
+							.insert(tablePklNilai)
+							.values(
+								part.map((row) => ({
+									sekolahId,
+									muridId: row.muridId,
+									tujuanId: row.tujuanId,
+									nilais: row.nilais,
+									predikat: row.predikat,
+									catatan: row.catatan
+								}))
+							)
+							.onConflictDoUpdate({
+								target: [tablePklNilai.muridId, tablePklNilai.tujuanId],
+								set: {
+									nilais: sql`excluded.nilais`,
+									predikat: sql`excluded.predikat`,
+									catatan: sql`excluded.catatan`
+								}
+							})
+					);
+				}
+
+				if (deleteIds.length) {
+					await runInChunks(deleteIds, (ids) =>
+						tx
+							.delete(tablePklNilai)
+							.where(and(eq(tablePklNilai.sekolahId, sekolahId), inArray(tablePklNilai.id, ids)))
+					);
+				}
+
+				for (const row of deskripsiOnlyRows) {
+					await tx
+						.update(tablePklNilai)
+						.set({ catatan: row.catatan })
+						.where(
+							and(
+								eq(tablePklNilai.sekolahId, sekolahId),
+								eq(tablePklNilai.muridId, row.muridId),
+								eq(tablePklNilai.tujuanId, row.tujuanId)
+							)
+						);
+				}
+
+				for (const row of catatanRows) {
+					await tx
+						.update(tablePklMurid)
+						.set({ catatan: row.catatan })
+						.where(
+							and(
+								eq(tablePklMurid.sekolahId, sekolahId),
+								eq(tablePklMurid.kelompokId, kelompokId),
+								eq(tablePklMurid.muridId, row.muridId)
+							)
+						);
+				}
+			});
 		} catch (error) {
 			if (isTableMissingError(error)) {
 				return fail(500, { fail: 'Tabel PKL belum tersedia. Jalankan pnpm db:push.' });
 			}
 			throw error;
 		}
-		return { message: `Nilai PKL tersimpan (${nilaiRows.length} baris).` };
+		return { message: `Nilai PKL tersimpan (${nilaiRows.length} aspek dinilai).` };
 	}
 };

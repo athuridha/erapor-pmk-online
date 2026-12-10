@@ -6,6 +6,14 @@ import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { tableMurid, tableMuridLampiran } from '$lib/server/db/schema';
 import { arsipDir } from '$lib/server/data-dirs';
+import {
+	deleteBlobFile,
+	isBlobEnabled,
+	isBlobUrl,
+	readBlobFile,
+	uploadBlobFile
+} from '$lib/server/blob-storage';
+import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 
 const JENIS = new Set(['kk', 'akta', 'ijazah_terakhir', 'ijazah_sekolah']);
@@ -16,8 +24,19 @@ type Jenis = 'kk' | 'akta' | 'ijazah_terakhir' | 'ijazah_sekolah';
 type Lokasi = {
 	muridId: number;
 	sekolahId: number;
+	kelasId: number;
+	semesterId: number;
+	belumAdaKelas: boolean;
 	status: string;
 };
+
+async function bolehUbahArsip(user: App.Locals['user'], murid: Lokasi): Promise<boolean> {
+	if (!user) return false;
+	if (isAdminUser(user)) return true;
+	if (murid.belumAdaKelas || !murid.kelasId) return false;
+	const waliSet = await managedWaliKelasIdSet(user, murid.sekolahId, murid.semesterId);
+	return waliSet.has(murid.kelasId);
+}
 
 function canManage(user: App.Locals['user']) {
 	return !!user && isAuthorizedUser(['informasi_umum_murid'], user);
@@ -71,10 +90,26 @@ function safeContentDisposition(name: string, download: boolean) {
 async function getMurid(id: number): Promise<Lokasi | null> {
 	if (!Number.isInteger(id) || id <= 0) return null;
 	const murid = await db.query.tableMurid.findFirst({
-		columns: { id: true, sekolahId: true, status: true },
+		columns: {
+			id: true,
+			sekolahId: true,
+			kelasId: true,
+			semesterId: true,
+			belumAdaKelas: true,
+			status: true
+		},
 		where: eq(tableMurid.id, id)
 	});
-	return murid ? { muridId: murid.id, sekolahId: murid.sekolahId, status: murid.status } : null;
+	return murid
+		? {
+				muridId: murid.id,
+				sekolahId: murid.sekolahId,
+				kelasId: murid.kelasId,
+				semesterId: murid.semesterId,
+				belumAdaKelas: Boolean(murid.belumAdaKelas),
+				status: murid.status
+			}
+		: null;
 }
 
 function ownedByActiveSchool(murid: Lokasi | null, locals: App.Locals) {
@@ -108,6 +143,22 @@ export async function GET({
 	});
 	if (!row) return fail(404, 'Arsip belum diunggah.');
 
+	if (isBlobUrl(row.filePath)) {
+		const blob = await readBlobFile(row.filePath);
+		if (!blob) return fail(404, 'Berkas tidak ditemukan.');
+		return new Response(new Uint8Array(blob.data), {
+			headers: {
+				'Content-Type': row.mimeType,
+				'Content-Length': String(blob.data.length),
+				'Content-Disposition': safeContentDisposition(
+					row.namaFile,
+					url.searchParams.get('download') === '1'
+				),
+				'Cache-Control': 'private, no-store'
+			}
+		});
+	}
+
 	const base = path.resolve(arsipDir());
 	const fullPath = path.resolve(base, row.filePath);
 	if (!fullPath.startsWith(base + path.sep)) return fail(404, 'Berkas tidak ditemukan.');
@@ -140,13 +191,13 @@ export async function POST({
 	locals: App.Locals;
 }) {
 	if (!locals.user) return fail(401, 'Silakan masuk terlebih dahulu.');
-	if (!isAdminUser(locals.user) && locals.user?.type !== 'wali_kelas') {
-		return fail(403, 'Tidak memiliki akses mengubah arsip murid.');
-	}
 
 	const muridId = Number(params.id);
 	const murid = await getMurid(muridId);
 	if (!ownedByActiveSchool(murid, locals) || !murid) return fail(404, 'Murid tidak ditemukan.');
+	if (!(await bolehUbahArsip(locals.user, murid))) {
+		return fail(403, 'Tidak memiliki akses mengubah arsip murid.');
+	}
 
 	const form = await request.formData();
 	const jenis = String(form.get('jenis') ?? '');
@@ -164,11 +215,8 @@ export async function POST({
 	const detected = detectFileType(buffer);
 	if (!detected) return fail(400, 'Format berkas harus PDF, JPG, atau PNG.');
 
-	const dir = path.join(arsipDir(), `murid-${muridId}`);
-	await fs.mkdir(dir, { recursive: true });
 	const filename = `${jenis}-${Date.now()}-${randomUUID().slice(0, 8)}${detected.ext}`;
 	const relPath = path.posix.join(`murid-${muridId}`, filename);
-	const fullPath = path.join(dir, filename);
 	const displayName = sanitizeFileName(file.name || `arsip-${jenis}`, detected.ext);
 
 	const existing = await db.query.tableMuridLampiran.findFirst({
@@ -178,7 +226,19 @@ export async function POST({
 		)
 	});
 
-	await fs.writeFile(fullPath, buffer, { mode: 0o644 });
+	let storedPath = relPath;
+	let localFullPath: string | null = null;
+	if (isBlobEnabled()) {
+		const uploaded = await uploadBlobFile(`murid-arsip/${relPath}`, buffer, detected.mime, {
+			addRandomSuffix: true
+		});
+		storedPath = uploaded.url;
+	} else {
+		const dir = path.join(arsipDir(), `murid-${muridId}`);
+		await fs.mkdir(dir, { recursive: true });
+		localFullPath = path.join(dir, filename);
+		await fs.writeFile(localFullPath, buffer, { mode: 0o644 });
+	}
 
 	try {
 		const now = new Date().toISOString();
@@ -187,7 +247,7 @@ export async function POST({
 				.update(tableMuridLampiran)
 				.set({
 					namaFile: displayName,
-					filePath: relPath,
+					filePath: storedPath,
 					mimeType: detected.mime,
 					ukuran: file.size,
 					updatedAt: now
@@ -198,7 +258,7 @@ export async function POST({
 				muridId,
 				jenis: jenis as Jenis,
 				namaFile: displayName,
-				filePath: relPath,
+				filePath: storedPath,
 				mimeType: detected.mime,
 				ukuran: file.size,
 				createdAt: now,
@@ -207,12 +267,20 @@ export async function POST({
 		}
 	} catch (error) {
 		console.error('[murid-arsip] gagal menyimpan metadata', error);
-		await fs.unlink(fullPath).catch(() => undefined);
+		if (isBlobUrl(storedPath)) {
+			await deleteBlobFile(storedPath);
+		} else if (localFullPath) {
+			await fs.unlink(localFullPath).catch(() => undefined);
+		}
 		return fail(500, 'Gagal menyimpan arsip.');
 	}
 
-	if (existing && existing.filePath !== relPath) {
-		await fs.unlink(path.resolve(arsipDir(), existing.filePath)).catch(() => undefined);
+	if (existing && existing.filePath !== storedPath) {
+		if (isBlobUrl(existing.filePath)) {
+			await deleteBlobFile(existing.filePath);
+		} else {
+			await fs.unlink(path.resolve(arsipDir(), existing.filePath)).catch(() => undefined);
+		}
 	}
 
 	return json({
@@ -236,16 +304,16 @@ export async function DELETE({
 	locals: App.Locals;
 }) {
 	if (!locals.user) return fail(401, 'Silakan masuk terlebih dahulu.');
-	if (!isAdminUser(locals.user) && locals.user?.type !== 'wali_kelas') {
-		return fail(403, 'Tidak memiliki akses mengubah arsip murid.');
-	}
 
 	const muridId = Number(params.id);
 	const jenis = url.searchParams.get('jenis') ?? '';
 	if (!JENIS.has(jenis)) return fail(400, 'Jenis arsip tidak valid.');
 
 	const murid = await getMurid(muridId);
-	if (!ownedByActiveSchool(murid, locals)) return fail(404, 'Murid tidak ditemukan.');
+	if (!ownedByActiveSchool(murid, locals) || !murid) return fail(404, 'Murid tidak ditemukan.');
+	if (!(await bolehUbahArsip(locals.user, murid))) {
+		return fail(403, 'Tidak memiliki akses mengubah arsip murid.');
+	}
 
 	const row = await db.query.tableMuridLampiran.findFirst({
 		where: and(
@@ -260,7 +328,11 @@ export async function DELETE({
 		.where(
 			and(eq(tableMuridLampiran.muridId, muridId), eq(tableMuridLampiran.jenis, jenis as Jenis))
 		);
-	await fs.unlink(path.resolve(arsipDir(), row.filePath)).catch(() => undefined);
+	if (isBlobUrl(row.filePath)) {
+		await deleteBlobFile(row.filePath);
+	} else {
+		await fs.unlink(path.resolve(arsipDir(), row.filePath)).catch(() => undefined);
+	}
 
 	return json({ message: 'Arsip berhasil dihapus.' });
 }

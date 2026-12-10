@@ -5,6 +5,7 @@
 	import KokurikulerFormModal from '$lib/components/kokurikuler/form-modal.svelte';
 	import KokurikulerDeleteModal from '$lib/components/kokurikuler/delete-modal.svelte';
 	import ImportKokurikulerDialog from '$lib/components/kokurikuler/import-kokurikuler-dialog.svelte';
+	import GenerateKokurikulerModal from '$lib/components/kokurikuler/generate-kokurikuler-modal.svelte';
 	import { showModal } from '$lib/components/global-modal.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import {
@@ -60,6 +61,7 @@
 	>(null);
 	let kodeInput = $state('');
 	let tujuanInput = $state('');
+	let aiModalOpen = $state(false);
 
 	const labelByKey = profilPelajarPancasilaDimensionLabelByKey;
 
@@ -249,6 +251,15 @@
 	}}
 />
 
+<GenerateKokurikulerModal
+	bind:open={aiModalOpen}
+	kelasId={data.kelasId}
+	kelasOptions={data.kelasOptions}
+	onSaved={() => {
+		invalidate('app:kokurikuler');
+	}}
+/>
+
 <KokurikulerDeleteModal
 	open={isDeleteModalOpen}
 	title={deleteModalTitle}
@@ -293,9 +304,18 @@
 				</p>
 			{/if}
 		</div>
-		<div class="flex flex-row max-sm:w-full">
+		<div class="flex flex-wrap items-center gap-2 max-sm:w-full">
+			<a
+				href={data.kelasId
+					? `/asesmen-kokurikuler?kelas_id=${data.kelasId}`
+					: '/asesmen-kokurikuler'}
+				class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 max-sm:w-full dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+			>
+				<Icon name="pen" class="h-3.5 w-3.5" />
+				Input Nilai Kokurikuler
+			</a>
 			{#if data.semuaKelas}
-				<div class="dropdown dropdown-end mr-2">
+				<div class="dropdown dropdown-end">
 					<button
 						tabindex="0"
 						type="button"
@@ -353,114 +373,131 @@
 				</button>
 			{:else}
 				<button
-					class="inline-flex h-9 items-center justify-center gap-1.5 rounded-l-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 max-sm:flex-1"
-					aria-disabled={!canManage || !canEdit}
-					disabled={!canManage || !canEdit}
-					onclick={openAddModal}
-					title={!canEdit ? 'Anda tidak memiliki izin untuk menambah' : ''}
+					type="button"
+					class="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full sm:min-h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+					disabled={!canManage || !canEdit || (!data.kelasId && data.kelasOptions.length === 0)}
+					aria-disabled={!canManage ||
+						!canEdit ||
+						(!data.kelasId && data.kelasOptions.length === 0)}
+					onclick={() => (aiModalOpen = true)}
+					title={!canEdit
+						? 'Anda tidak memiliki izin untuk menambah'
+						: 'Susun daftar kegiatan kokurikuler 8 DPL dengan AI'}
 				>
-					<Icon name="plus" class="h-4 w-4" />
-					Tambah
+					<Icon name="sparkles" class="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+					<span>Buat dengan AI</span>
 				</button>
-
-				<!-- dropdown untuk import dan export -->
-				<div class="dropdown dropdown-end">
+				<div class="flex flex-row max-sm:w-full">
 					<button
-						title={!canEdit ? 'Anda tidak memiliki izin' : 'Export dan Import kokurikuler'}
-						type="button"
-						tabindex="0"
-						class="inline-flex h-9 items-center justify-center rounded-r-xl border-l border-blue-500 bg-blue-600 px-2.5 text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
-						disabled={!canManage || !canEdit}
+						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-l-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 max-sm:flex-1"
 						aria-disabled={!canManage || !canEdit}
+						disabled={!canManage || !canEdit}
+						onclick={openAddModal}
+						title={!canEdit ? 'Anda tidak memiliki izin untuk menambah' : ''}
 					>
-						<Icon name="down" class="h-3.5 w-3.5" />
+						<Icon name="plus" class="h-4 w-4" />
+						Tambah
 					</button>
 
-					<!-- menu dropdown -->
-					<ul
-						tabindex="-1"
-						class="dropdown-content menu z-50 mt-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 text-xs shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
-					>
-						<li>
-							<button
-								type="button"
-								class={`w-full text-left ${!canManage ? 'pointer-events-none opacity-50' : ''}`}
-								disabled={!canManage}
-								aria-disabled={!canManage}
-								onclick={() =>
-									showModal({
-										title: 'Impor Kokurikuler',
-										body: ImportKokurikulerDialog,
-										bodyProps: {
-											kelasId: data.kelasId,
-											kelasOptions: data.kelasOptions
-										},
-										dismissible: true
-									})}
-							>
-								<Icon name="import" />
-								Impor Kokurikuler
-							</button>
-						</li>
-						<li>
-							<button
-								type="button"
-								class={`w-full text-left ${!canManage || data.kelasId == null ? 'pointer-events-none opacity-50' : ''}`}
-								disabled={!canManage || data.kelasId == null}
-								aria-disabled={!canManage || data.kelasId == null}
-								title={data.kelasId == null
-									? 'Pilih satu kelas untuk mengekspor'
-									: 'Ekspor kokurikuler'}
-								onclick={async () => {
-									try {
-										const resp = await fetch(
-											`/kokurikuler/export_kokurikuler?kelas_id=${data.kelasId ?? ''}`,
-											{ method: 'GET' }
-										);
-										if (!resp.ok) {
-											const body = await resp.json().catch(() => ({}));
-											return toast({
-												message: body?.fail || 'Gagal mengekspor data.',
-												type: 'error'
-											});
-										}
-										const blob = await resp.blob();
-										const url = URL.createObjectURL(blob);
-										// prefer filename from Content-Disposition header set by server
-										let filename = `kokurikuler-${new Date().toISOString().slice(0, 10)}.xlsx`;
+					<!-- dropdown untuk import dan export -->
+					<div class="dropdown dropdown-end">
+						<button
+							title={!canEdit ? 'Anda tidak memiliki izin' : 'Export dan Import kokurikuler'}
+							type="button"
+							tabindex="0"
+							class="inline-flex h-9 items-center justify-center rounded-r-xl border-l border-blue-500 bg-blue-600 px-2.5 text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
+							disabled={!canManage || !canEdit}
+							aria-disabled={!canManage || !canEdit}
+						>
+							<Icon name="down" class="h-3.5 w-3.5" />
+						</button>
+
+						<!-- menu dropdown -->
+						<ul
+							tabindex="-1"
+							class="dropdown-content menu z-50 mt-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 text-xs shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+						>
+							<li>
+								<button
+									type="button"
+									class={`w-full text-left ${!canManage ? 'pointer-events-none opacity-50' : ''}`}
+									disabled={!canManage}
+									aria-disabled={!canManage}
+									onclick={() =>
+										showModal({
+											title: 'Impor Kokurikuler',
+											body: ImportKokurikulerDialog,
+											bodyProps: {
+												kelasId: data.kelasId,
+												kelasOptions: data.kelasOptions
+											},
+											dismissible: true
+										})}
+								>
+									<Icon name="import" />
+									Impor Kokurikuler
+								</button>
+							</li>
+							<li>
+								<button
+									type="button"
+									class={`w-full text-left ${!canManage || data.kelasId == null ? 'pointer-events-none opacity-50' : ''}`}
+									disabled={!canManage || data.kelasId == null}
+									aria-disabled={!canManage || data.kelasId == null}
+									title={data.kelasId == null
+										? 'Pilih satu kelas untuk mengekspor'
+										: 'Ekspor kokurikuler'}
+									onclick={async () => {
 										try {
-											const cd =
-												resp.headers.get('content-disposition') ||
-												resp.headers.get('Content-Disposition');
-											if (cd) {
-												// match filename*=UTF-8''encoded or filename="name"
-												const mStar = cd.match(/filename\*=UTF-8''([^;\n\r]+)/i);
-												const mBasic = cd.match(/filename="?([^";]+)"?/i);
-												if (mStar && mStar[1]) filename = decodeURIComponent(mStar[1]);
-												else if (mBasic && mBasic[1]) filename = mBasic[1];
+											const resp = await fetch(
+												`/kokurikuler/export_kokurikuler?kelas_id=${data.kelasId ?? ''}`,
+												{ method: 'GET' }
+											);
+											if (!resp.ok) {
+												const body = await resp.json().catch(() => ({}));
+												return toast({
+													message: body?.fail || 'Gagal mengekspor data.',
+													type: 'error'
+												});
 											}
-										} catch {
-											/* ignore and fallback */
+											const blob = await resp.blob();
+											const url = URL.createObjectURL(blob);
+											// prefer filename from Content-Disposition header set by server
+											let filename = `kokurikuler-${new Date().toISOString().slice(0, 10)}.xlsx`;
+											try {
+												const cd =
+													resp.headers.get('content-disposition') ||
+													resp.headers.get('Content-Disposition');
+												if (cd) {
+													// match filename*=UTF-8''encoded or filename="name"
+													const mStar = cd.match(/filename\*=UTF-8''([^;\n\r]+)/i);
+													const mBasic = cd.match(/filename="?([^";]+)"?/i);
+													if (mStar && mStar[1]) filename = decodeURIComponent(mStar[1]);
+													else if (mBasic && mBasic[1]) filename = mBasic[1];
+												}
+											} catch {
+												/* ignore and fallback */
+											}
+											const a = document.createElement('a');
+											a.href = url;
+											a.download = filename;
+											document.body.appendChild(a);
+											a.click();
+											document.body.removeChild(a);
+											URL.revokeObjectURL(url);
+											toast({ message: 'Ekspor berhasil.', type: 'success' });
+										} catch (err) {
+											console.error(err);
+											toast({ message: 'Terjadi kesalahan saat mengekspor.', type: 'error' });
 										}
-										const a = document.createElement('a');
-										a.href = url;
-										a.download = filename;
-										document.body.appendChild(a);
-										a.click();
-										document.body.removeChild(a);
-										URL.revokeObjectURL(url);
-										toast({ message: 'Ekspor berhasil.', type: 'success' });
-									} catch (err) {
-										console.error(err);
-										toast({ message: 'Terjadi kesalahan saat mengekspor.', type: 'error' });
-									}
-								}}
-							>
-								<Icon name="export" />
-								Ekspor Kokurikuler
-							</button>
-						</li>
-					</ul>
+									}}
+								>
+									<Icon name="export" />
+									Ekspor Kokurikuler
+								</button>
+							</li>
+						</ul>
+					</div>
 				</div>
 			{/if}
 		</div>
@@ -497,12 +534,12 @@
 					href="/master-data/mata_pelajaran"
 				>
 					<Icon name="edit" class="h-3.5 w-3.5" />
-					Kelola via Master Data
+					Kelola Daftar Mapel
 				</a>
 			</div>
 			<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
 				Mapel berkategori kokurikuler tidak tampil pada modul Intrakurikuler dan penilaian numerik.
-				Ubah kembali lewat Master Data &rsaquo; Mata Pelajaran bila perlu.
+				Ubah kembali lewat menu Kurikulum &amp; Mapel &rsaquo; Mata Pelajaran bila perlu.
 			</p>
 			<div
 				class="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"

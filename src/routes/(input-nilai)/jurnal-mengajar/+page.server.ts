@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureJurnalMengajarSchema } from '$lib/server/db/ensure-jurnal-mengajar';
 import {
 	tableJadwalPelajaran,
@@ -166,7 +167,12 @@ export async function load({ locals, url, depends, parent }) {
 							kelasId: tableMataPelajaran.kelasId
 						})
 						.from(tableMataPelajaran)
-						.where(inArray(tableMataPelajaran.id, userMpIds))
+						.where(
+							and(
+								inArray(tableMataPelajaran.id, userMpIds),
+								inArray(tableMataPelajaran.kelasId, effectiveKelasIds)
+							)
+						)
 						.orderBy(asc(tableMataPelajaran.nama))
 				: [];
 
@@ -435,12 +441,18 @@ export const actions = {
 		if (!Number.isInteger(kelasId) || kelasId <= 0) {
 			return fail(400, { fail: 'Kelas tidak valid' });
 		}
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
+
 		const kelasCheck = await db.query.tableKelas.findFirst({
-			columns: { id: true, sekolahId: true },
+			columns: { id: true, sekolahId: true, semesterId: true },
 			where: eq(tableKelas.id, kelasId)
 		});
 		if (!kelasCheck || kelasCheck.sekolahId !== sekolahId) {
 			return fail(400, { fail: 'Kelas tidak valid' });
+		}
+		if (activeSemesterId && kelasCheck.semesterId !== activeSemesterId) {
+			return fail(403, { fail: 'Kelas tidak berada pada semester aktif' });
 		}
 		if (!Number.isInteger(mataPelajaranId) || mataPelajaranId <= 0) {
 			return fail(400, { fail: 'Mata pelajaran tidak valid' });
@@ -468,11 +480,16 @@ export const actions = {
 			});
 			const existingKelas = existing
 				? await db.query.tableKelas.findFirst({
-						columns: { id: true, sekolahId: true },
+						columns: { id: true, sekolahId: true, semesterId: true },
 						where: eq(tableKelas.id, existing.kelasId)
 					})
 				: null;
-			if (!existing || !existingKelas || existingKelas.sekolahId !== sekolahId) {
+			if (
+				!existing ||
+				!existingKelas ||
+				existingKelas.sekolahId !== sekolahId ||
+				(activeSemesterId && existingKelas.semesterId !== activeSemesterId)
+			) {
 				return fail(404, { fail: 'Jurnal tidak ditemukan' });
 			}
 			let waliMengampuJurnal = false;
@@ -605,11 +622,18 @@ export const actions = {
 			return fail(404, { fail: 'Jurnal tidak ditemukan' });
 		}
 
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
+
 		const kelasCheck = await db.query.tableKelas.findFirst({
-			columns: { id: true, sekolahId: true },
+			columns: { id: true, sekolahId: true, semesterId: true },
 			where: eq(tableKelas.id, existing.kelasId)
 		});
-		if (!kelasCheck || kelasCheck.sekolahId !== sekolahId) {
+		if (
+			!kelasCheck ||
+			kelasCheck.sekolahId !== sekolahId ||
+			(activeSemesterId && kelasCheck.semesterId !== activeSemesterId)
+		) {
 			return fail(404, { fail: 'Jurnal tidak ditemukan' });
 		}
 

@@ -1,15 +1,17 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableEkstrakurikuler,
 	tableKelas,
 	tableEkstrakurikulerTujuan
 } from '$lib/server/db/schema';
 import { resolveEkstrakurikulerPeserta } from '$lib/server/ekstrakurikuler-anggota';
-import { error } from '@sveltejs/kit';
+import { error, isHttpError } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
+import { safeExcelFilename } from '$lib/server/excel-helpers';
 
 export async function POST({ request, locals }) {
 	try {
@@ -38,12 +40,27 @@ export async function POST({ request, locals }) {
 			throw error(400, 'ID tidak valid');
 		}
 
+		const activeSemesterId =
+			locals.activeSemesterId ??
+			(await resolveSekolahAcademicContext(locals.sekolah.id)).activeSemesterId;
+
 		const ekstrakurikuler = await db.query.tableEkstrakurikuler.findFirst({
 			where: eq(tableEkstrakurikuler.id, ekstrakurikulerId)
 		});
 
 		if (!ekstrakurikuler) {
 			throw error(404, 'Ekstrakurikuler tidak ditemukan');
+		}
+		const ekstraKelas = await db.query.tableKelas.findFirst({
+			columns: { id: true, sekolahId: true, semesterId: true },
+			where: and(
+				eq(tableKelas.id, ekstrakurikuler.kelasId),
+				eq(tableKelas.sekolahId, locals.sekolah.id),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
+		});
+		if (!ekstraKelas) {
+			throw error(404, 'Ekstrakurikuler tidak ditemukan pada semester aktif');
 		}
 
 		if (isPembinaUser) {
@@ -52,8 +69,12 @@ export async function POST({ request, locals }) {
 			}
 		} else {
 			const kelasRow = await db.query.tableKelas.findFirst({
-				columns: { id: true },
-				where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, locals.sekolah.id))
+				columns: { id: true, semesterId: true },
+				where: and(
+					eq(tableKelas.id, kelasId),
+					eq(tableKelas.sekolahId, locals.sekolah.id),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+				)
 			});
 			if (!kelasRow) {
 				throw error(404, 'Kelas tidak ditemukan');
@@ -61,14 +82,17 @@ export async function POST({ request, locals }) {
 			if (!(await canAccessKelas(user, locals.sekolah.id, kelasId))) {
 				throw error(403, 'Anda tidak memiliki akses ke kelas ini');
 			}
-			if (ekstrakurikuler.kelasId !== kelasId && ekstrakurikuler.semuaKelas !== 1) {
+			if (
+				(ekstrakurikuler.kelasId !== kelasId && ekstrakurikuler.semuaKelas !== 1) ||
+				ekstraKelas.semesterId !== kelasRow.semesterId
+			) {
 				throw error(404, 'Ekstrakurikuler tidak ditemukan');
 			}
 		}
 
 		const tujuanList = await db.query.tableEkstrakurikulerTujuan.findMany({
 			where: eq(tableEkstrakurikulerTujuan.ekstrakurikulerId, ekstrakurikulerId),
-			orderBy: asc(tableEkstrakurikulerTujuan.createdAt)
+			orderBy: [asc(tableEkstrakurikulerTujuan.createdAt), asc(tableEkstrakurikulerTujuan.id)]
 		});
 
 		const isPembinaAllClasses = isPembinaUser && kelasId === 0;
@@ -172,8 +196,7 @@ export async function POST({ request, locals }) {
 				cell.dataValidation = {
 					type: 'list',
 					allowBlank: true,
-					formulae: [`"${kategoriList.join(',')}"`],
-					showDropDown: true
+					formulae: [`"${kategoriList.join(',')}"`]
 				};
 			}
 		}
@@ -186,18 +209,17 @@ export async function POST({ request, locals }) {
 
 		const buffer = await workbook.xlsx.writeBuffer();
 
-		const sanitize = (s: string) =>
-			String(s)
-				.replace(/[\\/:*?"<>|]/g, '-')
-				.trim();
+		const fileName = safeExcelFilename(`${ekstrakurikuler.nama}-${kelas?.nama ?? 'Kelas'}.xlsx`);
 
 		return new Response(new Uint8Array(buffer as ArrayBuffer), {
 			headers: {
-				'Content-Disposition': `attachment; filename="${sanitize(ekstrakurikuler.nama)}-${sanitize(kelas?.nama ?? 'Kelas')}.xlsx"`,
-				'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+				'Content-Disposition': `attachment; filename="${fileName}"`,
+				'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+				'Cache-Control': 'no-store'
 			}
 		});
 	} catch (err) {
+		if (isHttpError(err)) throw err;
 		console.error('Download template error:', err);
 		return new Response(JSON.stringify({ message: 'Gagal membuat template' }), {
 			status: 500,

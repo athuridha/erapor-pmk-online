@@ -292,7 +292,7 @@
 	>
 		<div>
 			<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-				Daftar Nilai Kokurikuler
+				Input Nilai Kokurikuler
 				{#if selectedKokurikuler}
 					: {capitalizeSentence(selectedKokurikuler.tujuan)}
 				{/if}

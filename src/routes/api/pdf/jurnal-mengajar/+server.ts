@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { chunk, queryInChunks } from '$lib/server/db/chunk';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { ensureJurnalMengajarSchema } from '$lib/server/db/ensure-jurnal-mengajar';
@@ -11,8 +12,6 @@ import {
 	tableTujuanPembelajaran,
 	tableMurid,
 	tableKetidakhadiranHarian,
-	tableSemester,
-	tableTahunAjaran,
 	tableSekolah,
 	tablePegawai
 } from '$lib/server/db/schema';
@@ -72,18 +71,20 @@ export const GET = (async ({ locals, url }) => {
 		throw error(400, 'Parameter tanggal_mulai dan tanggal_selesai wajib diisi');
 	}
 
-	// Get active semester info
-	const semester = await db
-		.select({
-			tahunAjaranNama: tableTahunAjaran.nama,
-			semesterNama: tableSemester.nama,
-			tipe: tableSemester.tipe
-		})
-		.from(tableSemester)
-		.innerJoin(tableTahunAjaran, eq(tableSemester.tahunAjaranId, tableTahunAjaran.id))
-		.where(and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableSemester.isAktif, true)))
-		.limit(1)
-		.then((r) => r[0]);
+	// Get active semester info from request academic context
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+	const activeTa = academicContext.tahunAjaranList.find(
+		(ta) => ta.id === academicContext.activeTahunAjaranId
+	);
+	const activeSem = activeTa?.semester.find((s) => s.id === activeSemesterId);
+	const semester = activeTa
+		? {
+				tahunAjaranNama: activeTa.nama,
+				semesterNama: activeSem?.nama ?? '',
+				tipe: activeSem?.tipe ?? ''
+			}
+		: undefined;
 
 	// Get user pegawai data
 	let userName = '';
@@ -97,37 +98,44 @@ export const GET = (async ({ locals, url }) => {
 		guruNip = peg?.nip ?? null;
 	}
 
-	// Fetch journal entries within date range for the current user
-	const rows = await db
-		.select({
-			id: tableJurnalMengajar.id,
-			tanggal: tableJurnalMengajar.tanggal,
-			jamPelajaran: tableJurnalMengajar.jamPelajaran,
-			lingkupMateri: tableJurnalMengajar.lingkupMateri,
-			catatan: tableJurnalMengajar.catatan,
-			kelasId: tableJurnalMengajar.kelasId,
-			mataPelajaranId: tableJurnalMengajar.mataPelajaranId,
-			tujuanPembelajaranId: tableJurnalMengajar.tujuanPembelajaranId,
-			kelasNama: tableKelas.nama,
-			mapelNama: tableMataPelajaran.nama,
-			tpDeskripsi: tableTujuanPembelajaran.deskripsi
-		})
-		.from(tableJurnalMengajar)
-		.leftJoin(tableKelas, eq(tableJurnalMengajar.kelasId, tableKelas.id))
-		.leftJoin(tableMataPelajaran, eq(tableJurnalMengajar.mataPelajaranId, tableMataPelajaran.id))
-		.leftJoin(
-			tableTujuanPembelajaran,
-			eq(tableJurnalMengajar.tujuanPembelajaranId, tableTujuanPembelajaran.id)
-		)
-		.where(
-			and(
-				eq(tableJurnalMengajar.authUserId, user.id),
-				sql`${tableJurnalMengajar.tanggal} >= ${tanggalMulai}`,
-				sql`${tableJurnalMengajar.tanggal} <= ${tanggalSelesai}`,
-				...(mataPelajaranFilter ? [mataPelajaranFilter] : [])
-			)
-		)
-		.orderBy(asc(tableJurnalMengajar.tanggal));
+	// Fetch journal entries within date range for the current user in active semester
+	const rows = activeSemesterId
+		? await db
+				.select({
+					id: tableJurnalMengajar.id,
+					tanggal: tableJurnalMengajar.tanggal,
+					jamPelajaran: tableJurnalMengajar.jamPelajaran,
+					lingkupMateri: tableJurnalMengajar.lingkupMateri,
+					catatan: tableJurnalMengajar.catatan,
+					kelasId: tableJurnalMengajar.kelasId,
+					mataPelajaranId: tableJurnalMengajar.mataPelajaranId,
+					tujuanPembelajaranId: tableJurnalMengajar.tujuanPembelajaranId,
+					kelasNama: tableKelas.nama,
+					mapelNama: tableMataPelajaran.nama,
+					tpDeskripsi: tableTujuanPembelajaran.deskripsi
+				})
+				.from(tableJurnalMengajar)
+				.innerJoin(tableKelas, eq(tableJurnalMengajar.kelasId, tableKelas.id))
+				.leftJoin(
+					tableMataPelajaran,
+					eq(tableJurnalMengajar.mataPelajaranId, tableMataPelajaran.id)
+				)
+				.leftJoin(
+					tableTujuanPembelajaran,
+					eq(tableJurnalMengajar.tujuanPembelajaranId, tableTujuanPembelajaran.id)
+				)
+				.where(
+					and(
+						eq(tableJurnalMengajar.authUserId, user.id),
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, activeSemesterId),
+						sql`${tableJurnalMengajar.tanggal} >= ${tanggalMulai}`,
+						sql`${tableJurnalMengajar.tanggal} <= ${tanggalSelesai}`,
+						...(mataPelajaranFilter ? [mataPelajaranFilter] : [])
+					)
+				)
+				.orderBy(asc(tableJurnalMengajar.tanggal))
+		: [];
 
 	// Calculate attendance (H/S/I/A) for each journal entry — batched
 	const uniqueKelasIds = [...new Set(rows.map((r) => r.kelasId))];

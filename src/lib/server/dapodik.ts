@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import db from '$lib/server/db';
+import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { backfillJurusanDariKelas } from '$lib/server/db/ensure-jurusan';
 import { triggerSchemaSync } from '$lib/server/schema-sync';
 import {
@@ -437,11 +438,11 @@ export async function runDapodikSync(options: {
 	await upsertPembelajaran(rombel.pembelajaranItems, muridIndex.kelasIdsSet(), ptkIndex, sections);
 
 	// 9b. Akun pengguna guru + penugasan mapel (halaman /pengguna).
-	await ensureGuruAccounts(sekolahId, sections);
+	await ensureGuruAccounts(sekolahId, sections, semesterTarget.id);
 
 	// 10. Ekstrakurikuler — rombel jenis 51 di getRombonganBelajar (endpoint
 	//     getEkskul tidak tersedia / 404 pada build Dapodik desktop).
-	await syncEkskul(muridIndex, rombelLoad.rows, sections);
+	await syncEkskul(muridIndex, rombelLoad.rows, sections, sekolahId, semesterTarget.id);
 
 	// 11. Referensi mata pelajaran nasional (getMataPelajaran) — cache lokal untuk
 	//     pemetaan mapel buatan sekolah ke ID Dapodik saat posting nilai.
@@ -553,11 +554,10 @@ function mapJenjangVariant(payload: Row | null): string | undefined {
 
 /** Tebak semester_id Dapodik dari semester aktif lokal atau kalender saat ini (juli–des = ganjil). */
 async function guessSemesterId(sekolahId: number): Promise<string> {
-	const active = await db.query.tableSemester.findFirst({
-		where: eq(tableSemester.isAktif, true),
-		with: { tahunAjaran: true }
-	});
-	if (active?.dapodikSemesterId && active.tahunAjaran.sekolahId === sekolahId) {
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const activeTahun = academic.tahunAjaranList.find((t) => t.id === academic.activeTahunAjaranId);
+	const active = activeTahun?.semester.find((s) => s.id === academic.activeSemesterId);
+	if (active?.dapodikSemesterId) {
 		return active.dapodikSemesterId;
 	}
 	const now = new Date();
@@ -768,6 +768,7 @@ async function activateSemester(sekolahId: number, tahunAjaranId: number, semest
 			);
 		await tx.update(tableSemester).set({ isAktif: true }).where(eq(tableSemester.id, semesterId));
 	});
+	invalidateAcademicCache(sekolahId);
 }
 
 // ---------------------------------------------------------------------------
@@ -981,7 +982,11 @@ async function syncPtk(
  * punya: wali kelas → type 'wali_kelas' (konsisten dengan alur lazy /pengguna),
  * sisanya → type 'user'. Lalu menautkan mata pelajaran pengampu ke akun guru.
  */
-async function ensureGuruAccounts(sekolahId: number, sections: DapodikSectionLog[]) {
+async function ensureGuruAccounts(
+	sekolahId: number,
+	sections: DapodikSectionLog[],
+	semesterId?: number
+) {
 	try {
 		const pegawaiRows = await db.select().from(tablePegawai);
 		const accounts = await db.query.tableAuthUser.findMany({
@@ -995,10 +1000,14 @@ async function ensureGuruAccounts(sekolahId: number, sections: DapodikSectionLog
 		}
 
 		// Kelas per wali → tipe akun + kelas_pindah bila multi-kelas.
-		// Hanya kelas milik sekolah yang sedang sinkron.
+		// Hanya kelas milik sekolah & semester yang sedang sinkron.
 		const kelasRows = await db.query.tableKelas.findMany({
 			columns: { id: true, waliKelasId: true },
-			where: and(eq(tableKelas.sekolahId, sekolahId), sql`${tableKelas.waliKelasId} IS NOT NULL`)
+			where: and(
+				eq(tableKelas.sekolahId, sekolahId),
+				semesterId ? eq(tableKelas.semesterId, semesterId) : undefined,
+				sql`${tableKelas.waliKelasId} IS NOT NULL`
+			)
 		});
 		const kelasIdsByWali = new Map<number, number[]>();
 		for (const k of kelasRows) {
@@ -1081,7 +1090,7 @@ async function ensureGuruAccounts(sekolahId: number, sections: DapodikSectionLog
 			}
 		}
 
-		// Semua mapel di sekolah ini + mapping id → kelasId + pengampuId.
+		// Semua mapel di sekolah & semester ini + mapping id → kelasId + pengampuId.
 		const allMapelRows = await db
 			.select({
 				id: tableMataPelajaran.id,
@@ -1091,7 +1100,12 @@ async function ensureGuruAccounts(sekolahId: number, sections: DapodikSectionLog
 			})
 			.from(tableMataPelajaran)
 			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
-			.where(eq(tableKelas.sekolahId, sekolahId));
+			.where(
+				and(
+					eq(tableKelas.sekolahId, sekolahId),
+					semesterId ? eq(tableKelas.semesterId, semesterId) : undefined
+				)
+			);
 		const mapelIdToKelas = new Map<number, number>();
 		for (const m of allMapelRows) {
 			mapelIdToKelas.set(m.id, m.kelasId);
@@ -1129,6 +1143,7 @@ async function ensureGuruAccounts(sekolahId: number, sections: DapodikSectionLog
 			.where(
 				and(
 					eq(tableKelas.sekolahId, sekolahId),
+					semesterId ? eq(tableKelas.semesterId, semesterId) : undefined,
 					eq(tableAuthUser.type, 'wali_kelas'),
 					isNotNull(tableAuthUser.pegawaiId),
 					or(
@@ -1154,7 +1169,13 @@ async function ensureGuruAccounts(sekolahId: number, sections: DapodikSectionLog
 			.select({ id: tableMataPelajaran.id, pengampuId: tableMataPelajaran.pengampuId })
 			.from(tableMataPelajaran)
 			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
-			.where(and(eq(tableKelas.sekolahId, sekolahId), isNotNull(tableMataPelajaran.pengampuId)));
+			.where(
+				and(
+					eq(tableKelas.sekolahId, sekolahId),
+					semesterId ? eq(tableKelas.semesterId, semesterId) : undefined,
+					isNotNull(tableMataPelajaran.pengampuId)
+				)
+			);
 		for (const m of pengampuRows) {
 			if (!m.pengampuId) continue;
 			const userId = accountByPegawaiAll.get(m.pengampuId);
@@ -2130,7 +2151,9 @@ async function syncMapelReferensi(
 async function syncEkskul(
 	muridIndex: MuridIndex,
 	rombelRows: Row[],
-	sections: DapodikSectionLog[]
+	sections: DapodikSectionLog[],
+	sekolahId: number,
+	semesterId: number
 ) {
 	try {
 		// Ekskul datang sebagai rombongan belajar jenis_rombel 51 dengan
@@ -2168,37 +2191,43 @@ async function syncEkskul(
 			}
 
 			for (const [kelasId, muridIds] of perKelas) {
-				// Pakai ekskul bernama sama yang sudah ada, baik milik kelas
-				// maupun lingkup umum, agar tidak membuat salinan baru.
-				let ekskul = await db.query.tableEkstrakurikuler.findFirst({
-					where: and(
-						or(eq(tableEkstrakurikuler.kelasId, kelasId), eq(tableEkstrakurikuler.semuaKelas, 1)),
-						eq(tableEkstrakurikuler.nama, namaEkskul)
+				// Pakai ekskul bernama sama yang sudah ada pada sekolah & semester target,
+				// baik milik kelas maupun lingkup umum, agar tidak membuat salinan baru.
+				const [existingEkskul] = await db
+					.select({ id: tableEkstrakurikuler.id })
+					.from(tableEkstrakurikuler)
+					.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+					.where(
+						and(
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, semesterId),
+							or(eq(tableEkstrakurikuler.kelasId, kelasId), eq(tableEkstrakurikuler.semuaKelas, 1)),
+							eq(tableEkstrakurikuler.nama, namaEkskul)
+						)
 					)
-				});
-				if (!ekskul) {
+					.limit(1);
+				let ekskulId = existingEkskul?.id ?? null;
+				if (!ekskulId) {
 					const inserted = await db
 						.insert(tableEkstrakurikuler)
 						.values({ kelasId, nama: namaEkskul })
 						.returning({ id: tableEkstrakurikuler.id });
 					if (!inserted[0]) continue;
-					ekskul = await db.query.tableEkstrakurikuler.findFirst({
-						where: eq(tableEkstrakurikuler.id, inserted[0].id)
-					});
+					ekskulId = inserted[0].id;
 					created++;
 				}
-				if (!ekskul) continue;
+				if (!ekskulId) continue;
 				for (const muridId of muridIds) {
 					const exists = await db.query.tableMuridEkstrakurikuler.findFirst({
 						where: and(
 							eq(tableMuridEkstrakurikuler.muridId, muridId),
-							eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekskul.id)
+							eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekskulId)
 						)
 					});
 					if (exists) continue;
 					await db
 						.insert(tableMuridEkstrakurikuler)
-						.values({ muridId, ekstrakurikulerId: ekskul.id });
+						.values({ muridId, ekstrakurikulerId: ekskulId });
 					membersLinked++;
 				}
 			}
@@ -2693,11 +2722,16 @@ export async function runDapodikKirim(options: {
 	if (!sekolahId) throw new DapodikError('Data sekolah belum tersedia.');
 	if (!options.kelasId) throw new DapodikError('Pilih kelas aktif terlebih dahulu.');
 
+	const academic = await resolveSekolahAcademicContext(sekolahId);
 	const kelas = await db.query.tableKelas.findFirst({
-		where: and(eq(tableKelas.id, options.kelasId), eq(tableKelas.sekolahId, sekolahId)),
+		where: and(
+			eq(tableKelas.id, options.kelasId),
+			eq(tableKelas.sekolahId, sekolahId),
+			academic.activeSemesterId ? eq(tableKelas.semesterId, academic.activeSemesterId) : undefined
+		),
 		with: { semester: true }
 	});
-	if (!kelas) throw new DapodikError('Kelas aktif tidak ditemukan.');
+	if (!kelas) throw new DapodikError('Kelas aktif tidak ditemukan pada semester yang dipilih.');
 	const kelasDapodikId = kelas.dapodikRombonganBelajarId;
 	if (!kelasDapodikId) {
 		throw new DapodikError(
@@ -2774,7 +2808,7 @@ export async function runDapodikKirim(options: {
 	const muridAgamaRows = await db
 		.select({ agama: tableMurid.agama })
 		.from(tableMurid)
-		.where(eq(tableMurid.kelasId, kelas.id));
+		.where(and(eq(tableMurid.kelasId, kelas.id), eq(tableMurid.semesterId, kelas.semesterId)));
 	const agamaUsedIds = new Set<number>();
 	for (const { agama } of muridAgamaRows) {
 		const v = (agama ?? '').toLowerCase();
@@ -2925,7 +2959,7 @@ export async function runDapodikKirim(options: {
 	// 5. Murid dengan UUID anggota rombel + nilai akhir yang sudah diisi.
 	const muridRows = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true, dapodikAnggotaRombelId: true },
-		where: eq(tableMurid.kelasId, kelas.id)
+		where: and(eq(tableMurid.kelasId, kelas.id), eq(tableMurid.semesterId, kelas.semesterId))
 	});
 	const muridWithUuid = muridRows.filter((m) => Boolean(m.dapodikAnggotaRombelId));
 	const muridIds = muridWithUuid.map((m) => m.id);

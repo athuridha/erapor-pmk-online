@@ -1,5 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { resolveEkstrakurikulerPeserta } from '$lib/server/ekstrakurikuler-anggota';
 import {
 	tableAsesmenEkstrakurikuler,
@@ -10,7 +11,8 @@ import {
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { type EkstrakurikulerNilaiKategori } from '$lib/ekstrakurikuler';
 import { and, eq, asc } from 'drizzle-orm';
-import { json } from '@sveltejs/kit';
+import { excelCellText, loadExcelWorkbook } from '$lib/server/excel-helpers';
+import { isHttpError, json } from '@sveltejs/kit';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -43,12 +45,30 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			return json({ success: false, message: 'ID tidak valid' }, { status: 400 });
 		}
 
+		const activeSemesterId =
+			locals.activeSemesterId ??
+			(await resolveSekolahAcademicContext(locals.sekolah.id)).activeSemesterId;
+
 		const ekstrakurikuler = await db.query.tableEkstrakurikuler.findFirst({
 			where: eq(tableEkstrakurikuler.id, ekstrakurikulerId)
 		});
 
 		if (!ekstrakurikuler) {
 			return json({ success: false, message: 'Ekstrakurikuler tidak ditemukan' }, { status: 404 });
+		}
+		const ekstraKelas = await db.query.tableKelas.findFirst({
+			columns: { id: true, sekolahId: true, semesterId: true },
+			where: and(
+				eq(tableKelas.id, ekstrakurikuler.kelasId),
+				eq(tableKelas.sekolahId, locals.sekolah.id),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
+		});
+		if (!ekstraKelas) {
+			return json(
+				{ success: false, message: 'Ekstrakurikuler tidak ditemukan pada semester aktif' },
+				{ status: 404 }
+			);
 		}
 
 		if (isPembinaUser) {
@@ -60,8 +80,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			}
 		} else {
 			const kelasRow = await db.query.tableKelas.findFirst({
-				columns: { id: true },
-				where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, locals.sekolah.id))
+				columns: { id: true, semesterId: true },
+				where: and(
+					eq(tableKelas.id, kelasId),
+					eq(tableKelas.sekolahId, locals.sekolah.id),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+				)
 			});
 			if (!kelasRow) {
 				return json({ success: false, message: 'Kelas tidak ditemukan' }, { status: 404 });
@@ -72,7 +96,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 					{ status: 403 }
 				);
 			}
-			if (ekstrakurikuler.kelasId !== kelasId && ekstrakurikuler.semuaKelas !== 1) {
+			if (
+				(ekstrakurikuler.kelasId !== kelasId && ekstrakurikuler.semuaKelas !== 1) ||
+				ekstraKelas.semesterId !== kelasRow.semesterId
+			) {
 				return json(
 					{ success: false, message: 'Ekstrakurikuler tidak ditemukan' },
 					{ status: 404 }
@@ -82,27 +109,18 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 		const tujuanList = await db.query.tableEkstrakurikulerTujuan.findMany({
 			where: eq(tableEkstrakurikulerTujuan.ekstrakurikulerId, ekstrakurikulerId),
-			orderBy: asc(tableEkstrakurikulerTujuan.createdAt),
+			orderBy: [asc(tableEkstrakurikulerTujuan.createdAt), asc(tableEkstrakurikulerTujuan.id)],
 			columns: { id: true, deskripsi: true }
 		});
 
-		const arrayBuffer = await file.arrayBuffer();
-		const ExcelJSModule = (await import('exceljs')).default ?? (await import('exceljs'));
-		const ExcelJSImport = ExcelJSModule as unknown as { Workbook: { new (): unknown } };
-		const workbook = new ExcelJSImport.Workbook() as {
-			xlsx: { load: (buf: Buffer) => Promise<void> };
-			worksheets: unknown[];
-		};
-		await workbook.xlsx.load(Buffer.from(arrayBuffer));
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const worksheet: any = workbook.worksheets?.[0];
-
-		if (!worksheet) {
-			return json({ success: false, message: 'File Excel tidak valid' }, { status: 400 });
+		const loaded = await loadExcelWorkbook(file);
+		if (!loaded.ok) {
+			return json({ success: false, message: loaded.error }, { status: loaded.status });
 		}
+		const worksheet = loaded.sheet;
 
 		// Validate file name matches selected ekstrakurikuler (Row 1)
-		const fileNama = worksheet.getCell(1, 1).value?.toString().trim();
+		const fileNama = excelCellText(worksheet.getCell(1, 1).value);
 		if (fileNama && fileNama !== ekstrakurikuler.nama) {
 			return json(
 				{
@@ -116,8 +134,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		// Parse headers — Row 3 contains TP 1, TP 2, ...
 		const headerRow = worksheet.getRow(3);
 		const headers: string[] = [];
-		headerRow?.eachCell((cell: { value: unknown }) => {
-			headers.push(String(cell.value ?? ''));
+		headerRow.eachCell((cell) => {
+			headers.push(excelCellText(cell.value));
 		});
 
 		if (headers.length < 2) {
@@ -154,7 +172,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 		const muridByName = new Map(allMurid.map((m) => [m.nama.trim().toLowerCase(), m.id]));
 
-		let importedCount = 0;
 		let skippedCount = 0;
 
 		const insertOperations: Array<{
@@ -165,11 +182,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			dinilaiPada: string;
 		}> = [];
 
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		worksheet.eachRow((row: any, rowNumber: number) => {
+		worksheet.eachRow((row, rowNumber) => {
 			if (rowNumber <= 3) return;
 
-			const muridNama = row.getCell(2).value?.toString().trim();
+			const muridNama = excelCellText(row.getCell(2).value);
 			if (!muridNama) {
 				skippedCount++;
 				return;
@@ -182,7 +198,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			}
 
 			for (const [col, tujuanId] of colToTujuanMap) {
-				const kategoriRaw = row.getCell(col).value?.toString().trim().toLowerCase() ?? '';
+				const kategoriRaw = excelCellText(row.getCell(col).value).toLowerCase();
 				if (!kategoriRaw) continue;
 
 				let kategori: string;
@@ -207,10 +223,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 					kategori: kategori as EkstrakurikulerNilaiKategori,
 					dinilaiPada: now
 				});
-				importedCount++;
 			}
 		});
 
+		let savedCount = 0;
 		for (const op of insertOperations) {
 			try {
 				await db
@@ -234,16 +250,19 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 							updatedAt: new Date().toISOString()
 						}
 					});
+				savedCount += 1;
 			} catch (err) {
 				console.error('Error inserting asesmen:', err);
+				skippedCount += 1;
 			}
 		}
 
 		return json({
 			success: true,
-			message: `Import selesai. Berhasil: ${importedCount}, Terlewatkan: ${skippedCount}`
+			message: `Import selesai. Berhasil: ${savedCount}, Terlewatkan: ${skippedCount}`
 		});
 	} catch (err) {
+		if (isHttpError(err)) throw err;
 		console.error('Import error:', err);
 		return json(
 			{ success: false, message: 'Terjadi kesalahan saat memproses file' },

@@ -52,7 +52,8 @@ export async function loadEkstrakurikulerAnggota(params: {
 			nama: tableEkstrakurikuler.nama,
 			semuaKelas: tableEkstrakurikuler.semuaKelas,
 			kelasId: tableEkstrakurikuler.kelasId,
-			pembinaUserId: tableEkstrakurikuler.pembinaUserId
+			pembinaUserId: tableEkstrakurikuler.pembinaUserId,
+			semesterId: tableKelas.semesterId
 		})
 		.from(tableEkstrakurikuler)
 		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
@@ -62,16 +63,19 @@ export async function loadEkstrakurikulerAnggota(params: {
 	if (!ekstraRow) return null;
 
 	const academic = await resolveSekolahAcademicContext(sekolahId);
+	if (academic.activeSemesterId && ekstraRow.semesterId !== academic.activeSemesterId) {
+		return null;
+	}
+	const targetSemesterId = ekstraRow.semesterId;
 	const allowedKelasIds = restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
 
 	const kelasCondition = allowedKelasIds
-		? and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, allowedKelasIds))
-		: academic.activeSemesterId
-			? and(
-					eq(tableKelas.sekolahId, sekolahId),
-					eq(tableKelas.semesterId, academic.activeSemesterId)
-				)
-			: eq(tableKelas.sekolahId, sekolahId);
+		? and(
+				eq(tableKelas.sekolahId, sekolahId),
+				eq(tableKelas.semesterId, targetSemesterId),
+				inArray(tableKelas.id, allowedKelasIds)
+			)
+		: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, targetSemesterId));
 
 	const kelasRows = await db
 		.select({ id: tableKelas.id, nama: tableKelas.nama })
@@ -94,6 +98,7 @@ export async function loadEkstrakurikulerAnggota(params: {
 				.where(
 					and(
 						eq(tableMurid.sekolahId, sekolahId),
+						eq(tableMurid.semesterId, targetSemesterId),
 						inArray(tableMurid.kelasId, kelasIds),
 						eq(tableMurid.status, 'aktif'),
 						eq(tableMurid.belumAdaKelas, false)
@@ -139,12 +144,21 @@ export async function saveEkstrakurikulerAnggota(params: {
 	const { sekolahId, ekstrakurikulerId, muridIds, restrictKelasIds = null } = params;
 
 	const [ekstra] = await db
-		.select({ id: tableEkstrakurikuler.id, nama: tableEkstrakurikuler.nama })
+		.select({
+			id: tableEkstrakurikuler.id,
+			nama: tableEkstrakurikuler.nama,
+			semesterId: tableKelas.semesterId
+		})
 		.from(tableEkstrakurikuler)
 		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
 		.where(and(eq(tableEkstrakurikuler.id, ekstrakurikulerId), eq(tableKelas.sekolahId, sekolahId)))
 		.limit(1);
 	if (!ekstra) return { fail: 'Ekstrakurikuler tidak ditemukan.' };
+
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	if (academic.activeSemesterId && ekstra.semesterId !== academic.activeSemesterId) {
+		return { fail: 'Ekstrakurikuler tidak berada pada semester aktif.' };
+	}
 
 	const scopedKelas = restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
 	const dedupedInput = [...new Set(muridIds.filter((id) => Number.isInteger(id) && id > 0))];
@@ -159,10 +173,15 @@ export async function saveEkstrakurikulerAnggota(params: {
 							scopedKelas
 								? and(
 										eq(tableMurid.sekolahId, sekolahId),
+										eq(tableMurid.semesterId, ekstra.semesterId),
 										inArray(tableMurid.id, ids),
 										inArray(tableMurid.kelasId, scopedKelas)
 									)
-								: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids))
+								: and(
+										eq(tableMurid.sekolahId, sekolahId),
+										eq(tableMurid.semesterId, ekstra.semesterId),
+										inArray(tableMurid.id, ids)
+									)
 						)
 				)
 			).map((r) => r.id)
@@ -179,7 +198,12 @@ export async function saveEkstrakurikulerAnggota(params: {
 				})
 				.from(tableMuridEkstrakurikuler)
 				.innerJoin(tableMurid, eq(tableMuridEkstrakurikuler.muridId, tableMurid.id))
-				.where(eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikulerId));
+				.where(
+					and(
+						eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikulerId),
+						eq(tableMurid.semesterId, ekstra.semesterId)
+					)
+				);
 
 			const scopedExisting = scopedKelas
 				? existingRows.filter((r) => scopedKelas.includes(r.kelasId))
@@ -249,15 +273,22 @@ export async function getEkstrakurikulerMemberCounts(
 			})
 			.from(tableMuridEkstrakurikuler)
 			.innerJoin(tableMurid, eq(tableMuridEkstrakurikuler.muridId, tableMurid.id))
+			.innerJoin(
+				tableEkstrakurikuler,
+				eq(tableMuridEkstrakurikuler.ekstrakurikulerId, tableEkstrakurikuler.id)
+			)
+			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
 			.where(
 				scopeKelasId
 					? and(
 							inArray(tableMuridEkstrakurikuler.ekstrakurikulerId, ids),
+							eq(tableMurid.semesterId, tableKelas.semesterId),
 							eq(tableMurid.kelasId, scopeKelasId),
 							eq(tableMurid.status, 'aktif')
 						)
 					: and(
 							inArray(tableMuridEkstrakurikuler.ekstrakurikulerId, ids),
+							eq(tableMurid.semesterId, tableKelas.semesterId),
 							eq(tableMurid.status, 'aktif')
 						)
 			)
@@ -289,6 +320,12 @@ export async function resolveEkstrakurikulerPeserta(params: {
 	await ensureEkstrakurikulerSchema();
 	const { ekstrakurikuler, kelasId, isPembinaAllClasses } = params;
 
+	const ekstraKelas = await db.query.tableKelas.findFirst({
+		columns: { id: true, semesterId: true },
+		where: eq(tableKelas.id, ekstrakurikuler.kelasId)
+	});
+	if (!ekstraKelas) return [];
+
 	const enrolledAll = await db
 		.select({
 			id: tableMurid.id,
@@ -302,6 +339,8 @@ export async function resolveEkstrakurikulerPeserta(params: {
 		.where(
 			and(
 				eq(tableMuridEkstrakurikuler.ekstrakurikulerId, ekstrakurikuler.id),
+				eq(tableMurid.semesterId, ekstraKelas.semesterId),
+				eq(tableKelas.semesterId, ekstraKelas.semesterId),
 				eq(tableMurid.status, 'aktif'),
 				eq(tableMurid.belumAdaKelas, false)
 			)
@@ -325,6 +364,7 @@ export async function resolveEkstrakurikulerPeserta(params: {
 			.where(
 				and(
 					eq(tableMurid.kelasId, ekstrakurikuler.kelasId),
+					eq(tableMurid.semesterId, ekstraKelas.semesterId),
 					eq(tableMurid.status, 'aktif'),
 					eq(tableMurid.belumAdaKelas, false)
 				)
@@ -343,6 +383,7 @@ export async function resolveEkstrakurikulerPeserta(params: {
 		columns: { id: true, nama: true },
 		where: and(
 			eq(tableMurid.kelasId, kelasId),
+			eq(tableMurid.semesterId, ekstraKelas.semesterId),
 			eq(tableMurid.status, 'aktif'),
 			eq(tableMurid.belumAdaKelas, false)
 		),

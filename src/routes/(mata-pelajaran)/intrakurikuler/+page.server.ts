@@ -1,4 +1,7 @@
-import db from '$lib/server/db';
+import db, { isD1Runtime } from '$lib/server/db';
+import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { insertInChunks, queryInChunks } from '$lib/server/db/chunk';
+import { propagateMapelToOtherSemesters } from '$lib/server/semester-roster';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { normMapelName, pilihIndukPembelajaran } from '$lib/server/dapodik';
 import { isSmkJenjang } from '$lib/rapor-kelompok';
@@ -8,7 +11,10 @@ import {
 	resolveActionTargetKelas,
 	resolvePageKelompok
 } from '$lib/server/intrakurikuler-kelompok';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { getAksesMapelUser, needsMapelFilter } from '$lib/server/mapel-access';
+import { parseOptionalUrutan, repositionMapelUrutanInKelas } from '$lib/server/mapel-urutan';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import {
 	tableMataPelajaran,
 	tableTujuanPembelajaran,
@@ -16,7 +22,7 @@ import {
 	tableAuthUserMataPelajaran,
 	tableDapodikPembelajaran
 } from '$lib/server/db/schema';
-import { agamaVariantNames, pksVariantNames } from '$lib/statics';
+import { pksVariantNames } from '$lib/statics';
 import { and, eq, inArray } from 'drizzle-orm';
 
 type MataPelajaranBase = Omit<MataPelajaran, 'tujuanPembelajaran'>;
@@ -28,9 +34,7 @@ type MataPelajaranWithTp = MataPelajaranBase & {
 	kelasTersediaCount?: number;
 };
 
-const AGAMA_VARIANT_NAME_SET = new Set<string>(agamaVariantNames);
 const PKS_VARIANT_NAME_SET = new Set<string>(pksVariantNames);
-const AGAMA_PARENT_NAME = 'Pendidikan Agama dan Budi Pekerti';
 const PKS_PARENT_NAME = 'Pendalaman Kitab Suci';
 
 type MapelRow = { id: number; nama: string | null };
@@ -179,61 +183,9 @@ export async function load({ depends, url, parent }) {
 		}
 	}
 
-	const repMapel = mapel.filter(
-		(item) => !AGAMA_VARIANT_NAME_SET.has(item.nama) && !PKS_VARIANT_NAME_SET.has(item.nama)
-	);
+	const repMapel = mapel.filter((item) => !PKS_VARIANT_NAME_SET.has(item.nama));
 
-	// Build agama & PKS parent-to-variant maps anchored on the representative class.
-	const agamaParentToVariantMap = new Map<number, number>();
-	const agamaParentInGroup = repMapel.find(
-		(item) => item.nama?.trim().toLowerCase() === AGAMA_PARENT_NAME.toLowerCase()
-	);
-	const agamaVariantsInRepKelas = agamaParentInGroup
-		? mapel.filter(
-				(item) =>
-					item.kelasId === agamaParentInGroup.kelasId && AGAMA_VARIANT_NAME_SET.has(item.nama)
-			)
-		: [];
-	if (agamaParentInGroup && agamaVariantsInRepKelas.length > 0) {
-		let targetVariantId = agamaVariantsInRepKelas[0].id;
-		if (user && (user as unknown as { id?: number; type?: string }).type === 'user') {
-			const userId = (user as unknown as { id?: number }).id;
-			if (userId) {
-				try {
-					const assignedMapels = await db.query.tableAuthUserMataPelajaran.findMany({
-						columns: { mataPelajaranId: true },
-						where: eq(tableAuthUserMataPelajaran.authUserId, userId)
-					});
-					if (assignedMapels.length > 0) {
-						const assignedRecords = await db.query.tableMataPelajaran.findMany({
-							columns: { id: true, nama: true },
-							where: inArray(
-								tableMataPelajaran.id,
-								assignedMapels.map((m) => m.mataPelajaranId)
-							)
-						});
-						for (const record of assignedRecords) {
-							const norm = (record.nama || '').trim().toLowerCase();
-							if (
-								norm.startsWith('pendidikan agama') &&
-								!norm.includes(AGAMA_PARENT_NAME.toLowerCase())
-							) {
-								const foundInKelas = agamaVariantsInRepKelas.find((v) => v.id === record.id);
-								if (foundInKelas) {
-									targetVariantId = foundInKelas.id;
-									break;
-								}
-							}
-						}
-					}
-				} catch (err) {
-					console.warn('[intrakurikuler] Failed to resolve assigned agama variant', err);
-				}
-			}
-		}
-		agamaParentToVariantMap.set(agamaParentInGroup.id, targetVariantId);
-	}
-
+	// Build PKS parent-to-variant map anchored on the representative class.
 	const pksParentToVariantMap = new Map<number, number>();
 	const pksParentInGroup = repMapel.find(
 		(item) => item.nama?.trim().toLowerCase() === PKS_PARENT_NAME.toLowerCase()
@@ -243,40 +195,46 @@ export async function load({ depends, url, parent }) {
 				(item) => item.kelasId === pksParentInGroup.kelasId && PKS_VARIANT_NAME_SET.has(item.nama)
 			)
 		: [];
+
+	const userObj = user as unknown as { id?: number; type?: string } | null | undefined;
+	const needsUserVariants =
+		userObj?.type === 'user' &&
+		Boolean(userObj.id) &&
+		Boolean(pksParentInGroup && pksVariantsInRepKelas.length > 0);
+
+	let assignedMapelRecords: Array<{ id: number; nama: string }> = [];
+	if (needsUserVariants && userObj?.id) {
+		try {
+			const assignedLinks = await db.query.tableAuthUserMataPelajaran.findMany({
+				columns: { mataPelajaranId: true },
+				where: eq(tableAuthUserMataPelajaran.authUserId, userObj.id)
+			});
+			const assignedIds = assignedLinks.map((m) => m.mataPelajaranId);
+			if (assignedIds.length > 0) {
+				assignedMapelRecords = await queryInChunks(assignedIds, (part) =>
+					db.query.tableMataPelajaran.findMany({
+						columns: { id: true, nama: true },
+						where: inArray(tableMataPelajaran.id, part)
+					})
+				);
+			}
+		} catch (err) {
+			console.warn('[intrakurikuler] Failed to resolve assigned user mapel variants', err);
+		}
+	}
+
 	if (pksParentInGroup && pksVariantsInRepKelas.length > 0) {
 		let targetVariantId = pksVariantsInRepKelas[0].id;
-		if (user && (user as unknown as { id?: number; type?: string }).type === 'user') {
-			const userId = (user as unknown as { id?: number }).id;
-			if (userId) {
-				try {
-					const assignedMapels = await db.query.tableAuthUserMataPelajaran.findMany({
-						columns: { mataPelajaranId: true },
-						where: eq(tableAuthUserMataPelajaran.authUserId, userId)
-					});
-					if (assignedMapels.length > 0) {
-						const assignedRecords = await db.query.tableMataPelajaran.findMany({
-							columns: { id: true, nama: true },
-							where: inArray(
-								tableMataPelajaran.id,
-								assignedMapels.map((m) => m.mataPelajaranId)
-							)
-						});
-						for (const record of assignedRecords) {
-							const norm = (record.nama || '').trim().toLowerCase();
-							if (
-								norm.startsWith('pendalaman kitab suci') &&
-								!norm.includes(PKS_PARENT_NAME.toLowerCase())
-							) {
-								const foundInKelas = pksVariantsInRepKelas.find((v) => v.id === record.id);
-								if (foundInKelas) {
-									targetVariantId = foundInKelas.id;
-									break;
-								}
-							}
-						}
-					}
-				} catch (err) {
-					console.warn('[intrakurikuler] Failed to resolve assigned PKS variant', err);
+		for (const record of assignedMapelRecords) {
+			const norm = (record.nama || '').trim().toLowerCase();
+			if (
+				norm.startsWith('pendalaman kitab suci') &&
+				!norm.includes(PKS_PARENT_NAME.toLowerCase())
+			) {
+				const foundInKelas = pksVariantsInRepKelas.find((v) => v.id === record.id);
+				if (foundInKelas) {
+					targetVariantId = foundInKelas.id;
+					break;
 				}
 			}
 		}
@@ -284,11 +242,9 @@ export async function load({ depends, url, parent }) {
 	}
 
 	const mapelWithIndicator: MataPelajaranWithTp[] = repMapel.map((item) => {
-		const editTpMapelId = agamaParentToVariantMap.has(item.id)
-			? agamaParentToVariantMap.get(item.id)
-			: pksParentToVariantMap.has(item.id)
-				? pksParentToVariantMap.get(item.id)
-				: item.id;
+		const editTpMapelId = pksParentToVariantMap.has(item.id)
+			? pksParentToVariantMap.get(item.id)
+			: item.id;
 		return {
 			...item,
 			tpCount: tpCountByMapelId.get(editTpMapelId ?? item.id) ?? 0,
@@ -400,6 +356,18 @@ function isXlsxMime(type: string | null | undefined) {
 	return type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 }
 
+async function markRekapForKelasIds(sekolahId: number, kelasIds: number[]) {
+	const uniqueIds = [...new Set(kelasIds.filter((id) => Number.isInteger(id) && id > 0))];
+	if (!uniqueIds.length) return;
+	const rows = await db
+		.select({ id: tableKelas.id, semesterId: tableKelas.semesterId })
+		.from(tableKelas)
+		.where(and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, uniqueIds)));
+	for (const r of rows) {
+		if (r.semesterId) await markRekapKelasStale(r.id, r.semesterId);
+	}
+}
+
 export const actions = {
 	async import_mapel({ request, cookies, locals }) {
 		const user = locals.user as { type?: string; pegawaiId?: number | null } | null;
@@ -491,6 +459,19 @@ export const actions = {
 			entries: ParsedEntry[];
 		};
 
+		const validJenisSet = new Set<MataPelajaran['jenis']>([
+			'wajib',
+			'pilihan',
+			'mulok',
+			'kejuruan'
+		]);
+		const normalizeJenis = (raw: string): MataPelajaran['jenis'] | undefined => {
+			const lower = raw.trim().toLowerCase();
+			return validJenisSet.has(lower as MataPelajaran['jenis'])
+				? (lower as MataPelajaran['jenis'])
+				: undefined;
+		};
+
 		const parsed = new Map<string, ParsedMapel>();
 		let currentMapel = '';
 		let currentKode = '';
@@ -521,9 +502,9 @@ export const actions = {
 			if (colJenis) currentJenis = colJenis;
 			if (colKkm) currentKkmRaw = colKkm;
 			if (colLingkup) currentLingkup = colLingkup;
-			if (!colTujuan) continue; // no tujuan
 
 			const key = currentMapel;
+			const parsedJenis = normalizeJenis(currentJenis);
 			let entry = parsed.get(key);
 			if (!entry) {
 				const parsedKkm = currentKkmRaw
@@ -533,25 +514,29 @@ export const actions = {
 					: undefined;
 				entry = {
 					kode: currentKode || undefined,
-					jenis: currentJenis || undefined,
+					jenis: parsedJenis,
 					kkm: parsedKkm ?? undefined,
 					entries: []
 				};
 				parsed.set(key, entry);
 			} else {
 				if (currentKode) entry.kode = currentKode;
-				if (currentJenis) entry.jenis = currentJenis;
+				if (parsedJenis) entry.jenis = parsedJenis;
 				if (currentKkmRaw) {
 					const parsedKkm = Number.isFinite(Number(currentKkmRaw)) ? Number(currentKkmRaw) : null;
 					if (parsedKkm !== null) entry.kkm = parsedKkm;
 				}
 			}
 
-			entry.entries.push({ lingkup: currentLingkup, deskripsi: colTujuan });
+			if (colTujuan) {
+				entry.entries.push({ lingkup: currentLingkup, deskripsi: colTujuan });
+			}
 		}
 
 		if (parsed.size === 0)
-			return fail(400, { fail: 'Tidak ada tujuan pembelajaran yang ditemukan.' });
+			return fail(400, { fail: 'Tidak ada data mata pelajaran yang valid ditemukan.' });
+
+		await ensureMataPelajaranKategoriSchema();
 
 		// Persist into DB: create new mapel when not found, otherwise insert tujuan pembelajaran
 		// for existing mapel. Avoid duplicate TP entries. Also update existing mapel's jenis/kkm if provided.
@@ -564,7 +549,10 @@ export const actions = {
 			for (const targetKelasId of manageableKelasIds) {
 				// fetch existing mapel for kelas (case-insensitive matching will be done in JS)
 				const existingMapel = await tx.query.tableMataPelajaran.findMany({
-					where: eq(tableMataPelajaran.kelasId, targetKelasId)
+					where: and(
+						eq(tableMataPelajaran.kelasId, targetKelasId),
+						eq(tableMataPelajaran.kategori, 'intrakurikuler')
+					)
 				});
 
 				const mapelByName = new Map<string, number>();
@@ -589,13 +577,12 @@ export const actions = {
 					if (!mapelId) {
 						const insertValues = {
 							nama: mapelName,
+							kategori: 'intrakurikuler' as const,
 							jenis: (meta.jenis as MataPelajaran['jenis']) ?? 'wajib',
 							kkm: typeof meta.kkm === 'number' ? meta.kkm : 0,
 							kelasId: targetKelasId,
 							urutan: nextUrutan++,
-							kode:
-								meta.kode ??
-								((mapelName || '').toLowerCase().startsWith('pendidikan agama') ? 'PAPB' : null)
+							kode: meta.kode ?? null
 						};
 						const insertRes = await tx
 							.insert(tableMataPelajaran)
@@ -652,12 +639,18 @@ export const actions = {
 					}
 
 					if (toInsertTp.length) {
-						await tx.insert(tableTujuanPembelajaran).values(toInsertTp);
+						await insertInChunks(toInsertTp, 3, (part) =>
+							tx.insert(tableTujuanPembelajaran).values(part)
+						);
 						insertedTp += toInsertTp.length;
 					}
 				}
 			}
 		});
+
+		if (insertedMapel > 0 || updatedMapel > 0 || insertedTp > 0) {
+			await markRekapForKelasIds(sekolahId, manageableKelasIds);
+		}
 
 		const groupScope = selectedGroup ? ` (${selectedGroup.label})` : '';
 		const parts = [
@@ -667,11 +660,32 @@ export const actions = {
 		return { message: parts.join(' ') };
 	},
 
-	async export_mapel({ cookies }) {
-		const kelasIdCookie = cookies.get('active_kelas_id') || cookies.get('ACTIVE_KELAS_ID') || null;
-		const kelasId = kelasIdCookie ? Number(kelasIdCookie) : null;
-		if (!kelasId || !Number.isFinite(kelasId)) {
+	async export_mapel({ cookies, locals }) {
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId || !locals.user) {
+			return fail(401, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
+		}
+		const kelasIdCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID) || null;
+		const kelasId = kelasIdCookie && kelasIdCookie !== 'semua' ? Number(kelasIdCookie) : null;
+		if (!kelasId || !Number.isInteger(kelasId) || kelasId <= 0) {
 			return fail(400, { fail: 'Pilih kelas aktif terlebih dahulu.' });
+		}
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const kelasRow = await db.query.tableKelas.findFirst({
+			columns: { id: true, nama: true },
+			where: academic.activeSemesterId
+				? and(
+						eq(tableKelas.id, kelasId),
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, academic.activeSemesterId)
+					)
+				: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasRow) {
+			return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
+		}
+		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
+			return fail(403, { fail: 'Anda tidak memiliki akses untuk mengekspor kelas ini.' });
 		}
 
 		// fetch mapel and their tujuan (hanya intrakurikuler; kokurikuler dikelola terpisah)
@@ -683,13 +697,15 @@ export const actions = {
 			orderBy: [asc(tableMataPelajaran.jenis), asc(tableMataPelajaran.nama)]
 		});
 
-		const tpRows = await db.query.tableTujuanPembelajaran.findMany({
-			where: inArray(
-				tableTujuanPembelajaran.mataPelajaranId,
-				mapelRows.map((m) => m.id)
-			),
-			orderBy: [asc(tableTujuanPembelajaran.mataPelajaranId), asc(tableTujuanPembelajaran.id)]
-		});
+		const tpRows = mapelRows.length
+			? await db.query.tableTujuanPembelajaran.findMany({
+					where: inArray(
+						tableTujuanPembelajaran.mataPelajaranId,
+						mapelRows.map((m) => m.id)
+					),
+					orderBy: [asc(tableTujuanPembelajaran.mataPelajaranId), asc(tableTujuanPembelajaran.id)]
+				})
+			: [];
 
 		// Build workbook with one sheet grouped by Mata Pelajaran -> Kode -> Jenis -> KKM -> Lingkup -> Tujuan
 		const header = [
@@ -809,12 +825,19 @@ export const actions = {
 			return fail(400, { fail: 'Data urutan tidak valid.' });
 		}
 
-		// Pastikan kelas milik sekolah aktif (cookie bisa dimanipulasi klien).
+		// Pastikan kelas milik sekolah & semester aktif (cookie bisa dimanipulasi klien).
+		const academic = await resolveSekolahAcademicContext(sekolahId);
 		const kelas = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: academic.activeSemesterId
+				? and(
+						eq(tableKelas.id, kelasId),
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, academic.activeSemesterId)
+					)
+				: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 		});
-		if (!kelas) return fail(404, { fail: 'Kelas tidak ditemukan.' });
+		if (!kelas) return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
 
 		const existing = await db.query.tableMataPelajaran.findMany({
 			columns: { id: true, nama: true },
@@ -825,7 +848,6 @@ export const actions = {
 		const idList = [...new Set(ids.map(Number))].filter((id) => knownIds.has(id));
 		for (const m of existing) if (!idList.includes(m.id)) idList.push(m.id);
 
-		const agamaGroup = mapelGroupSiblings(existing, AGAMA_PARENT_NAME, AGAMA_VARIANT_NAME_SET);
 		const pksGroup = mapelGroupSiblings(existing, PKS_PARENT_NAME, PKS_VARIANT_NAME_SET);
 
 		await db.transaction(async (tx) => {
@@ -836,12 +858,63 @@ export const actions = {
 					.where(eq(tableMataPelajaran.id, idList[i]));
 			}
 
-			// Varian tersembunyi ikut nomor urut induknya (agama & PKS).
-			await assignSiblingUrutan(tx, agamaGroup, idList);
+			// Varian PKS tersembunyi ikut nomor urut induknya.
 			await assignSiblingUrutan(tx, pksGroup, idList);
 		});
 
 		return { success: 'Urutan mata pelajaran berhasil disimpan.' };
+	},
+
+	async pindah_urutan({ request, locals }) {
+		if (!locals.user) {
+			return fail(401, { fail: 'Silakan login terlebih dahulu.' });
+		}
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) {
+			return fail(400, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
+		}
+
+		const formData = await request.formData();
+		const mapelId = Number(formData.get('mapelId') ?? '');
+		const targetPos = parseOptionalUrutan(formData.get('targetPos'));
+		const sectionKey = String(formData.get('sectionKey') ?? '').trim() || null;
+
+		if (!Number.isInteger(mapelId) || mapelId <= 0 || targetPos == null) {
+			return fail(400, { fail: 'Nomor urut tidak valid.' });
+		}
+
+		const [academic, mapel] = await Promise.all([
+			resolveSekolahAcademicContext(sekolahId),
+			db.query.tableMataPelajaran.findFirst({
+				columns: { id: true, kelasId: true },
+				where: eq(tableMataPelajaran.id, mapelId),
+				with: { kelas: { columns: { sekolahId: true, semesterId: true } } }
+			})
+		]);
+
+		if (
+			!mapel ||
+			mapel.kelas.sekolahId !== sekolahId ||
+			(academic.activeSemesterId && mapel.kelas.semesterId !== academic.activeSemesterId)
+		) {
+			return fail(404, { fail: 'Mata pelajaran tidak ditemukan pada semester aktif.' });
+		}
+
+		if (!(await canManageKelasMapel(locals.user, mapel.kelasId, academic.activeSemesterId))) {
+			return fail(403, { fail: 'Anda tidak memiliki izin mengubah urutan mata pelajaran.' });
+		}
+
+		const isSmk = isSmkJenjang(locals.sekolah?.jenjangVariant, locals.sekolah?.jenjangPendidikan);
+		await repositionMapelUrutanInKelas(db, mapel.kelasId, mapelId, targetPos, {
+			scopeGroupKey: sectionKey,
+			isSmk
+		});
+		if (mapel.kelas.semesterId) {
+			await markRekapKelasStale(mapel.kelasId, mapel.kelas.semesterId);
+		}
+		invalidateAcademicCache(sekolahId);
+
+		return { success: 'Nomor urut mata pelajaran berhasil diperbarui.' };
 	},
 
 	async tambah_pks({ request, cookies, locals }) {
@@ -868,8 +941,13 @@ export const actions = {
 
 		const { addPksParentToClasses } = await import('$lib/server/mapel-pks.js');
 		const wasAdded = await addPksParentToClasses(manageableKelasIds);
+		await propagateMapelToOtherSemesters(sekolahId, manageableKelasIds, [
+			{ nama: PKS_PARENT_NAME, kode: 'PKS', kkm: 0, jenis: 'wajib' }
+		]);
 
 		if (wasAdded) {
+			await markRekapForKelasIds(sekolahId, manageableKelasIds);
+			invalidateAcademicCache(sekolahId);
 			return {
 				success: selectedGroup
 					? `Mata pelajaran PKS berhasil ditambahkan ke ${selectedGroup.label}.`
@@ -878,40 +956,6 @@ export const actions = {
 		} else {
 			return { success: 'Mapel PKS sudah ada' };
 		}
-	},
-
-	async tambah_agama({ request, cookies, locals }) {
-		const user = locals.user as { type?: string; pegawaiId?: number | null } | null;
-		const sekolahId = locals.sekolah?.id;
-		if (!sekolahId) return fail(400, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
-
-		const formData = await request.formData();
-		const formKelasId = Number(formData.get('kelasId') ?? '') || null;
-		const groupKey = String(formData.get('groupKey') ?? '').trim() || null;
-		const { selectedGroup, targetKelasIds, manageableKelasIds } = await resolveActionTargetKelas({
-			sekolahId,
-			user,
-			cookies,
-			groupKey,
-			kelasId: formKelasId
-		});
-		if (!targetKelasIds.length) {
-			return fail(400, { fail: 'Pilih kelompok kelas atau kelas aktif terlebih dahulu.' });
-		}
-		if (!manageableKelasIds.length) {
-			return fail(403, {
-				fail: 'Anda tidak memiliki akses untuk menambahkan mata pelajaran Agama.'
-			});
-		}
-
-		const { ensureAgamaMapelForClasses } = await import('$lib/server/mapel-agama.js');
-		await ensureAgamaMapelForClasses(manageableKelasIds);
-
-		return {
-			success: selectedGroup
-				? `Mata pelajaran Pendidikan Agama dan Budi Pekerti berhasil ditambahkan ke ${selectedGroup.label}.`
-				: 'Mata pelajaran Pendidikan Agama dan Budi Pekerti berhasil ditambahkan ke kelas.'
-		};
 	},
 
 	async tambah_mapel_umum({ request, cookies, locals }) {
@@ -923,7 +967,7 @@ export const actions = {
 		const formKelasId = Number(formData.get('kelasId') ?? '') || null;
 		const groupKey = String(formData.get('groupKey') ?? '').trim() || null;
 
-		let targetKelasIds: number[] = [];
+		let targetKelasIds: number[];
 		let selectedLabel: string | null = null;
 		if (formKelasId || groupKey) {
 			const resolved = await resolveActionTargetKelas({
@@ -944,10 +988,25 @@ export const actions = {
 			targetKelasIds = resolved.manageableKelasIds;
 			selectedLabel = resolved.selectedGroup?.label ?? null;
 		} else {
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = academic.activeSemesterId;
 			const kelasIdCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID) || null;
 			const kelasId = kelasIdCookie && kelasIdCookie !== 'semua' ? Number(kelasIdCookie) : null;
 			if (kelasId && Number.isFinite(kelasId)) {
-				if (!(await canManageKelasMapel(user, kelasId))) {
+				const cookieKelas = await db.query.tableKelas.findFirst({
+					columns: { id: true },
+					where: activeSemesterId
+						? and(
+								eq(tableKelas.id, kelasId),
+								eq(tableKelas.sekolahId, sekolahId),
+								eq(tableKelas.semesterId, activeSemesterId)
+							)
+						: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+				});
+				if (!cookieKelas) {
+					return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
+				}
+				if (!(await canManageKelasMapel(user, kelasId, activeSemesterId))) {
 					return fail(403, {
 						fail: 'Anda tidak memiliki hak akses untuk mengelola mata pelajaran.'
 					});
@@ -962,7 +1021,14 @@ export const actions = {
 				const kelasRows = await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
-					.where(eq(tableKelas.sekolahId, sekolahId));
+					.where(
+						activeSemesterId
+							? and(
+									eq(tableKelas.sekolahId, sekolahId),
+									eq(tableKelas.semesterId, activeSemesterId)
+								)
+							: eq(tableKelas.sekolahId, sekolahId)
+					);
 				targetKelasIds = kelasRows.map((k) => k.id);
 			}
 		}
@@ -1005,27 +1071,60 @@ export const actions = {
 		const now = new Date().toISOString();
 		let added = 0;
 
-		await db.transaction(async (tx) => {
-			for (const idKelas of targetKelasIds) {
-				for (const m of MAPEL_UMUM) {
-					const existing = await tx.query.tableMataPelajaran.findFirst({
-						where: and(eq(tableMataPelajaran.kelasId, idKelas), eq(tableMataPelajaran.nama, m.nama))
+		const existingRows = await queryInChunks(targetKelasIds, (ids) =>
+			db
+				.select({ kelasId: tableMataPelajaran.kelasId, nama: tableMataPelajaran.nama })
+				.from(tableMataPelajaran)
+				.where(inArray(tableMataPelajaran.kelasId, ids))
+		);
+		const existingKeys = new Set(
+			existingRows.map((r) => `${r.kelasId}:${r.nama.trim().toLowerCase()}`)
+		);
+
+		const toInsert: Array<typeof tableMataPelajaran.$inferInsert> = [];
+		for (const idKelas of targetKelasIds) {
+			for (const m of MAPEL_UMUM) {
+				const key = `${idKelas}:${m.nama.trim().toLowerCase()}`;
+				if (!existingKeys.has(key)) {
+					existingKeys.add(key);
+					toInsert.push({
+						kelasId: idKelas,
+						nama: m.nama,
+						kode: m.kode,
+						kkm: 75,
+						jenis: m.jenis,
+						urutan: m.urutan,
+						createdAt: now
 					});
-					if (!existing) {
-						await tx.insert(tableMataPelajaran).values({
-							kelasId: idKelas,
-							nama: m.nama,
-							kode: m.kode,
-							kkm: 75,
-							jenis: m.jenis,
-							urutan: m.urutan,
-							createdAt: now
-						});
-						added++;
-					}
 				}
 			}
-		});
+		}
+
+		if (toInsert.length > 0) {
+			await db.transaction(async (tx) => {
+				await insertInChunks(toInsert, isD1Runtime() ? 10 : 3, (part) =>
+					tx.insert(tableMataPelajaran).values(part).onConflictDoNothing()
+				);
+			});
+			added = toInsert.length;
+		}
+
+		await propagateMapelToOtherSemesters(
+			sekolahId,
+			targetKelasIds,
+			MAPEL_UMUM.map((m) => ({
+				nama: m.nama,
+				kode: m.kode,
+				kkm: 75,
+				jenis: m.jenis,
+				urutan: m.urutan
+			}))
+		);
+
+		if (added > 0) {
+			await markRekapForKelasIds(sekolahId, targetKelasIds);
+			invalidateAcademicCache(sekolahId);
+		}
 
 		const targetKet = selectedLabel
 			? `${selectedLabel} (${targetKelasIds.length} kelas)`

@@ -1,36 +1,64 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import AdminBeranda from '$lib/components/dashboard/admin-beranda.svelte';
 	import SekolahOverviewCard from '$lib/components/dashboard/sekolah-overview-card.svelte';
-	import RombelMuridStats from '$lib/components/dashboard/rombel-murid-stats.svelte';
-	import MapelEkstrakurikulerStats from '$lib/components/dashboard/mapel-ekstrakurikuler-stats.svelte';
+	import DashboardMetricsStrip from '$lib/components/dashboard/dashboard-metrics-strip.svelte';
 	import ProgressCard from '$lib/components/dashboard/progress-card.svelte';
 	import QuickActionsCard from '$lib/components/dashboard/quick-actions-card.svelte';
 	import RingkasanKelasCard from '$lib/components/dashboard/ringkasan-kelas-card.svelte';
+	import TeacherWorkspaceCard from '$lib/components/dashboard/teacher-workspace-card.svelte';
 	import { computeNextEventMessage } from '$lib/utils/next-event-message';
-	import Icon from '$lib/components/icon.svelte';
 	import { isSchoolDay } from '$lib/hari-sekolah';
+	import { isFullAdmin as checkFullAdmin } from './pengguna/permissions';
 
 	let { data } = $props();
-	// svelte-ignore state_referenced_locally
-	const sekolah = (data.sekolah ?? null) as Sekolah | null;
+
+	const sekolah = $derived((data.sekolah ?? null) as Sekolah | null);
+	const activeModul = $derived(
+		(data.activeModul as 'admin' | 'wali_kelas' | 'guru' | 'pembina_eskul' | undefined) ?? 'guru'
+	);
+
+	const userDisplayName = $derived.by(() => {
+		const u = data.user as
+			| { pegawaiName?: string | null; namaLengkap?: string | null; username?: string | null }
+			| null
+			| undefined;
+		return u?.pegawaiName ?? u?.namaLengkap ?? u?.username ?? '';
+	});
+
 	const statistikDashboard = $derived(
 		data.statistikDashboard ?? {
 			rombel: { total: 0, perFase: [] },
 			murid: { total: 0 },
 			mapel: { total: 0, wajib: 0, mulok: 0, kokurikuler: 0, lainnya: 0 },
+			ekstrakurikuler: { total: 0 },
 			progress: {
 				akademik: { percentage: 0, completed: 0, total: 0 },
+				absensi: { percentage: 0, completed: 0, total: 0 },
 				ekstrakurikuler: { percentage: 0, completed: 0, total: 0 },
 				kokurikuler: { percentage: 0, completed: 0, total: 0 }
 			}
 		}
 	);
+
+	const dashboardExtras = $derived(
+		data.dashboardExtras ?? {
+			tanggalBagiRaport: null,
+			tanggalMasuk: null,
+			aiConfigured: false,
+			totalPegawaiAktif: 0,
+			mapelDiampu: [],
+			eskulBinaan: []
+		}
+	);
+
 	const mapelStats = $derived(
 		statistikDashboard.mapel ?? { total: 0, wajib: 0, mulok: 0, kokurikuler: 0, lainnya: 0 }
 	);
 	const progressStats = $derived(
 		statistikDashboard.progress ?? {
 			akademik: { percentage: 0, completed: 0, total: 0 },
+			absensi: { percentage: 0, completed: 0, total: 0 },
 			ekstrakurikuler: { percentage: 0, completed: 0, total: 0 },
 			kokurikuler: { percentage: 0, completed: 0, total: 0 }
 		}
@@ -45,16 +73,23 @@
 	const activeSemesterNama = $derived(
 		(page.data as { activeSemesterNama?: string | null } | null)?.activeSemesterNama ?? null
 	);
+	const activeSemesterTipe = $derived(
+		(page.data as { activeSemesterTipe?: string | null } | null)?.activeSemesterTipe ?? null
+	);
+	const appVersion = $derived((page.data as { appVersion?: string } | null)?.appVersion ?? '1.0.0');
+	const isCloudD1 = $derived(Boolean((page.data as { isCloudD1?: boolean } | null)?.isCloudD1));
+	const isFullAdminUser = $derived(checkFullAdmin(data.user ?? undefined));
 	const kelasAktif = $derived(
 		(page.data.kelasAktif as {
+			id?: number;
 			nama: string;
 			fase?: string | null;
 			jurusan?: { kode?: string | null; nama?: string | null } | null;
 		} | null) ?? null
 	);
 	const kelasAktifLabel = $derived.by(() => {
-		if (!kelasAktif) return 'Semua Kelas';
-		const base = kelasAktif.fase ? `${kelasAktif.nama} - ${kelasAktif.fase}` : kelasAktif.nama;
+		if (!kelasAktif) return activeModul === 'admin' ? 'Semua Kelas' : null;
+		const base = kelasAktif.fase ? `${kelasAktif.nama} (${kelasAktif.fase})` : kelasAktif.nama;
 		return kelasAktif.jurusan?.kode ? `${base} · ${kelasAktif.jurusan.kode}` : base;
 	});
 
@@ -65,7 +100,6 @@
 	const liburSemester = $derived(
 		(data.liburSemester as Array<{ start: string; end: string }>) ?? []
 	);
-
 	const bellSettings = $derived(
 		(data.bellSettings as {
 			jamMulai: string;
@@ -89,9 +123,6 @@
 	const daftarKelas = $derived((data.daftarKelas as Array<{ id: number; nama: string }>) ?? []);
 
 	const hariList = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-
-	const hariNamaList = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-
 	const hariIndexMap: Record<number, string> = {
 		0: 'minggu',
 		1: 'senin',
@@ -145,6 +176,16 @@
 		const custom = kegiatanCustom.find((k) => k.kode === kode);
 		if (custom?.durasi != null) return custom.durasi;
 		return defaultDur;
+	}
+
+	function labelUntukKode(kode: string, jamKe: number): string {
+		if (kode === 'UPB') return 'Upacara';
+		if (kode === 'IST') return 'Istirahat';
+		if (kode === 'PLG') return 'Pulang';
+		const custom = kegiatanCustom.find((k) => k.kode === kode);
+		if (custom?.nama) return custom.nama;
+		if (daftarKodeMapel.includes(kode)) return `Jam ke-${jamKe} (${kode})`;
+		return kode || `Jam ke-${jamKe}`;
 	}
 
 	const kelasTerurut = $derived(
@@ -211,7 +252,7 @@
 
 	const maxJam = $derived.by(() => {
 		let max = 0;
-		for (const hari of hariList) {
+		for (const hari of Object.keys(jadwalMatrix)) {
 			const daySchedule = jadwalMatrix[hari];
 			if (daySchedule) {
 				const periods = Object.keys(daySchedule).map(Number);
@@ -228,6 +269,8 @@
 		const id = setInterval(() => (_now = new Date()), 60_000);
 		return () => clearInterval(id);
 	});
+
+	const isTodayHoliday = $derived(isHoliday(_now));
 
 	let nextEventMessage = $derived.by(() =>
 		computeNextEventMessage({
@@ -258,82 +301,178 @@
 	);
 
 	const hariIni = $derived.by(() => {
-		const status = isHoliday(_now) ? 'Libur' : 'Hari Belajar';
-		const hariNama = hariNamaList[_now.getDay()];
+		const hariNama = hariList[_now.getDay()];
 		const tgl = _now.toLocaleDateString('id-ID', {
 			day: 'numeric',
 			month: 'long',
 			year: 'numeric'
 		});
-		return `${hariNama}, ${tgl} (${status})`;
+		return `${hariNama}, ${tgl}`;
 	});
+
+	const todaySchedule = $derived.by(() => {
+		if (isTodayHoliday || maxJam <= 0) return [];
+		const todayKey = hariIndexMap[_now.getDay()];
+		const daySchedule = jadwalMatrix[todayKey];
+		if (!daySchedule) return [];
+
+		const nowMins = _now.getHours() * 60 + _now.getMinutes();
+		const slots: Array<{
+			jamKe: number;
+			start: string;
+			end: string;
+			label: string;
+			kode: string;
+			isCurrent: boolean;
+			isPast: boolean;
+		}> = [];
+
+		for (let j = 1; j <= maxJam; j++) {
+			const shared = isAllSame(todayKey, j);
+			const activeKelasCode = kelasAktif?.id ? (daySchedule[j]?.[kelasAktif.id] ?? '') : '';
+			const fallbackCode = Object.values(daySchedule[j] ?? {}).find(Boolean) ?? '';
+			const kode = shared || activeKelasCode || fallbackCode;
+			if (!kode) continue;
+
+			const w = computeWaktu(todayKey, j);
+			if (!w) continue;
+			const startMins = timeToMinutes(w.start);
+			const endMins = timeToMinutes(w.end);
+			slots.push({
+				jamKe: j,
+				start: w.start,
+				end: w.end,
+				label: labelUntukKode(kode, j),
+				kode,
+				isCurrent: nowMins >= startMins && nowMins < endMins,
+				isPast: nowMins >= endMins
+			});
+		}
+		return slots;
+	});
+
+	const genderSplit = $derived(
+		data.ringkasanKelas
+			? {
+					lakiLaki: data.ringkasanKelas.ringkasan.totalLakiLaki,
+					perempuan: data.ringkasanKelas.ringkasan.totalPerempuan
+				}
+			: null
+	);
+
+	const headlineKelengkapan = $derived(
+		data.ringkasanKelas
+			? data.ringkasanKelas.ringkasan.persenNilai
+			: activeModul === 'pembina_eskul'
+				? progressStats.ekstrakurikuler.percentage
+				: progressStats.akademik.percentage
+	);
 </script>
 
-<div class="space-y-5">
-	<div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-		<div>
-			<h1
-				class="text-2xl font-bold tracking-tight text-slate-900 sm:text-[28px] dark:text-zinc-100"
-			>
-				Beranda
-			</h1>
-			<p class="mt-0.5 text-xs text-slate-500 sm:text-sm dark:text-zinc-400">
-				Selamat datang di sistem e-Rapor {sekolah?.nama ?? 'SMK Pratama Mulya'}
-			</p>
-		</div>
-		<div
-			class="inline-flex w-fit items-center gap-2 rounded-full border border-slate-200/80 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
-			title={bellActive && nextEventMessage ? `Bel aktif: ${nextEventMessage}` : hariIni}
-		>
-			<span aria-hidden="true" class="text-slate-400 dark:text-zinc-400">
-				<Icon name="calendar" class="h-3.5 w-3.5" />
-			</span>
-			<span>{hariIni}</span>
-			{#if bellActive && nextEventMessage}
-				<span class="hidden text-blue-600 md:inline dark:text-blue-400">· {nextEventMessage}</span>
-			{/if}
-		</div>
-	</div>
-
-	<SekolahOverviewCard
+{#if activeModul === 'admin' && data.adminDashboard && data.ringkasanKelas}
+	<AdminBeranda
 		{sekolah}
+		userName={userDisplayName}
+		user={data.user ?? null}
 		{activeSemesterNama}
+		{activeSemesterTipe}
 		{kelasAktifLabel}
+		{appVersion}
+		{isCloudD1}
+		isFullAdmin={isFullAdminUser}
 		{bellActive}
 		{hariIni}
 		{nextEventMessage}
+		{isTodayHoliday}
+		tanggalBagiRaport={dashboardExtras.tanggalBagiRaport}
+		aiConfigured={dashboardExtras.aiConfigured}
+		totalPegawaiAktif={dashboardExtras.totalPegawaiAktif}
+		rombel={statistikDashboard.rombel}
+		mapel={mapelStats}
+		{mapelBaris}
+		ekstrakurikulerTotal={ekstrakurikulerStats.total}
+		{progressStats}
+		ringkasanKelas={data.ringkasanKelas}
+		adminDashboard={data.adminDashboard}
+		now={_now}
 	/>
-
-	<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-		<RombelMuridStats rombel={statistikDashboard.rombel} murid={statistikDashboard.murid} />
-		<MapelEkstrakurikulerStats
-			mapel={mapelStats}
-			ekstrakurikuler={ekstrakurikulerStats}
-			{mapelBaris}
+{:else}
+	<div class="space-y-5">
+		<SekolahOverviewCard
+			{sekolah}
+			userName={userDisplayName}
+			{activeModul}
+			{activeSemesterNama}
+			{kelasAktifLabel}
+			{bellActive}
+			{hariIni}
+			{nextEventMessage}
+			{isTodayHoliday}
+			tanggalBagiRaport={dashboardExtras.tanggalBagiRaport}
+			now={_now}
 		/>
-	</div>
 
-	{#if data.ringkasanKelas}
+		<DashboardMetricsStrip
+			{activeModul}
+			rombel={statistikDashboard.rombel}
+			muridTotal={statistikDashboard.murid.total}
+			{genderSplit}
+			mapel={mapelStats}
+			{mapelBaris}
+			ekstrakurikulerTotal={ekstrakurikulerStats.total}
+			totalPegawaiAktif={dashboardExtras.totalPegawaiAktif}
+			totalGuruMengajar={data.ringkasanKelas?.ringkasan.totalGuru ?? 0}
+			kelengkapanPersen={headlineKelengkapan}
+			kelasPerluPerhatian={data.ringkasanKelas?.ringkasan.kelasPerluPerhatian ?? 0}
+		/>
+
 		<div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
 			<div class="min-w-0 xl:col-span-8">
-				<RingkasanKelasCard
-					ringkasan={data.ringkasanKelas.ringkasan}
-					daftarKelas={data.ringkasanKelas.daftarKelas}
-				/>
+				{#if data.ringkasanKelas}
+					<RingkasanKelasCard
+						ringkasan={data.ringkasanKelas.ringkasan}
+						daftarKelas={data.ringkasanKelas.daftarKelas}
+					/>
+				{:else}
+					<TeacherWorkspaceCard
+						{activeModul}
+						{kelasAktif}
+						muridTotal={statistikDashboard.murid.total}
+						mapelDiampu={dashboardExtras.mapelDiampu}
+						eskulBinaan={dashboardExtras.eskulBinaan}
+						{todaySchedule}
+						{isTodayHoliday}
+					/>
+				{/if}
 			</div>
+
 			<div class="flex min-w-0 flex-col gap-5 xl:col-span-4">
-				<ProgressCard progress={progressStats} {nilaiSumatifKosong} />
-				<QuickActionsCard />
+				<ProgressCard progress={progressStats} {nilaiSumatifKosong} {activeModul} />
+				<QuickActionsCard aiConfigured={dashboardExtras.aiConfigured} />
 			</div>
 		</div>
-	{:else}
-		<div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-			<div class="min-w-0 lg:col-span-7">
-				<ProgressCard progress={progressStats} {nilaiSumatifKosong} />
-			</div>
-			<div class="min-w-0 lg:col-span-5">
-				<QuickActionsCard />
-			</div>
-		</div>
-	{/if}
-</div>
+	</div>
+{/if}
+
+<style>
+	:global(.beranda-enter) {
+		animation: beranda-rise 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	}
+
+	@keyframes beranda-rise {
+		from {
+			opacity: 0;
+			transform: translateY(8px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		:global(.beranda-enter) {
+			animation: none;
+		}
+	}
+</style>

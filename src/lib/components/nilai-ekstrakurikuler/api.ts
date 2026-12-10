@@ -48,7 +48,7 @@ export async function importNilai(
 	ekstrakurikulerId: string | number,
 	kelasId: string | number
 ): Promise<{ success: boolean; message?: string }> {
-	if (!file.name.endsWith('.xlsx')) {
+	if (!file.name.toLowerCase().endsWith('.xlsx')) {
 		return { success: false, message: 'Hanya file .xlsx yang didukung' };
 	}
 

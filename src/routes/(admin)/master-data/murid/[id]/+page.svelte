@@ -8,8 +8,6 @@
 	import { toast } from '$lib/components/toast.svelte';
 	import MuridPhotoUploadModal from '$lib/components/murid-photo-upload-modal.svelte';
 	import MuridArsipTab from '$lib/components/murid/murid-arsip-tab.svelte';
-	import { page } from '$app/state';
-	import { isAdminUser } from '../../../../pengguna/permissions';
 
 	let { data } = $props();
 
@@ -23,12 +21,9 @@
 		return labels[value ?? 'aktif'] ?? value;
 	}
 
-	// Ubah data murid hanya operator/admin; foto & arsip juga boleh wali kelas.
-	const canEdit = $derived(isAdminUser(page.data.user));
-	const canUploadBerkas = $derived(
-		isAdminUser(page.data.user) ||
-			(page.data.user as { type?: string } | null | undefined)?.type === 'wali_kelas'
-	);
+	// Operator/admin dan wali kelas pada kelas perwaliannya boleh mengubah data, foto, dan arsip murid.
+	const canEdit = $derived(Boolean(data.canEditMurid));
+	const canUploadBerkas = $derived(Boolean(data.canEditMurid));
 
 	/** Label kelas + fase tanpa kata "Fase" ganda ("Fase Fase F"). */
 	function labelKelasFase(
@@ -159,9 +154,31 @@
 	</div>
 {/snippet}
 
-<h2 class="mb-4 text-lg font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-	Detail Data Murid
-</h2>
+<div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+	<h2 class="text-lg font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+		Detail Data Murid
+	</h2>
+	<div class="flex flex-wrap items-center gap-2">
+		<a
+			href="/cetak/buku-induk.pdf?murid_id={data.murid.id}&bg_logo=1"
+			target="_blank"
+			rel="noopener"
+			class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+		>
+			<Icon name="print" class="h-3.5 w-3.5" />
+			Buku Induk
+		</a>
+		<a
+			href="/cetak/transkrip-nilai.pdf?murid_id={data.murid.id}&bg_logo=1"
+			target="_blank"
+			rel="noopener"
+			class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
+		>
+			<Icon name="print" class="h-3.5 w-3.5" />
+			Transkrip Nilai
+		</a>
+	</div>
+</div>
 <div class="max-h-[60vh] overflow-y-auto sm:max-h-none sm:overflow-y-visible">
 	<div class="w-full max-w-full">
 		<div class="tabs tabs-box bg-slate-100/80 p-1 dark:bg-zinc-800/70">

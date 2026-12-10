@@ -1,4 +1,6 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { tableMurid } from '$lib/server/db/schema';
 import { ensureKetidakhadiranRaporSchema } from '$lib/server/db/ensure-ketidakhadiran-rapor';
 import {
@@ -10,6 +12,8 @@ import {
 import { cookieNames } from '$lib/utils';
 import { json, type RequestHandler } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
+import { loadExcelWorkbook } from '$lib/server/excel-helpers';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
@@ -68,7 +72,7 @@ function parseCountCell(
 	return { value: num };
 }
 
-export const POST: RequestHandler = async ({ request, cookies, locals }) => {
+export const POST: RequestHandler = async ({ request, cookies, locals, url }) => {
 	try {
 		const user = locals.user;
 		if (!user) {
@@ -80,10 +84,15 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
 		}
 
 		const formData = await request.formData();
+		const queryKelasId = Number(url.searchParams.get('kelas_id') || '');
 		const requestedKelasId = Number(formData.get('kelasId')?.toString() || '');
 		const cookieKelasId = Number(cookies.get(cookieNames.ACTIVE_KELAS_ID) || '');
 		const kelasId =
-			Number.isInteger(requestedKelasId) && requestedKelasId > 0 ? requestedKelasId : cookieKelasId;
+			Number.isInteger(queryKelasId) && queryKelasId > 0
+				? queryKelasId
+				: Number.isInteger(requestedKelasId) && requestedKelasId > 0
+					? requestedKelasId
+					: cookieKelasId;
 
 		if (!Number.isInteger(kelasId) || kelasId <= 0) {
 			return json(
@@ -92,7 +101,10 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
 			);
 		}
 
-		if (!(await canUserManageManualAbsen(user, sekolahId, kelasId))) {
+		if (
+			!(await canAccessKelas(user, sekolahId, kelasId)) ||
+			!(await canUserManageManualAbsen(user, sekolahId, kelasId))
+		) {
 			return json(
 				{ success: false, message: 'Anda tidak memiliki izin mengimpor ketidakhadiran kelas ini.' },
 				{ status: 403 }
@@ -121,9 +133,19 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
 
 		await ensureKetidakhadiranRaporSchema();
 
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
 		const kelasCtx = await resolveKelasAttendanceContext(sekolahId, kelasId);
 		if (!kelasCtx) {
 			return json({ success: false, message: 'Kelas tidak ditemukan.' }, { status: 404 });
+		}
+		if (
+			academicContext.activeSemesterId &&
+			kelasCtx.kelas.semesterId !== academicContext.activeSemesterId
+		) {
+			return json(
+				{ success: false, message: 'Kelas tidak berada pada semester aktif.' },
+				{ status: 403 }
+			);
 		}
 		if (!kelasCtx.semesterId) {
 			return json(
@@ -134,19 +156,12 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
 
 		const semesterId = kelasCtx.semesterId;
 
-		const arrayBuffer = await file.arrayBuffer();
-		const exceljsMod = await import('exceljs');
-		const ExcelJSImport = (exceljsMod.default ?? exceljsMod) as unknown as {
-			Workbook: { new (): unknown };
-		};
-		const workbook = new ExcelJSImport.Workbook() as {
-			xlsx: { load: (buf: Buffer) => Promise<void> };
-			worksheets: unknown[];
-		};
-		await workbook.xlsx.load(Buffer.from(arrayBuffer));
-
+		const loaded = await loadExcelWorkbook(file);
+		if (!loaded.ok) {
+			return json({ success: false, message: loaded.error }, { status: loaded.status });
+		}
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		const worksheet: any = workbook.worksheets?.[0];
+		const worksheet: any = loaded.sheet;
 		if (!worksheet) {
 			return json(
 				{ success: false, message: 'File Excel tidak berisi lembar kerja.' },
@@ -241,7 +256,11 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
 
 		const muridRows = await db.query.tableMurid.findMany({
 			columns: { id: true, nis: true, nisn: true, nama: true },
-			where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId))
+			where: and(
+				eq(tableMurid.sekolahId, sekolahId),
+				eq(tableMurid.kelasId, kelasId),
+				eq(tableMurid.semesterId, semesterId)
+			)
 		});
 
 		const muridByNisn = new Map<string, number>();
@@ -327,6 +346,7 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
 		}
 
 		await upsertManualKetidakhadiranBatch(entries);
+		await markRekapKelasStale(kelasId, semesterId);
 
 		return json({
 			success: true,

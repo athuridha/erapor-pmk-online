@@ -7,7 +7,16 @@ import { AGAMA_JENIS_MAPEL, SHEETS, SHEET_ORDER } from './sheets';
 
 // Kolom identitas ditulis sebagai teks di Excel, supaya NIS/NIP berawalan nol
 // tidak berubah jadi angka atau notasi ilmiah.
-const KOLOM_TEKS = ['nis', 'nisn', 'nip', 'nuptk', 'wali_kelas_nip', 'pengampu_nip'];
+const KOLOM_TEKS = [
+	'nis',
+	'nisn',
+	'nip',
+	'nik',
+	'nuptk',
+	'no_hp',
+	'wali_kelas_nip',
+	'pengampu_nip'
+];
 
 // Jumlah baris yang disiapkan formatnya; pengguna bisa menambah sendiri.
 const BARIS_DISIAPKAN = 500;

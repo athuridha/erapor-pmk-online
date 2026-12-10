@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableMurid,
 	tableKelas,
@@ -7,14 +8,13 @@ import {
 	tableAbsensi,
 	tableAuthUserMataPelajaran,
 	tableMataPelajaran,
-	tablePresensiSettings,
-	tableTahunAjaran
+	tablePresensiSettings
 } from '$lib/server/db/schema';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 import { agamaMapelNames } from '$lib/statics';
-import { runInChunks } from '$lib/server/db/chunk';
+import { insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import {
 	canUserManageManualAbsen,
 	resolveKelasAttendanceContext,
@@ -86,13 +86,22 @@ export async function handleUpdate({
 	const simHari = url.searchParams.get('simHari');
 	const simJam = url.searchParams.get('simJam');
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+
 	const muridRecord = await db.query.tableMurid.findFirst({
-		columns: { id: true },
+		columns: { id: true, kelasId: true, semesterId: true },
 		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 	});
 
 	if (!muridRecord) {
 		return fail(404, { fail: 'Murid tidak ditemukan atau bukan bagian dari sekolah ini' });
+	}
+	if (activeSemesterId && muridRecord.semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Murid tidak berada pada semester aktif' });
+	}
+	if (kelasId != null && muridRecord.kelasId !== kelasId) {
+		return fail(400, { fail: 'Murid bukan anggota kelas yang dipilih' });
 	}
 
 	if (simHari) {
@@ -229,12 +238,18 @@ export async function handleSimpanMassal({
 		return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data kehadiran' });
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+
 	const kelasRecord = await db.query.tableKelas.findFirst({
-		columns: { id: true },
+		columns: { id: true, semesterId: true },
 		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 	});
 	if (!kelasRecord) {
 		return fail(404, { fail: 'Kelas tidak ditemukan di sekolah ini' });
+	}
+	if (activeSemesterId && kelasRecord.semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Kelas tidak berada pada semester aktif' });
 	}
 
 	const muridRecords = await db.query.tableMurid.findMany({
@@ -293,10 +308,22 @@ export async function handleSimpanMassal({
 						)
 					);
 			}
-			for (const muridId of muridIds) {
-				await tx
+			// Semua murid menerima nilai yang sama, jadi satu INSERT multi-baris
+			// menggantikan N insert terpisah (36 murid = 36 perjalanan ke D1).
+			const nowIso = new Date().toISOString();
+			await insertInChunks(muridIds, 7, (part) =>
+				tx
 					.insert(tableKetidakhadiranHarian)
-					.values({ muridId, tanggal, keterangan, keteranganPulang, mataPelajaranId })
+					.values(
+						part.map((muridId) => ({
+							muridId,
+							tanggal,
+							keterangan,
+							keteranganPulang,
+							mataPelajaranId,
+							updatedAt: nowIso
+						}))
+					)
 					.onConflictDoUpdate({
 						target: [
 							tableKetidakhadiranHarian.muridId,
@@ -307,10 +334,10 @@ export async function handleSimpanMassal({
 							keterangan,
 							keteranganPulang,
 							mataPelajaranId,
-							updatedAt: new Date().toISOString()
+							updatedAt: nowIso
 						}
-					});
-			}
+					})
+			);
 		});
 	} catch (error) {
 		if (isTableMissingError(error)) {
@@ -368,9 +395,30 @@ export async function handleIsiSekaligus({
 		return fail(400, { fail: 'Presensi pulang tidak lagi digunakan' });
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+
+	const kelasRecord = await db.query.tableKelas.findFirst({
+		columns: { id: true, semesterId: true, tahunAjaranId: true },
+		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+	});
+	if (!kelasRecord) {
+		return fail(404, { fail: 'Kelas tidak ditemukan di sekolah ini' });
+	}
+	if (activeSemesterId && kelasRecord.semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Kelas tidak berada pada semester aktif' });
+	}
+
+	const targetTahunAjaranId = kelasRecord.tahunAjaranId ?? academicContext.activeTahunAjaranId;
 	const allSettings = await db.query.tablePresensiSettings.findFirst({
 		columns: { jenisPresensi: true, jamMasuk: true, tipePresensi: true },
-		where: eq(tablePresensiSettings.sekolahId, sekolahId)
+		where: targetTahunAjaranId
+			? and(
+					eq(tablePresensiSettings.sekolahId, sekolahId),
+					eq(tablePresensiSettings.tahunAjaranId, targetTahunAjaranId)
+				)
+			: eq(tablePresensiSettings.sekolahId, sekolahId),
+		orderBy: [desc(tablePresensiSettings.id)]
 	});
 	const tipePresensi = allSettings?.tipePresensi ?? 'awal_mapel';
 
@@ -383,9 +431,12 @@ export async function handleIsiSekaligus({
 			if (mataPelajaranId) {
 				const agamaNameSet = new Set(agamaMapelNames);
 				const mpRecord = await db.query.tableMataPelajaran.findFirst({
-					columns: { kode: true, nama: true },
+					columns: { kode: true, nama: true, kelasId: true },
 					where: eq(tableMataPelajaran.id, mataPelajaranId)
 				});
+				if (!mpRecord || mpRecord.kelasId !== kelasId) {
+					return fail(400, { fail: 'Mata pelajaran tidak ditemukan untuk kelas ini' });
+				}
 
 				const userKodeSet = new Set<string>();
 				const userMpIds = new Set<number>();
@@ -566,63 +617,73 @@ export async function handleIsiSekaligus({
 						);
 				}
 
-				for (const murid of semuaMurid) {
-					const masukKet = existingMasukMap.get(murid.id) ?? null;
-					await db
+				// Satu INSERT multi-baris, bukan satu insert per murid.
+				await insertInChunks(semuaMurid, 7, (part) =>
+					db
 						.insert(tableKetidakhadiranHarian)
-						.values({
-							muridId: murid.id,
-							tanggal,
-							mataPelajaranId,
-							keterangan: masukKet,
-							keteranganPulang: masukKet ?? ''
-						})
+						.values(
+							part.map((murid) => ({
+								muridId: murid.id,
+								tanggal,
+								mataPelajaranId,
+								keterangan: existingMasukMap.get(murid.id) ?? null,
+								keteranganPulang: existingMasukMap.get(murid.id) ?? '',
+								updatedAt: now
+							}))
+						)
 						.onConflictDoUpdate({
 							target: [
 								tableKetidakhadiranHarian.muridId,
 								tableKetidakhadiranHarian.tanggal,
 								tableKetidakhadiranHarian.mataPelajaranId
 							],
-							set: { keterangan: masukKet, keteranganPulang: masukKet ?? '', updatedAt: now }
-						});
-				}
+							set: {
+								keterangan: sql`excluded.keterangan`,
+								keteranganPulang: sql`excluded.keterangan_pulang`,
+								updatedAt: now
+							}
+						})
+				);
 			}
 
+			// Kumpulkan murid yang belum punya baris absensi hari ini lalu satu
+			// insert batch. Sebelumnya findFirst + insert dijalankan per murid.
+			const sudahAbsenIds = new Set<number>();
+			if (!isDualSession) {
+				const existingAbsensiRows = await queryInChunks(
+					semuaMurid.map((m) => m.id),
+					(ids) =>
+						db.query.tableAbsensi.findMany({
+							columns: { muridId: true },
+							where: and(
+								inArray(tableAbsensi.muridId, ids),
+								mataPelajaranId != null
+									? eq(tableAbsensi.mataPelajaranId, mataPelajaranId)
+									: sql`${tableAbsensi.mataPelajaranId} IS NULL`,
+								sql`${tableAbsensi.waktu} >= ${todayStart.toISOString()}`,
+								sql`${tableAbsensi.waktu} <= ${todayEnd.toISOString()}`
+							)
+						})
+				);
+				for (const row of existingAbsensiRows) sudahAbsenIds.add(row.muridId);
+			}
+
+			const perluAbsenIds: number[] = [];
 			for (const murid of semuaMurid) {
 				if (isDualSession) {
 					const currentCount = absensiCountMap!.get(murid.id) ?? 0;
-					if (sessionType === 'akhir') {
-						if (currentCount < 2) {
-							await db
-								.insert(tableAbsensi)
-								.values({ muridId: murid.id, waktu: absensiWaktu, mataPelajaranId });
-						}
-					} else {
-						if (currentCount === 0) {
-							await db
-								.insert(tableAbsensi)
-								.values({ muridId: murid.id, waktu: absensiWaktu, mataPelajaranId });
-						}
-					}
-				} else {
-					const existingAbsensi = await db.query.tableAbsensi.findFirst({
-						columns: { id: true },
-						where: and(
-							eq(tableAbsensi.muridId, murid.id),
-							mataPelajaranId != null
-								? eq(tableAbsensi.mataPelajaranId, mataPelajaranId)
-								: sql`${tableAbsensi.mataPelajaranId} IS NULL`,
-							sql`${tableAbsensi.waktu} >= ${todayStart.toISOString()}`,
-							sql`${tableAbsensi.waktu} <= ${todayEnd.toISOString()}`
-						)
-					});
-					if (!existingAbsensi) {
-						await db
-							.insert(tableAbsensi)
-							.values({ muridId: murid.id, waktu: absensiWaktu, mataPelajaranId });
-					}
+					const target = sessionType === 'akhir' ? 2 : 1;
+					for (let i = currentCount; i < target; i++) perluAbsenIds.push(murid.id);
+				} else if (!sudahAbsenIds.has(murid.id)) {
+					perluAbsenIds.push(murid.id);
 				}
 			}
+
+			await insertInChunks(perluAbsenIds, 3, (part) =>
+				db
+					.insert(tableAbsensi)
+					.values(part.map((muridId) => ({ muridId, waktu: absensiWaktu, mataPelajaranId })))
+			);
 
 			return { message: 'Semua murid ditandai hadir' };
 		}
@@ -802,24 +863,37 @@ export async function handleIsiSekaligus({
 					);
 			}
 
+			// Susun seluruh baris lebih dulu lalu satu INSERT multi-baris (bukan satu
+			// per murid). `undefined` pada keteranganPulang dipertahankan sebagai
+			// ketiadaan kolom agar baris lain tidak tertimpa nilai default.
+			const isPulang = presensiType === 'pulang';
+			const barisSelect: Array<{
+				muridId: number;
+				tanggal: string;
+				keterangan: string | null;
+				keteranganPulang?: string | null;
+				mataPelajaranId: number | null;
+			}> = [];
 			for (const [muridId, keterangan] of entryMap) {
-				const isPulang = presensiType === 'pulang';
 				const preservedKet = isAkhirSesiSelected
 					? (existingKetAkhirMap.get(muridId) ?? null)
 					: null;
-				await db
+				barisSelect.push({
+					muridId,
+					tanggal,
+					keterangan: isPulang
+						? (existingMasukMap.get(muridId) ?? null)
+						: isAkhirSesiSelected
+							? preservedKet
+							: keterangan,
+					keteranganPulang: isPulang ? keterangan : isAkhirSesiSelected ? keterangan : undefined,
+					mataPelajaranId
+				});
+			}
+			await insertInChunks(barisSelect, 6, (part) =>
+				db
 					.insert(tableKetidakhadiranHarian)
-					.values({
-						muridId,
-						tanggal,
-						keterangan: isPulang
-							? (existingMasukMap.get(muridId) ?? null)
-							: isAkhirSesiSelected
-								? preservedKet
-								: keterangan,
-						keteranganPulang: isPulang ? keterangan : isAkhirSesiSelected ? keterangan : undefined,
-						mataPelajaranId
-					})
+					.values(part)
 					.onConflictDoUpdate({
 						target: [
 							tableKetidakhadiranHarian.muridId,
@@ -827,21 +901,13 @@ export async function handleIsiSekaligus({
 							tableKetidakhadiranHarian.mataPelajaranId
 						],
 						set: {
-							keterangan: isPulang
-								? (existingMasukMap.get(muridId) ?? null)
-								: isAkhirSesiSelected
-									? preservedKet
-									: keterangan,
-							keteranganPulang: isPulang
-								? keterangan
-								: isAkhirSesiSelected
-									? keterangan
-									: undefined,
+							keterangan: sql`excluded.keterangan`,
+							keteranganPulang: sql`excluded.keterangan_pulang`,
 							mataPelajaranId,
 							updatedAt: now
 						}
-					});
-			}
+					})
+			);
 
 			const isDualSessionSelected =
 				tipePresensi === 'awal_akhir_mapel' && mataPelajaranId != null && sessionType;
@@ -868,18 +934,23 @@ export async function handleIsiSekaligus({
 				}
 			}
 
-			for (const murid of nonSelectedMurid) {
-				if (presensiType === 'pulang') {
+			// Baris "pulang" untuk murid yang tidak dipilih, satu INSERT multi-baris.
+			if (presensiType === 'pulang' && nonSelectedMurid.length > 0) {
+				const barisPulang = nonSelectedMurid.map((murid) => {
 					const masukKet = existingMasukMap.get(murid.id) ?? null;
-					await db
+					return {
+						muridId: murid.id,
+						tanggal,
+						keterangan: masukKet,
+						keteranganPulang: masukKet ?? '',
+						mataPelajaranId,
+						updatedAt: now
+					};
+				});
+				await insertInChunks(barisPulang, 7, (part) =>
+					db
 						.insert(tableKetidakhadiranHarian)
-						.values({
-							muridId: murid.id,
-							tanggal,
-							keterangan: masukKet,
-							keteranganPulang: masukKet ?? '',
-							mataPelajaranId
-						})
+						.values(part)
 						.onConflictDoUpdate({
 							target: [
 								tableKetidakhadiranHarian.muridId,
@@ -887,45 +958,53 @@ export async function handleIsiSekaligus({
 								tableKetidakhadiranHarian.mataPelajaranId
 							],
 							set: {
-								keterangan: masukKet,
-								keteranganPulang: masukKet ?? '',
+								keterangan: sql`excluded.keterangan`,
+								keteranganPulang: sql`excluded.keterangan_pulang`,
 								mataPelajaranId,
 								updatedAt: now
 							}
-						});
-				}
+						})
+				);
+			}
 
-				if (isDualSessionSelected) {
-					const currentCount = nonSelectedAbsensiCountMap!.get(murid.id) ?? 0;
-					if (sessionType === 'akhir') {
-						if (currentCount < 2) {
-							await db
-								.insert(tableAbsensi)
-								.values({ muridId: murid.id, waktu: absensiWaktu, mataPelajaranId });
-						}
-					} else if (currentCount === 0) {
-						await db
-							.insert(tableAbsensi)
-							.values({ muridId: murid.id, waktu: absensiWaktu, mataPelajaranId });
-					}
-				} else {
-					const existingAbsensi = await db.query.tableAbsensi.findFirst({
-						columns: { id: true },
+			// Kumpulkan murid yang belum punya absensi hari ini → satu insert batch.
+			// Sebelumnya findFirst + insert dijalankan per murid (2N query).
+			const nonSelectedIds = nonSelectedMurid.map((m) => m.id);
+			const sudahAbsenNonSelected = new Set<number>();
+			if (nonSelectedIds.length > 0 && !isDualSessionSelected) {
+				const existingRows = await queryInChunks(nonSelectedIds, (ids) =>
+					db.query.tableAbsensi.findMany({
+						columns: { muridId: true },
 						where: and(
-							eq(tableAbsensi.muridId, murid.id),
+							inArray(tableAbsensi.muridId, ids),
 							mataPelajaranId != null
 								? eq(tableAbsensi.mataPelajaranId, mataPelajaranId)
 								: sql`${tableAbsensi.mataPelajaranId} IS NULL`,
 							sql`${tableAbsensi.waktu} >= ${todayStart.toISOString()}`,
 							sql`${tableAbsensi.waktu} <= ${todayEnd.toISOString()}`
 						)
-					});
-					if (!existingAbsensi) {
-						await db
-							.insert(tableAbsensi)
-							.values({ muridId: murid.id, waktu: absensiWaktu, mataPelajaranId });
-					}
+					})
+				);
+				for (const row of existingRows) sudahAbsenNonSelected.add(row.muridId);
+			}
+
+			const perluAbsenNonSelected: number[] = [];
+			for (const murid of nonSelectedMurid) {
+				if (isDualSessionSelected) {
+					const currentCount = nonSelectedAbsensiCountMap!.get(murid.id) ?? 0;
+					const target = sessionType === 'akhir' ? 2 : 1;
+					for (let i = currentCount; i < target; i++) perluAbsenNonSelected.push(murid.id);
+				} else if (!sudahAbsenNonSelected.has(murid.id)) {
+					perluAbsenNonSelected.push(murid.id);
 				}
+			}
+
+			if (perluAbsenNonSelected.length > 0) {
+				await insertInChunks(perluAbsenNonSelected, 3, (part) =>
+					db
+						.insert(tableAbsensi)
+						.values(part.map((muridId) => ({ muridId, waktu: absensiWaktu, mataPelajaranId })))
+				);
 			}
 
 			return { message: 'Kehadiran berhasil diperbarui' };
@@ -969,6 +1048,20 @@ export async function handleDeletePresensi({
 		return fail(403, { fail: 'Anda tidak memiliki izin untuk menghapus data presensi' });
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+
+	const kelasRecord = await db.query.tableKelas.findFirst({
+		columns: { id: true, semesterId: true, tahunAjaranId: true },
+		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+	});
+	if (!kelasRecord) {
+		return fail(404, { fail: 'Kelas tidak ditemukan di sekolah ini' });
+	}
+	if (activeSemesterId && kelasRecord.semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Kelas tidak berada pada semester aktif' });
+	}
+
 	const simHari = url.searchParams.get('simHari');
 	const simJam = url.searchParams.get('simJam');
 
@@ -990,11 +1083,7 @@ export async function handleDeletePresensi({
 	const todayStart = new Date(tanggal + 'T00:00:00');
 	const todayEnd = new Date(tanggal + 'T23:59:59.999');
 
-	const activeTa = await db.query.tableTahunAjaran.findFirst({
-		columns: { id: true },
-		where: and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableTahunAjaran.isAktif, true))
-	});
-	const tahunAjaranId = activeTa?.id ?? null;
+	const tahunAjaranId = kelasRecord.tahunAjaranId ?? academicContext.activeTahunAjaranId ?? null;
 	const presensiSettings = tahunAjaranId
 		? await db.query.tablePresensiSettings.findFirst({
 				columns: { jenisPresensi: true },
@@ -1103,10 +1192,19 @@ export async function handleUpdateRapor({
 		return fail(403, { fail: 'Anda bukan wali kelas dari murid ini.' });
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+	if (activeSemesterId && muridRecord.semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Murid tidak berada pada semester aktif' });
+	}
+
 	const kelasCtx = await resolveKelasAttendanceContext(sekolahId, muridRecord.kelasId);
 	const semesterId = kelasCtx?.semesterId ?? muridRecord.semesterId ?? null;
 	if (!semesterId) {
 		return fail(400, { fail: 'Semester kelas tidak ditemukan' });
+	}
+	if (activeSemesterId && semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Kelas tidak berada pada semester aktif' });
 	}
 
 	try {
@@ -1143,12 +1241,18 @@ export async function handleSimpanRaporMassal({
 		return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data ketidakhadiran' });
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+
 	const kelasCtx = await resolveKelasAttendanceContext(sekolahId, kelasId);
 	if (!kelasCtx) {
 		return fail(404, { fail: 'Kelas tidak ditemukan di sekolah ini' });
 	}
 	if (!kelasCtx.semesterId) {
 		return fail(400, { fail: 'Semester untuk kelas ini belum diatur' });
+	}
+	if (activeSemesterId && kelasCtx.semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Kelas tidak berada pada semester aktif' });
 	}
 
 	let parsedEntries: unknown;
@@ -1267,10 +1371,19 @@ export async function handleResetRapor({
 		return fail(403, { fail: 'Anda bukan wali kelas dari murid ini.' });
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+	if (activeSemesterId && muridRecord.semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Murid tidak berada pada semester aktif' });
+	}
+
 	const kelasCtx = await resolveKelasAttendanceContext(sekolahId, muridRecord.kelasId);
 	const semesterId = kelasCtx?.semesterId ?? muridRecord.semesterId ?? null;
 	if (!semesterId) {
 		return fail(400, { fail: 'Semester kelas tidak ditemukan' });
+	}
+	if (activeSemesterId && semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Kelas tidak berada pada semester aktif' });
 	}
 
 	try {
@@ -1314,9 +1427,15 @@ export async function handleResetRaporKelas({
 		return fail(403, { fail: 'Anda tidak memiliki izin untuk mereset data kehadiran' });
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+
 	const kelasCtx = await resolveKelasAttendanceContext(sekolahId, kelasId);
 	if (!kelasCtx?.semesterId) {
 		return fail(400, { fail: 'Semester kelas tidak ditemukan' });
+	}
+	if (activeSemesterId && kelasCtx.semesterId !== activeSemesterId) {
+		return fail(403, { fail: 'Kelas tidak berada pada semester aktif' });
 	}
 	const semesterId = kelasCtx.semesterId;
 

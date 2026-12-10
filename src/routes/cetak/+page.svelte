@@ -5,7 +5,15 @@
 	import { toast } from '$lib/components/toast.svelte';
 	import { DEFAULT_RAPOR_CRITERIA, type RaporPeriode } from '$lib/rapor-params';
 
-	type DocumentType = 'cover' | 'biodata' | 'rapor' | 'piagam' | 'jurnal-mengajar' | 'buku-tamu';
+	type DocumentType =
+		| 'cover'
+		| 'biodata'
+		| 'rapor'
+		| 'piagam'
+		| 'buku-induk'
+		| 'transkrip-nilai'
+		| 'jurnal-mengajar'
+		| 'buku-tamu';
 	type MuridData = {
 		id: number;
 		nama: string;
@@ -27,6 +35,8 @@
 			{ value: 'biodata', label: 'Biodata' },
 			{ value: 'rapor', label: 'Rapor' },
 			{ value: 'piagam', label: 'Piagam' },
+			{ value: 'buku-induk', label: 'Buku Induk' },
+			{ value: 'transkrip-nilai', label: 'Transkrip Nilai' },
 			{ value: 'jurnal-mengajar', label: 'Jurnal Mengajar' },
 			{ value: 'buku-tamu', label: 'Buku Tamu' }
 		];
@@ -47,9 +57,14 @@
 		}
 	});
 	let selectedRaporPeriode = $state<RaporPeriode | ''>('');
+	let selectedTranskripMode = $state<'ringkas' | 'rinci'>('ringkas');
+	let nomorTranskrip = $state('');
+	let tanggalTranskrip = $state('');
 	let selectedTemplate = $state<'1' | '2'>('1');
 	let searchTerm = $state('');
 	let showBgLogo = $state(true);
+	// svelte-ignore state_referenced_locally
+	let showPkl = $state<boolean>(data.defaultShowPkl ?? true);
 	let downloadLoading = $state(false);
 
 	// show TP listing: 'compact' | 'full-desc'
@@ -208,8 +223,18 @@
 					docLabel: selectedDocumentEntry?.label ?? documentType,
 					kelasLabel: kelasAktifLabel ? kelasAktifLabel.replace(/\s+/g, '') : 'Semua-Kelas',
 					bgLogo: showBgLogo,
+					showPkl: documentType === 'rapor' ? showPkl : undefined,
 					raporPeriode:
-						documentType === 'rapor' && selectedRaporPeriode ? selectedRaporPeriode : undefined
+						documentType === 'rapor' && selectedRaporPeriode ? selectedRaporPeriode : undefined,
+					transkripMode: documentType === 'transkrip-nilai' ? selectedTranskripMode : undefined,
+					nomorTranskrip:
+						documentType === 'transkrip-nilai' && nomorTranskrip.trim()
+							? nomorTranskrip.trim()
+							: undefined,
+					tanggalTranskrip:
+						documentType === 'transkrip-nilai' && tanggalTranskrip.trim()
+							? tanggalTranskrip.trim()
+							: undefined
 				})
 			});
 
@@ -247,6 +272,9 @@
 		bind:selectedDocument
 		bind:selectedTemplate
 		bind:selectedRaporPeriode
+		bind:selectedTranskripMode
+		bind:nomorTranskrip
+		bind:tanggalTranskrip
 		bind:searchTerm
 		{daftarMurid}
 		{piagamRankingOptions}
@@ -261,6 +289,8 @@
 		muridCount={daftarMurid.length}
 		isRaporSelected={selectedDocument === 'rapor'}
 		isBiodataSelected={selectedDocument === 'biodata'}
+		isBukuIndukSelected={selectedDocument === 'buku-induk'}
+		isTranskripSelected={selectedDocument === 'transkrip-nilai'}
 		{kritCukup}
 		{kritBaik}
 		tpMode={fullTP}
@@ -268,6 +298,10 @@
 		{showBgLogo}
 		onToggleBgLogo={(value: boolean) => {
 			showBgLogo = value;
+		}}
+		{showPkl}
+		onToggleShowPkl={(value: boolean) => {
+			showPkl = value;
 		}}
 		onSetKriteria={(cukup: number | null, baik: number | null) => {
 			if (cukup != null && baik != null) {

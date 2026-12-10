@@ -1,13 +1,8 @@
 import { fail, error } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
-import {
-	tableAlamat,
-	tableMurid,
-	tableSekolah,
-	tableSemester,
-	tableTahunAjaran
-} from '$lib/server/db/schema';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { tableAlamat, tableMurid, tableSekolah } from '$lib/server/db/schema';
 import {
 	clearSchoolSyncCustomFields,
 	DEFAULT_CUSTOM_CETAK,
@@ -53,29 +48,33 @@ function kopSekarang(loci: App.Locals) {
 		cover: [cover1 ?? '', cover2 ?? ''],
 		biodata: ['', ''],
 		rapor: ['', ''],
-		piagam: [piagam[0] ?? '', piagam[1] ?? '']
-	} as Record<'cover' | 'biodata' | 'rapor' | 'piagam', [string, string]>;
+		piagam: [piagam[0] ?? '', piagam[1] ?? ''],
+		'buku-induk': [piagam[0] ?? '', piagam[1] ?? ''],
+		'transkrip-nilai': [piagam[0] ?? '', piagam[1] ?? '']
+	} as Record<
+		'cover' | 'biodata' | 'rapor' | 'piagam' | 'buku-induk' | 'transkrip-nilai',
+		[string, string]
+	>;
 }
 
 /** Nilai sekolah yang dipakai dokumen cetak saat ini (sebagai teks bawaan form). */
 async function ambilSekolahSekarang(loci: App.Locals) {
 	const sekolahId = loci.sekolah?.id ?? 0;
-	const [sekolahFresh, tanggal] = await Promise.all([
+	const [sekolahFresh, academicContext] = await Promise.all([
 		sekolahId
 			? db.query.tableSekolah.findFirst({
 					where: eq(tableSekolah.id, sekolahId),
 					with: { alamat: true }
 				})
 			: Promise.resolve(undefined),
-		db
-			.select({ tanggalBagiRaport: tableSemester.tanggalBagiRaport })
-			.from(tableSemester)
-			.innerJoin(tableTahunAjaran, eq(tableSemester.tahunAjaranId, tableTahunAjaran.id))
-			.where(and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableSemester.isAktif, true)))
-			.limit(1)
-			.then((rows) => rows[0]?.tanggalBagiRaport ?? '')
+		sekolahId ? resolveSekolahAcademicContext(sekolahId) : Promise.resolve(null)
 	]);
 	const sekolah = (sekolahFresh ?? loci.sekolah) as NonNullable<App.Locals['sekolah']> | undefined;
+	const activeTa = academicContext?.tahunAjaranList.find(
+		(ta) => ta.id === academicContext.activeTahunAjaranId
+	);
+	const activeSem = activeTa?.semester.find((sem) => sem.id === academicContext?.activeSemesterId);
+	const tanggal = activeSem?.tanggalBagiRaport ?? '';
 
 	return {
 		namaSekolah: sekolah?.nama ?? '',
@@ -97,16 +96,28 @@ async function ambilSekolahSekarang(loci: App.Locals) {
 
 export const load = async ({ locals }) => {
 	pastikanAdmin(locals);
+	const sekolahId = locals.sekolah?.id ?? 0;
+	const academicContext = sekolahId ? await resolveSekolahAcademicContext(sekolahId) : null;
+	const activeSemesterId = academicContext?.activeSemesterId ?? null;
 
 	const [custom, sekolahSekarang, muridRows] = await Promise.all([
 		loadCustomCetak(),
 		ambilSekolahSekarang(locals),
-		db
-			.select({ id: tableMurid.id, nama: tableMurid.nama, kelasId: tableMurid.kelasId })
-			.from(tableMurid)
-			.where(eq(tableMurid.sekolahId, locals.sekolah?.id ?? 0))
-			.orderBy(asc(tableMurid.nama))
-			.limit(60)
+		sekolahId
+			? db
+					.select({ id: tableMurid.id, nama: tableMurid.nama, kelasId: tableMurid.kelasId })
+					.from(tableMurid)
+					.where(
+						activeSemesterId
+							? and(
+									eq(tableMurid.sekolahId, sekolahId),
+									eq(tableMurid.semesterId, activeSemesterId)
+								)
+							: eq(tableMurid.sekolahId, sekolahId)
+					)
+					.orderBy(asc(tableMurid.nama))
+					.limit(60)
+			: Promise.resolve([])
 	]);
 
 	return {
@@ -243,7 +254,8 @@ export const actions = {
 			buffer[1] === 0x50 &&
 			buffer[2] === 0x4e &&
 			buffer[3] === 0x47;
-		const isJpg = buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+		const isJpg =
+			buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
 		const isWebp =
 			buffer.length >= 12 &&
 			buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&

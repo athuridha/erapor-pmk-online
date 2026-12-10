@@ -1,4 +1,6 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import {
 	tableKehadiranMurid,
 	tableKetidakhadiranRapor,
@@ -23,7 +25,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
 import type { RequestHandler } from './$types';
 
-export const POST: RequestHandler = async ({ request, cookies, locals }) => {
+export const POST: RequestHandler = async ({ request, cookies, locals, url }) => {
 	try {
 		const user = locals.user;
 		if (!user) throw error(401, 'Silakan login terlebih dahulu.');
@@ -32,16 +34,24 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
 		if (!sekolahId) throw error(401, 'Sekolah tidak ditemukan.');
 
 		const formData = await request.formData().catch(() => null);
+		const queryKelasId = Number(url.searchParams.get('kelas_id') || '');
 		const requestedKelasId = Number(formData?.get('kelasId')?.toString() || '');
 		const cookieKelasId = Number(cookies.get(cookieNames.ACTIVE_KELAS_ID) || '');
 		const kelasId =
-			Number.isInteger(requestedKelasId) && requestedKelasId > 0 ? requestedKelasId : cookieKelasId;
+			Number.isInteger(queryKelasId) && queryKelasId > 0
+				? queryKelasId
+				: Number.isInteger(requestedKelasId) && requestedKelasId > 0
+					? requestedKelasId
+					: cookieKelasId;
 
 		if (!Number.isInteger(kelasId) || kelasId <= 0) {
 			throw error(400, 'Pilih kelas aktif terlebih dahulu.');
 		}
 
-		if (!(await canUserManageManualAbsen(user, sekolahId, kelasId))) {
+		if (
+			!(await canAccessKelas(user, sekolahId, kelasId)) ||
+			!(await canUserManageManualAbsen(user, sekolahId, kelasId))
+		) {
 			throw error(403, 'Anda tidak memiliki izin mengunduh template ketidakhadiran kelas ini.');
 		}
 
@@ -49,8 +59,15 @@ export const POST: RequestHandler = async ({ request, cookies, locals }) => {
 		await ensureKetidakhadiranHarianSchema();
 		await ensureKetidakhadiranRaporSchema();
 
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
 		const kelasCtx = await resolveKelasAttendanceContext(sekolahId, kelasId);
 		if (!kelasCtx) throw error(404, 'Kelas tidak ditemukan.');
+		if (
+			academicContext.activeSemesterId &&
+			kelasCtx.kelas.semesterId !== academicContext.activeSemesterId
+		) {
+			throw error(403, 'Kelas tidak berada pada semester aktif.');
+		}
 
 		const { kelas, tahunAjaranId, semesterId } = kelasCtx;
 		const [semesterRow, tahunAjaranRow, presensiSettings, muridRows] = await Promise.all([

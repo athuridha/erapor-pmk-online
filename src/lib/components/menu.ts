@@ -6,6 +6,27 @@ export const appMenuItems: MenuItem[] = [
 		tags: ['dashboard', 'statistik', 'ringkasan', 'home', 'beranda']
 	},
 	{
+		title: 'Pusat Impor',
+		icon: 'import',
+		path: '/impor',
+		tags: [
+			'import',
+			'impor',
+			'excel',
+			'csv',
+			'template',
+			'siswa',
+			'murid',
+			'guru',
+			'mapel',
+			'kokurikuler',
+			'ekstrakurikuler',
+			'nilai',
+			'presensi',
+			'dapodik'
+		]
+	},
+	{
 		title: 'Sekolah & Kelas',
 		icon: 'school',
 		subMenu: [
@@ -18,6 +39,16 @@ export const appMenuItems: MenuItem[] = [
 				title: 'Akademik & Jadwal',
 				path: '/akademik',
 				tags: ['akademik', 'jadwal', 'bell', 'sound']
+			},
+			{
+				title: 'Tahun Ajaran',
+				path: '/master-data/tahun_ajaran',
+				tags: ['tahun ajaran', 'kalender', 'referensi']
+			},
+			{
+				title: 'Semester',
+				path: '/master-data/semester',
+				tags: ['semester', 'ganjil', 'genap', 'referensi']
 			},
 			{
 				title: 'Jurusan',
@@ -65,6 +96,11 @@ export const appMenuItems: MenuItem[] = [
 				tags: ['tujuan pembelajaran', 'lingkup materi', 'tp', 'mapel', 'mata pelajaran']
 			},
 			{
+				title: 'Mata Pelajaran',
+				path: '/master-data/mata_pelajaran',
+				tags: ['mapel', 'mata pelajaran', 'kkm', 'pengampu', 'referensi']
+			},
+			{
 				title: 'Kokurikuler',
 				path: '/kokurikuler',
 				tags: ['kokurikuler', 'mapel']
@@ -78,6 +114,11 @@ export const appMenuItems: MenuItem[] = [
 				title: 'Teknik Penilaian',
 				path: '/teknik-penilaian',
 				tags: ['teknik', 'penilaian', 'asesmen', 'tes tulis', 'kinerja', 'portofolio', 'metode']
+			},
+			{
+				title: 'Bobot Penilaian',
+				path: '/master-data/bobot',
+				tags: ['bobot', 'penilaian', 'sumatif', 'sts', 'sas', 'lingkup', 'rts']
 			}
 		]
 	},
@@ -183,11 +224,6 @@ export const appMenuItems: MenuItem[] = [
 				tags: ['poin', 'pelanggaran', 'tata tertib', 'siswa', 'riwayat']
 			},
 			{
-				title: 'Impor Data',
-				path: '/impor',
-				tags: ['import', 'impor', 'excel', 'data pokok', 'murid', 'kelas', 'pegawai', 'nilai']
-			},
-			{
 				title: 'Jejak Audit',
 				path: '/audit',
 				tags: ['audit', 'jejak', 'riwayat', 'nilai', 'perubahan']
@@ -198,6 +234,21 @@ export const appMenuItems: MenuItem[] = [
 		title: 'Layanan & Kepegawaian',
 		icon: 'users',
 		subMenu: [
+			{
+				title: 'Akun Pengguna',
+				path: '/master-data/pengguna',
+				tags: [
+					'pengguna',
+					'akun',
+					'guru',
+					'operator',
+					'admin',
+					'kepala sekolah',
+					'wali kelas',
+					'pembina eskul',
+					'user'
+				]
+			},
 			{
 				title: 'Tanda Tangan',
 				path: '/tanda-tangan',
@@ -222,6 +273,11 @@ export const appMenuItems: MenuItem[] = [
 				title: 'Portal Orang Tua',
 				path: '/portal-orang-tua',
 				tags: ['portal', 'orang tua', 'wali', 'akun', 'password', 'publikasi']
+			},
+			{
+				title: 'Orang Tua & Wali',
+				path: '/master-data/ortu',
+				tags: ['orang tua', 'wali', 'ayah', 'ibu', 'referensi']
 			}
 		]
 	},
@@ -235,6 +291,21 @@ export const appMenuItems: MenuItem[] = [
 				tags: ['cetak', 'pdf', 'rapor', 'piagam', 'biodata', 'cover', 'jurnal']
 			},
 			{
+				title: 'Cetak Rapor PKL',
+				path: '/cetak/rapor-pkl',
+				tags: ['pkl', 'prakerin', 'rapor pkl', 'cetak', 'pdf', 'praktik kerja lapangan']
+			},
+			{
+				title: 'Buku Induk Peserta Didik',
+				path: '/cetak/buku-induk',
+				tags: ['buku induk', 'riwayat murid', 'induk', 'arsip', 'cetak', 'pdf']
+			},
+			{
+				title: 'Transkrip Nilai',
+				path: '/cetak/transkrip-nilai',
+				tags: ['transkrip', 'transkrip nilai', 'nilai akhir', 'lulus', 'cetak', 'pdf']
+			},
+			{
 				title: 'Urutan Mapel Rapor',
 				path: '/cetak/urutan-mapel',
 				tags: ['urutan', 'mapel', 'rapor', 'kelompok', 'umum', 'kejuruan', 'mulok']
@@ -243,57 +314,6 @@ export const appMenuItems: MenuItem[] = [
 				title: 'Kustomisasi Cetak',
 				path: '/cetak/kustomisasi',
 				tags: ['kustomisasi', 'cetak', 'template', 'logo', 'kop', 'watermark', 'layout', 'jarak']
-			}
-		]
-	},
-	{
-		title: 'Master Data',
-		icon: 'database',
-		subMenu: [
-			{
-				title: 'Tahun Ajaran',
-				path: '/master-data/tahun_ajaran',
-				tags: ['tahun ajaran', 'kalender', 'referensi']
-			},
-			{
-				title: 'Semester',
-				path: '/master-data/semester',
-				tags: ['semester', 'ganjil', 'genap', 'referensi']
-			},
-			{
-				title: 'Mata Pelajaran',
-				path: '/master-data/mata_pelajaran',
-				tags: ['mapel', 'mata pelajaran', 'kkm', 'pengampu', 'referensi']
-			},
-			{
-				title: 'Akun Pengguna',
-				path: '/master-data/pengguna',
-				tags: [
-					'pengguna',
-					'akun',
-					'guru',
-					'operator',
-					'admin',
-					'kepala sekolah',
-					'wali kelas',
-					'pembina eskul',
-					'user'
-				]
-			},
-			{
-				title: 'Orang Tua & Wali',
-				path: '/master-data/ortu',
-				tags: ['orang tua', 'wali', 'ayah', 'ibu', 'referensi']
-			},
-			{
-				title: 'Bobot Penilaian',
-				path: '/master-data/bobot',
-				tags: ['bobot', 'penilaian', 'sumatif', 'sts', 'sas', 'lingkup', 'rts']
-			},
-			{
-				title: 'Profil Sekolah',
-				path: '/master-data/sekolah',
-				tags: ['sekolah', 'profil', 'kriteria', 'referensi']
 			}
 		]
 	}
@@ -305,6 +325,12 @@ export const menuModulGuru: MenuItem[] = [
 		icon: 'home',
 		path: '/',
 		tags: ['dashboard', 'home', 'beranda']
+	},
+	{
+		title: 'Pusat Impor',
+		icon: 'import',
+		path: '/impor',
+		tags: ['import', 'impor', 'excel', 'template', 'mapel', 'rpm']
 	},
 	{
 		title: 'Perencanaan & Mapel',
@@ -385,6 +411,12 @@ export const menuModulWaliKelas: MenuItem[] = [
 		tags: ['dashboard', 'home', 'beranda']
 	},
 	{
+		title: 'Pusat Impor',
+		icon: 'import',
+		path: '/impor',
+		tags: ['import', 'impor', 'excel', 'template', 'kokurikuler', 'ekstrakurikuler', 'presensi']
+	},
+	{
 		title: 'Manajemen Kelas',
 		icon: 'users',
 		subMenu: [
@@ -453,9 +485,9 @@ export const menuModulWaliKelas: MenuItem[] = [
 				tags: ['kokurikuler', 'kegiatan']
 			},
 			{
-				title: 'Asesmen Kokurikuler',
+				title: 'Input Nilai Kokurikuler',
 				path: '/asesmen-kokurikuler',
-				tags: ['asesmen', 'kokurikuler', 'nilai']
+				tags: ['input nilai', 'nilai kokurikuler', 'asesmen', 'kokurikuler', 'nilai']
 			},
 			{
 				title: 'Projek P5',
@@ -482,6 +514,16 @@ export const menuModulWaliKelas: MenuItem[] = [
 				title: 'Daftar & Cetak Rapor',
 				path: '/cetak',
 				tags: ['cetak', 'rapor', 'pdf', 'piagam', 'biodata', 'cover']
+			},
+			{
+				title: 'Buku Induk Peserta Didik',
+				path: '/cetak/buku-induk',
+				tags: ['buku induk', 'riwayat murid', 'induk', 'arsip', 'cetak', 'pdf']
+			},
+			{
+				title: 'Transkrip Nilai',
+				path: '/cetak/transkrip-nilai',
+				tags: ['transkrip', 'transkrip nilai', 'nilai akhir', 'lulus', 'cetak', 'pdf']
 			},
 			{
 				title: 'Tanda Tangan',

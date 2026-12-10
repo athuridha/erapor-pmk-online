@@ -2,6 +2,8 @@ import { error, json } from '@sveltejs/kit';
 import { copyFile, mkdir, stat, writeFile, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { closeDbClient, isD1Runtime, reloadDbClient } from '$lib/server/db';
+import { invalidateAcademicCache } from '$lib/server/db/academic';
+import { invalidateAllMasterCache } from '$lib/server/cache';
 import { resolveDatabasePath } from '$lib/server/db-url';
 import { runStartupEnsures, resetStartupEnsures } from '$lib/server/db/ensure-bootstrap';
 import { execFile } from 'node:child_process';
@@ -165,7 +167,9 @@ export async function POST({ request, cookies }) {
 			secure,
 			expires: new Date(0)
 		});
-		console.info('[database-import] cleared auth session cookie');
+		cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
+		cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+		console.info('[database-import] cleared auth session and selection cookies');
 	} catch (e) {
 		console.warn('[database-import] failed to clear auth session cookie (non-fatal):', e);
 	}
@@ -216,6 +220,9 @@ export async function POST({ request, cookies }) {
 		console.info('[database-import] schema ensures re-applied');
 	} catch (e) {
 		console.warn('[database-import] failed to re-apply schema ensures (non-fatal):', e);
+	} finally {
+		invalidateAcademicCache();
+		invalidateAllMasterCache();
 	}
 
 	return json({

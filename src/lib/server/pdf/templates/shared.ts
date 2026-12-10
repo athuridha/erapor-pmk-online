@@ -75,6 +75,7 @@ export interface CustomCetakDoc {
 	tampilkanFoto: boolean;
 	tampilkanLogo: boolean;
 	tampilkanWatermark: boolean;
+	tampilkanPkl: boolean;
 	labelMengetahui: string;
 }
 
@@ -84,7 +85,7 @@ export interface CustomCetakDoc {
  */
 export function customDoc(data: unknown): CustomCetakDoc {
 	const raw = (data as { custom?: Record<string, unknown> } | null)?.custom ?? {};
-	const teks = (raw.teks ?? {}) as { labelMengetahui?: string };
+	const teks = (raw.teks ?? {}) as { labelMengetahui?: string; tampilkanPkl?: boolean };
 	const legacy1 = typeof raw.kopBaris1 === 'string' ? raw.kopBaris1 : '';
 	const legacy2 = typeof raw.kopBaris2 === 'string' ? raw.kopBaris2 : '';
 	const lines = Array.isArray(raw.kopBaris)
@@ -103,6 +104,8 @@ export function customDoc(data: unknown): CustomCetakDoc {
 		tampilkanFoto: raw.tampilkanFoto !== false,
 		tampilkanLogo: raw.tampilkanLogo !== false,
 		tampilkanWatermark: raw.tampilkanWatermark !== false,
+		tampilkanPkl:
+			typeof raw.tampilkanPkl === 'boolean' ? raw.tampilkanPkl : teks.tampilkanPkl !== false,
 		labelMengetahui: teks.labelMengetahui || 'Mengetahui'
 	};
 }

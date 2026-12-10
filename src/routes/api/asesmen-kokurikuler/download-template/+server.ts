@@ -1,4 +1,7 @@
+import { safeExcelFilename } from '$lib/server/excel-helpers';
+import { isHttpError } from '@sveltejs/kit';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKokurikuler, tableMurid, tableKelas } from '$lib/server/db/schema';
 import { and, asc, eq } from 'drizzle-orm';
 import { canAccessKelas } from '$lib/server/kelas-akses';
@@ -37,9 +40,17 @@ export async function POST({ request, locals }) {
 			return jsonError('ID tidak valid', 400);
 		}
 
+		const activeSemesterId =
+			locals.activeSemesterId ??
+			(await resolveSekolahAcademicContext(locals.sekolah.id)).activeSemesterId;
+
 		const kelas = await db.query.tableKelas.findFirst({
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, locals.sekolah.id)),
-			columns: { id: true, nama: true }
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, locals.sekolah.id),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			),
+			columns: { id: true, nama: true, semesterId: true }
 		});
 		if (!kelas) {
 			return jsonError('Kelas tidak ditemukan', 404);
@@ -63,7 +74,7 @@ export async function POST({ request, locals }) {
 
 		const muridList = await db.query.tableMurid.findMany({
 			columns: { id: true, nama: true },
-			where: eq(tableMurid.kelasId, kelasId),
+			where: and(eq(tableMurid.kelasId, kelasId), eq(tableMurid.semesterId, kelas.semesterId)),
 			orderBy: asc(tableMurid.nama)
 		});
 
@@ -140,8 +151,7 @@ export async function POST({ request, locals }) {
 				cell.dataValidation = {
 					type: 'list',
 					allowBlank: true,
-					formulae: [`"${kategoriList.join(',')}"`],
-					showDropDown: true
+					formulae: [`"${kategoriList.join(',')}"`]
 				};
 			}
 		}
@@ -153,21 +163,17 @@ export async function POST({ request, locals }) {
 		];
 
 		const buffer = await workbook.xlsx.writeBuffer();
-
-		const sanitize = (s: string) =>
-			String(s)
-				.replace(/[\\/:*?"<>|]/g, '-')
-				.trim();
-
-		const filename = `${sanitize(kokurikuler.tujuan)}-${sanitize(kelas?.nama ?? 'Kelas')}.xlsx`;
+		const filename = safeExcelFilename(`${kokurikuler.tujuan}-${kelas?.nama ?? 'Kelas'}.xlsx`);
 
 		return new Response(new Uint8Array(buffer as ArrayBuffer), {
 			headers: {
 				'Content-Disposition': `attachment; filename="${filename}"`,
-				'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+				'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+				'Cache-Control': 'no-store'
 			}
 		});
 	} catch (err) {
+		if (isHttpError(err)) throw err;
 		console.error('Download template error:', err);
 		return jsonError('Gagal membuat template', 500);
 	}

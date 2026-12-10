@@ -1,7 +1,7 @@
 import db from '$lib/server/db';
-import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { getAcademicRequestContext, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
-import { isWaliOfKelas } from '$lib/server/kelas-akses';
+import { isWaliOfKelas, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { tableKelas } from '$lib/server/db/schema';
 import { buildKelompokKelasList, resolveSelectedKelompok, type KelompokKelas } from '$lib/tingkat';
 import { cookieNames } from '$lib/utils';
@@ -22,13 +22,24 @@ export type IntrakurikulerUser =
 
 export async function canManageKelasMapel(
 	user: IntrakurikulerUser,
-	kelasId: number | null
+	kelasId: number | null,
+	semesterId?: number | null
 ): Promise<boolean> {
 	if (!user) return false;
 	if (isAdminUser(user)) return true;
 	if (kelasId == null) return false;
-	if (await isWaliOfKelas(user, kelasId)) return true;
-	if (user.type === 'wali_kelas' && Number(user.kelasId) === kelasId) return true;
+	const reqCtx = getAcademicRequestContext();
+	const effectiveSemesterId =
+		semesterId != null && semesterId > 0 ? semesterId : (reqCtx?.semesterId ?? null);
+	if (await isWaliOfKelas(user, kelasId, effectiveSemesterId)) return true;
+	if (user.type === 'wali_kelas' && Number(user.kelasId) === kelasId) {
+		if (!effectiveSemesterId) return true;
+		const kelasRow = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.semesterId, effectiveSemesterId))
+		});
+		return Boolean(kelasRow);
+	}
 	return false;
 }
 
@@ -73,17 +84,26 @@ export async function resolveActionTargetKelas(opts: {
 	targetKelasIds: number[];
 	manageableKelasIds: number[];
 }> {
+	const academic = await resolveSekolahAcademicContext(opts.sekolahId);
+	const activeSemesterId = academic.activeSemesterId;
+
 	const explicitKelasId =
 		opts.kelasId && Number.isInteger(opts.kelasId) && opts.kelasId > 0 ? opts.kelasId : null;
 	if (explicitKelasId) {
 		const ownedKelas = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, explicitKelasId), eq(tableKelas.sekolahId, opts.sekolahId))
+			where: activeSemesterId
+				? and(
+						eq(tableKelas.id, explicitKelasId),
+						eq(tableKelas.sekolahId, opts.sekolahId),
+						eq(tableKelas.semesterId, activeSemesterId)
+					)
+				: and(eq(tableKelas.id, explicitKelasId), eq(tableKelas.sekolahId, opts.sekolahId))
 		});
 		if (!ownedKelas) {
 			return { selectedGroup: null, targetKelasIds: [], manageableKelasIds: [] };
 		}
-		const allowed = await canManageKelasMapel(opts.user, explicitKelasId);
+		const allowed = await canManageKelasMapel(opts.user, explicitKelasId, activeSemesterId);
 		return {
 			selectedGroup: null,
 			targetKelasIds: [explicitKelasId],
@@ -97,12 +117,19 @@ export async function resolveActionTargetKelas(opts: {
 		if (!group) {
 			return { selectedGroup: null, targetKelasIds: [], manageableKelasIds: [] };
 		}
-		const manageableKelasIds: number[] = [];
-		for (const kId of group.kelasIds) {
-			if (await canManageKelasMapel(opts.user, kId)) {
-				manageableKelasIds.push(kId);
-			}
+		if (isAdminUser(opts.user)) {
+			return {
+				selectedGroup: group,
+				targetKelasIds: group.kelasIds,
+				manageableKelasIds: group.kelasIds
+			};
 		}
+		const managedSet = await managedWaliKelasIdSet(opts.user, opts.sekolahId, activeSemesterId);
+		const manageableKelasIds = group.kelasIds.filter(
+			(kId) =>
+				managedSet.has(kId) ||
+				(opts.user?.type === 'wali_kelas' && Number(opts.user.kelasId) === kId)
+		);
 		return {
 			selectedGroup: group,
 			targetKelasIds: group.kelasIds,
@@ -115,12 +142,18 @@ export async function resolveActionTargetKelas(opts: {
 	if (cookieKelasId && Number.isInteger(cookieKelasId) && cookieKelasId > 0) {
 		const ownedKelas = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, cookieKelasId), eq(tableKelas.sekolahId, opts.sekolahId))
+			where: activeSemesterId
+				? and(
+						eq(tableKelas.id, cookieKelasId),
+						eq(tableKelas.sekolahId, opts.sekolahId),
+						eq(tableKelas.semesterId, activeSemesterId)
+					)
+				: and(eq(tableKelas.id, cookieKelasId), eq(tableKelas.sekolahId, opts.sekolahId))
 		});
 		if (!ownedKelas) {
 			return { selectedGroup: null, targetKelasIds: [], manageableKelasIds: [] };
 		}
-		const allowed = await canManageKelasMapel(opts.user, cookieKelasId);
+		const allowed = await canManageKelasMapel(opts.user, cookieKelasId, activeSemesterId);
 		return {
 			selectedGroup: null,
 			targetKelasIds: [cookieKelasId],

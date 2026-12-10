@@ -5,7 +5,7 @@
 
 import type { Cell } from 'exceljs';
 import { muatWorkbook } from './excel';
-import { SHEET_ORDER, normalKolom, sheetByNama, type SheetKey } from './sheets';
+import { SHEETS, SHEET_ORDER, normalKolom, sheetByNama, type SheetKey } from './sheets';
 
 export type NilaiBaris = Record<string, string>;
 export type BarisSheet = { no: number; nilai: NilaiBaris };
@@ -160,7 +160,7 @@ export async function bacaWorkbook(buffer: Buffer): Promise<WorkbookParse> {
 	if (hasil.length === 0) {
 		galat.push(
 			`Tidak ada sheet yang dikenali. Nama sheet yang diterima: ${SHEET_ORDER.map(
-				(k) => sheetByNama(k) ?? k
+				(k) => SHEETS[k].sheet
 			).join(', ')}.`
 		);
 	}

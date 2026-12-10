@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenKokurikulerSchema } from '$lib/server/db/ensure-asesmen-kokurikuler';
 import { tableAsesmenKokurikuler, tableKokurikuler, tableMurid } from '$lib/server/db/schema';
 import { sanitizeDimensionList } from '$lib/kokurikuler';
@@ -30,12 +31,16 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 		return { meta, status: 'not-found', murid: null, daftarKokurikuler: [] };
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const murid = await db.query.tableMurid.findFirst({
 		columns: { id: true, nama: true },
 		where: and(
 			eq(tableMurid.id, muridId),
 			eq(tableMurid.sekolahId, sekolahId),
-			eq(tableMurid.kelasId, kelasAktif.id)
+			eq(tableMurid.kelasId, kelasAktif.id),
+			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
 		)
 	});
 

@@ -3,7 +3,6 @@ import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ens
 import {
 	daftarKelasSekolah,
 	daftarSemester,
-	identityOf,
 	jenjangKelas,
 	type OpsiKelas,
 	type SemesterColumn
@@ -28,7 +27,7 @@ import {
 	type MapelBobotConfig
 } from '$lib/server/nilai-sumatif';
 import { agamaParentName, pksParentName } from '$lib/statics';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 
 export type MapelLeggerRow = {
 	id: number;
@@ -300,31 +299,36 @@ export function idVarianMurid(
 	);
 }
 
-/** Chunked sumatif query sized to fit D1 parameter limits. */
+/**
+ * Muat nilai sumatif untuk seluruh murid + mapel satu kelas.
+ *
+ * Sebelumnya loop bersarang (potongan murid × potongan mapel), jadi satu kelas
+ * dengan 36 murid dan 20 mapel bisa menembak puluhan query untuk data yang
+ * sama. Sekarang hanya dipotong per murid dan penyaringan mapel dilakukan di
+ * memori — jumlah query = jumlah potongan murid.
+ */
 export async function muatSumatifKelas(
 	muridIds: number[],
 	mapelIds: number[]
 ): Promise<SumatifLeggerRow[]> {
+	if (muridIds.length === 0 || mapelIds.length === 0) return [];
+	const mapelSet = new Set(mapelIds);
 	const rows: SumatifLeggerRow[] = [];
 	for (const muridPart of chunk(muridIds, SUMATIF_CHUNK)) {
-		for (const mapelPart of chunk(mapelIds, SUMATIF_CHUNK)) {
-			rows.push(
-				...(await db.query.tableAsesmenSumatif.findMany({
-					columns: {
-						muridId: true,
-						mataPelajaranId: true,
-						naLingkup: true,
-						sts: true,
-						sas: true,
-						nilaiAkhir: true,
-						nilaiRevisi: true
-					},
-					where: and(
-						inArray(tableAsesmenSumatif.muridId, muridPart),
-						inArray(tableAsesmenSumatif.mataPelajaranId, mapelPart)
-					)
-				}))
-			);
+		const part = await db.query.tableAsesmenSumatif.findMany({
+			columns: {
+				muridId: true,
+				mataPelajaranId: true,
+				naLingkup: true,
+				sts: true,
+				sas: true,
+				nilaiAkhir: true,
+				nilaiRevisi: true
+			},
+			where: inArray(tableAsesmenSumatif.muridId, muridPart)
+		});
+		for (const row of part) {
+			if (mapelSet.has(row.mataPelajaranId)) rows.push(row);
 		}
 	}
 	return rows;
@@ -411,18 +415,25 @@ export async function listOpsiKelasLegger(
 ): Promise<OpsiKelasLegger[]> {
 	const [semuaKelas, muridCounts] = await Promise.all([
 		daftarKelasSekolah(sekolahId),
-		db.query.tableMurid.findMany({
-			columns: { kelasId: true },
-			where: eq(tableMurid.sekolahId, sekolahId)
-		})
+		// Hitung per kelas di SQL, bukan menarik 712 baris murid hanya untuk
+		// menjumlahkan per kelas.
+		db
+			.select({
+				kelasId: tableMurid.kelasId,
+				jumlah: sql<number>`count(*)`
+			})
+			.from(tableMurid)
+			.where(eq(tableMurid.sekolahId, sekolahId))
+			.groupBy(tableMurid.kelasId)
 	]);
-	const countPerKelas = new Map<number, number>();
-	for (const m of muridCounts) {
-		countPerKelas.set(m.kelasId, (countPerKelas.get(m.kelasId) ?? 0) + 1);
-	}
+	const countPerKelas = new Map(muridCounts.map((row) => [row.kelasId, Number(row.jumlah)]));
 
 	return semuaKelas
-		.filter((k) => (allowedKelasIds ? allowedKelasIds.has(k.id) : true))
+		.filter(
+			(k) =>
+				(activeSemesterId == null || k.semesterId === activeSemesterId) &&
+				(allowedKelasIds ? allowedKelasIds.has(k.id) : true)
+		)
 		.map((k) => ({
 			...k,
 			isSemesterAktif: activeSemesterId != null && k.semesterId === activeSemesterId,
@@ -432,20 +443,6 @@ export async function listOpsiKelasLegger(
 			if (a.isSemesterAktif !== b.isSemesterAktif) return a.isSemesterAktif ? -1 : 1;
 			return collator.compare(b.semesterLabel, a.semesterLabel) || collator.compare(a.nama, b.nama);
 		});
-}
-
-function sameStudentIdentity(target: MuridLeggerRow, candidate: MuridLeggerRow): boolean {
-	if (candidate.id === target.id) return true;
-	const targetKey = identityOf(target.nis, target.nisn);
-	const candKey = identityOf(candidate.nis, candidate.nisn);
-	if (targetKey && candKey && targetKey === candKey) return true;
-	const tNis = normText(target.nis);
-	const cNis = normText(candidate.nis);
-	const tNisn = normText(target.nisn);
-	const cNisn = normText(candidate.nisn);
-	// If one record only has NISN (empty NIS), fall back to matching NISN.
-	if (tNisn && cNisn && tNisn === cNisn && (!tNis || !cNis || tNis === cNis)) return true;
-	return false;
 }
 
 /** Build the chronological individual Legger (Kelas X -> XI -> XII) for a single student. */
@@ -507,23 +504,36 @@ export async function buildLeggerMurid(params: {
 		(muridId != null ? muridKelasRows.find((m) => m.id === muridId) : undefined) ??
 		muridKelasRows[0];
 
-	// Load all students in school only by minimal columns to trace X -> XI -> XII history safely.
-	const allSchoolStudents = await db.query.tableMurid.findMany({
-		columns: {
-			id: true,
-			kelasId: true,
-			semesterId: true,
-			nama: true,
-			nis: true,
-			nisn: true,
-			jenisKelamin: true,
-			agama: true,
-			status: true
-		},
-		where: eq(tableMurid.sekolahId, sekolahId)
-	});
+	// Riwayat X -> XI -> XII dicari lewat NIS/NISN langsung, bukan dengan
+	// menarik seluruh 712 murid sekolah lalu menyaring di memori.
+	const kunciIdentitas = [
+		(selectedMurid.nis ?? '').trim(),
+		(selectedMurid.nisn ?? '').trim()
+	].filter((value) => value !== '');
 
-	const historyRows = allSchoolStudents.filter((m) => sameStudentIdentity(selectedMurid, m));
+	const historyRows = kunciIdentitas.length
+		? await db.query.tableMurid.findMany({
+				columns: {
+					id: true,
+					kelasId: true,
+					semesterId: true,
+					nama: true,
+					nis: true,
+					nisn: true,
+					jenisKelamin: true,
+					agama: true,
+					status: true
+				},
+				where: and(
+					eq(tableMurid.sekolahId, sekolahId),
+					or(inArray(tableMurid.nis, kunciIdentitas), inArray(tableMurid.nisn, kunciIdentitas))
+				)
+			})
+		: [
+				// tanpa NIS/NISN: riwayat tidak bisa ditelusuri, pakai baris kelas ini saja.
+				selectedMurid as MuridLeggerRow
+			];
+
 	const historyKelasIds = [...new Set(historyRows.map((r) => r.kelasId))];
 	const historyMuridIds = historyRows.map((r) => r.id);
 
@@ -597,7 +607,12 @@ export async function buildLeggerMurid(params: {
 	const mapelById = new Map(mapelRows.map((m) => [m.id, m]));
 	const nilaiMap = buildNilaiMap(sumatifRows, konfigurasi, mapelById);
 
-	// Order student records chronologically from Kelas X to Kelas XII.
+	const targetKelasRow = kelasById.get(kelasId);
+	const targetSem = targetKelasRow?.semesterId
+		? semesterById.get(targetKelasRow.semesterId)
+		: undefined;
+
+	// Order student records chronologically from Kelas X to Kelas XII (up to the viewed semester).
 	const orderedHistory = historyRows
 		.map((muridRow) => {
 			const kls = kelasById.get(muridRow.kelasId);
@@ -617,6 +632,7 @@ export async function buildLeggerMurid(params: {
 				semUrut: sem?.urut ?? 0
 			};
 		})
+		.filter((entry) => !targetSem || !entry.sem || entry.sem.urut <= targetSem.urut)
 		.sort(
 			(a, b) =>
 				a.tingkatUrut - b.tingkatUrut ||

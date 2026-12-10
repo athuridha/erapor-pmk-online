@@ -1,7 +1,8 @@
 import { ensureBukuTamuSchema } from '$lib/server/db/ensure-buku-tamu';
-import { tableBukuTamu, tableTahunAjaran, tableSemester } from '$lib/server/db/schema';
+import { tableBukuTamu } from '$lib/server/db/schema';
 import db from '$lib/server/db';
-import { and, eq, desc } from 'drizzle-orm';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { and, eq } from 'drizzle-orm';
 import { error, json } from '@sveltejs/kit';
 import { deleteSignatureFile, saveSignatureFile } from '$lib/server/ttd';
 import { isBukuTamuUnlocked, resolveBukuTamuSekolahId } from '$lib/server/buku-tamu-pass';
@@ -18,23 +19,12 @@ async function resolveSekolahContext(sekolahId?: number) {
 		sid = sekolah.id;
 	}
 
-	let tahunAjaranId: number | null = null;
-	let semesterId: number | null = null;
-
-	const ta = await db.query.tableTahunAjaran.findFirst({
-		where: eq(tableTahunAjaran.sekolahId, sid),
-		orderBy: [desc(tableTahunAjaran.id)]
-	});
-	if (ta) {
-		tahunAjaranId = ta.id;
-		const smt = await db.query.tableSemester.findFirst({
-			where: eq(tableSemester.tahunAjaranId, ta.id),
-			orderBy: [desc(tableSemester.id)]
-		});
-		if (smt) semesterId = smt.id;
-	}
-
-	return { sekolahId: sid, tahunAjaranId, semesterId };
+	const academicContext = await resolveSekolahAcademicContext(sid);
+	return {
+		sekolahId: sid,
+		tahunAjaranId: academicContext.activeTahunAjaranId,
+		semesterId: academicContext.activeSemesterId
+	};
 }
 
 export const POST = (async ({ request, locals, cookies }) => {

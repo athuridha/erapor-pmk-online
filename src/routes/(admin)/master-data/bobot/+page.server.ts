@@ -1,4 +1,6 @@
 import db from '$lib/server/db';
+import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableSekolah, tableMataPelajaran, tableKelas } from '$lib/server/db/schema';
 import { recalcMapelSumatifScores } from '$lib/server/nilai-sumatif';
 import { fail, redirect } from '@sveltejs/kit';
@@ -7,6 +9,7 @@ import { isAdminUser } from '../../../pengguna/permissions';
 
 async function recalculateScores(
 	sekolahId: number,
+	semesterId: number | null,
 	lingkup: number,
 	sts: number,
 	sas: number,
@@ -16,7 +19,11 @@ async function recalculateScores(
 	const kelasRecords = await db
 		.select({ id: tableKelas.id })
 		.from(tableKelas)
-		.where(eq(tableKelas.sekolahId, sekolahId));
+		.where(
+			semesterId
+				? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semesterId))
+				: eq(tableKelas.sekolahId, sekolahId)
+		);
 	const kelasIds = kelasRecords.map((r) => r.id);
 	if (kelasIds.length === 0) return;
 
@@ -132,8 +139,20 @@ export const actions = {
 			})
 			.where(eq(tableSekolah.id, sekolahId));
 
+		invalidateCache(CACHE_TAGS.konfigurasi);
+		invalidateCache(CACHE_TAGS.ringkasan);
+
 		try {
-			await recalculateScores(sekolahId, rasLingkup, rasSts, rasSas, rtsLingkup, rtsSts);
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			await recalculateScores(
+				sekolahId,
+				academic.activeSemesterId,
+				rasLingkup,
+				rasSts,
+				rasSas,
+				rtsLingkup,
+				rtsSts
+			);
 		} catch (err) {
 			console.error('Gagal menghitung ulang nilai sumatif:', err);
 		}
@@ -160,8 +179,12 @@ export const actions = {
 			})
 			.where(eq(tableSekolah.id, sekolahId));
 
+		invalidateCache(CACHE_TAGS.konfigurasi);
+		invalidateCache(CACHE_TAGS.ringkasan);
+
 		try {
-			await recalculateScores(sekolahId, 60, 20, 20, 70, 30);
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			await recalculateScores(sekolahId, academic.activeSemesterId, 60, 20, 20, 70, 30);
 		} catch (err) {
 			console.error('Gagal menghitung ulang nilai default:', err);
 		}

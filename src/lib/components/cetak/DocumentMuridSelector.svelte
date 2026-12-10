@@ -5,7 +5,15 @@
 	import { buildPageNumbers } from '$lib/utils/pagination';
 	import PreviewFooter from './PreviewFooter.svelte';
 
-	type DocumentType = 'cover' | 'biodata' | 'rapor' | 'piagam' | 'jurnal-mengajar' | 'buku-tamu';
+	type DocumentType =
+		| 'cover'
+		| 'biodata'
+		| 'rapor'
+		| 'piagam'
+		| 'jurnal-mengajar'
+		| 'buku-tamu'
+		| 'buku-induk'
+		| 'transkrip-nilai';
 	type RaporPeriode = 'rts' | 'ras';
 
 	type MuridData = {
@@ -26,6 +34,9 @@
 		selectedDocument = $bindable(''),
 		selectedTemplate = $bindable<'1' | '2'>('1'),
 		selectedRaporPeriode = $bindable<RaporPeriode>('ras'),
+		selectedTranskripMode = $bindable<'ringkas' | 'rinci'>('ringkas'),
+		nomorTranskrip = $bindable(''),
+		tanggalTranskrip = $bindable(''),
 		searchTerm = $bindable(''),
 		daftarMurid = [],
 		piagamRankingOptions = [],
@@ -49,6 +60,8 @@
 		// preview footer props
 		isRaporSelected = false,
 		isBiodataSelected = false,
+		isBukuIndukSelected = false,
+		isTranskripSelected = false,
 		onBgRefresh = () => {},
 		onSetKriteria = () => {},
 		kritCukup = 85,
@@ -57,11 +70,16 @@
 		onToggleFullTP = () => {},
 		kelasId = null,
 		showBgLogo = false,
-		onToggleBgLogo = () => {}
+		onToggleBgLogo = () => {},
+		showPkl = true,
+		onToggleShowPkl = () => {}
 	}: {
 		selectedDocument: DocumentType | '';
 		selectedTemplate: '1' | '2';
 		selectedRaporPeriode?: RaporPeriode | '';
+		selectedTranskripMode?: 'ringkas' | 'rinci';
+		nomorTranskrip?: string;
+		tanggalTranskrip?: string;
 		searchTerm: string;
 		daftarMurid: MuridData[];
 		piagamRankingOptions: PiagamRankingOption[];
@@ -79,6 +97,8 @@
 		muridCount?: number;
 		isRaporSelected?: boolean;
 		isBiodataSelected?: boolean;
+		isBukuIndukSelected?: boolean;
+		isTranskripSelected?: boolean;
 		onBgRefresh?: () => void;
 		onSetKriteria?: (cukup: number | null, baik: number | null) => void;
 		kritCukup?: number;
@@ -88,6 +108,8 @@
 		kelasId?: string | number | null;
 		showBgLogo?: boolean;
 		onToggleBgLogo?: (value: boolean) => void;
+		showPkl?: boolean;
+		onToggleShowPkl?: (value: boolean) => void;
 	} = $props();
 
 	const isPiagamSelected = $derived(selectedDocument === 'piagam');
@@ -107,10 +129,16 @@
 			if (tpMode === 'full-desc') params.set('full_tp', 'desc');
 			params.set('krit_cukup', String(kritCukup));
 			params.set('krit_baik', String(kritBaik));
+			params.set('show_pkl', showPkl ? '1' : '0');
 			if (selectedRaporPeriode) params.set('rapor_periode', selectedRaporPeriode);
 		}
 		if (doc === 'piagam') {
 			params.set('template', selectedTemplate);
+		}
+		if (doc === 'transkrip-nilai') {
+			params.set('mode', selectedTranskripMode || 'ringkas');
+			if (nomorTranskrip.trim()) params.set('nomor_transkrip', nomorTranskrip.trim());
+			if (tanggalTranskrip.trim()) params.set('tanggal_transkrip', tanggalTranskrip.trim());
 		}
 		if (showBgLogo) {
 			params.set('bg_logo', '1');
@@ -272,6 +300,36 @@
 				</span>
 			</div>
 		{/if}
+		{#if selectedDocument === 'transkrip-nilai'}
+			<div class="relative flex min-w-0 flex-1 items-center">
+				<select
+					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					bind:value={selectedTranskripMode}
+					title="Mode tampilan transkrip"
+				>
+					<option value="ringkas">Ringkas (Nilai Akhir)</option>
+					<option value="rinci">Rinci (Per Semester)</option>
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+			<input
+				type="text"
+				placeholder="Nomor transkrip (opsional)"
+				class="h-9 min-w-[160px] flex-1 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+				bind:value={nomorTranskrip}
+			/>
+			<input
+				type="date"
+				title="Tanggal transkrip (opsional)"
+				class="h-9 min-w-[140px] rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+				bind:value={tanggalTranskrip}
+			/>
+		{/if}
 		{#if isJurnalMengajar}
 			<label class="flex min-w-0 flex-1 flex-col gap-1">
 				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tanggal mulai</span>
@@ -412,8 +470,12 @@
 		{kritBaik}
 		{kelasId}
 		{isBiodataSelected}
+		{isBukuIndukSelected}
+		{isTranskripSelected}
 		{showBgLogo}
 		{onToggleBgLogo}
+		{showPkl}
+		{onToggleShowPkl}
 		{isJurnalMengajar}
 		{isBukuTamu}
 	/>

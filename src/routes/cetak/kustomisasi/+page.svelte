@@ -40,6 +40,7 @@
 			tampilkanFoto: boolean;
 			tampilkanLogo: boolean;
 			tampilkanWatermark: boolean;
+			tampilkanPkl: boolean;
 		};
 		gambar: {
 			logo: string | null;
@@ -50,13 +51,15 @@
 	let { data } = $props();
 
 	type Tab = 'teks' | 'gambar' | 'jarak';
-	type Dokumen = 'cover' | 'biodata' | 'rapor' | 'piagam';
+	type Dokumen = 'cover' | 'biodata' | 'rapor' | 'piagam' | 'buku-induk' | 'transkrip-nilai';
 
 	const DOKUMEN: Array<{ value: Dokumen; label: string }> = [
 		{ value: 'cover', label: 'Cover' },
 		{ value: 'biodata', label: 'Biodata' },
 		{ value: 'rapor', label: 'Rapor' },
-		{ value: 'piagam', label: 'Piagam' }
+		{ value: 'piagam', label: 'Piagam' },
+		{ value: 'buku-induk', label: 'Buku Induk' },
+		{ value: 'transkrip-nilai', label: 'Transkrip Nilai' }
 	];
 
 	let tab = $state<Tab>('teks');
@@ -299,6 +302,33 @@
 				<input type="hidden" name="custom" value={JSON.stringify(form)} />
 
 				{#if tab === 'teks'}
+					<div
+						class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-800/50"
+					>
+						<div class="min-w-0">
+							<p class="font-semibold text-slate-900 dark:text-zinc-100">
+								Sertakan nilai PKL di rapor reguler
+							</p>
+							<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
+								Jika nonaktif, nilai PKL hanya dicetak terpisah di menu Cetak Rapor PKL.
+							</p>
+						</div>
+						<button
+							type="button"
+							aria-pressed={form.teks.tampilkanPkl}
+							class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition-colors {form
+								.teks.tampilkanPkl
+								? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+								: 'border-[#7e8b9b] bg-white text-slate-800 hover:bg-slate-100 dark:border-zinc-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800'}"
+							onclick={() => (form.teks.tampilkanPkl = !form.teks.tampilkanPkl)}
+						>
+							<span aria-hidden="true">
+								<Icon name={form.teks.tampilkanPkl ? 'eye' : 'eye-off'} class="h-3.5 w-3.5" />
+							</span>
+							<span>{form.teks.tampilkanPkl ? 'Aktif di Rapor' : 'Nonaktif'}</span>
+						</button>
+					</div>
+
 					<div class="mb-2 flex items-center justify-between gap-2">
 						<span
 							class="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-zinc-300"

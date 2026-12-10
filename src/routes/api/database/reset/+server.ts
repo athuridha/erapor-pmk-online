@@ -2,6 +2,8 @@ import { error, json } from '@sveltejs/kit';
 import { copyFile, mkdir, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import db, { closeDbClient, isD1Runtime, reloadDbClient } from '$lib/server/db';
+import { invalidateAcademicCache } from '$lib/server/db/academic';
+import { invalidateAllMasterCache } from '$lib/server/cache';
 import { resolveDatabasePath } from '$lib/server/db-url';
 import { runStartupEnsures, resetStartupEnsures } from '$lib/server/db/ensure-bootstrap';
 import { cookieNames } from '$lib/utils';
@@ -171,9 +173,12 @@ export async function POST({ request, cookies }) {
 		console.info('[database-reset] schema ensures re-applied');
 	} catch (e) {
 		console.warn('[database-reset] failed to re-apply schema ensures (non-fatal):', e);
+	} finally {
+		invalidateAcademicCache();
+		invalidateAllMasterCache();
 	}
 
-	// ── Step 7: Clear auth session cookie ──
+	// ── Step 7: Clear auth session & selection cookies ──
 	try {
 		const secure = process.env.NODE_ENV === 'production';
 		cookies.set(cookieNames.AUTH_SESSION, '', {
@@ -183,6 +188,8 @@ export async function POST({ request, cookies }) {
 			secure,
 			expires: new Date(0)
 		});
+		cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
+		cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
 	} catch (e) {
 		console.warn('[database-reset] failed to clear auth session cookie (non-fatal):', e);
 	}

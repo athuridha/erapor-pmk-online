@@ -1,4 +1,6 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableMataPelajaran, tableTujuanPembelajaran } from '$lib/server/db/schema';
 import { isSmkJenjang } from '$lib/rapor-kelompok';
@@ -71,15 +73,32 @@ export const POST = async ({ request, locals }) => {
 	}
 
 	const kelas = mapel.kelas as {
+		id: number;
 		nama: string;
 		fase: string | null;
 		sekolahId: number;
+		semesterId: number;
 		jurusan?: { kode: string; nama: string } | null;
 	};
 	const kelasLabel = `Kelas ${kelas.nama}`;
 
 	if (locals.sekolah?.id && kelas.sekolahId !== locals.sekolah.id) {
 		return json({ message: 'Mata pelajaran tidak ditemukan.' }, { status: 404 });
+	}
+	if (locals.sekolah?.id) {
+		const academic = await resolveSekolahAcademicContext(locals.sekolah.id);
+		if (academic.activeSemesterId && kelas.semesterId !== academic.activeSemesterId) {
+			return json(
+				{ message: 'Mata pelajaran tidak ditemukan pada semester aktif.' },
+				{ status: 404 }
+			);
+		}
+		if (!(await canAccessKelas(user, locals.sekolah.id, kelas.id))) {
+			return json(
+				{ message: 'Anda tidak memiliki akses ke kelas mata pelajaran ini.' },
+				{ status: 403 }
+			);
+		}
 	}
 
 	const parsedKelompok = parseKelasKelompok(kelas.nama);

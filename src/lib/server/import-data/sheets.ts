@@ -36,9 +36,64 @@ export const SHEETS: Record<SheetKey, SheetSpec> = {
 		ringkas: 'Data induk guru dan pegawai.',
 		kunci: 'NIP',
 		kolom: [
-			{ key: 'nama', label: 'Nama', wajib: true, contoh: 'Budi Santoso', lebar: 32 },
+			{ key: 'nama', label: 'Nama', wajib: true, contoh: 'Budi Santoso, S.Pd.', lebar: 32 },
 			{ key: 'nip', label: 'NIP', wajib: true, contoh: '198501012010011001', lebar: 22 },
-			{ key: 'nuptk', label: 'NUPTK', contoh: '1234567890123456', lebar: 20 }
+			{ key: 'nik', label: 'NIK', contoh: '3215010101850001', lebar: 20 },
+			{ key: 'nuptk', label: 'NUPTK', contoh: '1234567890123456', lebar: 20 },
+			{
+				key: 'jenis_kelamin',
+				label: 'Jenis Kelamin (L/P)',
+				contoh: 'L',
+				petunjuk: 'L atau P.',
+				lebar: 20
+			},
+			{ key: 'tempat_lahir', label: 'Tempat Lahir', contoh: 'Karawang', lebar: 18 },
+			{
+				key: 'tanggal_lahir',
+				label: 'Tanggal Lahir',
+				contoh: '1985-01-01',
+				petunjuk: 'Format YYYY-MM-DD atau DD/MM/YYYY.',
+				lebar: 18
+			},
+			{ key: 'alamat', label: 'Alamat', contoh: 'Jl. Ahmad Yani No. 12', lebar: 30 },
+			{ key: 'no_hp', label: 'No HP', contoh: '081234567890', lebar: 18 },
+			{ key: 'email', label: 'Email', contoh: 'budi@smkpmk.sch.id', lebar: 26 },
+			{
+				key: 'status_kepegawaian',
+				label: 'Status Kepegawaian',
+				contoh: 'GTY',
+				petunjuk: 'PNS, PPPK, GTY, GTT, Honor, atau Lainnya.',
+				lebar: 20
+			},
+			{ key: 'jabatan', label: 'Jabatan', contoh: 'Guru', lebar: 20 },
+			{ key: 'pangkat_golongan', label: 'Pangkat / Golongan', contoh: 'III/a', lebar: 18 },
+			{
+				key: 'status_aktif',
+				label: 'Status Aktif',
+				contoh: 'aktif',
+				petunjuk: 'aktif atau nonaktif.',
+				lebar: 14
+			},
+			{
+				key: 'tanggal_mulai_tugas',
+				label: 'Tanggal Mulai Tugas',
+				contoh: '2015-07-01',
+				petunjuk: 'Format YYYY-MM-DD atau DD/MM/YYYY.',
+				lebar: 20
+			},
+			{
+				key: 'pendidikan_terakhir',
+				label: 'Pendidikan Terakhir',
+				contoh: 'S1',
+				petunjuk: 'SMA/SMK, D3, S1, S2, atau S3.',
+				lebar: 20
+			},
+			{
+				key: 'program_studi',
+				label: 'Program Studi',
+				contoh: 'Pendidikan Informatika',
+				lebar: 24
+			}
 		]
 	},
 	kelas: {

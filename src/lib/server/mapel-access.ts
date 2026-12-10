@@ -1,10 +1,12 @@
 import db from '$lib/server/db';
+import { getAcademicRequestContext, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableAuthUser,
 	tableAuthUserMataPelajaran,
+	tableKelas,
 	tableMataPelajaran
 } from '$lib/server/db/schema';
-import { agamaMapelNames, agamaParentName, pksMapelNames, pksParentName } from '$lib/statics';
+import { pksMapelNames, pksParentName } from '$lib/statics';
 import { and, eq, inArray, or, type SQL } from 'drizzle-orm';
 
 // Pusat cek akses mapel untuk akun tipe "user" (guru mapel).
@@ -40,7 +42,6 @@ function norm(value: string | null | undefined) {
 }
 
 const FAMILIES: Array<{ members: string[]; parent: string }> = [
-	{ members: agamaMapelNames.map(norm), parent: norm(agamaParentName) },
 	{ members: pksMapelNames.map(norm), parent: norm(pksParentName) }
 ];
 
@@ -68,8 +69,25 @@ export async function getAksesMapelUser(
 		pegawaiId?: number | null;
 		mataPelajaranId?: number | null;
 	},
-	targetKelasId?: number | null
+	targetKelasId?: number | null,
+	opts?: { sekolahId?: number | null; semesterId?: number | null }
 ): Promise<AksesMapel> {
+	const reqCtx = getAcademicRequestContext();
+	const effectiveSekolahId =
+		opts?.sekolahId && opts.sekolahId > 0 ? opts.sekolahId : (reqCtx?.sekolahId ?? null);
+	let effectiveSemesterId =
+		opts?.semesterId != null && opts.semesterId > 0 ? opts.semesterId : null;
+	if (!effectiveSemesterId && effectiveSekolahId) {
+		if (reqCtx && reqCtx.sekolahId === effectiveSekolahId && reqCtx.semesterId != null) {
+			effectiveSemesterId = reqCtx.semesterId;
+		} else {
+			effectiveSemesterId = (await resolveSekolahAcademicContext(effectiveSekolahId))
+				.activeSemesterId;
+		}
+	} else if (!effectiveSemesterId) {
+		effectiveSemesterId = reqCtx?.semesterId ?? null;
+	}
+
 	const ids = new Set<number>();
 	if (user.mataPelajaranId) ids.add(user.mataPelajaranId);
 
@@ -80,7 +98,7 @@ export async function getAksesMapelUser(
 	});
 	for (const row of assigned) ids.add(row.mataPelajaranId);
 
-	// 2. Ambil dari tableMataPelajaran berdasarkan pengampuId (pegawaiId)
+	// 2. Ambil dari tableMataPelajaran berdasarkan pengampuId (pegawaiId), dibatasi sekolah/semester aktif
 	let pegawaiId = user.pegawaiId;
 	if (pegawaiId == null) {
 		const uRow = await db.query.tableAuthUser.findFirst({
@@ -91,19 +109,44 @@ export async function getAksesMapelUser(
 	}
 
 	if (pegawaiId) {
-		const byPengampu = await db.query.tableMataPelajaran.findMany({
-			columns: { id: true },
-			where: eq(tableMataPelajaran.pengampuId, pegawaiId)
-		});
+		const pengampuConditions = [eq(tableMataPelajaran.pengampuId, pegawaiId)];
+		if (effectiveSekolahId) pengampuConditions.push(eq(tableKelas.sekolahId, effectiveSekolahId));
+		if (effectiveSemesterId)
+			pengampuConditions.push(eq(tableKelas.semesterId, effectiveSemesterId));
+		const byPengampu = await db
+			.select({ id: tableMataPelajaran.id })
+			.from(tableMataPelajaran)
+			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+			.where(and(...pengampuConditions));
 		for (const row of byPengampu) ids.add(row.id);
 	}
 
 	if (!ids.size) return { ids, names: new Set(), rawNames: new Set() };
 
-	const intiRows = await db.query.tableMataPelajaran.findMany({
-		columns: { id: true, kelasId: true, nama: true, dapodikPembelajaranId: true },
-		where: inArray(tableMataPelajaran.id, Array.from(ids))
-	});
+	// When targetKelasId is null (e.g. PDF journal export across classes), scope
+	// tableMataPelajaran strictly to the active school/semester so IDs and names
+	// from other semesters do not leak.
+	const intiConditions = [inArray(tableMataPelajaran.id, Array.from(ids))];
+	if (!targetKelasId) {
+		if (effectiveSekolahId) intiConditions.push(eq(tableKelas.sekolahId, effectiveSekolahId));
+		if (effectiveSemesterId) intiConditions.push(eq(tableKelas.semesterId, effectiveSemesterId));
+	}
+	const intiRows = await db
+		.select({
+			id: tableMataPelajaran.id,
+			kelasId: tableMataPelajaran.kelasId,
+			nama: tableMataPelajaran.nama,
+			dapodikPembelajaranId: tableMataPelajaran.dapodikPembelajaranId
+		})
+		.from(tableMataPelajaran)
+		.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+		.where(and(...intiConditions));
+
+	// Keep ids aligned with scoped intiRows when targetKelasId is absent.
+	if (!targetKelasId && effectiveSemesterId) {
+		ids.clear();
+		for (const row of intiRows) ids.add(row.id);
+	}
 
 	const names = new Set<string>();
 	const rawNames = new Set<string>();
@@ -142,9 +185,10 @@ export async function getAksesMapelUser(
 }
 
 export async function bolehAksesMapel(
-	user: { id: number; mataPelajaranId?: number | null },
-	mapel: Pick<MapelInti, 'id' | 'nama'>
+	user: { id: number; pegawaiId?: number | null; mataPelajaranId?: number | null },
+	mapel: Pick<MapelInti, 'id' | 'nama'> & { kelasId?: number },
+	opts?: { sekolahId?: number | null; semesterId?: number | null }
 ): Promise<boolean> {
-	const akses = await getAksesMapelUser(user);
+	const akses = await getAksesMapelUser(user, mapel.kelasId ?? null, opts);
 	return akses.ids.has(mapel.id) || akses.names.has(norm(mapel.nama));
 }

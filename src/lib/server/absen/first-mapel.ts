@@ -1,5 +1,6 @@
 import db from '$lib/server/db';
-import { tableJadwalPelajaran, tableMataPelajaran } from '$lib/server/db/schema';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { tableJadwalPelajaran, tableKelas, tableMataPelajaran } from '$lib/server/db/schema';
 import { agamaMapelNames } from '$lib/statics';
 import { and, eq, asc, inArray } from 'drizzle-orm';
 
@@ -35,14 +36,37 @@ export async function getFirstMapelForDay(
 	}
 
 	if (!uniqueKode.includes('UPB')) {
-		const upbAda = await db.query.tableJadwalPelajaran.findFirst({
-			columns: { id: true },
-			where: and(
-				eq(tableJadwalPelajaran.sekolahId, sekolahId),
-				eq(tableJadwalPelajaran.hari, hari),
-				eq(tableJadwalPelajaran.kodeKegiatan, 'UPB')
-			)
+		const kelasRow = await db.query.tableKelas.findFirst({
+			columns: { semesterId: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 		});
+		const semesterId =
+			kelasRow?.semesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+		const upbAda = semesterId
+			? (
+					await db
+						.select({ id: tableJadwalPelajaran.id })
+						.from(tableJadwalPelajaran)
+						.innerJoin(tableKelas, eq(tableJadwalPelajaran.kelasId, tableKelas.id))
+						.where(
+							and(
+								eq(tableJadwalPelajaran.sekolahId, sekolahId),
+								eq(tableKelas.semesterId, semesterId),
+								eq(tableJadwalPelajaran.hari, hari),
+								eq(tableJadwalPelajaran.kodeKegiatan, 'UPB')
+							)
+						)
+						.limit(1)
+				)[0]
+			: await db.query.tableJadwalPelajaran.findFirst({
+					columns: { id: true },
+					where: and(
+						eq(tableJadwalPelajaran.sekolahId, sekolahId),
+						eq(tableJadwalPelajaran.kelasId, kelasId),
+						eq(tableJadwalPelajaran.hari, hari),
+						eq(tableJadwalPelajaran.kodeKegiatan, 'UPB')
+					)
+				});
 		if (upbAda) {
 			uniqueKode.unshift('UPB');
 		}
@@ -50,27 +74,35 @@ export async function getFirstMapelForDay(
 
 	if (uniqueKode.length === 0) return null;
 
-	// Try each kode in order until we find one with a matching MP entry
-	for (const kode of uniqueKode) {
-		const matchingMp = await db.query.tableMataPelajaran.findMany({
-			columns: { id: true, kode: true, nama: true },
-			where: and(eq(tableMataPelajaran.kelasId, kelasId), eq(tableMataPelajaran.kode, kode))
-		});
+	// Satu query untuk semua kode sekaligus, bukan satu query per kode.
+	// Sebelumnya loop ini bisa menembak 5+ query berurutan untuk satu hari.
+	const matchingRows = await db.query.tableMataPelajaran.findMany({
+		columns: { id: true, kode: true },
+		where: and(
+			eq(tableMataPelajaran.kelasId, kelasId),
+			inArray(tableMataPelajaran.kode, uniqueKode)
+		)
+	});
+	const mpByKode = new Map(
+		matchingRows.filter((row) => row.kode != null).map((row) => [row.kode as string, row.id])
+	);
 
-		if (matchingMp.length > 0) {
-			return { mataPelajaranId: matchingMp[0].id, kodeKegiatan: kode };
+	for (const kode of uniqueKode) {
+		const mpId = mpByKode.get(kode);
+		if (mpId != null) {
+			return { mataPelajaranId: mpId, kodeKegiatan: kode };
 		}
 
-		if (kode === 'PAPB') {
-			const agamaMp = await db.query.tableMataPelajaran.findMany({
-				columns: { id: true, nama: true },
+		if (kode.toUpperCase() === 'PAPB') {
+			const agamaMp = await db.query.tableMataPelajaran.findFirst({
+				columns: { id: true },
 				where: and(
 					eq(tableMataPelajaran.kelasId, kelasId),
 					inArray(tableMataPelajaran.nama, agamaMapelNames)
 				)
 			});
-			if (agamaMp.length > 0) {
-				return { mataPelajaranId: agamaMp[0].id, kodeKegiatan: 'PAPB' };
+			if (agamaMp) {
+				return { mataPelajaranId: agamaMp.id, kodeKegiatan: 'PAPB' };
 			}
 		}
 	}

@@ -1,6 +1,12 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenKokurikulerSchema } from '$lib/server/db/ensure-asesmen-kokurikuler';
-import { tableAsesmenKokurikuler, tableKokurikuler, tableMurid } from '$lib/server/db/schema';
+import {
+	tableAsesmenKokurikuler,
+	tableKelas,
+	tableKokurikuler,
+	tableMurid
+} from '$lib/server/db/schema';
 import {
 	buildKokurikulerDeskripsi,
 	isNilaiKategori,
@@ -63,10 +69,14 @@ function mapNilaiRecords(
 	return nilaiByMurid;
 }
 
-export async function load({ parent, url, depends }) {
+export async function load({ parent, url, depends, locals }) {
 	depends('app:asesmen-kokurikuler');
 	const { kelasAktif } = await parent();
-	const meta: PageMeta = { title: 'Asesmen Kokurikuler' };
+	const meta: PageMeta = { title: 'Input Nilai Kokurikuler' };
+	const sekolahId = locals.sekolah?.id ?? null;
+	const activeSemesterId = sekolahId
+		? (locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId)
+		: null;
 
 	const requestedPageRaw = url.searchParams.get('page');
 	let requestedPage = requestedPageRaw ? Number(requestedPageRaw) : 1;
@@ -142,7 +152,11 @@ export async function load({ parent, url, depends }) {
 
 	const muridRaw = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true },
-		where: and(eq(tableMurid.kelasId, kelasId), muridAktifDiKelas()),
+		where: and(
+			eq(tableMurid.kelasId, kelasId),
+			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+			muridAktifDiKelas()
+		),
 		orderBy: asc(tableMurid.nama)
 	});
 
@@ -286,12 +300,30 @@ export const actions = {
 			return fail(400, { fail: 'Kokurikuler tidak valid' });
 		}
 
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 		const muridRecord = await db.query.tableMurid.findFirst({
 			columns: { id: true, kelasId: true },
-			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+			where: and(
+				eq(tableMurid.id, muridId),
+				eq(tableMurid.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+			)
 		});
 		if (!muridRecord) {
 			return fail(404, { fail: 'Data murid tidak ditemukan' });
+		}
+		const kelasRecord = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(
+				eq(tableKelas.id, muridRecord.kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
+		});
+		if (!kelasRecord) {
+			return fail(404, { fail: 'Kelas murid tidak ditemukan pada semester aktif' });
 		}
 		if (
 			!isAdminUser(locals.user) &&

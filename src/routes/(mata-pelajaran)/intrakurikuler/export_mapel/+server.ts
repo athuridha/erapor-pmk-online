@@ -5,11 +5,11 @@ import { tableMataPelajaran, tableTujuanPembelajaran, tableKelas } from '$lib/se
 import { writeAoaToBuffer } from '$lib/utils/excel.js';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { cookieNames } from '$lib/utils';
-import { agamaVariantNames, pksVariantNames } from '$lib/statics';
+import { pksVariantNames } from '$lib/statics';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { isAdminUser } from '../../../pengguna/permissions';
 
-const HIDDEN_VARIANT_NAMES = new Set<string>([...agamaVariantNames, ...pksVariantNames]);
+const HIDDEN_VARIANT_NAMES = new Set<string>([...pksVariantNames]);
 
 export async function GET({ cookies, locals, url }) {
 	if (!locals.user) {

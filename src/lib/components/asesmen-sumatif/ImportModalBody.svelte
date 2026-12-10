@@ -52,7 +52,7 @@
 			id="import-file-input"
 			type="file"
 			class="file-input file-input-bordered w-full rounded-xl border-[#7e8b9b] bg-white text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-			accept=".xlsx,.xls"
+			accept=".xlsx"
 			bind:this={fileInput}
 			on:change={onFileChange}
 			aria-label="Pilih file Excel"

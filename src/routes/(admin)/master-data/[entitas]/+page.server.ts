@@ -14,6 +14,13 @@ import { buildKelompokKelasList, resolveSelectedKelompok, type KelompokKelas } f
 import { error, fail, redirect } from '@sveltejs/kit';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { isAdminUser } from '../../../pengguna/permissions';
+import {
+	activateSchoolSemester,
+	activateSchoolTahunAjaran,
+	deactivateSchoolSemester,
+	deactivateSchoolTahunAjaran
+} from '$lib/server/db/academic';
+import { cookieNames } from '$lib/utils';
 
 function parseScopeKelasIds(formData: FormData): number[] | null {
 	const raw = formData.get('scope_kelas_ids');
@@ -30,7 +37,7 @@ function parseScopeKelasIds(formData: FormData): number[] | null {
 
 export const load = async ({ params, locals, url, depends, parent }) => {
 	depends('app:master-data');
-	const meta: PageMeta = { title: 'Master Data' };
+	const meta: PageMeta = { title: 'Data Sekolah' };
 	const sekolahId = locals.sekolah?.id ?? null;
 	const user = locals.user;
 
@@ -38,10 +45,10 @@ export const load = async ({ params, locals, url, depends, parent }) => {
 		throw error(401, 'Sekolah aktif tidak ditemukan');
 	}
 	if (!user || !isAdminUser(user)) {
-		throw error(403, 'Master data hanya bisa dikelola admin dan kepala sekolah.');
+		throw error(403, 'Halaman ini hanya bisa dikelola admin dan kepala sekolah.');
 	}
 
-	// Kelas, murid, pengguna, dan ekstrakurikuler dikelola lewat halaman terpadunya masing-masing.
+	// Kelas, murid, pengguna, ekstrakurikuler, dan profil sekolah dikelola lewat halaman terpadunya masing-masing.
 	if (params.entitas === 'kelas') {
 		throw redirect(303, '/master-data/kelas');
 	}
@@ -51,10 +58,13 @@ export const load = async ({ params, locals, url, depends, parent }) => {
 	if (params.entitas === 'ekstrakurikuler') {
 		throw redirect(303, '/ekstrakurikuler');
 	}
+	if (params.entitas === 'sekolah') {
+		throw redirect(303, '/sekolah');
+	}
 
 	const entitas = cariMasterData(params.entitas ?? '');
 	if (!entitas) {
-		throw error(404, 'Jenis master data tidak ditemukan');
+		throw error(404, 'Jenis data tidak ditemukan');
 	}
 
 	// Akun pengguna dikelola lewat halaman terpadu Akun Pengguna.
@@ -103,7 +113,7 @@ export const load = async ({ params, locals, url, depends, parent }) => {
 		entitas.key === 'ekstrakurikuler' ? await loadAnggotaEkstrakurikuler(sekolahId) : null;
 
 	return {
-		meta: { ...meta, title: `Master Data — ${entitas.judul}` },
+		meta: { ...meta, title: entitas.judul },
 		daftar: MASTER_DATA,
 		entitas,
 		baris: daftarBaris.baris,
@@ -256,5 +266,103 @@ export const actions = {
 			return fail(400, { fail: hasil.fail });
 		}
 		return { message: hasil.message };
+	},
+
+	async aktifkan({ request, locals, params, cookies }) {
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) {
+			return fail(401, { fail: 'Sekolah tidak ditemukan' });
+		}
+		const user = locals.user;
+		if (!user || !isAdminUser(user)) {
+			return fail(403, { fail: 'Hanya admin atau kepala sekolah yang dapat mengaktifkan.' });
+		}
+
+		const entitas = params.entitas ?? '';
+		if (entitas !== 'semester' && entitas !== 'tahun_ajaran') {
+			return fail(400, { fail: 'Entitas ini tidak mendukung aktivasi langsung.' });
+		}
+
+		const formData = await request.formData();
+		const id = Number(formData.get('id') ?? 0);
+		if (!Number.isInteger(id) || id <= 0) {
+			return fail(400, { fail: 'Data yang dipilih tidak valid.' });
+		}
+
+		const status = String(formData.get('status') ?? 'aktif')
+			.trim()
+			.toLowerCase();
+		if (status !== 'aktif' && status !== 'nonaktif') {
+			return fail(400, { fail: 'Status yang dipilih tidak valid.' });
+		}
+
+		const secure = locals.requestIsSecure ?? false;
+
+		if (status === 'nonaktif') {
+			if (entitas === 'semester') {
+				const deactivated = await deactivateSchoolSemester(sekolahId, id);
+				if (!deactivated) {
+					return fail(404, { fail: 'Data tidak ditemukan pada sekolah aktif.' });
+				}
+				const cookieSemId = Number(cookies.get(cookieNames.ACTIVE_SEMESTER_ID) ?? 0);
+				if (cookieSemId === id) {
+					cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
+					const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+					if (!(currentKelasCookie === 'semua' && isAdminUser(user))) {
+						cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+					}
+				}
+				return {
+					message: `${deactivated.tahunAjaran.nama} · ${deactivated.semester.nama} dinonaktifkan.`
+				};
+			}
+
+			const deactivated = await deactivateSchoolTahunAjaran(sekolahId, id);
+			if (!deactivated) {
+				return fail(404, { fail: 'Data tidak ditemukan pada sekolah aktif.' });
+			}
+			const cookieSemId = Number(cookies.get(cookieNames.ACTIVE_SEMESTER_ID) ?? 0);
+			if (deactivated.semesterIds.includes(cookieSemId)) {
+				cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
+				const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+				if (!(currentKelasCookie === 'semua' && isAdminUser(user))) {
+					cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+				}
+			}
+			return {
+				message: `Tahun ajaran ${deactivated.tahunAjaran.nama} dinonaktifkan.`
+			};
+		}
+
+		const activated =
+			entitas === 'semester'
+				? await activateSchoolSemester(sekolahId, id)
+				: await activateSchoolTahunAjaran(sekolahId, id);
+
+		if (!activated) {
+			return fail(404, { fail: 'Data tidak ditemukan pada sekolah aktif.' });
+		}
+
+		if (activated.semester?.id) {
+			cookies.set(cookieNames.ACTIVE_SEMESTER_ID, String(activated.semester.id), {
+				path: '/',
+				maxAge: 31536000,
+				sameSite: 'lax',
+				httpOnly: false,
+				secure
+			});
+		} else {
+			cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
+		}
+		const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+		if (!(currentKelasCookie === 'semua' && isAdminUser(user))) {
+			cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+		}
+
+		return {
+			message: activated.semester
+				? `Semester aktif sekolah ditetapkan ke ${activated.tahunAjaran.nama} · ${activated.semester.nama}.`
+				: `Tahun ajaran ${activated.tahunAjaran.nama} ditetapkan aktif.`
+		};
 	}
 };

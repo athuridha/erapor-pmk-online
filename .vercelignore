@@ -12,3 +12,5 @@ scratch/
 strix_runs
 .tmp-*
 lint-audit.log
+dev-local.log
+video-tutorial/

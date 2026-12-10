@@ -1,6 +1,7 @@
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { queryInChunks } from '$lib/server/db/chunk';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensurePortalOrangtuaSchema } from '$lib/server/db/ensure-portal-orangtua';
 import {
@@ -21,30 +22,40 @@ export const GET: RequestHandler = async ({ locals }) => {
 	const sekolahId = locals.sekolah?.id;
 	if (!sekolahId) return new Response('Sekolah aktif belum dipilih.', { status: 400 });
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+
 	const accounts = await db.query.tablePortalOrangtua.findMany({
 		where: eq(tablePortalOrangtua.sekolahId, sekolahId),
 		orderBy: (table, { asc }) => [asc(table.nama)]
 	});
 	const accountIds = accounts.map((account) => account.id);
-	const links = accountIds.length
-		? await queryInChunks(accountIds, (ids) =>
-				db
-					.select({
-						orangtuaId: tablePortalOrangtuaMurid.orangtuaId,
-						nama: tableMurid.nama,
-						nis: tableMurid.nis,
-						belumAdaKelas: tableMurid.belumAdaKelas,
-						kelasNama: tableKelas.nama,
-						jurusanKode: tableJurusan.kode,
-						jurusanNama: tableJurusan.nama
-					})
-					.from(tablePortalOrangtuaMurid)
-					.innerJoin(tableMurid, eq(tablePortalOrangtuaMurid.muridId, tableMurid.id))
-					.leftJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
-					.leftJoin(tableJurusan, eq(tableKelas.jurusanId, tableJurusan.id))
-					.where(inArray(tablePortalOrangtuaMurid.orangtuaId, ids))
-			)
-		: [];
+	const links =
+		accountIds.length && activeSemesterId != null
+			? await queryInChunks(accountIds, (ids) =>
+					db
+						.select({
+							orangtuaId: tablePortalOrangtuaMurid.orangtuaId,
+							nama: tableMurid.nama,
+							nis: tableMurid.nis,
+							belumAdaKelas: tableMurid.belumAdaKelas,
+							kelasNama: tableKelas.nama,
+							jurusanKode: tableJurusan.kode,
+							jurusanNama: tableJurusan.nama
+						})
+						.from(tablePortalOrangtuaMurid)
+						.innerJoin(tableMurid, eq(tablePortalOrangtuaMurid.muridId, tableMurid.id))
+						.leftJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
+						.leftJoin(tableJurusan, eq(tableKelas.jurusanId, tableJurusan.id))
+						.where(
+							and(
+								inArray(tablePortalOrangtuaMurid.orangtuaId, ids),
+								eq(tableMurid.sekolahId, sekolahId),
+								eq(tableMurid.semesterId, activeSemesterId)
+							)
+						)
+				)
+			: [];
 
 	const children = new Map<number, string[]>();
 	const kelasJurusan = new Map<number, string[]>();

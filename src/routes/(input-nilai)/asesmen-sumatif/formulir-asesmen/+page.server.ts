@@ -1,5 +1,8 @@
 ﻿import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
+import { canAccessKelas } from '$lib/server/kelas-akses';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import {
 	tableAsesmenSumatif,
 	tableAsesmenSumatifTujuan,
@@ -170,14 +173,34 @@ export async function load({ url, locals, depends, parent }) {
 	if (!sekolahId) {
 		throw error(401, 'Sekolah aktif tidak ditemukan.');
 	}
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
 	const murid = await db.query.tableMurid.findFirst({
 		columns: { id: true, nama: true, kelasId: true, agama: true },
-		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+		where: and(
+			eq(tableMurid.id, muridId),
+			eq(tableMurid.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+		)
 	});
 
 	if (!murid) {
 		throw error(404, 'Data murid tidak ditemukan.');
+	}
+	const kelasRow = await db.query.tableKelas.findFirst({
+		columns: { id: true },
+		where: and(
+			eq(tableKelas.id, murid.kelasId),
+			eq(tableKelas.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+		)
+	});
+	if (!kelasRow) {
+		throw error(404, 'Kelas murid tidak ditemukan pada semester aktif.');
+	}
+	if (!(await canAccessKelas(locals.user, sekolahId, murid.kelasId))) {
+		throw error(403, 'Anda tidak memiliki akses ke kelas ini.');
 	}
 
 	const mapel = await db.query.tableMataPelajaran.findFirst({
@@ -400,14 +423,34 @@ export const actions = {
 		if (!sekolahId) {
 			return fail(401, { fail: 'Sekolah aktif tidak ditemukan.' });
 		}
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
 		const murid = await db.query.tableMurid.findFirst({
 			columns: { id: true, kelasId: true, nama: true },
-			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+			where: and(
+				eq(tableMurid.id, muridId),
+				eq(tableMurid.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+			)
 		});
 
 		if (!murid) {
 			return fail(404, { fail: 'Murid tidak ditemukan.' });
+		}
+		const kelasRow = await db.query.tableKelas.findFirst({
+			columns: { id: true, semesterId: true },
+			where: and(
+				eq(tableKelas.id, murid.kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
+		});
+		if (!kelasRow) {
+			return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
+		}
+		if (!(await canAccessKelas(locals.user, sekolahId, murid.kelasId))) {
+			return fail(403, { fail: 'Anda tidak memiliki akses ke kelas ini.' });
 		}
 
 		const mapel = await db.query.tableMataPelajaran.findFirst({
@@ -738,6 +781,8 @@ export const actions = {
 					}
 				});
 		});
+
+		await markRekapKelasStale(murid.kelasId, kelasRow.semesterId);
 
 		if (nilaiSebelum && nilaiSebelum.nilaiAkhir !== nilaiAkhir) {
 			await catatAudit({

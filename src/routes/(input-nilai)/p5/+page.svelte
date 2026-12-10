@@ -69,6 +69,10 @@
 	let addPembinaId = $state('');
 	let addCatatan = $state('');
 	let addSubmitting = $state(false);
+	let aiFokus = $state('');
+	let aiLoading = $state(false);
+	let aiError = $state('');
+	let aiIdeas = $state<Array<{ judul: string; catatan: string }>>([]);
 	const addDisabled = $derived.by(
 		() => addSubmitting || !addJudul.trim() || !addKelasId || !addTema
 	);
@@ -108,7 +112,49 @@
 		addJudul = '';
 		addPembinaId = '';
 		addCatatan = '';
+		aiFokus = '';
+		aiError = '';
+		aiIdeas = [];
 		tambahOpen = true;
+	}
+
+	async function generateP5Ideas() {
+		if (aiLoading || !addTema) return;
+		aiLoading = true;
+		aiError = '';
+		try {
+			const resp = await fetch('/api/ai/p5-ide', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					kelasId: Number(addKelasId || data.kelasAktifId || 0) || undefined,
+					tema: addTema,
+					fokus: aiFokus.trim()
+				})
+			});
+			const payload = await resp.json().catch(() => ({}));
+			if (!resp.ok) {
+				aiError =
+					typeof payload?.message === 'string'
+						? payload.message
+						: 'Gagal mendapatkan ide projek P5 dari AI.';
+				return;
+			}
+			aiIdeas = Array.isArray(payload?.items) ? payload.items : [];
+			if (!aiIdeas.length) {
+				aiError = 'AI tidak mengembalikan ide projek. Coba ulangi.';
+			}
+		} catch {
+			aiError = 'Gagal menghubungi layanan AI.';
+		} finally {
+			aiLoading = false;
+		}
+	}
+
+	function applyP5Idea(idea: { judul: string; catatan: string }) {
+		addJudul = idea.judul;
+		addCatatan = idea.catatan;
+		toast('Ide projek diterapkan. Anda tetap bisa menyuntingnya sebelum menyimpan.', 'info');
 	}
 
 	function closeTambah() {
@@ -450,6 +496,85 @@
 								<Icon name="down" class="h-3.5 w-3.5" />
 							</span>
 						</div>
+					</div>
+
+					<div
+						class="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-950/60"
+					>
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<span
+								class="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-200"
+							>
+								<Icon name="sparkles" class="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+								<span>Bantuan Ide Projek AI</span>
+							</span>
+							<button
+								type="button"
+								class="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#7e8b9b] bg-white px-2.5 text-[11px] font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+								onclick={generateP5Ideas}
+								disabled={!addTema || aiLoading || submitting}
+								aria-disabled={!addTema || aiLoading || submitting}
+								aria-busy={aiLoading}
+								title={!addTema
+									? 'Pilih tema P5 terlebih dahulu'
+									: 'Minta 3 usulan judul dan deskripsi projek P5 sesuai kelas dan jurusan'}
+							>
+								{#if aiLoading}
+									<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+									<span>Mencari ide...</span>
+								{:else}
+									<span>Minta 3 Ide AI</span>
+								{/if}
+							</button>
+						</div>
+						<div class="mt-2">
+							<label for="p5-ai-fokus" class="sr-only">Catatan fokus ide projek</label>
+							<input
+								id="p5-ai-fokus"
+								type="text"
+								maxlength="200"
+								bind:value={aiFokus}
+								disabled={!addTema || aiLoading || submitting}
+								placeholder={addTema
+									? 'Fokus opsional (mis. pemanfaatan limbah bengkel, produk kuliner lokal)'
+									: 'Pilih Tema P5 di atas dulu untuk meminta ide dari AI'}
+								class="h-8 w-full rounded-lg border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-500 focus-visible:border-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
+							/>
+						</div>
+						{#if aiError}
+							<p role="alert" class="mt-2 text-[11px] font-medium text-rose-700 dark:text-rose-400">
+								{aiError}
+							</p>
+						{/if}
+						{#if aiIdeas.length > 0}
+							<div class="mt-2.5 space-y-2">
+								{#each aiIdeas as idea, idx (idx)}
+									<div
+										class="flex flex-col gap-1.5 rounded-lg border border-slate-200 bg-white p-2.5 sm:flex-row sm:items-start sm:justify-between dark:border-zinc-800 dark:bg-zinc-900"
+									>
+										<div class="min-w-0">
+											<p class="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+												{idea.judul}
+											</p>
+											{#if idea.catatan}
+												<p
+													class="mt-0.5 text-[11px] leading-relaxed text-slate-600 dark:text-zinc-400"
+												>
+													{idea.catatan}
+												</p>
+											{/if}
+										</div>
+										<button
+											type="button"
+											class="inline-flex min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-blue-600 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+											onclick={() => applyP5Idea(idea)}
+										>
+											Pakai Ide
+										</button>
+									</div>
+								{/each}
+							</div>
+						{/if}
 					</div>
 
 					<div>

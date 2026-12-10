@@ -15,7 +15,7 @@
 	>
 		<div>
 			<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-				Master Data
+				Referensi Sekolah
 			</h1>
 			<p class="mt-0.5 block text-xs text-slate-600 dark:text-zinc-400">
 				Data referensi sekolah yang dipakai seluruh modul untuk menghitung nilai, rapor, dan
@@ -39,7 +39,7 @@
 				<tr
 					class="border-b border-slate-200 bg-slate-50 text-left font-semibold text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300"
 				>
-					<th class="px-3 py-2.5" style="min-width: 220px;">Master Data</th>
+					<th class="px-3 py-2.5" style="min-width: 220px;">Data Referensi</th>
 					<th class="px-3 py-2.5">Keterangan</th>
 					<th class="px-3 py-2.5 text-center" style="width: 120px;">Jumlah</th>
 					<th class="px-3 py-2.5 text-center" style="width: 130px;">Aksi</th>
@@ -72,7 +72,7 @@
 				{:else}
 					<tr>
 						<td class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400" colspan="4">
-							Belum ada master data.
+							Belum ada data referensi.
 						</td>
 					</tr>
 				{/each}
@@ -81,6 +81,6 @@
 	</div>
 
 	<p class="mt-3 text-center text-xs text-slate-500 dark:text-zinc-400">
-		{daftar.length} jenis master data &middot; {totalData} baris
+		{daftar.length} jenis data referensi &middot; {totalData} baris
 	</p>
 </div>

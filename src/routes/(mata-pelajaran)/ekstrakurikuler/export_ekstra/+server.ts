@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableEkstrakurikuler,
 	tableEkstrakurikulerTujuan,
@@ -12,11 +13,15 @@ import { isAdminUser } from '../../../pengguna/permissions';
 
 export async function GET({ cookies, locals }) {
 	if (!locals.user) {
-		return new Response(JSON.stringify({ fail: 'Silakan login terlebih dahulu.' }), { status: 401 });
+		return new Response(JSON.stringify({ fail: 'Silakan login terlebih dahulu.' }), {
+			status: 401
+		});
 	}
 	const sekolahId = locals.sekolah?.id ?? null;
 	if (!sekolahId) {
-		return new Response(JSON.stringify({ fail: 'Sekolah aktif tidak ditemukan.' }), { status: 401 });
+		return new Response(JSON.stringify({ fail: 'Sekolah aktif tidak ditemukan.' }), {
+			status: 401
+		});
 	}
 
 	const kelasIdCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID) || null;
@@ -27,12 +32,18 @@ export async function GET({ cookies, locals }) {
 		});
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 	const kelasRow = await db.query.tableKelas.findFirst({
-		columns: { id: true, nama: true },
-		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		columns: { id: true, nama: true, semesterId: true },
+		where: and(
+			eq(tableKelas.id, kelasId),
+			eq(tableKelas.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+		)
 	});
 	if (!kelasRow) {
-		return new Response(JSON.stringify({ fail: 'Kelas tidak ditemukan di sekolah aktif.' }), {
+		return new Response(JSON.stringify({ fail: 'Kelas tidak ditemukan pada semester aktif.' }), {
 			status: 404
 		});
 	}
@@ -49,6 +60,7 @@ export async function GET({ cookies, locals }) {
 		.where(
 			and(
 				eq(tableKelas.sekolahId, sekolahId),
+				eq(tableKelas.semesterId, kelasRow.semesterId),
 				or(eq(tableEkstrakurikuler.kelasId, kelasId), eq(tableEkstrakurikuler.semuaKelas, 1))
 			)
 		)
@@ -97,17 +109,7 @@ export async function GET({ cookies, locals }) {
 
 	const buffer = await writeAoaToBuffer(rows);
 
-	// include kelas name in filename if possible
-	let kelasLabel = `kelas-${kelasId}`;
-	try {
-		const kelasRow = await db.query.tableKelas.findFirst({
-			columns: { nama: true },
-			where: eq(tableKelas.id, kelasId)
-		});
-		if (kelasRow?.nama) kelasLabel = kelasRow.nama;
-	} catch {
-		// ignore and fallback to kelasId
-	}
+	const kelasLabel = kelasRow.nama || `kelas-${kelasId}`;
 	const safeLabel = kelasLabel
 		.replace(/[\\/:*?"<>|]+/g, '')
 		.replace(/\s+/g, '')

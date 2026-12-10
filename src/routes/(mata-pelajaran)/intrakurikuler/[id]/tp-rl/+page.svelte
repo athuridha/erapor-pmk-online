@@ -8,7 +8,6 @@
 	import DeleteGroupDialog from '$lib/components/tp-rl/delete-group-dialog.svelte';
 	import GenerateTpModal from '$lib/components/tp-rl/generate-tp-modal.svelte';
 	import ImportDialog from '$lib/components/tp-rl/import-dialog.svelte';
-	import SyncTpModal from '$lib/components/tp-rl/sync-tp-modal.svelte';
 	import TargetKelasSyncPicker from '$lib/components/tp-rl/target-kelas-sync-picker.svelte';
 	import GroupDisplayRow from '$lib/components/tp-rl/group-display-row.svelte';
 	import GroupFormRow from '$lib/components/tp-rl/group-form-row.svelte';
@@ -49,23 +48,16 @@
 	import { page } from '$app/state';
 	import SvelteURLSearchParams from '$lib/svelte-helpers/url-search-params';
 	let { data } = $props();
-	let syncModalOpen = $state(false);
 	const kelasDiampuLain = $derived(data.kelasDiampuLain ?? []);
-	const AGAMA_PARENT_NAME = 'Pendidikan Agama dan Budi Pekerti';
 	const PKS_PARENT_NAME = 'Pendalaman Kitab Suci';
-	const isAgamaParentMapel = $derived(data.mapel.nama === AGAMA_PARENT_NAME);
+	const isAgamaParentMapel = false;
 
 	const _isPksParentMapel = $derived(data.mapel.nama === PKS_PARENT_NAME);
-	// Check if mapel is PAPB-related (parent or any variant)
-	const isAgamaRelated = $derived(
-		data.mapel.nama === AGAMA_PARENT_NAME ||
-			/^(pendidikan agama|pendidikan kepercayaan)/i.test(data.mapel.nama ?? '')
-	);
-	// Check if mapel is PKS-related (parent or any variant)
+	// Only PKS uses variant grouping; Agama subjects are managed directly like normal subjects.
 	const isPksRelated = $derived(
 		data.mapel.nama === PKS_PARENT_NAME || data.mapel.nama?.startsWith('Pendalaman Kitab Suci ')
 	);
-	const isReligionBasedMapel = $derived(isAgamaRelated || isPksRelated);
+	const isReligionBasedMapel = $derived(isPksRelated);
 	const agamaOptions = $derived(data.agamaOptions ?? []);
 	const showAgamaSelect = $derived(agamaOptions.length > 0 && isReligionBasedMapel);
 	const requiresAgamaSelection = $derived(isReligionBasedMapel && showAgamaSelect);
@@ -1027,7 +1019,6 @@
 		{hasGroups}
 		{toggleBobotEditing}
 		{kelasDiampuLain}
-		onOpenSyncModal={() => (syncModalOpen = true)}
 	/>
 	{#if requiresAgamaSelection && !hasActiveAgamaSelection}
 		<div
@@ -1209,19 +1200,3 @@
 		onSuccess={handleDeleteGroupSuccess}
 	/>
 {/if}
-
-<SyncTpModal
-	isOpen={syncModalOpen}
-	currentMapelId={data.mapel.id}
-	mapelNama={data.mapel.nama}
-	mapelKelasNama={data.mapel.kelas?.nama ?? ''}
-	mapelJurusanKode={data.mapel.kelas?.jurusan?.kode ?? null}
-	mapelJurusanNama={data.mapel.kelas?.jurusan?.nama ?? null}
-	tpCount={data.tujuanPembelajaran?.length ?? 0}
-	{kelasDiampuLain}
-	onClose={() => (syncModalOpen = false)}
-	onSuccess={async () => {
-		syncModalOpen = false;
-		await invalidate('app:mapel_tp-rl');
-	}}
-/>

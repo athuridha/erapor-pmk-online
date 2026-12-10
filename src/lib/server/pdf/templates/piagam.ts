@@ -30,6 +30,8 @@ export interface PiagamPrintData {
 		email?: string | null;
 		logoUrl?: string | null;
 		logoDinasUrl?: string | null;
+		customBg1DataUri?: string | null;
+		customBg2DataUri?: string | null;
 	};
 	murid: { nama: string };
 	penghargaan: {
@@ -433,7 +435,7 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 	}
 
 	if (template === '1') {
-		const bgCert = getBgCertificateDataUri(sekolahId);
+		const bgCert = data.sekolah.customBg1DataUri || getBgCertificateDataUri(sekolahId);
 
 		return `<!DOCTYPE html>
 <html lang="id">
@@ -478,7 +480,7 @@ ${custom.catatan ? `<div class="custom-note">${escHtml(custom.catatan)}</div>` :
 </html>`;
 	}
 
-	const bgCert2 = getBgCertificate2DataUri(sekolahId);
+	const bgCert2 = data.sekolah.customBg2DataUri || getBgCertificate2DataUri(sekolahId);
 
 	return `<!DOCTYPE html>
 <html lang="id">

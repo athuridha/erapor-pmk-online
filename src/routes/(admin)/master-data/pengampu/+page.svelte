@@ -4,6 +4,7 @@
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
+	import { parseKelasKelompok } from '$lib/tingkat';
 
 	let { data } = $props();
 
@@ -29,6 +30,7 @@
 	// Mode tampilan: 'guru' (berdasarkan guru) atau 'mapel' (berdasarkan mata pelajaran & kelas)
 	let activeTab = $state<'guru' | 'mapel'>('guru');
 	let searchQuery = $state('');
+	let filterTingkatLabel = $state('semua');
 	let filterJurusanKode = $state('semua');
 
 	// Data dari server
@@ -60,9 +62,39 @@
 		})
 	);
 
+	const daftarTingkat = $derived.by(() => {
+		const map = new Map<string, number>();
+		for (const k of daftarKelas) {
+			const info = parseKelasKelompok(k.nama);
+			if (!map.has(info.tingkatLabel)) {
+				map.set(info.tingkatLabel, info.tingkatOrder);
+			}
+		}
+		return [...map.entries()].sort((a, b) => a[1] - b[1]).map(([label]) => label);
+	});
+
+	const kelasDropdownOptions = $derived(
+		daftarKelas.filter((k) => {
+			if (
+				filterTingkatLabel !== 'semua' &&
+				parseKelasKelompok(k.nama).tingkatLabel !== filterTingkatLabel
+			) {
+				return false;
+			}
+			if (filterJurusanKode !== 'semua' && k.jurusanKode !== filterJurusanKode) return false;
+			return true;
+		})
+	);
+
 	// Filter untuk tabel mapel
 	const filteredMapels = $derived(
 		mapelRows.filter((m) => {
+			if (
+				filterTingkatLabel !== 'semua' &&
+				parseKelasKelompok(m.kelasNama ?? '').tingkatLabel !== filterTingkatLabel
+			) {
+				return false;
+			}
 			if (filterJurusanKode !== 'semua' && m.jurusanKode !== filterJurusanKode) return false;
 			if (!searchQuery.trim()) return true;
 			const q = searchQuery.toLowerCase().trim();
@@ -308,9 +340,9 @@
 		<div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
 			<div class="flex items-start gap-3 sm:items-center">
 				<a
-					href="/master-data"
+					href="/"
 					class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-					title="Kembali ke Master Data"
+					title="Kembali ke Beranda"
 				>
 					<Icon name="left" class="h-4 w-4" />
 				</a>
@@ -320,8 +352,7 @@
 					</h1>
 					<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
 						Tentukan guru yang mengajar setiap mata pelajaran dan rombel. Akun login guru akan
-						otomatis terhubung. Varian agama/PKS ditampilkan sebagai satu baris mapel induk (sama
-						dengan tampilan Intrakurikuler per kelas).
+						otomatis terhubung.
 					</p>
 				</div>
 			</div>
@@ -596,72 +627,110 @@
 
 	<!-- ================= TAB 2: DAFTAR MAPEL & KELAS ================= -->
 	{#if activeTab === 'mapel'}
-		<!-- Filter Kelas Bar -->
+		<!-- Filter Tingkat, Jurusan & Kelas (Dropdown) -->
 		<div
-			class="rounded-2xl border border-slate-200/75 bg-white p-3.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
+			class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
 		>
-			<div class="flex flex-wrap items-center gap-1.5">
-				<span class="mr-2 text-xs font-semibold text-slate-600 dark:text-zinc-400"
-					>Filter Kelas:</span
-				>
-				<button
-					type="button"
-					class="inline-flex h-7 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {selectedKelasId ===
-					'semua'
-						? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-						: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
-					onclick={() => switchKelas('semua')}
-				>
-					Semua Kelas
-				</button>
-				{#each daftarKelas.filter((k) => filterJurusanKode === 'semua' || k.jurusanKode === filterJurusanKode) as k (k.id)}
-					<button
-						type="button"
-						class="inline-flex h-7 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {selectedKelasId ===
-						k.id
-							? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-							: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
-						onclick={() => switchKelas(k.id)}
+			<div class="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
+				{#if daftarTingkat.length > 0}
+					<div class="min-w-0 sm:w-40">
+						<label
+							for="pengampu-filter-tingkat"
+							class="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-zinc-400"
+						>
+							Tingkat
+						</label>
+						<div class="relative flex items-center">
+							<select
+								id="pengampu-filter-tingkat"
+								class="min-h-11 w-full cursor-pointer appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-semibold text-slate-900 transition-colors hover:border-slate-500 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none sm:min-h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500 dark:focus:border-blue-400"
+								value={filterTingkatLabel}
+								onchange={(e) => {
+									filterTingkatLabel = (e.currentTarget as HTMLSelectElement).value;
+									if (selectedKelasId !== 'semua') void switchKelas('semua');
+								}}
+							>
+								<option value="semua">Semua Tingkat</option>
+								{#each daftarTingkat as t (t)}
+									<option value={t}>Kelas {t}</option>
+								{/each}
+							</select>
+							<span
+								aria-hidden="true"
+								class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+							>
+								<Icon name="down" class="h-3.5 w-3.5" />
+							</span>
+						</div>
+					</div>
+				{/if}
+
+				{#if daftarJurusan.length > 0}
+					<div class="min-w-0 sm:min-w-52 sm:flex-1 sm:max-w-xs">
+						<label
+							for="pengampu-filter-jurusan"
+							class="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-zinc-400"
+						>
+							Jurusan
+						</label>
+						<div class="relative flex items-center">
+							<select
+								id="pengampu-filter-jurusan"
+								class="min-h-11 w-full cursor-pointer appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-semibold text-slate-900 transition-colors hover:border-slate-500 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none sm:min-h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500 dark:focus:border-blue-400"
+								value={filterJurusanKode}
+								onchange={(e) => {
+									filterJurusanKode = (e.currentTarget as HTMLSelectElement).value;
+									if (selectedKelasId !== 'semua') void switchKelas('semua');
+								}}
+							>
+								<option value="semua">Semua Jurusan</option>
+								{#each daftarJurusan as jur (jur.kode)}
+									<option value={jur.kode}>
+										{jur.kode}{jur.nama ? ` - ${jur.nama}` : ''}
+									</option>
+								{/each}
+							</select>
+							<span
+								aria-hidden="true"
+								class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+							>
+								<Icon name="down" class="h-3.5 w-3.5" />
+							</span>
+						</div>
+					</div>
+				{/if}
+
+				<div class="min-w-0 sm:w-48">
+					<label
+						for="pengampu-filter-kelas"
+						class="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-zinc-400"
 					>
-						{k.nama}
-					</button>
-				{/each}
-			</div>
-			{#if daftarJurusan.length > 0}
-				<div
-					class="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2.5 dark:border-zinc-800"
-				>
-					<span class="mr-2 text-xs font-semibold text-slate-600 dark:text-zinc-400"
-						>Filter Jurusan:</span
-					>
-					<button
-						type="button"
-						class="inline-flex h-7 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {filterJurusanKode ===
-						'semua'
-							? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
-							: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
-						onclick={() => (filterJurusanKode = 'semua')}
-					>
-						Semua Jurusan
-					</button>
-					{#each daftarJurusan as jur (jur.kode)}
-						<button
-							type="button"
-							title={jur.nama ?? undefined}
-							class="inline-flex h-7 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {filterJurusanKode ===
-							jur.kode
-								? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-								: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
-							onclick={() => {
-								filterJurusanKode = jur.kode;
-								if (selectedKelasId !== 'semua') void switchKelas('semua');
+						Kelas
+					</label>
+					<div class="relative flex items-center">
+						<select
+							id="pengampu-filter-kelas"
+							class="min-h-11 w-full cursor-pointer appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-semibold text-slate-900 transition-colors hover:border-slate-500 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none sm:min-h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:border-zinc-500 dark:focus:border-blue-400"
+							value={selectedKelasId === 'semua' ? 'semua' : String(selectedKelasId)}
+							onchange={(e) => {
+								const val = (e.currentTarget as HTMLSelectElement).value;
+								void switchKelas(val === 'semua' ? 'semua' : Number(val));
 							}}
 						>
-							{jur.kode}{jur.nama ? ` - ${jur.nama}` : ''}
-						</button>
-					{/each}
+							<option value="semua">Semua Kelas</option>
+							{#each kelasDropdownOptions as k (k.id)}
+								<option value={String(k.id)}>{k.nama}</option>
+							{/each}
+						</select>
+						<span
+							aria-hidden="true"
+							class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+						>
+							<Icon name="down" class="h-3.5 w-3.5" />
+						</span>
+					</div>
 				</div>
-			{/if}
+			</div>
 		</div>
 
 		<!-- Toolbar Aksi Massal (Muncul saat ada baris dicentang) -->

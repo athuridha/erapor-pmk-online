@@ -20,8 +20,12 @@
 		onToggleFullTP = () => {},
 		kelasId = null,
 		isBiodataSelected = false,
+		isBukuIndukSelected = false,
+		isTranskripSelected = false,
 		showBgLogo = false,
 		onToggleBgLogo = () => {},
+		showPkl = true,
+		onToggleShowPkl = () => {},
 		isJurnalMengajar = false,
 		isBukuTamu = false
 	}: {
@@ -38,8 +42,12 @@
 		kritBaik: number;
 		kelasId: string | number | null;
 		isBiodataSelected?: boolean;
+		isBukuIndukSelected?: boolean;
+		isTranskripSelected?: boolean;
 		showBgLogo?: boolean;
 		onToggleBgLogo?: (value: boolean) => void;
+		showPkl?: boolean;
+		onToggleShowPkl?: (value: boolean) => void;
 		isJurnalMengajar?: boolean;
 		isBukuTamu?: boolean;
 	} = $props();
@@ -230,7 +238,7 @@
 		{/if}
 
 		{#if isRaporSelected}
-			<div class="flex flex-row items-center gap-2">
+			<div class="flex flex-row flex-wrap items-center gap-2">
 				<label class="sr-only" for="tp-mode-select">TP mode</label>
 				<div class="relative flex flex-1 items-center sm:w-36">
 					<select
@@ -265,10 +273,26 @@
 						{showBgLogo ? 'Watermark: Aktif' : 'Watermark: Mati'}
 					</button>
 				{/if}
+				<button
+					type="button"
+					class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition-colors {showPkl
+						? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+						: 'border-[#7e8b9b] bg-white text-slate-800 hover:bg-slate-100 dark:border-zinc-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800'}"
+					aria-pressed={showPkl}
+					title={showPkl
+						? 'Sembunyikan tabel nilai PKL di rapor'
+						: 'Sertakan tabel nilai PKL di rapor'}
+					onclick={() => onToggleShowPkl(!showPkl)}
+				>
+					<span aria-hidden="true">
+						<Icon name={showPkl ? 'eye' : 'eye-off'} class="h-3.5 w-3.5" />
+					</span>
+					<span>{showPkl ? 'Nilai PKL: Aktif' : 'Nilai PKL: Nonaktif'}</span>
+				</button>
 			</div>
 		{/if}
 
-		{#if isBiodataSelected}
+		{#if isBiodataSelected || isBukuIndukSelected || isTranskripSelected}
 			<button
 				type="button"
 				class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition-colors {showBgLogo

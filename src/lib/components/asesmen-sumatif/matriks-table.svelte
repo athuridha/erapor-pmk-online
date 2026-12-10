@@ -3,6 +3,12 @@
 	import { toast } from '$lib/components/toast.svelte';
 	import { invalidate } from '$app/navigation';
 	import { tick } from 'svelte';
+	import {
+		computeLingkupWeightedAverage,
+		deriveColumnShareMap,
+		groupFormatifByLingkup,
+		type FormatifLingkupGroup
+	} from '$lib/nilai-sumatif-lingkup';
 
 	export type JenisAsesmen = 'formatif' | 'sumatif' | 'as';
 
@@ -97,8 +103,26 @@
 	};
 
 	const formatifCols = $derived(tujuanList.filter((t) => t.jenisAsesmen === 'formatif'));
+	const formatifLingkupGroups = $derived(groupFormatifByLingkup(formatifCols));
+	const orderedFormatifCols = $derived(formatifLingkupGroups.flatMap((g) => g.cols));
+	const formatifGroupByTpId = $derived.by(() => {
+		const map = new Map<number, { group: FormatifLingkupGroup<MatriksTp>; tpIndex: number }>();
+		for (const group of formatifLingkupGroups) {
+			group.cols.forEach((col, tpIndex) => {
+				map.set(col.id, { group, tpIndex });
+			});
+		}
+		return map;
+	});
+	const formatifLingkupSuggestions = $derived(
+		Array.from(new Set(formatifLingkupGroups.map((g) => g.lingkupMateri)))
+	);
+	const hasFormatifHeaderRow = $derived(orderedFormatifCols.length > 0);
+	const headerRowCount = $derived(hasFormatifHeaderRow ? 3 : 2);
 	const sumatifCols = $derived(tujuanList.filter((t) => t.jenisAsesmen === 'sumatif'));
 	const asCols = $derived(tujuanList.filter((t) => t.jenisAsesmen === 'as'));
+	const sumatifShareMap = $derived(deriveColumnShareMap(sumatifCols));
+	const asShareMap = $derived(deriveColumnShareMap(asCols));
 
 	const usesLegacySts = $derived(sumatifCols.length === 0);
 	const usesLegacySas = $derived(asCols.length === 0);
@@ -220,6 +244,12 @@
 		return String(rounded);
 	}
 
+	function formatPercent(value: number | null | undefined): string {
+		const num = Number(value ?? 0);
+		if (!Number.isFinite(num) || num < 0) return '0';
+		return String(Math.round(num * 100) / 100);
+	}
+
 	function formatScore(val: number | null): string {
 		if (val == null || Number.isNaN(val)) return '-';
 		const rounded = Math.round(val * 100) / 100;
@@ -265,7 +295,13 @@
 	}
 
 	function calcRawNaF(r: RowState): number | null {
-		if (formatifCols.length > 0) return calcGroupAverage(r, formatifCols);
+		if (orderedFormatifCols.length > 0) {
+			const scopedCols =
+				r.mapelId != null
+					? orderedFormatifCols.filter((c) => c.mataPelajaranId === r.mapelId)
+					: orderedFormatifCols;
+			return computeLingkupWeightedAverage(scopedCols, (tpId) => parseNum(r.tp[tpId]));
+		}
 		return r.legacyNaF;
 	}
 
@@ -334,7 +370,7 @@
 	// Sequential input column indexing for Excel-like keyboard navigation
 	const inputColOrder = $derived.by(() => {
 		const list: string[] = [];
-		for (const c of formatifCols) list.push(`tp:${c.id}`);
+		for (const c of orderedFormatifCols) list.push(`tp:${c.id}`);
 		if (usesLegacySts) list.push('legacySts');
 		else for (const c of sumatifCols) list.push(`tp:${c.id}`);
 		if (usesLegacySas) list.push('legacySas');
@@ -353,6 +389,7 @@
 		kind: 'tp' | 'legacySts' | 'legacySas' | 'revisi';
 		group: JenisAsesmen | 'revisi';
 		col?: MatriksTp;
+		lingkupGroup?: FormatifLingkupGroup<MatriksTp>;
 		label: string;
 		sub: string;
 		bobotLabel?: string;
@@ -362,39 +399,47 @@
 
 	const kolomMobile = $derived.by<KolomMobile[]>(() => {
 		const cols: KolomMobile[] = [];
-		formatifCols.forEach((c, idx) => {
-			cols.push({
-				key: `tp:${c.id}`,
-				kind: 'tp',
-				group: 'formatif',
-				col: c,
-				label: colShortLabel(c, idx),
-				sub: `Bobot ${formatBobot(c.bobot)}`,
-				bobotLabel: formatBobot(c.bobot),
-				lingkupMateri: c.lingkupMateri,
-				deskripsi: c.deskripsi
+		for (const group of formatifLingkupGroups) {
+			const shortLingkup =
+				group.lingkupMateri.length > 22
+					? `${group.lingkupMateri.slice(0, 21)}...`
+					: group.lingkupMateri;
+			group.cols.forEach((c, tpIdx) => {
+				cols.push({
+					key: `tp:${c.id}`,
+					kind: 'tp',
+					group: 'formatif',
+					col: c,
+					lingkupGroup: group,
+					label: `TP ${tpIdx + 1} · ${shortLingkup}`,
+					sub: `Bobot Lingkup ${formatPercent(group.bobot)}%`,
+					bobotLabel: `${formatPercent(group.bobot)}%`,
+					lingkupMateri: group.lingkupMateri,
+					deskripsi: c.deskripsi
+				});
 			});
-		});
+		}
 		if (usesLegacySts) {
 			cols.push({
 				key: 'legacySts',
 				kind: 'legacySts',
 				group: 'sumatif',
 				label: faseLabel ? `(S) ${faseLabel}` : '(S) Sumatif',
-				sub: 'Bobot 1',
-				bobotLabel: '1',
+				sub: 'Bobot 100%',
+				bobotLabel: '100%',
 				deskripsi: 'Sumatif Tengah Semester / Lingkup Materi'
 			});
 		} else {
 			sumatifCols.forEach((c, idx) => {
+				const pct = formatPercent(sumatifShareMap.get(c.id) ?? 100);
 				cols.push({
 					key: `tp:${c.id}`,
 					kind: 'tp',
 					group: 'sumatif',
 					col: c,
 					label: colShortLabel(c, idx),
-					sub: `Bobot ${formatBobot(c.bobot)}`,
-					bobotLabel: formatBobot(c.bobot),
+					sub: `Bobot ${pct}%`,
+					bobotLabel: `${pct}%`,
 					lingkupMateri: c.lingkupMateri,
 					deskripsi: c.deskripsi
 				});
@@ -406,20 +451,21 @@
 				kind: 'legacySas',
 				group: 'as',
 				label: '(AS)',
-				sub: 'Bobot 1',
-				bobotLabel: '1',
+				sub: 'Bobot 100%',
+				bobotLabel: '100%',
 				deskripsi: 'Sumatif Akhir Semester'
 			});
 		} else {
 			asCols.forEach((c, idx) => {
+				const pct = formatPercent(asShareMap.get(c.id) ?? 100);
 				cols.push({
 					key: `tp:${c.id}`,
 					kind: 'tp',
 					group: 'as',
 					col: c,
 					label: colShortLabel(c, idx),
-					sub: `Bobot ${formatBobot(c.bobot)}`,
-					bobotLabel: formatBobot(c.bobot),
+					sub: `Bobot ${pct}%`,
+					bobotLabel: `${pct}%`,
 					lingkupMateri: c.lingkupMateri,
 					deskripsi: c.deskripsi
 				});
@@ -705,19 +751,32 @@
 		col?: MatriksTp;
 		jenis: JenisAsesmen;
 		label: string;
+		lingkupMateri?: string | null;
+		lingkupGroup?: FormatifLingkupGroup<MatriksTp> | null;
 		deskripsi: string;
 		bobot: number;
 		teknikNama: string | null;
 	} | null>(null);
 
 	function openDetailCol(col: MatriksTp, idx: number) {
+		const meta = col.jenisAsesmen === 'formatif' ? formatifGroupByTpId.get(col.id) : null;
+		const sharePct =
+			col.jenisAsesmen === 'sumatif'
+				? (sumatifShareMap.get(col.id) ?? 100)
+				: col.jenisAsesmen === 'as'
+					? (asShareMap.get(col.id) ?? 100)
+					: (meta?.group.bobot ?? 100);
 		detailModal = {
 			kind: 'tp',
 			col,
 			jenis: col.jenisAsesmen,
-			label: colShortLabel(col, idx),
+			label: meta
+				? `TP ${meta.tpIndex + 1} · ${meta.group.lingkupMateri}`
+				: colShortLabel(col, idx),
+			lingkupMateri: meta ? meta.group.lingkupMateri : col.lingkupMateri,
+			lingkupGroup: meta ? meta.group : null,
 			deskripsi: col.deskripsi,
-			bobot: colWeight(col.bobot),
+			bobot: sharePct,
 			teknikNama: col.teknikNama
 		};
 	}
@@ -731,7 +790,7 @@
 				jenis === 'sumatif'
 					? 'Sumatif Tengah Semester / Lingkup Materi (kolom bawaan)'
 					: 'Sumatif Akhir Semester (kolom bawaan)',
-			bobot: 1,
+			bobot: 100,
 			teknikNama: null
 		};
 	}
@@ -764,21 +823,150 @@
 		lingkupMateri: string;
 		deskripsi: string;
 		bobot: string;
+		lingkupGroup?: FormatifLingkupGroup<MatriksTp> | null;
 		teknikPenilaianId: string;
 		focusBobot?: boolean;
 	} | null>(null);
 	let colFormSaving = $state(false);
 
+	// ---- Modal 3b: Bobot per Lingkup Materi (Formatif, total 100%, sinkron dengan TP-RL) ----
+	type BobotLingkupEntry = {
+		key: string;
+		lingkupMateri: string;
+		tpIds: number[];
+		tpCount: number;
+		bobot: string;
+	};
+	let bobotLingkupModal = $state<{
+		mapelId: number;
+		focusedKey: string;
+		hasManual: boolean;
+		items: BobotLingkupEntry[];
+	} | null>(null);
+	let bobotLingkupSaving = $state(false);
+
+	const bobotLingkupTotal = $derived.by(() => {
+		if (!bobotLingkupModal) return 0;
+		const sum = bobotLingkupModal.items.reduce((acc, item) => {
+			const n = Number(item.bobot.trim().replace(',', '.'));
+			return acc + (Number.isFinite(n) && n >= 0 ? n : 0);
+		}, 0);
+		return Math.round(sum * 100) / 100;
+	});
+
+	const bobotLingkupValid = $derived(
+		bobotLingkupModal != null &&
+			bobotLingkupModal.items.length > 0 &&
+			bobotLingkupModal.items.every((item) => {
+				const raw = item.bobot.trim().replace(',', '.');
+				if (raw === '') return false;
+				const n = Number(raw);
+				return Number.isFinite(n) && n >= 0 && n <= 100;
+			}) &&
+			Math.abs(bobotLingkupTotal - 100) <= 0.05
+	);
+
 	$effect(() => {
 		const modal = colFormModal;
 		if (!modal) return;
-		const targetId = modal.focusBobot ? 'col-bobot-input' : 'col-lingkup-input';
+		const targetId =
+			modal.focusBobot && modal.jenisAsesmen !== 'formatif'
+				? 'col-bobot-input'
+				: 'col-lingkup-input';
 		void tick().then(() => {
 			const el = document.getElementById(targetId) as HTMLInputElement | null;
 			el?.focus();
 			el?.select();
 		});
 	});
+
+	$effect(() => {
+		const modal = bobotLingkupModal;
+		if (!modal) return;
+		const idx = Math.max(
+			0,
+			modal.items.findIndex((item) => item.key === modal.focusedKey)
+		);
+		void tick().then(() => {
+			const el = document.getElementById(`lingkup-bobot-${idx}`) as HTMLInputElement | null;
+			el?.focus();
+			el?.select();
+		});
+	});
+
+	function openBobotLingkupModal(group: FormatifLingkupGroup<MatriksTp>) {
+		if (!canManageStructure) return;
+		if (!guardUnsavedBeforeStructure()) return;
+		const targetMapelId = group.mataPelajaranId ?? editableMapelId;
+		if (!targetMapelId) return;
+		const scopedGroups = formatifLingkupGroups.filter(
+			(g) => (g.mataPelajaranId ?? editableMapelId) === targetMapelId
+		);
+		if (scopedGroups.length === 0) return;
+		bobotLingkupModal = {
+			mapelId: targetMapelId,
+			focusedKey: group.key,
+			hasManual: scopedGroups.some((g) => g.isManual),
+			items: scopedGroups.map((g) => ({
+				key: g.key,
+				lingkupMateri: g.lingkupMateri,
+				tpIds: [...g.tpIds],
+				tpCount: g.cols.length,
+				bobot: formatPercent(g.bobot)
+			}))
+		};
+	}
+
+	async function submitBobotLingkup(resetAuto = false) {
+		if (!bobotLingkupModal || bobotLingkupSaving) return;
+		if (!resetAuto && !bobotLingkupValid) {
+			toast(
+				`Total bobot seluruh lingkup materi harus 100% (saat ini ${bobotLingkupTotal}%).`,
+				'error'
+			);
+			return;
+		}
+
+		bobotLingkupSaving = true;
+		try {
+			const formData = new FormData();
+			formData.append('mapelId', String(bobotLingkupModal.mapelId));
+			if (resetAuto) {
+				formData.append('reset', '1');
+			} else {
+				const payload = bobotLingkupModal.items.map((item) => ({
+					tpIds: item.tpIds,
+					bobot: Math.round(Number(item.bobot.trim().replace(',', '.')) * 100) / 100
+				}));
+				formData.append('items', JSON.stringify(payload));
+			}
+
+			const res = await fetch('?/ubahBobotLingkup', { method: 'POST', body: formData });
+			const result = await res.json().catch(() => null);
+			if (!res.ok || (result?.type && result.type !== 'success')) {
+				const msg =
+					result?.data?.fail || result?.message || 'Gagal menyimpan bobot lingkup materi.';
+				toast(msg, 'error');
+				return;
+			}
+
+			toast(
+				resetAuto
+					? 'Bobot lingkup materi dibagi rata otomatis (100%).'
+					: 'Bobot lingkup materi berhasil disimpan.',
+				'success'
+			);
+			bobotLingkupModal = null;
+			await invalidate('app:asesmen-sumatif');
+		} catch (err) {
+			toast(
+				'Gagal menyimpan bobot lingkup materi: ' + String((err as Error)?.message ?? err),
+				'error'
+			);
+		} finally {
+			bobotLingkupSaving = false;
+		}
+	}
 
 	function guardUnsavedBeforeStructure(): boolean {
 		if (!isDirty) return true;
@@ -795,16 +983,19 @@
 				: jenis === 'sumatif'
 					? sumatifCols.length + 1
 					: asCols.length + 1;
+		const lastFormatifGroup = jenis === 'formatif' ? (formatifLingkupGroups.at(-1) ?? null) : null;
 		const defaultLabel =
 			jenis === 'as'
 				? nextNo > 1
 					? `AS ${nextNo}`
 					: 'AS'
-				: faseLabel
-					? faseLabel
-					: jenis === 'sumatif'
-						? `Sumatif ${nextNo}`
-						: `Formatif ${nextNo}`;
+				: jenis === 'formatif' && lastFormatifGroup
+					? lastFormatifGroup.lingkupMateri
+					: faseLabel
+						? faseLabel
+						: jenis === 'sumatif'
+							? `Sumatif ${nextNo}`
+							: `Lingkup Materi ${nextNo}`;
 		const defaultDesc =
 			jenis === 'as'
 				? 'Sumatif Akhir Semester'
@@ -816,7 +1007,8 @@
 			jenisAsesmen: jenis,
 			lingkupMateri: defaultLabel,
 			deskripsi: defaultDesc,
-			bobot: '1',
+			bobot: jenis === 'formatif' ? '' : '1',
+			lingkupGroup: lastFormatifGroup,
 			teknikPenilaianId: ''
 		};
 	}
@@ -824,13 +1016,15 @@
 	function openEditColModal(col: MatriksTp, focusBobot = false) {
 		if (!canManageStructure) return;
 		if (!guardUnsavedBeforeStructure()) return;
+		const meta = col.jenisAsesmen === 'formatif' ? formatifGroupByTpId.get(col.id) : null;
 		colFormModal = {
 			mode: 'edit',
 			id: col.id,
 			jenisAsesmen: col.jenisAsesmen,
 			lingkupMateri: col.lingkupMateri,
 			deskripsi: col.deskripsi,
-			bobot: formatBobot(col.bobot),
+			bobot: col.jenisAsesmen === 'formatif' ? '' : formatBobot(col.bobot),
+			lingkupGroup: meta ? meta.group : null,
 			teknikPenilaianId: col.teknikPenilaianId != null ? String(col.teknikPenilaianId) : '',
 			focusBobot
 		};
@@ -854,10 +1048,15 @@
 		event.preventDefault();
 		if (!colFormModal || colFormSaving) return;
 
-		const bobotNum = Number(colFormModal.bobot.trim().replace(',', '.'));
-		if (!Number.isFinite(bobotNum) || bobotNum <= 0 || bobotNum > 100) {
-			toast('Bobot kolom harus angka lebih dari 0 (maksimal 100).', 'error');
-			return;
+		const isFormatif = colFormModal.jenisAsesmen === 'formatif';
+		let bobotNum: number | null = null;
+		if (!isFormatif) {
+			const parsed = Number(colFormModal.bobot.trim().replace(',', '.'));
+			if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100) {
+				toast('Bobot kolom harus angka lebih dari 0 (maksimal 100).', 'error');
+				return;
+			}
+			bobotNum = parsed;
 		}
 		if (!colFormModal.deskripsi.trim()) {
 			toast('Deskripsi tujuan pembelajaran / keterangan wajib diisi.', 'error');
@@ -882,7 +1081,9 @@
 
 			formData.append('lingkupMateri', colFormModal.lingkupMateri.trim());
 			formData.append('deskripsi', colFormModal.deskripsi.trim());
-			formData.append('bobot', String(bobotNum));
+			if (bobotNum != null) {
+				formData.append('bobot', String(bobotNum));
+			}
 			formData.append('teknikPenilaianId', colFormModal.teknikPenilaianId);
 
 			const res = await fetch(actionUrl, { method: 'POST', body: formData });
@@ -915,7 +1116,11 @@
 	function openDeleteColModal(col: MatriksTp, idx: number) {
 		if (!canManageStructure) return;
 		if (!guardUnsavedBeforeStructure()) return;
-		deleteModalCol = { col, label: colShortLabel(col, idx) };
+		const meta = col.jenisAsesmen === 'formatif' ? formatifGroupByTpId.get(col.id) : null;
+		const label = meta
+			? `TP ${meta.tpIndex + 1} (${meta.group.lingkupMateri})`
+			: colShortLabel(col, idx);
+		deleteModalCol = { col, label };
 	}
 
 	async function confirmDeleteCol() {
@@ -1009,7 +1214,7 @@
 
 	const totalDesktopCols = $derived(
 		2 +
-			Math.max(1, formatifCols.length) +
+			Math.max(1, orderedFormatifCols.length) +
 			1 +
 			Math.max(1, sumatifCols.length) +
 			1 +
@@ -1274,8 +1479,11 @@
 									type="button"
 									class="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 disabled:opacity-60 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
 									disabled={!canManageStructure}
+									aria-disabled={!canManageStructure}
 									onclick={() => {
-										if (kolomAktif.kind === 'tp' && kolomAktif.col) {
+										if (kolomAktif.group === 'formatif' && kolomAktif.lingkupGroup) {
+											openBobotLingkupModal(kolomAktif.lingkupGroup);
+										} else if (kolomAktif.kind === 'tp' && kolomAktif.col) {
 											openEditColModal(kolomAktif.col, true);
 										} else if (kolomAktif.kind === 'legacySts') {
 											openMaterializeLegacyModal('sumatif', true);
@@ -1284,7 +1492,7 @@
 										}
 									}}
 								>
-									Bobot: {kolomAktif.bobotLabel}
+									{kolomAktif.group === 'formatif' ? 'Bobot Lingkup' : 'Bobot'}: {kolomAktif.bobotLabel}
 								</button>
 							{/if}
 						</div>
@@ -1319,6 +1527,13 @@
 							</button>
 						</div>
 					</div>
+					{#if kolomAktif.group === 'formatif' && kolomAktif.lingkupMateri}
+						<p class="mt-1 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+							Lingkup Materi: <span class="font-semibold text-slate-700 dark:text-zinc-200"
+								>{kolomAktif.lingkupMateri}</span
+							>
+						</p>
+					{/if}
 					{#if kolomAktif.deskripsi}
 						<p class="mt-1.5 text-xs leading-relaxed text-slate-700 dark:text-zinc-300">
 							{kolomAktif.deskripsi}
@@ -1420,13 +1635,13 @@
 				<!-- Row 1: Group Headers -->
 				<tr>
 					<th
-						rowspan="2"
+						rowspan={headerRowCount}
 						class="sticky left-0 z-30 w-10 min-w-10 border-r border-b border-slate-200 bg-slate-100 px-2 py-2.5 text-center font-bold text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
 					>
 						No
 					</th>
 					<th
-						rowspan="2"
+						rowspan={headerRowCount}
 						class="sticky left-10 z-30 min-w-48 max-w-56 border-r border-b border-slate-200 bg-slate-100 px-3 py-2.5 text-left font-bold text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
 					>
 						Nama Peserta Didik
@@ -1434,7 +1649,7 @@
 
 					<!-- Group 1: FORMATIF (F) -->
 					<th
-						colspan={Math.max(1, formatifCols.length) + 1}
+						colspan={Math.max(1, orderedFormatifCols.length) + 1}
 						class="border-r border-b border-blue-200/90 bg-blue-50/90 px-2 py-2 text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-100"
 					>
 						<div class="flex flex-col items-center gap-0.5">
@@ -1460,7 +1675,7 @@
 								title="Klik untuk mengubah bobot kelompok F / S / AS mapel ini"
 								class="text-[11px] font-semibold text-blue-700 underline decoration-blue-400/80 underline-offset-2 transition-colors hover:text-blue-900 disabled:no-underline disabled:opacity-70 dark:text-blue-300 dark:hover:text-blue-100"
 							>
-								Bobot: {sumatifWeights.lingkup}
+								Bobot: {sumatifWeights.lingkup}%
 							</button>
 						</div>
 					</th>
@@ -1493,7 +1708,7 @@
 								title="Klik untuk mengubah bobot kelompok F / S / AS mapel ini"
 								class="text-[11px] font-semibold text-amber-800 underline decoration-amber-400/80 underline-offset-2 transition-colors hover:text-amber-950 disabled:no-underline disabled:opacity-70 dark:text-amber-300 dark:hover:text-amber-100"
 							>
-								Bobot: {sumatifWeights.sts}
+								Bobot: {sumatifWeights.sts}%
 							</button>
 						</div>
 					</th>
@@ -1526,14 +1741,14 @@
 								title="Klik untuk mengubah bobot kelompok F / S / AS mapel ini"
 								class="text-[11px] font-semibold text-sky-800 underline decoration-sky-400/80 underline-offset-2 transition-colors hover:text-sky-950 disabled:no-underline disabled:opacity-70 dark:text-sky-300 dark:hover:text-sky-100"
 							>
-								Bobot: {sumatifWeights.sas}
+								Bobot: {sumatifWeights.sas}%
 							</button>
 						</div>
 					</th>
 
 					<!-- AKHIR -->
 					<th
-						rowspan="2"
+						rowspan={headerRowCount}
 						class="min-w-20 border-r border-b border-teal-700/30 bg-teal-600 px-2.5 py-2.5 text-center text-[11px] font-bold tracking-wide text-white uppercase dark:border-teal-800 dark:bg-teal-700"
 					>
 						Akhir
@@ -1541,7 +1756,7 @@
 
 					<!-- REVISI -->
 					<th
-						rowspan="2"
+						rowspan={headerRowCount}
 						class="min-w-24 border-b border-slate-200 bg-slate-100 px-2 py-2 text-center text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
 					>
 						<div class="flex flex-col items-center gap-0.5">
@@ -1565,10 +1780,10 @@
 					</th>
 				</tr>
 
-				<!-- Row 2: Individual Assessment Columns + NA Summary Columns -->
+				<!-- Row 2: Formatif Lingkup Materi Headers + Non-Formatif Assessment & NA Columns -->
 				<tr>
-					<!-- Formatif (F) columns -->
-					{#if formatifCols.length === 0}
+					<!-- Formatif (F) Lingkup Materi headers -->
+					{#if !hasFormatifHeaderRow}
 						<th
 							class="min-w-28 border-r border-b border-slate-200 bg-slate-50 px-2 py-2 dark:border-zinc-700 dark:bg-zinc-800/80"
 						>
@@ -1586,57 +1801,28 @@
 							{/if}
 						</th>
 					{:else}
-						{#each formatifCols as col, idx (col.id)}
-							{@const label = colShortLabel(col, idx)}
+						{#each formatifLingkupGroups as group (group.key)}
 							<th
-								class="min-w-24 max-w-32 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-top dark:border-zinc-700 dark:bg-zinc-800/90"
+								colspan={group.cols.length}
+								class="border-r border-b border-blue-200/80 bg-blue-50/55 px-2 py-1.5 text-center align-middle dark:border-blue-900/50 dark:bg-blue-950/30"
 							>
-								<div class="flex flex-col items-center gap-1">
-									<div class="flex items-center justify-center gap-1">
-										<button
-											type="button"
-											onclick={() => openDetailCol(col, idx)}
-											title="Lihat detail TP & isi massal"
-											aria-label="Lihat detail {label}"
-											class="inline-flex h-5 w-5 items-center justify-center rounded bg-blue-600 text-white transition-colors hover:bg-blue-700"
-										>
-											<Icon name="eye" class="h-3 w-3" />
-										</button>
-										{#if canManageStructure}
-											<button
-												type="button"
-												onclick={() => openEditColModal(col)}
-												title="Edit kolom & deskripsi TP"
-												aria-label="Edit {label}"
-												class="inline-flex h-5 w-5 items-center justify-center rounded bg-emerald-600 text-white transition-colors hover:bg-emerald-700"
-											>
-												<Icon name="edit" class="h-3 w-3" />
-											</button>
-											<button
-												type="button"
-												onclick={() => openDeleteColModal(col, idx)}
-												title="Hapus kolom"
-												aria-label="Hapus {label}"
-												class="inline-flex h-5 w-5 items-center justify-center rounded bg-red-600 text-white transition-colors hover:bg-red-700"
-											>
-												<Icon name="close" class="h-3 w-3" />
-											</button>
-										{/if}
-									</div>
+								<div class="flex flex-col items-center gap-0.5">
 									<span
-										class="max-w-28 truncate text-[11px] font-semibold text-slate-800 dark:text-zinc-100"
-										title="{label} - {col.deskripsi}"
+										class="truncate text-[11px] font-bold text-slate-800 dark:text-zinc-100"
+										style="max-width: {Math.max(7, group.cols.length * 6.5)}rem;"
+										title="{group.lingkupMateri} ({group.cols.length} TP)"
 									>
-										{label}
+										{group.lingkupMateri}
 									</span>
 									<button
 										type="button"
 										disabled={!canManageStructure}
-										onclick={() => openEditColModal(col, true)}
-										title="Ubah bobot kolom ini"
-										class="text-[10px] font-semibold text-blue-700 underline decoration-blue-400/70 underline-offset-2 hover:text-blue-900 disabled:no-underline disabled:opacity-70 dark:text-blue-300"
+										aria-disabled={!canManageStructure}
+										onclick={() => openBobotLingkupModal(group)}
+										title="Ubah bobot Lingkup Materi {group.lingkupMateri} ({group.cols.length} TP)"
+										class="text-[10px] font-semibold text-blue-700 underline decoration-blue-400/70 underline-offset-2 transition-colors hover:text-blue-900 disabled:no-underline disabled:opacity-70 dark:text-blue-300 dark:hover:text-blue-100"
 									>
-										Bobot: {formatBobot(col.bobot)}
+										Bobot: {formatPercent(group.bobot)}%
 									</button>
 								</div>
 							</th>
@@ -1645,8 +1831,11 @@
 
 					<!-- NA (F) -->
 					<th
+						rowspan={hasFormatifHeaderRow ? 2 : 1}
 						class="min-w-18 border-r border-b border-teal-200/90 bg-teal-600 px-2 py-2 text-center text-[11px] font-bold text-white dark:border-teal-800 dark:bg-teal-700"
-						title="Kontribusi Formatif = Rata-rata Formatif × {groupPct(sumatifWeights.lingkup)}%"
+						title="Kontribusi Formatif = Rata-rata Lingkup Formatif × {groupPct(
+							sumatifWeights.lingkup
+						)}%"
 					>
 						<div>NA (F)</div>
 						<div class="text-[10px] font-semibold text-teal-100">
@@ -1657,7 +1846,8 @@
 					<!-- Sumatif (S) columns -->
 					{#if usesLegacySts}
 						<th
-							class="min-w-24 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-top dark:border-zinc-700 dark:bg-zinc-800/90"
+							rowspan={hasFormatifHeaderRow ? 2 : 1}
+							class="min-w-24 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-middle dark:border-zinc-700 dark:bg-zinc-800/90"
 						>
 							<div class="flex flex-col items-center gap-1">
 								<div class="flex items-center justify-center gap-1">
@@ -1688,19 +1878,22 @@
 								<button
 									type="button"
 									disabled={!canManageStructure}
+									aria-disabled={!canManageStructure}
 									onclick={() => openMaterializeLegacyModal('sumatif', true)}
 									title="Ubah bobot kolom Sumatif (S)"
 									class="text-[10px] font-semibold text-blue-700 underline decoration-blue-400/70 underline-offset-2 hover:text-blue-900 disabled:no-underline disabled:opacity-70 dark:text-blue-300"
 								>
-									Bobot: 1
+									Bobot: 100%
 								</button>
 							</div>
 						</th>
 					{:else}
 						{#each sumatifCols as col, idx (col.id)}
 							{@const label = colShortLabel(col, idx)}
+							{@const sharePct = formatPercent(sumatifShareMap.get(col.id) ?? 100)}
 							<th
-								class="min-w-24 max-w-32 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-top dark:border-zinc-700 dark:bg-zinc-800/90"
+								rowspan={hasFormatifHeaderRow ? 2 : 1}
+								class="min-w-24 max-w-32 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-middle dark:border-zinc-700 dark:bg-zinc-800/90"
 							>
 								<div class="flex flex-col items-center gap-1">
 									<div class="flex items-center justify-center gap-1">
@@ -1743,11 +1936,12 @@
 									<button
 										type="button"
 										disabled={!canManageStructure}
+										aria-disabled={!canManageStructure}
 										onclick={() => openEditColModal(col, true)}
 										title="Ubah bobot kolom ini"
 										class="text-[10px] font-semibold text-blue-700 underline decoration-blue-400/70 underline-offset-2 hover:text-blue-900 disabled:no-underline disabled:opacity-70 dark:text-blue-300"
 									>
-										Bobot: {formatBobot(col.bobot)}
+										Bobot: {sharePct}%
 									</button>
 								</div>
 							</th>
@@ -1756,6 +1950,7 @@
 
 					<!-- NA (S) -->
 					<th
+						rowspan={hasFormatifHeaderRow ? 2 : 1}
 						class="min-w-18 border-r border-b border-teal-200/90 bg-teal-600 px-2 py-2 text-center text-[11px] font-bold text-white dark:border-teal-800 dark:bg-teal-700"
 						title="Kontribusi Sumatif = Rata-rata Sumatif × {groupPct(sumatifWeights.sts)}%"
 					>
@@ -1768,7 +1963,8 @@
 					<!-- Sumatif AS (AS) columns -->
 					{#if usesLegacySas}
 						<th
-							class="min-w-24 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-top dark:border-zinc-700 dark:bg-zinc-800/90"
+							rowspan={hasFormatifHeaderRow ? 2 : 1}
+							class="min-w-24 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-middle dark:border-zinc-700 dark:bg-zinc-800/90"
 						>
 							<div class="flex flex-col items-center gap-1">
 								<div class="flex items-center justify-center gap-1">
@@ -1799,19 +1995,22 @@
 								<button
 									type="button"
 									disabled={!canManageStructure}
+									aria-disabled={!canManageStructure}
 									onclick={() => openMaterializeLegacyModal('as', true)}
 									title="Ubah bobot kolom Sumatif AS"
 									class="text-[10px] font-semibold text-blue-700 underline decoration-blue-400/70 underline-offset-2 hover:text-blue-900 disabled:no-underline disabled:opacity-70 dark:text-blue-300"
 								>
-									Bobot: 1
+									Bobot: 100%
 								</button>
 							</div>
 						</th>
 					{:else}
 						{#each asCols as col, idx (col.id)}
 							{@const label = colShortLabel(col, idx)}
+							{@const sharePct = formatPercent(asShareMap.get(col.id) ?? 100)}
 							<th
-								class="min-w-24 max-w-32 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-top dark:border-zinc-700 dark:bg-zinc-800/90"
+								rowspan={hasFormatifHeaderRow ? 2 : 1}
+								class="min-w-24 max-w-32 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-middle dark:border-zinc-700 dark:bg-zinc-800/90"
 							>
 								<div class="flex flex-col items-center gap-1">
 									<div class="flex items-center justify-center gap-1">
@@ -1854,11 +2053,12 @@
 									<button
 										type="button"
 										disabled={!canManageStructure}
+										aria-disabled={!canManageStructure}
 										onclick={() => openEditColModal(col, true)}
 										title="Ubah bobot kolom ini"
 										class="text-[10px] font-semibold text-blue-700 underline decoration-blue-400/70 underline-offset-2 hover:text-blue-900 disabled:no-underline disabled:opacity-70 dark:text-blue-300"
 									>
-										Bobot: {formatBobot(col.bobot)}
+										Bobot: {sharePct}%
 									</button>
 								</div>
 							</th>
@@ -1867,6 +2067,7 @@
 
 					<!-- NA (AS) -->
 					<th
+						rowspan={hasFormatifHeaderRow ? 2 : 1}
 						class="min-w-18 border-r border-b border-teal-200/90 bg-teal-600 px-2 py-2 text-center text-[11px] font-bold text-white dark:border-teal-800 dark:bg-teal-700"
 						title="Kontribusi Sumatif AS = Rata-rata AS × {groupPct(sumatifWeights.sas)}%"
 					>
@@ -1876,6 +2077,61 @@
 						</div>
 					</th>
 				</tr>
+
+				<!-- Row 3: Individual Formatif TP Sub-Columns -->
+				{#if hasFormatifHeaderRow}
+					<tr>
+						{#each formatifLingkupGroups as group (group.key)}
+							{#each group.cols as col, tpIdx (col.id)}
+								{@const tpLabel = `TP ${tpIdx + 1}`}
+								<th
+									class="min-w-22 max-w-28 border-r border-b border-slate-200 bg-slate-50/95 px-1.5 py-1.5 align-top dark:border-zinc-700 dark:bg-zinc-800/90"
+								>
+									<div class="flex flex-col items-center gap-1">
+										<div class="flex items-center justify-center gap-1">
+											<button
+												type="button"
+												onclick={() => openDetailCol(col, tpIdx)}
+												title="Lihat detail {tpLabel} & isi massal"
+												aria-label="Lihat detail {tpLabel} {group.lingkupMateri}"
+												class="inline-flex h-5 w-5 items-center justify-center rounded bg-blue-600 text-white transition-colors hover:bg-blue-700"
+											>
+												<Icon name="eye" class="h-3 w-3" />
+											</button>
+											{#if canManageStructure}
+												<button
+													type="button"
+													onclick={() => openEditColModal(col)}
+													title="Edit {tpLabel} & deskripsi TP"
+													aria-label="Edit {tpLabel} {group.lingkupMateri}"
+													class="inline-flex h-5 w-5 items-center justify-center rounded bg-emerald-600 text-white transition-colors hover:bg-emerald-700"
+												>
+													<Icon name="edit" class="h-3 w-3" />
+												</button>
+												<button
+													type="button"
+													onclick={() => openDeleteColModal(col, tpIdx)}
+													title="Hapus {tpLabel}"
+													aria-label="Hapus {tpLabel} {group.lingkupMateri}"
+													class="inline-flex h-5 w-5 items-center justify-center rounded bg-red-600 text-white transition-colors hover:bg-red-700"
+												>
+													<Icon name="close" class="h-3 w-3" />
+												</button>
+											{/if}
+										</div>
+										<span
+											class="max-w-24 truncate text-[11px] font-semibold text-slate-700 dark:text-zinc-200"
+											title="{group.lingkupMateri} · {tpLabel}: {col.deskripsi}"
+										>
+											{tpLabel}{#if col.teknikSingkatan}
+												· {col.teknikSingkatan}{/if}
+										</span>
+									</div>
+								</th>
+							{/each}
+						{/each}
+					</tr>
+				{/if}
 			</thead>
 
 			<tbody>
@@ -1933,14 +2189,14 @@
 							</td>
 
 							<!-- Formatif (F) inputs -->
-							{#if formatifCols.length === 0}
+							{#if orderedFormatifCols.length === 0}
 								<td
 									class="border-r border-b border-slate-200/70 px-2 py-1.5 text-slate-300 dark:border-zinc-800 dark:text-zinc-600"
 								>
 									-
 								</td>
 							{:else}
-								{#each formatifCols as col (col.id)}
+								{#each orderedFormatifCols as col (col.id)}
 									{@const val = r.tp[col.id]}
 									{@const isMod = origRow ? origRow.tp?.[col.id] !== val : false}
 									{@const isInv = isSelInvalid(val)}
@@ -1970,7 +2226,7 @@
 							<td
 								class="border-r border-b border-teal-200/70 bg-teal-50/80 px-2 font-mono text-xs font-bold text-teal-900 tabular-nums dark:border-teal-900/50 dark:bg-teal-950/35 dark:text-teal-200"
 								title={rawNaF != null
-									? `Rata-rata Formatif: ${formatScore(rawNaF)} × ${groupPct(sumatifWeights.lingkup)}% = ${formatScore(naF)}`
+									? `Rata-rata Lingkup Formatif: ${formatScore(rawNaF)} × ${groupPct(sumatifWeights.lingkup)}% = ${formatScore(naF)}`
 									: undefined}
 							>
 								{formatScore(naF)}
@@ -2229,9 +2485,11 @@
 			<div class="mt-3 space-y-3 text-xs">
 				<div class="grid grid-cols-3 gap-2">
 					<div class="rounded-xl bg-slate-50 p-2.5 text-center dark:bg-zinc-800/60">
-						<p class="text-[10px] font-medium text-slate-500 dark:text-zinc-400">Bobot</p>
+						<p class="text-[10px] font-medium text-slate-500 dark:text-zinc-400">
+							{detailModal.jenis === 'formatif' ? 'Bobot Lingkup' : 'Bobot'}
+						</p>
 						<p class="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-zinc-100">
-							{formatBobot(detailModal.bobot)}
+							{formatPercent(detailModal.bobot)}%
 						</p>
 					</div>
 					<div class="rounded-xl bg-slate-50 p-2.5 text-center dark:bg-zinc-800/60">
@@ -2287,6 +2545,19 @@
 						Isi Sekaligus
 					</button>
 				{/if}
+				{#if canManageStructure && detailModal.jenis === 'formatif' && detailModal.lingkupGroup}
+					<button
+						type="button"
+						class="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100 sm:h-9 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
+						onclick={() => {
+							const group = detailModal?.lingkupGroup;
+							detailModal = null;
+							if (group) openBobotLingkupModal(group);
+						}}
+					>
+						Ubah Bobot Lingkup
+					</button>
+				{/if}
 				{#if canManageStructure}
 					<button
 						type="button"
@@ -2334,45 +2605,90 @@
 			</h3>
 
 			<form class="mt-4 space-y-3.5" onsubmit={submitColForm}>
-				<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-					<div class="sm:col-span-2">
+				{#if colFormModal.jenisAsesmen === 'formatif'}
+					<div>
 						<label
 							for="col-lingkup-input"
 							class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
 						>
-							Label Kolom / Lingkup
+							Lingkup Materi
 						</label>
 						<input
 							id="col-lingkup-input"
 							type="text"
 							bind:value={colFormModal.lingkupMateri}
+							list="formatif-lingkup-options"
 							placeholder="Contoh: Fase E / Bab 1"
 							class="h-11 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none sm:h-9 sm:text-xs dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
 						/>
+						{#if formatifLingkupSuggestions.length > 0}
+							<datalist id="formatif-lingkup-options">
+								{#each formatifLingkupSuggestions as suggestion (suggestion)}
+									<option value={suggestion}></option>
+								{/each}
+							</datalist>
+						{/if}
+						<div class="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+							<p class="text-[11px] text-slate-500 dark:text-zinc-400">
+								Bobot diatur per Lingkup Materi (total 100%, sinkron dengan halaman TP & Lingkup
+								Materi).
+							</p>
+							{#if colFormModal.mode === 'edit' && colFormModal.lingkupGroup}
+								<button
+									type="button"
+									class="text-[11px] font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-900 dark:text-blue-300"
+									onclick={() => {
+										const group = colFormModal?.lingkupGroup;
+										colFormModal = null;
+										if (group) openBobotLingkupModal(group);
+									}}
+								>
+									Atur Bobot ({formatPercent(colFormModal.lingkupGroup.bobot)}%)
+								</button>
+							{/if}
+						</div>
 					</div>
-					<div>
-						<label
-							for="col-bobot-input"
-							class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-						>
-							Bobot Kolom
-						</label>
-						<input
-							id="col-bobot-input"
-							type="text"
-							inputmode="decimal"
-							placeholder="1"
-							bind:value={colFormModal.bobot}
-							onfocus={(e) => e.currentTarget.select()}
-							required
-							class="h-11 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-center font-mono text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none sm:h-9 sm:text-xs dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-						/>
+				{:else}
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+						<div class="sm:col-span-2">
+							<label
+								for="col-lingkup-input"
+								class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+							>
+								Label Kolom / Lingkup
+							</label>
+							<input
+								id="col-lingkup-input"
+								type="text"
+								bind:value={colFormModal.lingkupMateri}
+								placeholder="Contoh: Fase E / Bab 1"
+								class="h-11 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none sm:h-9 sm:text-xs dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+							/>
+						</div>
+						<div>
+							<label
+								for="col-bobot-input"
+								class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+							>
+								Bobot Kolom
+							</label>
+							<input
+								id="col-bobot-input"
+								type="text"
+								inputmode="decimal"
+								placeholder="1"
+								bind:value={colFormModal.bobot}
+								onfocus={(e) => e.currentTarget.select()}
+								required
+								class="h-11 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-center font-mono text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none sm:h-9 sm:text-xs dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+							/>
+						</div>
 					</div>
-				</div>
-				<p class="-mt-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
-					Bobot kolom adalah angka pengali untuk rata-rata kelompok ini (mis. 1, 2, atau 25; angka
-					sama berarti rata-rata biasa).
-				</p>
+					<p class="-mt-1.5 text-[11px] text-slate-500 dark:text-zinc-400">
+						Bobot kolom adalah angka pengali untuk rata-rata kelompok ini (mis. 1, 2, atau 25; angka
+						sama berarti rata-rata biasa).
+					</p>
+				{/if}
 
 				{#if teknikList.length > 0}
 					<div>
@@ -2699,6 +3015,132 @@
 			aria-label="Tutup"
 			class="modal-backdrop bg-transparent"
 			onclick={() => (bulkModalCol = null)}
+		></button>
+	</div>
+{/if}
+
+<!-- ==================== MODAL 6: UBAH BOBOT LINGKUP MATERI ==================== -->
+{#if bobotLingkupModal}
+	<div
+		class="modal modal-open modal-bottom bg-slate-950/45 backdrop-blur-[2px] sm:modal-middle"
+		role="dialog"
+		aria-label="Atur bobot lingkup materi"
+	>
+		<div
+			class="modal-box max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200/80 bg-white p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-slate-900 shadow-2xl sm:rounded-2xl sm:p-5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+		>
+			<div class="border-b border-slate-100 pb-3 dark:border-zinc-800">
+				<p class="text-[11px] font-semibold text-blue-600 uppercase dark:text-blue-400">
+					Formatif (F) · {bobotLingkupModal.items.length} Lingkup Materi
+				</p>
+				<h3 class="mt-0.5 text-base font-bold">Bobot Lingkup Materi</h3>
+				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
+					Total bobot seluruh Lingkup Materi harus 100%. Sinkron langsung dengan halaman TP &
+					Lingkup Materi.
+				</p>
+			</div>
+
+			<form
+				class="mt-4 space-y-2.5"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void submitBobotLingkup(false);
+				}}
+			>
+				{#each bobotLingkupModal.items as item, idx (item.key)}
+					<div
+						class="flex items-center justify-between gap-3 rounded-xl border px-3 py-2 {item.key ===
+						bobotLingkupModal.focusedKey
+							? 'border-blue-300 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/30'
+							: 'border-slate-200/80 bg-slate-50/50 dark:border-zinc-800 dark:bg-zinc-800/40'}"
+					>
+						<label for="lingkup-bobot-{idx}" class="min-w-0 flex-1">
+							<span class="block truncate text-xs font-semibold text-slate-800 dark:text-zinc-100">
+								{item.lingkupMateri}
+							</span>
+							<span class="block text-[10px] text-slate-500 dark:text-zinc-400">
+								{item.tpCount} TP
+							</span>
+						</label>
+						<div class="relative flex w-24 shrink-0 items-center">
+							<input
+								id="lingkup-bobot-{idx}"
+								type="text"
+								inputmode="decimal"
+								bind:value={item.bobot}
+								onfocus={(e) => e.currentTarget.select()}
+								disabled={bobotLingkupSaving}
+								required
+								class="h-10 w-full rounded-xl border border-[#7e8b9b] bg-white pr-6 pl-2.5 text-right font-mono text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none sm:h-9 sm:text-xs dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+							/>
+							<span
+								class="pointer-events-none absolute right-2.5 text-xs font-semibold text-slate-400"
+							>
+								%
+							</span>
+						</div>
+					</div>
+				{/each}
+
+				<div
+					class="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-zinc-800/60"
+				>
+					<span class="text-slate-600 dark:text-zinc-300">Total bobot</span>
+					<span
+						class="font-mono font-bold {bobotLingkupValid
+							? 'text-emerald-700 dark:text-emerald-400'
+							: 'text-red-600 dark:text-red-400'}"
+					>
+						{bobotLingkupTotal}%
+					</span>
+				</div>
+
+				<p class="text-[11px] leading-relaxed text-slate-500 dark:text-zinc-400">
+					Nilai Formatif (F) dihitung dari rata-rata TP tiap Lingkup Materi lalu dikalikan bobot
+					masing-masing lingkup.
+				</p>
+
+				<div
+					class="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4 dark:border-zinc-800"
+				>
+					<button
+						type="button"
+						class="inline-flex h-11 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+						onclick={() => (bobotLingkupModal = null)}
+						disabled={bobotLingkupSaving}
+					>
+						Batal
+					</button>
+					<button
+						type="button"
+						class="inline-flex h-11 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-100 sm:ml-auto sm:h-9 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300"
+						onclick={() => void submitBobotLingkup(true)}
+						disabled={bobotLingkupSaving}
+					>
+						Bagi Rata (100%)
+					</button>
+					<button
+						type="submit"
+						class="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
+						disabled={bobotLingkupSaving || !bobotLingkupValid}
+						aria-disabled={bobotLingkupSaving || !bobotLingkupValid}
+					>
+						{#if bobotLingkupSaving}
+							<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+							Menyimpan...
+						{:else}
+							<Icon name="save" class="h-3.5 w-3.5" />
+							Simpan Bobot
+						{/if}
+					</button>
+				</div>
+			</form>
+		</div>
+		<button
+			type="button"
+			aria-label="Tutup"
+			class="modal-backdrop bg-transparent"
+			onclick={() => (bobotLingkupModal = null)}
 		></button>
 	</div>
 {/if}

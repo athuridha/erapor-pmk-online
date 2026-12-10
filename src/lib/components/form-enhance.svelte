@@ -205,6 +205,15 @@
 								persist: true
 							});
 						}
+						const callForm = args.form ?? args.formElement;
+						if (callForm && onfailure) {
+							onfailure({
+								form: callForm,
+								data: {
+									message: actionErrMsg || 'Terjadi kesalahan pada server. Silakan coba lagi.'
+								}
+							});
+						}
 						console.error(message);
 						break;
 					}

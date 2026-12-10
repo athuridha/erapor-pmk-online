@@ -36,6 +36,11 @@
 		return () => observer.disconnect();
 	});
 
+	const showForceSuccess = $derived(
+		wasForcePasswordChange && (passwordChanged || !data.forcePasswordChange)
+	);
+	const showForceWarning = $derived(data.forcePasswordChange && !passwordChanged);
+
 	function handlePasswordSuccess() {
 		passwordChanged = true;
 	}
@@ -62,7 +67,7 @@
 				Akun, integrasi AI, dan sistem sekolah dalam satu tempat.
 			</p>
 			<p class="mt-1 text-xs text-slate-500 dark:text-zinc-400">
-				Versi {data.appVersion ?? '0.0.0'}
+				Versi {data.appVersion ?? '1.0.0'}
 			</p>
 		</div>
 		<div class="flex shrink-0 flex-wrap items-center gap-2">
@@ -85,28 +90,34 @@
 		</div>
 	</header>
 
-	{#if wasForcePasswordChange}
-		{#if passwordChanged}
-			<div
-				class="mt-4 flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200"
-				role="status"
-			>
+	{#if showForceSuccess}
+		<div
+			class="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200"
+			role="status"
+		>
+			<div class="flex items-center gap-2.5">
 				<Icon name="success" class="h-4 w-4 shrink-0" />
 				<span>Kata sandi berhasil diubah. Silakan gunakan aplikasi.</span>
 			</div>
-		{:else}
-			<div
-				id="default-password-warning"
-				class="mt-4 flex scroll-mt-20 items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
-				role="alert"
+			<a
+				href="/"
+				class="inline-flex h-8 items-center rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 dark:bg-emerald-700 dark:hover:bg-emerald-600"
 			>
-				<Icon name="lock" class="h-4 w-4 shrink-0" />
-				<span>
-					Jangan gunakan sandi bawaan! Perbarui kata sandi di bagian
-					<strong>Ganti Kata Sandi</strong> di bawah sebelum menggunakan aplikasi.
-				</span>
-			</div>
-		{/if}
+				Ke Beranda
+			</a>
+		</div>
+	{:else if showForceWarning}
+		<div
+			id="default-password-warning"
+			class="mt-4 flex scroll-mt-20 items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+			role="alert"
+		>
+			<Icon name="lock" class="h-4 w-4 shrink-0" />
+			<span>
+				Jangan gunakan sandi bawaan! Perbarui kata sandi di bagian
+				<strong>Ganti Kata Sandi</strong> di bawah sebelum menggunakan aplikasi.
+			</span>
+		</div>
 	{/if}
 
 	<!-- Navigasi bagian untuk layar kecil -->
@@ -214,7 +225,10 @@
 				</div>
 				<div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
 					<ChangeUsernameCard />
-					<ChangePasswordCard onsuccess={handlePasswordSuccess} />
+					<ChangePasswordCard
+						onsuccess={handlePasswordSuccess}
+						requireCurrentPassword={!showForceWarning}
+					/>
 				</div>
 			</section>
 
@@ -231,7 +245,7 @@
 					<AiKeyCard
 						variant="sekolah"
 						title="Kunci API"
-						description="Integrasi AI sekolah untuk semua fitur Generate (Tujuan Pembelajaran, RPM, lampiran). Hanya admin yang dapat mengubahnya; seluruh pengguna memakai kunci ini. Mendukung Google Gemini langsung (native API) dan semua penyedia yang kompatibel dengan OpenAI chat completions (OpenRouter, DeepSeek, Groq, dsb)."
+						description="Integrasi AI sekolah untuk semua fitur bantuan AI (Tujuan Pembelajaran, RPM & Lampiran, Catatan Wali Kelas, Kegiatan Kokurikuler, Tujuan Ekstrakurikuler, Jurnal Mengajar, Tujuan & Deskripsi PKL, serta Ide Projek P5). Hanya admin yang dapat mengubahnya; seluruh pengguna memakai kunci ini. Mendukung Google Gemini langsung (native API) dan penyedia yang kompatibel dengan OpenAI chat completions (OpenRouter, DeepSeek, Groq, dsb)."
 						idPrefix="gemini"
 						data={data.gemini}
 					/>
@@ -264,7 +278,7 @@
 							Cadangkan, impor, atau reset data aplikasi.
 						</p>
 					</div>
-					<DatabaseCard isCloudD1={data.isCloudD1} />
+					<DatabaseCard isCloudD1={data.isCloudD1} cloudBackup={data.cloudBackup} />
 				</section>
 			{/if}
 		</div>

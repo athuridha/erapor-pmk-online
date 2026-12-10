@@ -30,6 +30,8 @@ function getSigningKey(): string {
 		process.env.PDF_TOKEN_SECRET?.trim() ||
 		env.CLOUDFLARE_API_TOKEN?.trim() ||
 		process.env.CLOUDFLARE_API_TOKEN?.trim() ||
+		env.TURSO_AUTH_TOKEN?.trim() ||
+		process.env.TURSO_AUTH_TOKEN?.trim() ||
 		EPHEMERAL_FALLBACK_KEY
 	);
 }

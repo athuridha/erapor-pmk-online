@@ -5,16 +5,10 @@
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import type { KelompokKelas } from '$lib/tingkat';
-	import {
-		agamaMapelNames,
-		agamaParentName,
-		pksMapelNames,
-		pksParentName,
-		jenisMapel
-	} from '$lib/statics';
+	import { pksMapelNames, pksParentName, jenisMapel } from '$lib/statics';
 
-	const AGAMA_MAPEL_NAME_SET = new Set<string>(agamaMapelNames);
 	const PKS_MAPEL_NAME_SET = new Set<string>(pksMapelNames);
+	const STOPWORDS_KODE = new Set(['dan', 'di', 'ke', 'pada', 'atau', 'untuk', 'budi', 'pekerti']);
 
 	type KelasLite = {
 		id?: number;
@@ -30,6 +24,7 @@
 		kelompokRapor?: string | null;
 		kkm?: number | null;
 		kode?: string | null;
+		urutan?: number | null;
 		kelas?: KelasLite | null;
 	} & Record<string, unknown>;
 
@@ -65,6 +60,8 @@
 					? (data.daftarKelas ?? []).map((kelas) => kelas.id)
 					: []
 	);
+	let showManualKelas = $state(false);
+	let cariKelasModal = $state('');
 
 	const kelasAktifLabel = $derived(
 		kelasAktif
@@ -73,12 +70,10 @@
 				: kelasAktif.nama
 			: 'Belum ada kelas aktif'
 	);
-	const isAgamaGroup = $derived(!!mapel?.nama && AGAMA_MAPEL_NAME_SET.has(mapel.nama));
-	const isAgamaParent = $derived(!!mapel?.nama && mapel.nama === agamaParentName);
 	const isPksGroup = $derived(!!mapel?.nama && PKS_MAPEL_NAME_SET.has(mapel.nama));
 	const isPksParent = $derived(!!mapel?.nama && mapel.nama === pksParentName);
-	const disableNama = $derived(mode === 'edit' && (isAgamaGroup || isPksGroup));
-	const disableJenis = $derived(mode === 'edit' && isAgamaGroup);
+	const disableNama = $derived(mode === 'edit' && isPksGroup);
+	const disableJenis = false;
 	const formAction = $derived(mode === 'edit' ? '?/update' : '?/add');
 	const invalidateTargets = $derived(
 		mode === 'edit'
@@ -93,26 +88,57 @@
 					kkm: mapel.kkm ?? '',
 					jenis: mapel.jenis,
 					kelompok_rapor: mapel.kelompokRapor ?? '',
-					kode: mapel.kode ?? ''
+					kode: mapel.kode ?? '',
+					urutan: mapel.urutan != null ? String(mapel.urutan) : ''
 				}
-			: undefined
+			: {
+					kkm: '75',
+					jenis: 'wajib',
+					urutan: ''
+				}
+	);
+	let localKkm = $state<string>(
+		untrack(() =>
+			data?.mode === 'edit' && data?.mapel?.kkm != null ? String(data.mapel.kkm) : '75'
+		)
+	);
+	let localJenis = $state<string>(
+		untrack(() => {
+			if (data?.mode === 'edit') {
+				const j = data?.mapel?.jenis;
+				return j && j !== 'belum_dipetakan' ? String(j) : '';
+			}
+			return 'wajib';
+		})
 	);
 	let localKelompokRapor = $state<string>(untrack(() => String(mapel?.kelompokRapor ?? '')));
+	let localUrutan = $state<string>(
+		untrack(() =>
+			data?.mode === 'edit' && data?.mapel?.urutan != null ? String(data.mapel.urutan) : ''
+		)
+	);
 	const kelompokPresetOptions = ['Umum', 'Kejuruan', 'Mata Pelajaran Pilihan', 'Muatan Lokal'];
+	const kkmQuickOptions = ['70', '75', '78', '80'];
+
 	function initialKode(): string {
-		if (mode === 'edit' && isAgamaGroup) return 'PAPB';
 		if (mode === 'edit' && isPksGroup) return 'PKS';
 		return mapel?.kode ?? '';
 	}
 	let localKode = $state(initialKode());
+	let formContainerEl = $state<HTMLDivElement | null>(null);
 
-	// Dapatkan jenjang varian dari sekolah (misalnya 'SMK')
+	function syncFormValidity() {
+		queueMicrotask(() => {
+			const form = formContainerEl?.closest('form');
+			form?.dispatchEvent(new Event('change', { bubbles: true }));
+		});
+	}
+
 	const jenjangVariant = $derived.by(() => {
 		const sekolah = page.data.sekolah as { jenjangVariant?: string | null } | null | undefined;
 		return sekolah?.jenjangVariant ?? null;
 	});
 
-	// Fungsi untuk mendapatkan label jenis mapel yang dinamis berdasarkan jenjang
 	function getJenisMapelLabel(jenis: string): string {
 		if (jenis === 'wajib' && jenjangVariant?.toUpperCase() === 'SMK') {
 			return 'Mata Pelajaran Umum';
@@ -120,19 +146,15 @@
 		return jenisMapel[jenis as MataPelajaran['jenis']] ?? jenis;
 	}
 
-	// Derive displayable jenis mapel options
 	const displayJenisMapel = $derived.by(() => {
 		const result: Record<string, string> = {};
 		for (const key of Object.keys(jenisMapel)) {
-			// "belum_dipetakan" hanya untuk hasil tarikan Dapodik — tidak bisa dipilih manual.
 			if (key === 'belum_dipetakan') {
 				continue;
 			}
-			// Sembunyikan opsi "kejuruan" jika bukan SMK
 			if (key === 'kejuruan' && jenjangVariant?.toUpperCase() !== 'SMK') {
 				continue;
 			}
-			// Sembunyikan opsi "pemberdayaan" jika bukan PKBM/SKB
 			if (
 				key === 'pemberdayaan' &&
 				!['PKBM', 'SKB'].includes(jenjangVariant?.toUpperCase() ?? '')
@@ -145,49 +167,51 @@
 	});
 
 	function applyNamaRules(v: string) {
-		if (AGAMA_MAPEL_NAME_SET.has(v)) {
-			localKode = 'PAPB';
-		} else if (PKS_MAPEL_NAME_SET.has(v)) {
+		if (PKS_MAPEL_NAME_SET.has(v)) {
 			localKode = 'PKS';
 		} else if (mode !== 'edit') {
-			if (localKode === 'PAPB' || localKode === 'PKS') localKode = '';
+			if (localKode === 'PKS') localKode = '';
 		}
 	}
 
 	function onNamaInput(e: Event) {
 		applyNamaRules(((e.target as HTMLInputElement)?.value ?? '').trim());
 	}
-	/**
-	 * Ada kelas tujuan? Mode tambah bisa dijalankan dari mode "Semua Kelas"
-	 * (kelasAktif null) asalkan pengguna mencentang kelas di fieldset di atas.
-	 * Sebelumnya KKM/kode & tombol Simpan dikunci oleh `!kelasAktif` sehingga
-	 * form tidak pernah bisa disimpan bila tidak ada kelas aktif.
-	 */
+
+	function suggestKodeDariNama(nama: string): string {
+		const clean = nama.replace(/\(.*?\)/g, ' ').trim();
+		if (!clean) return '';
+		if (PKS_MAPEL_NAME_SET.has(clean)) return 'PKS';
+		const words = clean
+			.split(/\s+/)
+			.map((w) => w.replace(/[^a-zA-Z0-9]/g, ''))
+			.filter((w) => w.length > 0 && !STOPWORDS_KODE.has(w.toLowerCase()));
+		if (words.length === 0) return '';
+		if (words.length === 1) {
+			return words[0].slice(0, 4).toUpperCase();
+		}
+		return words
+			.map((w) => w[0])
+			.join('')
+			.slice(0, 5)
+			.toUpperCase();
+	}
+
 	const adaKelasTujuan = $derived(
 		mode === 'edit' ? Boolean(kelasAktif?.id) : terpilihKelasIds.length > 0
 	);
 	const heading = $derived(mode === 'edit' ? 'Edit Mata Pelajaran' : 'Tambah Mata Pelajaran');
-	const namaPlaceholder = $derived(
-		mode === 'edit' && isAgamaParent
-			? 'Pendidikan Agama dan Budi Pekerti'
-			: 'Contoh: Ilmu Pengetahuan Alam dan Sosial'
-	);
-	// Ada referensi Dapodik di DB (hasil Sinkronisasi) → mode tambah memakai select.
+	const namaPlaceholder = 'Contoh: Ilmu Pengetahuan Alam dan Sosial';
 	const dapodikMapelOptions = $derived(data.dapodikMapelList ?? []);
 	const pakaiSelectDapodik = $derived(dapodikMapelOptions.length > 0);
-	// Kandidat pembelajaran induk (terdaftar di Dapodik) untuk Sub Pembelajaran.
 	const indukList = $derived(data.indukList ?? []);
-	// Combobox pencarian nama mapel (input + dropdown hasil filter).
-	// Combobox pencarian nama mapel (input + dropdown hasil filter).
-	// Mode edit diseed dengan nama mapel saat ini agar combobox konsisten
-	// dengan mode tambah (keduanya memakai daftar Dapodik). Seed sekali saat
-	// mount — modal di-{#key} per data sehingga aman.
+
 	// svelte-ignore state_referenced_locally
 	let namaQuery = $state(data?.mode === 'add' ? '' : (data?.mapel?.nama ?? ''));
 	let daftarNamaTerbuka = $state(false);
 	let indeksSorot = $state(-1);
+
 	function normNamaMapel(nama: string): string {
-		// Harus sinkron dengan normMapelName ($lib/server/dapodik).
 		return nama
 			.toLowerCase()
 			.replace(/\(.*?\)/g, '')
@@ -196,46 +220,45 @@
 			.trim();
 	}
 	const indukTerdaftarSet = $derived(new Set(indukList.map((i) => normNamaMapel(i.nama))));
-	// Nama efektif: hasil combobox (add & edit dengan data Dapodik), nama mapel
-	// pada edit tanpa data Dapodik.
 	const namaEfektif = $derived(
 		pakaiSelectDapodik || mode === 'add' ? namaQuery.trim() : (mapel?.nama ?? '')
 	);
-	// Logika konsisten tambah & edit: nama tidak terdaftar sebagai pembelajaran
-	// Dapodik → wajib pilih Mata Pelajaran Induk (Sub Pembelajaran).
-	// Untuk varian agama pada mode edit, selalu tampilkan induk agar user bisa
-	// mengatur sub-pembelajaran meskipun nama terdaftar di Dapodik.
+	const saranKode = $derived(suggestKodeDariNama(namaEfektif));
+
 	const tampilkanInduk = $derived(
-		indukList.length > 0 &&
-			namaEfektif !== '' &&
-			(mode === 'edit' && isAgamaGroup ? true : !indukTerdaftarSet.has(normNamaMapel(namaEfektif)))
+		indukList.length > 0 && namaEfektif !== '' && !indukTerdaftarSet.has(normNamaMapel(namaEfektif))
 	);
 	const MAX_OPSI_TAMPIL = 80;
-	// Semua varian mapel agama (termasuk Kepercayaan) sudah dibuat otomatis oleh
-	// ensureAgamaMapelForClasses — larang tambah manual via select Dapodik.
-	// Cakup nama resmi ber-"Budi Pekerti" maupun versi Dapodik tanpa "Budi Pekerti"
-	// (mis. "Pendidikan Agama", "Pendidikan Agama Kristen").
-	const RE_MAPEL_AGAMA = /^pendidikan (agama|kepercayaan)/i;
-	const agamaDapodikBlocked = $derived(
-		pakaiSelectDapodik && mode === 'add' && RE_MAPEL_AGAMA.test(namaQuery.trim())
-	);
-	// PAPB & varian agama wajib sama dengan Dapodik → input "Nama Mata Pelajaran Lokal"
-	// disembunyikan; input itu sendiri juga hanya tampil bila DB punya data Dapodik.
-	const tampilNamaLokal = $derived(
-		!AGAMA_MAPEL_NAME_SET.has(namaEfektif) &&
-			!RE_MAPEL_AGAMA.test(namaEfektif) &&
-			(dapodikMapelOptions.length > 0 || !!mapel?.namaLokal)
-	);
+	const tampilNamaLokal = $derived(dapodikMapelOptions.length > 0 || !!mapel?.namaLokal);
 	const namaTersaring = $derived.by(() => {
 		const q = namaQuery.trim().toLowerCase();
 		if (!q) return dapodikMapelOptions;
 		return dapodikMapelOptions.filter((o) => o.nama.toLowerCase().includes(q));
 	});
+
+	const daftarKelasModalTersaring = $derived.by(() => {
+		const q = cariKelasModal.trim().toLowerCase();
+		if (!q) return daftarKelas;
+		return daftarKelas.filter((k) => k.nama.toLowerCase().includes(q));
+	});
+
+	const ringkasanKelasTujuan = $derived.by(() => {
+		if (terpilihKelasIds.length === 0) return 'Belum ada kelas dipilih';
+		if (daftarKelas.length > 0 && terpilihKelasIds.length === daftarKelas.length) {
+			return `Semua kelas aktif (${daftarKelas.length} kelas)`;
+		}
+		const idSet = new Set(terpilihKelasIds);
+		const names = daftarKelas.filter((k) => idSet.has(k.id)).map((k) => k.nama);
+		if (names.length <= 4) return names.join(', ');
+		return `${names.slice(0, 3).join(', ')} dan ${names.length - 3} kelas lainnya`;
+	});
+
 	function pilihNama(nama: string) {
 		namaQuery = nama;
 		daftarNamaTerbuka = false;
 		indeksSorot = -1;
 		applyNamaRules(nama);
+		syncFormValidity();
 	}
 	function sorotGeser(delta: number) {
 		const total = Math.min(namaTersaring.length, MAX_OPSI_TAMPIL);
@@ -281,156 +304,7 @@
 		>
 			{heading}
 		</h2>
-		<div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-1 pt-1">
-			{#if mode === 'add'}
-				<div
-					class="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-900/60"
-				>
-					<div
-						class="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-zinc-800"
-					>
-						<label
-							class="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 dark:text-zinc-200"
-						>
-							<input
-								type="checkbox"
-								name="semuaKelas"
-								value="1"
-								class="checkbox checkbox-xs"
-								checked={daftarKelas.length > 0 && terpilihKelasIds.length === daftarKelas.length}
-								onchange={(e) => {
-									if ((e.currentTarget as HTMLInputElement).checked) {
-										terpilihKelasIds = daftarKelas.map((k) => k.id);
-									} else {
-										terpilihKelasIds = [];
-									}
-								}}
-							/>
-							<span>Pilih Semua Kelas ({daftarKelas.length} kelas)</span>
-						</label>
-						<div class="flex items-center gap-2">
-							<button
-								type="button"
-								class="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
-								onclick={() => (terpilihKelasIds = daftarKelas.map((k) => k.id))}
-							>
-								Pilih Semua
-							</button>
-							<span class="text-slate-300 dark:text-zinc-600">&middot;</span>
-							<button
-								type="button"
-								class="text-xs font-semibold text-red-700 hover:underline dark:text-red-400"
-								onclick={() => (terpilihKelasIds = [])}
-							>
-								Kosongkan
-							</button>
-						</div>
-					</div>
-
-					<!-- Pilih Cepat per Kelompok Tingkat & Jurusan -->
-					{#if kelompokList.length > 0}
-						<div class="mb-2 flex flex-wrap items-center gap-1.5">
-							<span class="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-								Kelompok:
-							</span>
-							{#each kelompokList as grp (grp.key)}
-								{@const isGrpActive =
-									grp.kelasIds.length > 0 &&
-									grp.kelasIds.every((id) => terpilihKelasIds.includes(id))}
-								<button
-									type="button"
-									title={grp.jurusanNama ?? undefined}
-									class="rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors {isGrpActive
-										? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
-										: 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
-									onclick={() => (terpilihKelasIds = [...grp.kelasIds])}
-								>
-									{grp.tingkatLabel}
-									{grp.jurusan ?? 'Umum'} ({grp.kelasIds.length})
-								</button>
-							{/each}
-						</div>
-					{/if}
-
-					<!-- Daftar Kelas Selalu Ditampilkan -->
-					<div
-						class="grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-3 dark:border-zinc-800 dark:bg-zinc-900"
-					>
-						{#each daftarKelas as k (k.id)}
-							<label
-								class="flex cursor-pointer items-center gap-1.5 rounded-md p-1 text-xs text-slate-700 hover:bg-slate-50 dark:text-zinc-300 dark:hover:bg-zinc-800"
-							>
-								<input
-									type="checkbox"
-									name="kelasIds"
-									value={k.id}
-									class="checkbox checkbox-xs"
-									checked={terpilihKelasIds.includes(k.id)}
-									onchange={(e) => {
-										const checked = (e.currentTarget as HTMLInputElement).checked;
-										if (checked) {
-											terpilihKelasIds = [...terpilihKelasIds, k.id];
-										} else {
-											terpilihKelasIds = terpilihKelasIds.filter((id) => id !== k.id);
-										}
-									}}
-								/>
-								<span class="truncate">{k.nama}</span>
-							</label>
-						{/each}
-					</div>
-					<div
-						class="mt-2 flex items-center justify-between text-xs text-slate-600 dark:text-zinc-400"
-					>
-						<span
-							>Terpilih: <strong class="text-slate-900 dark:text-zinc-100"
-								>{terpilihKelasIds.length}</strong
-							>
-							dari {daftarKelas.length} kelas</span
-						>
-						{#if daftarKelas.length > 0 && terpilihKelasIds.length === daftarKelas.length}
-							<span
-								class="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
-								>Semua Kelas Terpilih</span
-							>
-						{:else if terpilihKelasIds.length === 0}
-							<span
-								class="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-800 dark:bg-red-950/70 dark:text-red-300"
-								>Wajib pilih minimal 1 kelas</span
-							>
-						{/if}
-					</div>
-				</div>
-			{:else if selectedGroup && selectedGroup.kelasIds.length > 1}
-				<div
-					class="rounded-xl border border-slate-200 bg-slate-50/75 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/60"
-				>
-					<p class="font-medium text-slate-700 dark:text-zinc-300">
-						Kelompok: <strong class="text-slate-900 dark:text-zinc-100"
-							>{selectedGroup.label}</strong
-						>
-						<span class="text-slate-500 dark:text-zinc-400">
-							({selectedGroup.kelasNames.join(', ')})
-						</span>
-					</p>
-					<label
-						class="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-zinc-300"
-					>
-						<input type="hidden" name="groupKey" value={selectedGroup.key} />
-						<input
-							type="checkbox"
-							name="applyToGroup"
-							value="1"
-							class="checkbox checkbox-xs"
-							bind:checked={applyToGroup}
-						/>
-						<span>Terapkan perubahan ke seluruh kelas paralel pada kelompok ini</span>
-					</label>
-				</div>
-			{:else}
-				<p class="text-xs text-slate-600 dark:text-zinc-400">Kelas aktif: {kelasAktifLabel}</p>
-			{/if}
-
+		<div bind:this={formContainerEl} class="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-1 pt-1">
 			{#if mode === 'edit'}
 				<input name="id" value={mapel?.id ?? ''} hidden />
 			{/if}
@@ -440,6 +314,7 @@
 			{#if mode === 'edit' && disableJenis}
 				<input name="jenis" value={mapel?.jenis ?? ''} hidden />
 			{/if}
+
 			<div class="flex flex-col gap-1.5">
 				<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
 					>Nama Mata Pelajaran</span
@@ -449,7 +324,7 @@
 						<input
 							type="text"
 							class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
-							placeholder="Pilih Mata Pelajaran"
+							placeholder="Ketik untuk mencari nama mata pelajaran..."
 							name="nama"
 							required={!disableNama}
 							disabled={disableNama}
@@ -500,13 +375,24 @@
 									</li>
 								{/each}
 								{#if namaTersaring.length > MAX_OPSI_TAMPIL}
-									<li class="px-2.5 py-1 text-xs text-slate-500 dark:text-zinc-400">
+									<li class="px-2.5 py-1 text-xs text-slate-600 dark:text-zinc-400">
 										{namaTersaring.length - MAX_OPSI_TAMPIL} lainnya. Ketik untuk mempersempit.
 									</li>
 								{/if}
 							</ul>
 						{/if}
 					</div>
+				{:else if mode === 'add'}
+					<input
+						type="text"
+						class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
+						placeholder={namaPlaceholder}
+						name="nama"
+						required={!disableNama}
+						disabled={disableNama}
+						bind:value={namaQuery}
+						oninput={onNamaInput}
+					/>
 				{:else}
 					<input
 						type="text"
@@ -519,54 +405,40 @@
 						oninput={onNamaInput}
 					/>
 				{/if}
-				<p class="text-xs text-slate-500 dark:text-zinc-400">
+				<p class="text-xs text-slate-600 dark:text-zinc-400">
 					{#if pakaiSelectDapodik}
-						Ketik untuk mencari, lalu pilih dari daftar. Nama mata pelajaran jangan disingkat!
+						Ketik untuk mencari dari daftar Dapodik atau isi nama lengkap tanpa disingkat.
 					{:else}
-						Nama mata pelajaran jangan disingkat!
+						Tulis nama lengkap mata pelajaran tanpa disingkat.
 					{/if}
 				</p>
-				{#if agamaDapodikBlocked}
-					<div
-						class="mt-1 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
-						role="alert"
-					>
-						<Icon name="alert" class="h-4 w-4 shrink-0" />
-						<span
-							>Tidak dapat menambahkan mapel agama karena termasuk ke dalam PAPB dan sub mapel yang
-							sudah ada secara otomatis di tabel</span
-						>
-					</div>
-				{/if}
 			</div>
+
 			{#if tampilNamaLokal}
 				<label class="flex flex-col gap-1.5">
 					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-						>Nama Mata Pelajaran Lokal</span
+						>Nama Tampilan / Lokal (Opsional)</span
 					>
 					<input
 						type="text"
 						class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
-						placeholder="Kosongkan bila sama dengan Dapodik"
+						placeholder="Kosongkan bila sama dengan Nama Mata Pelajaran"
 						name="nama_lokal"
 						maxlength="100"
 						disabled={!adaKelasTujuan}
 					/>
-					<span class="text-xs text-slate-500 dark:text-zinc-400">
-						Nama lokal mata pelajaran di Dapodik (opsional). Kosongkan bila sama dengan Nama Mata
-						Pelajaran.
-					</span>
 				</label>
 			{/if}
+
 			{#if tampilkanInduk}
 				<label class="flex flex-col gap-1.5">
 					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-						>Mata Pelajaran Induk</span
+						>Mata Pelajaran Induk (Dapodik)</span
 					>
 					<div class="relative flex items-center">
 						<select
 							name="induk_pembelajaran_id"
-							required={!isAgamaGroup && !isPksGroup}
+							required={!isPksGroup}
 							class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
 						>
 							<option disabled selected={mode === 'add' || !mapel?.dapodikIndukPembelajaranId}>
@@ -589,71 +461,133 @@
 							<Icon name="down" class="h-3.5 w-3.5" />
 						</span>
 					</div>
-					<span class="text-xs text-slate-500 dark:text-zinc-400">
-						{#if mode === 'edit' && isAgamaGroup}
-							Jika salah satu varian agama sudah terdaftar di Dapodik, ia akan menjadi mapel induk.
-							Varian tanpa padanan Dapodik akan dikirim sebagai Sub Pembelajaran. Pilihan berlaku
-							untuk semua varian agama di kelas ini.
-						{:else}
-							"{namaEfektif}" belum terdaftar sebagai pembelajaran Dapodik, akan dikirim sebagai Sub
-							Pembelajaran dari mata pelajaran induk yang dipilih.
-						{/if}
+					<span class="text-xs text-slate-600 dark:text-zinc-400">
+						"{namaEfektif}" belum terdaftar di Dapodik dan akan ditautkan ke mapel induk terpilih.
 					</span>
 				</label>
 			{/if}
+
+			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+				<div class="flex flex-col gap-1.5">
+					<label class="flex flex-col gap-1.5">
+						<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">KKM / KKTP</span>
+						<input
+							type="number"
+							class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
+							placeholder="Contoh: 75"
+							name="kkm"
+							required
+							bind:value={localKkm}
+							disabled={!adaKelasTujuan}
+							min="0"
+						/>
+					</label>
+					{#if adaKelasTujuan}
+						<div class="flex flex-wrap items-center gap-1">
+							<span class="text-[11px] text-slate-600 dark:text-zinc-400">Cepat:</span>
+							{#each kkmQuickOptions as presetKkm (presetKkm)}
+								<button
+									type="button"
+									class="cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors {localKkm ===
+									presetKkm
+										? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-blue-400 dark:bg-blue-950/50 dark:text-blue-200'
+										: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'}"
+									onclick={() => {
+										localKkm = presetKkm;
+										syncFormValidity();
+									}}
+								>
+									{presetKkm}
+								</button>
+							{/each}
+						</div>
+					{/if}
+				</div>
+
+				<div class="flex flex-col gap-1.5">
+					<label class="flex flex-col gap-1.5">
+						<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+							>Singkatan / Kode (Opsional)</span
+						>
+						<input
+							type="text"
+							class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
+							placeholder="Contoh: MTK, BIN, IPAS"
+							name="kode"
+							bind:value={localKode}
+							disabled={isPksGroup ? true : !adaKelasTujuan}
+						/>
+					</label>
+					{#if !isPksGroup && adaKelasTujuan && saranKode && localKode.trim() !== saranKode}
+						<div class="flex items-center gap-1.5">
+							<button
+								type="button"
+								class="cursor-pointer rounded-lg border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
+								onclick={() => {
+									localKode = saranKode;
+									syncFormValidity();
+								}}
+							>
+								Pakai saran: {saranKode}
+							</button>
+						</div>
+					{:else}
+						<span class="text-[11px] text-slate-600 dark:text-zinc-400"
+							>Dipakai pada kolom jadwal &amp; daftar ringkas.</span
+						>
+					{/if}
+				</div>
+			</div>
+
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 				<label class="flex flex-col gap-1.5">
-					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">KKM</span>
+					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+						>Jenis Mata Pelajaran</span
+					>
+					<div class="relative flex items-center">
+						<select
+							class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
+							name="jenis"
+							required={!disableJenis}
+							disabled={disableJenis}
+							bind:value={localJenis}
+						>
+							{#if !localJenis}
+								<option value="" disabled>Pilih Jenis Mata Pelajaran</option>
+							{/if}
+							{#each Object.entries(displayJenisMapel) as [value, label] (value)}
+								<option {value}>{label}</option>
+							{/each}
+						</select>
+						<span
+							aria-hidden="true"
+							class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+						>
+							<Icon name="down" class="h-3.5 w-3.5" />
+						</span>
+					</div>
+				</label>
+
+				<label class="flex flex-col gap-1.5">
+					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+						>Nomor Urut (Opsional)</span
+					>
 					<input
 						type="number"
-						class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
-						placeholder="Contoh: 76"
-						name="kkm"
-						required
+						name="urutan"
+						min="1"
+						step="1"
+						bind:value={localUrutan}
 						disabled={!adaKelasTujuan}
-						min="0"
+						placeholder="Otomatis di urutan terakhir"
+						class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
 					/>
-				</label>
-				<label class="flex flex-col gap-1.5">
-					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Singkatan/kode</span
-					>
-					<input
-						type="text"
-						class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
-						placeholder="Contoh: PAPB"
-						name="kode"
-						bind:value={localKode}
-						disabled={isAgamaGroup || isPksGroup ? true : !adaKelasTujuan}
-					/>
-					<span class="text-xs text-slate-500 dark:text-zinc-400"
-						>Singkatan/kode singkat untuk mata pelajaran (opsional).</span
-					>
+					<span class="text-[11px] text-slate-600 dark:text-zinc-400">
+						Mengisi nomor urut akan menggeser posisi mapel lain tanpa menghapusnya.
+					</span>
 				</label>
 			</div>
-			<label class="flex flex-col gap-1.5">
-				<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-					>Jenis Mata Pelajaran</span
-				>
-				<div class="relative flex items-center">
-					<select
-						class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
-						name="jenis"
-						required={!disableJenis}
-						disabled={disableJenis}
-					>
-						<option disabled selected>Pilih Jenis Mata Pelajaran</option>
-						{#each Object.entries(displayJenisMapel) as [value, label] (value)}
-							<option {value}>{label}</option>
-						{/each}
-					</select>
-					<span
-						aria-hidden="true"
-						class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-					>
-						<Icon name="down" class="h-3.5 w-3.5" />
-					</span>
-				</div>
-			</label>
+
 			<div class="flex flex-col gap-1.5">
 				<label class="flex flex-col gap-1.5">
 					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
@@ -669,16 +603,19 @@
 					/>
 				</label>
 				<div class="flex flex-wrap items-center gap-1.5">
-					<span class="text-[11px] text-slate-500 dark:text-zinc-400">Pilih cepat:</span>
+					<span class="text-[11px] text-slate-600 dark:text-zinc-400">Pilih cepat:</span>
 					{#each kelompokPresetOptions as preset (preset)}
 						<button
 							type="button"
-							class="rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors {localKelompokRapor
+							class="cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors {localKelompokRapor
 								.trim()
 								.toLowerCase() === preset.toLowerCase()
-								? 'border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-950/50 dark:text-blue-300'
+								? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-blue-400 dark:bg-blue-950/50 dark:text-blue-200'
 								: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
-							onclick={() => (localKelompokRapor = preset)}
+							onclick={() => {
+								localKelompokRapor = preset;
+								syncFormValidity();
+							}}
 						>
 							{preset}
 						</button>
@@ -686,20 +623,214 @@
 					{#if localKelompokRapor.trim()}
 						<button
 							type="button"
-							class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-zinc-400 dark:hover:bg-zinc-800"
-							onclick={() => (localKelompokRapor = '')}
+							class="cursor-pointer rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800"
+							onclick={() => {
+								localKelompokRapor = '';
+								syncFormValidity();
+							}}
 						>
 							Reset (Ikuti Jenis)
 						</button>
 					{/if}
 				</div>
 			</div>
-			{#if mode === 'edit' && isAgamaParent}
-				<p class="text-xs text-slate-600 dark:text-zinc-400">
-					Perubahan KKM akan diterapkan ke semua varian mata pelajaran Pendidikan Agama dan Budi
-					Pekerti.
-				</p>
+
+			{#if mode === 'add'}
+				<div
+					class="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-900/60"
+				>
+					{#each terpilihKelasIds as kid (kid)}
+						<input type="hidden" name="kelasIds" value={kid} />
+					{/each}
+
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span class="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+							Terapkan ke Kelas
+						</span>
+						<span
+							class="rounded-md px-2 py-0.5 text-[11px] font-semibold {terpilihKelasIds.length === 0
+								? 'bg-red-100 text-red-900 dark:bg-red-950/70 dark:text-red-300'
+								: 'bg-blue-50 text-blue-900 dark:bg-blue-950/60 dark:text-blue-200'}"
+						>
+							{terpilihKelasIds.length} dari {daftarKelas.length} kelas
+						</span>
+					</div>
+
+					<div class="flex flex-wrap items-center gap-1.5">
+						{#if kelasAktif?.id}
+							{@const onlyThis =
+								terpilihKelasIds.length === 1 && terpilihKelasIds[0] === kelasAktif.id}
+							<button
+								type="button"
+								class="inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {onlyThis
+									? 'border-blue-600 bg-blue-600 text-white'
+									: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+								onclick={() => {
+									if (kelasAktif?.id) terpilihKelasIds = [kelasAktif.id];
+									syncFormValidity();
+								}}
+							>
+								Kelas {kelasAktif.nama} saja
+							</button>
+						{/if}
+
+						{#if selectedGroup && selectedGroup.kelasIds.length > 1}
+							{@const exactGroup =
+								terpilihKelasIds.length === selectedGroup.kelasIds.length &&
+								selectedGroup.kelasIds.every((id) => terpilihKelasIds.includes(id))}
+							<button
+								type="button"
+								class="inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {exactGroup
+									? 'border-blue-600 bg-blue-600 text-white'
+									: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+								onclick={() => {
+									terpilihKelasIds = [...selectedGroup.kelasIds];
+									syncFormValidity();
+								}}
+							>
+								Kelompok {selectedGroup.label} ({selectedGroup.kelasIds.length})
+							</button>
+						{/if}
+
+						{#if daftarKelas.length > 1}
+							{@const allSelected = terpilihKelasIds.length === daftarKelas.length}
+							<button
+								type="button"
+								class="inline-flex h-8 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {allSelected
+									? 'border-blue-600 bg-blue-600 text-white'
+									: 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+								onclick={() => {
+									terpilihKelasIds = daftarKelas.map((k) => k.id);
+									syncFormValidity();
+								}}
+							>
+								Semua Kelas ({daftarKelas.length})
+							</button>
+
+							<button
+								type="button"
+								class="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+								onclick={() => (showManualKelas = !showManualKelas)}
+							>
+								<span>{showManualKelas ? 'Tutup Pilih Manual' : 'Pilih Kelas Manual'}</span>
+								<Icon
+									name="down"
+									class="h-3.5 w-3.5 transition-transform {showManualKelas ? 'rotate-180' : ''}"
+								/>
+							</button>
+						{/if}
+					</div>
+
+					<p class="text-[11px] text-slate-600 dark:text-zinc-400">
+						{ringkasanKelasTujuan}
+					</p>
+
+					{#if showManualKelas}
+						<div class="space-y-2 border-t border-slate-200 pt-2 dark:border-zinc-800">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<input
+									type="search"
+									bind:value={cariKelasModal}
+									placeholder="Cari nama kelas..."
+									class="h-8 w-full max-w-xs rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
+								/>
+								<button
+									type="button"
+									class="cursor-pointer text-xs font-semibold text-red-700 hover:underline dark:text-red-400"
+									onclick={() => {
+										terpilihKelasIds = [];
+										syncFormValidity();
+									}}
+								>
+									Kosongkan
+								</button>
+							</div>
+
+							{#if kelompokList.length > 0}
+								<div class="flex flex-wrap items-center gap-1.5">
+									<span class="text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+										Kelompok:
+									</span>
+									{#each kelompokList as grp (grp.key)}
+										{@const isGrpActive =
+											grp.kelasIds.length > 0 &&
+											grp.kelasIds.every((id) => terpilihKelasIds.includes(id))}
+										<button
+											type="button"
+											title={grp.jurusanNama ?? undefined}
+											class="cursor-pointer rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors {isGrpActive
+												? 'border-blue-600 bg-blue-50 text-blue-800 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200'
+												: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'}"
+											onclick={() => {
+												terpilihKelasIds = [...grp.kelasIds];
+												syncFormValidity();
+											}}
+										>
+											{grp.tingkatLabel}
+											{grp.jurusan ?? 'Umum'} ({grp.kelasIds.length})
+										</button>
+									{/each}
+								</div>
+							{/if}
+
+							<div
+								class="grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 sm:grid-cols-3 dark:border-zinc-800 dark:bg-zinc-900"
+							>
+								{#each daftarKelasModalTersaring as k (k.id)}
+									<label
+										class="flex cursor-pointer items-center gap-1.5 rounded-md p-1 text-xs text-slate-700 hover:bg-slate-50 dark:text-zinc-300 dark:hover:bg-zinc-800"
+									>
+										<input
+											type="checkbox"
+											class="checkbox checkbox-xs"
+											checked={terpilihKelasIds.includes(k.id)}
+											onchange={(e) => {
+												const checked = (e.currentTarget as HTMLInputElement).checked;
+												if (checked) {
+													terpilihKelasIds = [...new Set([...terpilihKelasIds, k.id])];
+												} else {
+													terpilihKelasIds = terpilihKelasIds.filter((id) => id !== k.id);
+												}
+												syncFormValidity();
+											}}
+										/>
+										<span class="truncate">{k.nama}</span>
+									</label>
+								{/each}
+							</div>
+						</div>
+					{/if}
+				</div>
+			{:else if selectedGroup && selectedGroup.kelasIds.length > 1}
+				<div
+					class="rounded-xl border border-slate-200 bg-slate-50/75 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/60"
+				>
+					<p class="font-medium text-slate-700 dark:text-zinc-300">
+						Kelompok: <strong class="text-slate-900 dark:text-zinc-100"
+							>{selectedGroup.label}</strong
+						>
+						<span class="text-slate-600 dark:text-zinc-400">
+							({selectedGroup.kelasNames.join(', ')})
+						</span>
+					</p>
+					<label
+						class="mt-2 flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-zinc-300"
+					>
+						<input type="hidden" name="groupKey" value={selectedGroup.key} />
+						<input
+							type="checkbox"
+							name="applyToGroup"
+							value="1"
+							class="checkbox checkbox-xs"
+							bind:checked={applyToGroup}
+						/>
+						<span>Terapkan perubahan ke seluruh kelas paralel pada kelompok ini</span>
+					</label>
+				</div>
+			{:else}
+				<p class="text-xs text-slate-600 dark:text-zinc-400">Kelas aktif: {kelasAktifLabel}</p>
 			{/if}
+
 			{#if mode === 'edit' && isPksParent}
 				<p class="text-xs text-slate-600 dark:text-zinc-400">
 					Perubahan KKM dan jenis akan diterapkan ke semua varian mata pelajaran Pendalaman Kitab
@@ -710,7 +841,7 @@
 		<div class="modal-action mt-4 border-t border-slate-200 pt-3 dark:border-zinc-800">
 			<button
 				type="button"
-				class="mr-auto inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+				class="mr-auto inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
 				onclick={() => history.back()}
 			>
 				<Icon name="close-sm" class="h-3.5 w-3.5" />
@@ -718,11 +849,8 @@
 			</button>
 			<button
 				type="submit"
-				class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-				disabled={submitting ||
-					(invalid && !isAgamaParent && !isPksParent) ||
-					!adaKelasTujuan ||
-					agamaDapodikBlocked}
+				class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+				disabled={submitting || (invalid && !isPksParent) || !adaKelasTujuan}
 			>
 				{#if submitting}
 					<span class="loading loading-spinner loading-sm"></span>

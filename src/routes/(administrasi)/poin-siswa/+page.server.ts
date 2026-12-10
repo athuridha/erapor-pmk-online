@@ -1,5 +1,12 @@
 import db from '$lib/server/db';
-import { tableKelas, tableMurid, tablePegawai, tablePoinPelanggaran, tablePoinSiswa } from '$lib/server/db/schema';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import {
+	tableKelas,
+	tableMurid,
+	tablePegawai,
+	tablePoinPelanggaran,
+	tablePoinSiswa
+} from '$lib/server/db/schema';
 import { insertInChunks, queryInChunks } from '$lib/server/db/chunk';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
@@ -42,10 +49,23 @@ function isDuplicateNamaError(error: unknown) {
 	);
 }
 
-/** Murid scope: kelas aktif bila ada, semua kelas sekolah bila mode admin (kelasAktif null). */
-function muridScope(sekolahId: number, kelasAktifId: number | null) {
-	return kelasAktifId
-		? and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasAktifId))
+/** Murid scope: kelas aktif bila ada, semua kelas semester aktif bila mode admin (kelasAktif null). */
+function muridScope(
+	sekolahId: number,
+	kelasAktifId: number | null,
+	activeSemesterId: number | null
+) {
+	if (kelasAktifId) {
+		return activeSemesterId
+			? and(
+					eq(tableMurid.sekolahId, sekolahId),
+					eq(tableMurid.semesterId, activeSemesterId),
+					eq(tableMurid.kelasId, kelasAktifId)
+				)
+			: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasAktifId));
+	}
+	return activeSemesterId
+		? and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.semesterId, activeSemesterId))
 		: eq(tableMurid.sekolahId, sekolahId);
 }
 
@@ -72,7 +92,11 @@ async function ambilPelanggaran(sekolahId: number): Promise<PelanggaranRow[]> {
 	}));
 }
 
-async function ambilRekap(sekolahId: number, kelasAktifId: number | null): Promise<MuridRekap[]> {
+async function ambilRekap(
+	sekolahId: number,
+	kelasAktifId: number | null,
+	activeSemesterId: number | null
+): Promise<MuridRekap[]> {
 	const rows = await db
 		.select({
 			id: tableMurid.id,
@@ -89,7 +113,7 @@ async function ambilRekap(sekolahId: number, kelasAktifId: number | null): Promi
 			and(eq(tablePoinSiswa.muridId, tableMurid.id), eq(tablePoinSiswa.sekolahId, sekolahId))
 		)
 		.leftJoin(tablePoinPelanggaran, eq(tablePoinSiswa.pelanggaranId, tablePoinPelanggaran.id))
-		.where(muridScope(sekolahId, kelasAktifId))
+		.where(muridScope(sekolahId, kelasAktifId, activeSemesterId))
 		.groupBy(tableMurid.id, tableMurid.nama, tableMurid.nisn, tableKelas.nama)
 		.orderBy(asc(tableMurid.nama));
 
@@ -103,10 +127,16 @@ async function ambilRekap(sekolahId: number, kelasAktifId: number | null): Promi
 	}));
 }
 
-async function ambilRiwayat(sekolahId: number, kelasAktifId: number | null): Promise<RiwayatRow[]> {
-	const filter = kelasAktifId
-		? and(eq(tablePoinSiswa.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasAktifId))
-		: eq(tablePoinSiswa.sekolahId, sekolahId);
+async function ambilRiwayat(
+	sekolahId: number,
+	kelasAktifId: number | null,
+	activeSemesterId: number | null
+): Promise<RiwayatRow[]> {
+	const filter = and(
+		eq(tablePoinSiswa.sekolahId, sekolahId),
+		activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+		kelasAktifId ? eq(tableMurid.kelasId, kelasAktifId) : undefined
+	);
 
 	const rows = await db
 		.select({
@@ -151,10 +181,12 @@ export async function load({ locals, depends, parent }) {
 	}
 
 	const kelasAktifId = kelasAktif?.id ?? null;
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
 	const [daftarPelanggaran, rekap, riwayat] = await Promise.all([
 		ambilPelanggaran(sekolahId),
-		ambilRekap(sekolahId, kelasAktifId),
-		ambilRiwayat(sekolahId, kelasAktifId)
+		ambilRekap(sekolahId, kelasAktifId, activeSemesterId),
+		ambilRiwayat(sekolahId, kelasAktifId, activeSemesterId)
 	]);
 
 	return {
@@ -267,9 +299,18 @@ export const actions = {
 			return fail(400, { fail: 'Pilih pelanggaran terlebih dahulu' });
 		}
 
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
+
 		const murid = await db.query.tableMurid.findFirst({
 			columns: { id: true },
-			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+			where: activeSemesterId
+				? and(
+						eq(tableMurid.id, muridId),
+						eq(tableMurid.sekolahId, sekolahId),
+						eq(tableMurid.semesterId, activeSemesterId)
+					)
+				: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 		});
 		if (!murid) {
 			return fail(404, { fail: 'Murid tidak ditemukan' });
@@ -326,7 +367,9 @@ export const actions = {
 			if (Array.isArray(parsed)) {
 				muridIds = [
 					...new Set(
-						parsed.map((value) => Number(value)).filter((value) => Number.isInteger(value) && value > 0)
+						parsed
+							.map((value) => Number(value))
+							.filter((value) => Number.isInteger(value) && value > 0)
 					)
 				];
 			}
@@ -355,12 +398,23 @@ export const actions = {
 			return fail(404, { fail: 'Pelanggaran tidak ditemukan' });
 		}
 
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
+
 		// D1 menolak inArray >100 parameter — validasi murid per potongan.
 		const validMuridIds = await queryInChunks(muridIds, async (ids) => {
 			const rows = await db
 				.select({ id: tableMurid.id })
 				.from(tableMurid)
-				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)));
+				.where(
+					activeSemesterId
+						? and(
+								eq(tableMurid.sekolahId, sekolahId),
+								eq(tableMurid.semesterId, activeSemesterId),
+								inArray(tableMurid.id, ids)
+							)
+						: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids))
+				);
 			return rows;
 		});
 		const validSet = new Set(validMuridIds.map((row) => row.id));

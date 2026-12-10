@@ -3,6 +3,7 @@ import {
 	tablePresensiSettings,
 	tableBellSettings,
 	tableKegiatanCustom,
+	tableKelas,
 	tableSemester
 } from '$lib/server/db/schema';
 import { and, eq } from 'drizzle-orm';
@@ -21,7 +22,8 @@ export async function checkPresensiReadiness(
 	sekolahId: number | null,
 	kelasId: number | null,
 	tahunAjaranId: number | null,
-	academicContext: AcademicContext | null
+	academicContext: AcademicContext | null,
+	semesterId: number | null = null
 ): Promise<PresensiCheckResult> {
 	const defaults = {
 		presensiReady: false,
@@ -31,12 +33,24 @@ export async function checkPresensiReadiness(
 		kegiatanCustom: [] as CustomKegiatanData[]
 	};
 
-	if (sekolahId && kelasId && tahunAjaranId) {
+	const kelasRow =
+		sekolahId && kelasId && (semesterId == null || tahunAjaranId == null)
+			? await db.query.tableKelas.findFirst({
+					columns: { semesterId: true, tahunAjaranId: true },
+					where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+				})
+			: null;
+	const targetTahunAjaranId =
+		tahunAjaranId ?? kelasRow?.tahunAjaranId ?? academicContext?.activeTahunAjaranId ?? null;
+	const targetSemesterId =
+		semesterId ?? kelasRow?.semesterId ?? academicContext?.activeSemesterId ?? null;
+
+	if (sekolahId && kelasId && targetTahunAjaranId) {
 		let presensiSettings =
 			(await db.query.tablePresensiSettings.findFirst({
 				where: and(
 					eq(tablePresensiSettings.sekolahId, sekolahId),
-					eq(tablePresensiSettings.tahunAjaranId, tahunAjaranId)
+					eq(tablePresensiSettings.tahunAjaranId, targetTahunAjaranId)
 				)
 			})) ?? null;
 
@@ -49,7 +63,7 @@ export async function checkPresensiReadiness(
 			try {
 				const [created] = await db
 					.insert(tablePresensiSettings)
-					.values({ sekolahId, tahunAjaranId })
+					.values({ sekolahId, tahunAjaranId: targetTahunAjaranId })
 					.onConflictDoNothing({
 						target: [tablePresensiSettings.sekolahId, tablePresensiSettings.tahunAjaranId]
 					})
@@ -59,7 +73,7 @@ export async function checkPresensiReadiness(
 					(await db.query.tablePresensiSettings.findFirst({
 						where: and(
 							eq(tablePresensiSettings.sekolahId, sekolahId),
-							eq(tablePresensiSettings.tahunAjaranId, tahunAjaranId)
+							eq(tablePresensiSettings.tahunAjaranId, targetTahunAjaranId)
 						)
 					})) ??
 					null;
@@ -84,10 +98,8 @@ export async function checkPresensiReadiness(
 			where: eq(tableKegiatanCustom.sekolahId, sekolahId)
 		});
 
-		const activeTa = academicContext?.tahunAjaranList.find(
-			(ta) => ta.id === academicContext?.activeTahunAjaranId
-		);
-		const activeSem = activeTa?.semester.find((s) => s.id === academicContext?.activeSemesterId);
+		const activeTa = academicContext?.tahunAjaranList.find((ta) => ta.id === targetTahunAjaranId);
+		const activeSem = activeTa?.semester.find((s) => s.id === targetSemesterId);
 
 		// Tanggal masuk semester menentukan mulai hitung presensi. Data master dari
 		// Database Pusat belum tentu menyertakannya, jadi lengkapi dengan tanggal

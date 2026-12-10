@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableKelas,
 	tableMurid,
@@ -23,7 +24,12 @@ type KelasRekap = {
 	murids: MuridRekap[];
 };
 
-async function ambilRekapSemuaKelas(sekolahId: number): Promise<KelasRekap[]> {
+async function ambilRekapSemuaKelas(
+	sekolahId: number,
+	activeSemesterId: number | null
+): Promise<KelasRekap[]> {
+	if (!activeSemesterId) return [];
+
 	const rows = await db
 		.select({
 			muridId: tableMurid.id,
@@ -40,7 +46,14 @@ async function ambilRekapSemuaKelas(sekolahId: number): Promise<KelasRekap[]> {
 			and(eq(tablePoinSiswa.muridId, tableMurid.id), eq(tablePoinSiswa.sekolahId, sekolahId))
 		)
 		.leftJoin(tablePoinPelanggaran, eq(tablePoinSiswa.pelanggaranId, tablePoinPelanggaran.id))
-		.where(and(eq(tableMurid.sekolahId, sekolahId), eq(tableKelas.sekolahId, sekolahId)))
+		.where(
+			and(
+				eq(tableMurid.sekolahId, sekolahId),
+				eq(tableMurid.semesterId, activeSemesterId),
+				eq(tableKelas.sekolahId, sekolahId),
+				eq(tableKelas.semesterId, activeSemesterId)
+			)
+		)
 		.groupBy(tableMurid.id, tableMurid.nama, tableMurid.nisn, tableKelas.nama)
 		.orderBy(asc(tableKelas.nama), asc(tableMurid.nama));
 
@@ -80,8 +93,9 @@ export async function load({ locals }) {
 		};
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
 	return {
 		meta: { title: 'Rekap Poin Siswa' } satisfies PageMeta,
-		kelas: await ambilRekapSemuaKelas(sekolahId)
+		kelas: await ambilRekapSemuaKelas(sekolahId, academicContext.activeSemesterId)
 	};
 }

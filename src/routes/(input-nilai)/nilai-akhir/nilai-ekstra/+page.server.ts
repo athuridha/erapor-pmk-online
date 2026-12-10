@@ -1,8 +1,10 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenEkstrakurikulerSchema } from '$lib/server/db/ensure-asesmen-ekstrakurikuler';
 import {
 	tableAsesmenEkstrakurikuler,
 	tableEkstrakurikuler,
+	tableKelas,
 	tableMurid
 } from '$lib/server/db/schema';
 import { error } from '@sveltejs/kit';
@@ -32,25 +34,41 @@ export async function load({ parent, url, locals, depends }) {
 		return { meta, status: 'not-found', murid: null, daftarEkstrakurikuler: [] };
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const murid = await db.query.tableMurid.findFirst({
 		columns: { id: true, nama: true },
 		where: and(
 			eq(tableMurid.id, muridId),
 			eq(tableMurid.sekolahId, sekolahId),
-			eq(tableMurid.kelasId, kelasAktif.id)
+			eq(tableMurid.kelasId, kelasAktif.id),
+			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
 		)
 	});
 
 	if (!murid) return { meta, status: 'not-found', murid: null, daftarEkstrakurikuler: [] };
 
-	const ekstrakRows = await db.query.tableEkstrakurikuler.findMany({
-		where: or(
-			eq(tableEkstrakurikuler.kelasId, kelasAktif.id),
-			eq(tableEkstrakurikuler.semuaKelas, 1)
-		),
-		orderBy: asc(tableEkstrakurikuler.createdAt),
-		with: { tujuan: { columns: { id: true } } }
-	});
+	const allowedEkstraRows = await db
+		.select({ id: tableEkstrakurikuler.id })
+		.from(tableEkstrakurikuler)
+		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+		.where(
+			and(
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
+				or(eq(tableEkstrakurikuler.kelasId, kelasAktif.id), eq(tableEkstrakurikuler.semuaKelas, 1))
+			)
+		);
+	const allowedEkstraIds = allowedEkstraRows.map((r) => r.id);
+
+	const ekstrakRows = allowedEkstraIds.length
+		? await db.query.tableEkstrakurikuler.findMany({
+				where: inArray(tableEkstrakurikuler.id, allowedEkstraIds),
+				orderBy: asc(tableEkstrakurikuler.createdAt),
+				with: { tujuan: { columns: { id: true } } }
+			})
+		: [];
 
 	const ekstrIds = ekstrakRows.map((e) => e.id);
 

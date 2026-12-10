@@ -3,6 +3,12 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { dataRoot } from '$lib/server/data-dirs';
+import {
+	deleteBlobFile,
+	isBlobEnabled,
+	readBlobFile,
+	uploadBlobFile
+} from '$lib/server/blob-storage';
 import { tableAuthUser, tablePegawai } from '$lib/server/db/schema';
 
 // Dinas luar files live under the user-data root (dataRoot()):
@@ -17,7 +23,15 @@ const SPPD_DIR = path.join(DINAS_LUAR_DIR, 'sppd');
 const REL_PREFIX = 'undangan/';
 const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
 
-/** Write an undangan PDF to data/dinas-luar/undangan/ and return the relative path. */
+function contentTypeFromFilename(filename: string): string {
+	const lower = filename.toLowerCase();
+	if (lower.endsWith('.pdf')) return 'application/pdf';
+	if (lower.endsWith('.png')) return 'image/png';
+	if (lower.endsWith('.webp')) return 'image/webp';
+	return 'image/jpeg';
+}
+
+/** Write an undangan PDF to Vercel Blob (when enabled) or local data/dinas-luar/undangan/. */
 export async function saveUndanganFile(filename: string, buffer: Buffer): Promise<string> {
 	if (!SAFE_NAME.test(filename)) {
 		throw new Error('Nama file undangan tidak valid.');
@@ -25,9 +39,17 @@ export async function saveUndanganFile(filename: string, buffer: Buffer): Promis
 	if (!buffer.length) {
 		throw new Error('File undangan kosong.');
 	}
+	const relPath = `${REL_PREFIX}${filename}`;
+	if (isBlobEnabled()) {
+		await uploadBlobFile(`dinas-luar/${relPath}`, buffer, 'application/pdf', {
+			addRandomSuffix: false,
+			allowOverwrite: true
+		});
+		return relPath;
+	}
 	await fs.mkdir(UNDANGAN_DIR, { recursive: true });
 	await fs.writeFile(path.join(UNDANGAN_DIR, filename), buffer);
-	return `${REL_PREFIX}${filename}`;
+	return relPath;
 }
 
 /** Read an undangan PDF by its stored relative path (e.g. `undangan/foo.pdf`). */
@@ -36,6 +58,10 @@ export async function readUndanganFile(relPath: string): Promise<Buffer | null> 
 	if (!relPath.startsWith(REL_PREFIX)) return null;
 	const filename = relPath.slice(REL_PREFIX.length);
 	if (!SAFE_NAME.test(filename)) return null;
+	if (isBlobEnabled()) {
+		const blob = await readBlobFile(`dinas-luar/${relPath}`);
+		if (blob?.data.length) return blob.data;
+	}
 	try {
 		return await fs.readFile(path.join(UNDANGAN_DIR, filename));
 	} catch {
@@ -48,6 +74,9 @@ export async function deleteUndanganFile(relPath: string | null): Promise<void> 
 	if (!relPath.startsWith(REL_PREFIX)) return;
 	const filename = relPath.slice(REL_PREFIX.length);
 	if (!SAFE_NAME.test(filename)) return;
+	if (isBlobEnabled()) {
+		await deleteBlobFile(`dinas-luar/${relPath}`);
+	}
 	await fs.rm(path.join(UNDANGAN_DIR, filename), { force: true }).catch(() => {});
 }
 
@@ -80,15 +109,23 @@ export async function saveSppdFile(
 	if (!buffer.length) {
 		throw new Error('File bukti kosong.');
 	}
+	const relPath = `sppd/${sppdId}/${filename}`;
+	if (isBlobEnabled()) {
+		await uploadBlobFile(`dinas-luar/${relPath}`, buffer, 'application/pdf', {
+			addRandomSuffix: false,
+			allowOverwrite: true
+		});
+		return relPath;
+	}
 	const dir = path.join(SPPD_DIR, String(sppdId));
 	await fs.mkdir(dir, { recursive: true });
 	await fs.writeFile(path.join(dir, filename), buffer);
-	return `sppd/${sppdId}/${filename}`;
+	return relPath;
 }
 
 /**
- * Write a bukti foto to data/dinas-luar/<nama-akun>/<sppdId>/ and return the
- * relative path (e.g. `aris/3/foo.jpg`).
+ * Write a bukti foto to Vercel Blob (when enabled) or local data/dinas-luar/<nama-akun>/<sppdId>/
+ * and return the relative path (e.g. `aris/3/foo.jpg`).
  */
 export async function saveGambarFile(
 	namaAkun: string,
@@ -103,10 +140,18 @@ export async function saveGambarFile(
 		throw new Error('File bukti kosong.');
 	}
 	const account = sanitizeAccountName(namaAkun);
+	const relPath = `${account}/${sppdId}/${filename}`;
+	if (isBlobEnabled()) {
+		await uploadBlobFile(`dinas-luar/${relPath}`, buffer, contentTypeFromFilename(filename), {
+			addRandomSuffix: false,
+			allowOverwrite: true
+		});
+		return relPath;
+	}
 	const dir = path.join(DINAS_LUAR_DIR, account, String(sppdId));
 	await fs.mkdir(dir, { recursive: true });
 	await fs.writeFile(path.join(dir, filename), buffer);
-	return `${account}/${sppdId}/${filename}`;
+	return relPath;
 }
 
 /**
@@ -130,6 +175,10 @@ function resolveBuktiPath(relPath: string): string | null {
 export async function readBuktiFile(relPath: string): Promise<Buffer | null> {
 	const abs = resolveBuktiPath(relPath);
 	if (!abs) return null;
+	if (isBlobEnabled()) {
+		const blob = await readBlobFile(`dinas-luar/${relPath}`);
+		if (blob?.data.length) return blob.data;
+	}
 	try {
 		return await fs.readFile(abs);
 	} catch {
@@ -141,6 +190,9 @@ export async function deleteBuktiFile(relPath: string | null): Promise<void> {
 	if (!relPath) return;
 	const abs = resolveBuktiPath(relPath);
 	if (!abs) return;
+	if (isBlobEnabled()) {
+		await deleteBlobFile(`dinas-luar/${relPath}`);
+	}
 	await fs.rm(abs, { force: true }).catch(() => {});
 }
 

@@ -202,3 +202,77 @@ export function groupMapelForRapor<T extends GroupableSubject>(
 		};
 	});
 }
+
+export type KelompokRaporConfigEntry = {
+	/**
+	 * Kunci internal kelompok (`wajib`, `kejuruan`, ...). Dipakai untuk mencocokkan
+	 * meski namanya sudah diubah admin. Boleh kosong pada konfigurasi lama.
+	 */
+	key?: string;
+	/** Nama tampil kelompok. Admin boleh mengganti ini (mis. "UMUM" → "MATA PELAJARAN UMUM"). */
+	label: string;
+	/** Urutan tampil, angka kecil lebih dulu. */
+	order: number;
+	/** Huruf penomoran. Kosong = otomatis berdasarkan urutan. */
+	letter: string;
+};
+
+export type KelompokRaporConfig = {
+	entries: KelompokRaporConfigEntry[];
+	/** Label yang disembunyikan dari rapor. */
+	hidden: string[];
+};
+
+export function normKelompokLabel(value: string) {
+	return value
+		.trim()
+		.toLowerCase()
+		.replace(/^kelompok\s+/i, '')
+		.replace(/\s+/g, ' ');
+}
+
+/**
+ * Terapkan urutan & huruf kelompok yang diatur admin (format Dapodik).
+ *
+ * Kelompok yang tidak terdaftar tetap tampil dengan urutan bawaan, setelah
+ * kelompok yang diatur. Huruf hanya ditimpa bila admin mengisinya.
+ */
+export function terapkanKelompokConfig<
+	T extends { key: string; label: string; order: number; letter: string }
+>(sections: T[], config: KelompokRaporConfig | null | undefined): T[] {
+	if (!config || (config.entries.length === 0 && config.hidden.length === 0)) return sections;
+
+	const hidden = new Set(config.hidden.map(normKelompokLabel));
+	// Cocokkan lewat `key` lebih dulu supaya penggantian nama tidak memutus kaitan,
+	// lalu jatuh ke label untuk konfigurasi lama yang belum menyimpan key.
+	const byKey = new Map<string, KelompokRaporConfigEntry>();
+	const byLabel = new Map<string, KelompokRaporConfigEntry>();
+	for (const entry of config.entries) {
+		if (entry.key) byKey.set(entry.key.trim().toLowerCase(), entry);
+		byLabel.set(normKelompokLabel(entry.label), entry);
+	}
+
+	const diberiUrutan = sections
+		.filter((section) => !hidden.has(normKelompokLabel(section.label)))
+		.map((section, urutanAsli) => {
+			const match =
+				byKey.get(section.key.trim().toLowerCase()) ??
+				byLabel.get(normKelompokLabel(section.label));
+			return {
+				section,
+				urutanAsli,
+				order: match ? match.order : 1000 + section.order,
+				letterKustom: match?.letter ?? '',
+				labelKustom: match?.label?.trim() || section.label
+			};
+		});
+
+	diberiUrutan.sort((a, b) => a.order - b.order || a.urutanAsli - b.urutanAsli);
+
+	return diberiUrutan.map((item, index) => ({
+		...item.section,
+		label: item.labelKustom,
+		order: item.order,
+		letter: item.letterKustom || String.fromCharCode(65 + index)
+	}));
+}

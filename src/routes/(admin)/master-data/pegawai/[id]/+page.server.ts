@@ -53,27 +53,59 @@ export async function load({ params, locals }) {
 		}
 	}
 
+	const sekolahId = locals.sekolah?.id ?? pegawai.sekolahId;
+	const academic = sekolahId ? await resolveSekolahAcademicContext(sekolahId) : null;
+	const activeSemesterId = academic?.activeSemesterId ?? null;
+	const activeTahun = academic?.tahunAjaranList.find((t) => t.id === academic.activeTahunAjaranId);
+	const activeSemester = activeTahun?.semester.find((s) => s.id === activeSemesterId);
+
 	const [waliKelas, mapelRows, kelasRows, ekskul, kepsek] = await Promise.all([
 		db
 			.select({ id: tableKelas.id, nama: tableKelas.nama, fase: tableKelas.fase })
 			.from(tableKelas)
-			.where(eq(tableKelas.waliKelasId, id))
+			.where(
+				and(
+					eq(tableKelas.sekolahId, activeSekolahId),
+					eq(tableKelas.waliKelasId, id),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+				)
+			)
 			.orderBy(asc(tableKelas.nama)),
 		db
 			.select({ id: tableMataPelajaran.id, nama: tableMataPelajaran.nama })
 			.from(tableMataPelajaran)
-			.where(eq(tableMataPelajaran.pengampuId, id)),
+			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+			.where(
+				and(
+					eq(tableKelas.sekolahId, activeSekolahId),
+					eq(tableMataPelajaran.pengampuId, id),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+				)
+			),
 		db
 			.select({ id: tableKelas.id, nama: tableKelas.nama, fase: tableKelas.fase })
 			.from(tableMataPelajaran)
 			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
-			.where(eq(tableMataPelajaran.pengampuId, id))
+			.where(
+				and(
+					eq(tableKelas.sekolahId, activeSekolahId),
+					eq(tableMataPelajaran.pengampuId, id),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+				)
+			)
 			.orderBy(asc(tableKelas.nama)),
 		account
 			? db
 					.select({ id: tableEkstrakurikuler.id, nama: tableEkstrakurikuler.nama })
 					.from(tableEkstrakurikuler)
-					.where(eq(tableEkstrakurikuler.pembinaUserId, account.id))
+					.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+					.where(
+						and(
+							eq(tableKelas.sekolahId, activeSekolahId),
+							eq(tableEkstrakurikuler.pembinaUserId, account.id),
+							activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+						)
+					)
 					.orderBy(asc(tableEkstrakurikuler.nama))
 			: Promise.resolve([]),
 		db.query.tableSekolah.findFirst({
@@ -81,11 +113,6 @@ export async function load({ params, locals }) {
 			where: eq(tableSekolah.kepalaSekolahId, id)
 		})
 	]);
-
-	const sekolahId = locals.sekolah?.id ?? pegawai.sekolahId;
-	const academic = sekolahId ? await resolveSekolahAcademicContext(sekolahId) : null;
-	const activeTahun = academic?.tahunAjaranList.find((t) => t.id === academic.activeTahunAjaranId);
-	const activeSemester = activeTahun?.semester.find((s) => s.id === academic?.activeSemesterId);
 
 	return {
 		pegawai: {

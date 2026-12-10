@@ -1,8 +1,12 @@
 ﻿import { buildRekapKeseluruhan, daftarKelasSekolah } from '$lib/admin/rekap.server';
+import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { tableKelas } from '$lib/server/db/schema';
 import { pindahkanMuridKelas } from '$lib/server/murid-pindah-kelas';
 import { canAccessKelas, kelasDiampuSet, ownedKelasIdSet } from '$lib/server/kelas-akses';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { fail } from '@sveltejs/kit';
+import { and, eq } from 'drizzle-orm';
 import { isAdminUser } from '../../../pengguna/permissions';
 
 const PER_PAGE = 50;
@@ -30,25 +34,48 @@ export const load = async ({ parent, locals, url, depends }) => {
 		};
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const paramKelasId = Number(url.searchParams.get('kelas_id') ?? '');
 	let kelasId = Number.isInteger(paramKelasId) && paramKelasId > 0 ? paramKelasId : null;
 	const adminScope = isAdminUser(user);
-	const semuaDaftarKelas = await daftarKelasSekolah(sekolahId);
+	const semuaDaftarKelas = activeSemesterId
+		? await daftarKelasSekolah(sekolahId, activeSemesterId)
+		: [];
+	const activeKelasIdSet = new Set(semuaDaftarKelas.map((k) => k.id));
+	if (kelasId && !activeKelasIdSet.has(kelasId)) {
+		kelasId = null;
+	}
 	let daftarKelas = semuaDaftarKelas;
 
 	// Non admin hanya boleh melihat kelas sesuai hak dan modul aktifnya.
 	if (!adminScope) {
 		let allowedSet: Set<number>;
 		if (activeModul === 'wali_kelas') {
-			allowedSet = await ownedKelasIdSet(user);
-			if (allowedSet.size === 0 && user?.type === 'wali_kelas' && user.kelasId) {
+			allowedSet = new Set(
+				[...(await ownedKelasIdSet(user))].filter((id) => activeKelasIdSet.has(id))
+			);
+			if (
+				allowedSet.size === 0 &&
+				user?.type === 'wali_kelas' &&
+				user.kelasId &&
+				activeKelasIdSet.has(Number(user.kelasId))
+			) {
 				allowedSet.add(Number(user.kelasId));
 			}
 		} else {
-			allowedSet = await kelasDiampuSet(user, sekolahId, null);
+			allowedSet = new Set(
+				[...(await kelasDiampuSet(user, sekolahId, activeSemesterId))].filter((id) =>
+					activeKelasIdSet.has(id)
+				)
+			);
 		}
 		if (kelasAktif?.id && (activeModul !== 'wali_kelas' || allowedSet.size === 0)) {
-			if (await canAccessKelas(user, sekolahId, kelasAktif.id)) {
+			if (
+				activeKelasIdSet.has(kelasAktif.id) &&
+				(await canAccessKelas(user, sekolahId, kelasAktif.id))
+			) {
 				allowedSet.add(kelasAktif.id);
 			}
 		}
@@ -89,7 +116,12 @@ export const load = async ({ parent, locals, url, depends }) => {
 	const pageNumber =
 		Number.isFinite(requestedPage) && requestedPage > 0 ? Math.floor(requestedPage) : 1;
 
-	const rekap = await buildRekapKeseluruhan(sekolahId, { kelasId, filterMapel, pengampuId });
+	const rekap = await buildRekapKeseluruhan(sekolahId, {
+		kelasId,
+		filterMapel,
+		pengampuId,
+		semesterId: activeSemesterId
+	});
 
 	let baris = rekap.baris;
 	if (search) {
@@ -156,6 +188,21 @@ export const actions = {
 			)
 		];
 		const kelasId = Number(formData.get('kelasId'));
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+		if (activeSemesterId && Number.isInteger(kelasId) && kelasId > 0) {
+			const kelasOwned = await db.query.tableKelas.findFirst({
+				columns: { id: true },
+				where: and(
+					eq(tableKelas.id, kelasId),
+					eq(tableKelas.sekolahId, sekolahId),
+					eq(tableKelas.semesterId, activeSemesterId)
+				)
+			});
+			if (!kelasOwned) {
+				return fail(404, { fail: 'Kelas tujuan tidak ditemukan pada semester aktif' });
+			}
+		}
 
 		const hasil = await pindahkanMuridKelas({ sekolahId, muridIds, kelasId });
 		if (hasil.fail) {

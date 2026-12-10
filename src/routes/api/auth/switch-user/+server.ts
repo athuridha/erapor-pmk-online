@@ -85,6 +85,7 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 		}
 
 		cookies.delete(cookieNames.IMPERSONATOR_SESSION, { path: '/', secure });
+		cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
 		cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
 		cookies.delete(cookieNames.ACTIVE_MODUL, { path: '/', secure });
 
@@ -118,6 +119,7 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 	const { token, expiresAt } = await createSession(targetUser.id, { userAgent, ipAddress });
 
 	applySessionCookie(cookies, token, expiresAt, secure);
+	cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
 	cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
 	cookies.delete(cookieNames.ACTIVE_MODUL, { path: '/', secure });
 

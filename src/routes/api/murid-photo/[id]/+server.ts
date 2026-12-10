@@ -4,11 +4,26 @@ import { error } from '@sveltejs/kit';
 import db from '$lib/server/db/index.js';
 import { tableMurid } from '$lib/server/db/schema.js';
 import { uploadsDir } from '$lib/server/data-dirs';
+import {
+	deleteBlobFile,
+	isBlobEnabled,
+	isBlobUrl,
+	readBlobFile,
+	uploadBlobFile
+} from '$lib/server/blob-storage';
 import { and, eq } from 'drizzle-orm';
+import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { isAdminUser } from '../../../pengguna/permissions';
 
-function bolehUbahFoto(user: App.Locals['user']) {
-	return isAdminUser(user) || user?.type === 'wali_kelas';
+async function bolehUbahFoto(
+	user: App.Locals['user'],
+	murid: { sekolahId: number; kelasId: number; semesterId: number; belumAdaKelas: boolean }
+) {
+	if (!user) return false;
+	if (isAdminUser(user)) return true;
+	if (murid.belumAdaKelas || !murid.kelasId) return false;
+	const waliSet = await managedWaliKelasIdSet(user, murid.sekolahId, murid.semesterId);
+	return waliSet.has(murid.kelasId);
 }
 
 function contentTypeFor(filename: string) {
@@ -69,6 +84,18 @@ export async function GET({
 	});
 	if (!murid || !murid.foto) throw error(404, 'Not found');
 
+	if (isBlobUrl(murid.foto)) {
+		const blob = await readBlobFile(murid.foto);
+		if (!blob) throw error(404, 'Not found');
+		return new Response(new Uint8Array(blob.data), {
+			headers: {
+				'Content-Type': blob.contentType || contentTypeFor(murid.foto),
+				'Cache-Control': 'public, max-age=31536000, immutable',
+				'X-Content-Type-Options': 'nosniff'
+			}
+		});
+	}
+
 	const dir = path.resolve(uploadsDir());
 	const filePath = path.resolve(dir, murid.foto);
 	// Containment check: prevent path traversal if murid.foto contains '../'
@@ -96,26 +123,32 @@ export async function DELETE({
 
 	const murid = await db.query.tableMurid.findFirst({
 		where: eq(tableMurid.id, id),
-		columns: { foto: true, sekolahId: true }
+		columns: { foto: true, sekolahId: true, kelasId: true, semesterId: true, belumAdaKelas: true }
 	});
 	if (!murid) return new Response(JSON.stringify({ message: 'Not found' }), { status: 404 });
 
 	// ensure sekolah ownership
-	if (!bolehUbahFoto(locals.user)) return error(403, 'Tidak memiliki izin mengubah foto murid.');
 	const sekolahId = locals.sekolah?.id;
 	if (!sekolahId || murid.sekolahId !== sekolahId)
 		return new Response(JSON.stringify({ message: 'Unauthorized' }), { status: 401 });
+	if (!(await bolehUbahFoto(locals.user, murid))) {
+		return error(403, 'Tidak memiliki izin mengubah foto murid.');
+	}
 
 	const dir = uploadsDir();
 	if (murid.foto) {
-		try {
-			const resolvedPath = path.resolve(dir, murid.foto);
-			if (!resolvedPath.startsWith(path.resolve(dir) + path.sep)) {
-				return new Response(JSON.stringify({ message: 'Invalid path' }), { status: 403 });
+		if (isBlobUrl(murid.foto)) {
+			await deleteBlobFile(murid.foto);
+		} else {
+			try {
+				const resolvedPath = path.resolve(dir, murid.foto);
+				if (!resolvedPath.startsWith(path.resolve(dir) + path.sep)) {
+					return new Response(JSON.stringify({ message: 'Invalid path' }), { status: 403 });
+				}
+				await fs.unlink(resolvedPath);
+			} catch {
+				// ignore
 			}
-			await fs.unlink(resolvedPath);
-		} catch {
-			// ignore
 		}
 		await db.update(tableMurid).set({ foto: null }).where(eq(tableMurid.id, id));
 	}
@@ -138,15 +171,25 @@ export async function POST({
 
 	const murid = await db.query.tableMurid.findFirst({
 		where: eq(tableMurid.id, id),
-		columns: { id: true, nama: true, foto: true, sekolahId: true }
+		columns: {
+			id: true,
+			nama: true,
+			foto: true,
+			sekolahId: true,
+			kelasId: true,
+			semesterId: true,
+			belumAdaKelas: true
+		}
 	});
 	if (!murid) return new Response(JSON.stringify({ message: 'Murid not found' }), { status: 404 });
 
 	// ensure sekolah ownership
-	if (!bolehUbahFoto(locals.user)) return error(403, 'Tidak memiliki izin mengubah foto murid.');
 	const sekolahId = locals.sekolah?.id;
 	if (!sekolahId || murid.sekolahId !== sekolahId)
 		return new Response(JSON.stringify({ message: 'Unauthorized' }), { status: 401 });
+	if (!(await bolehUbahFoto(locals.user, murid))) {
+		return error(403, 'Tidak memiliki izin mengubah foto murid.');
+	}
 
 	const formData = await request.formData();
 	const uploadedFile = formData.get('foto') as File | null;
@@ -172,24 +215,59 @@ export async function POST({
 
 	try {
 		const buffer = Buffer.from(await uploadedFile.arrayBuffer());
-		const dir = uploadsDir();
-		await fs.mkdir(dir, { recursive: true });
-
 		const ext = uploadedFile.type === 'image/png' ? '.png' : '.jpg';
 		const base = slugifyName(murid.nama || `murid-${murid.id}`);
+
+		if (isBlobEnabled()) {
+			const uploaded = await uploadBlobFile(
+				`murid-photo/${base}-${murid.id}${ext}`,
+				buffer,
+				uploadedFile.type,
+				{ addRandomSuffix: true }
+			);
+			await db.update(tableMurid).set({ foto: uploaded.url }).where(eq(tableMurid.id, id));
+			if (murid.foto && murid.foto !== uploaded.url) {
+				if (isBlobUrl(murid.foto)) {
+					await deleteBlobFile(murid.foto);
+				} else {
+					try {
+						const dir = uploadsDir();
+						const resolvedPath = path.resolve(dir, murid.foto);
+						if (resolvedPath.startsWith(path.resolve(dir) + path.sep)) {
+							await fs.unlink(resolvedPath);
+						}
+					} catch {
+						// ignore
+					}
+				}
+			}
+			return new Response(
+				JSON.stringify({ foto: uploaded.url, message: 'Foto berhasil diperbarui' }),
+				{
+					headers: { 'Content-Type': 'application/json' }
+				}
+			);
+		}
+
+		const dir = uploadsDir();
+		await fs.mkdir(dir, { recursive: true });
 		const filename = await generateUniqueFilename(db, base, ext, dir);
 		const filePath = path.join(dir, filename);
 
 		// Remove old file if exists and different
 		if (murid.foto && murid.foto !== filename) {
-			try {
-				const resolvedPath = path.resolve(dir, murid.foto);
-				if (!resolvedPath.startsWith(path.resolve(dir) + path.sep)) {
-					return new Response(JSON.stringify({ message: 'Invalid path' }), { status: 403 });
+			if (isBlobUrl(murid.foto)) {
+				await deleteBlobFile(murid.foto);
+			} else {
+				try {
+					const resolvedPath = path.resolve(dir, murid.foto);
+					if (!resolvedPath.startsWith(path.resolve(dir) + path.sep)) {
+						return new Response(JSON.stringify({ message: 'Invalid path' }), { status: 403 });
+					}
+					await fs.unlink(resolvedPath);
+				} catch {
+					// ignore
 				}
-				await fs.unlink(resolvedPath);
-			} catch {
-				// ignore
 			}
 		}
 

@@ -1,4 +1,6 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { insertInChunks } from '$lib/server/db/chunk';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
 import {
 	getEkstrakurikulerMemberCounts,
@@ -55,6 +57,9 @@ export async function load({ depends, parent, locals }) {
 	const kelasId = kelasAktif?.id ?? null;
 	const user = locals.user;
 	const sekolahId = locals.sekolah?.id ?? null;
+	const activeSemesterId = sekolahId
+		? (locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId)
+		: null;
 	const pembinaMode = user?.type === 'pembina_eskul';
 
 	// Mode "Semua Kelas" (admin/kepala sekolah): kelola ekstrakurikuler umum
@@ -64,12 +69,14 @@ export async function load({ depends, parent, locals }) {
 	let ekstrakurikulerRaw: Awaited<ReturnType<typeof db.query.tableEkstrakurikuler.findMany>> = [];
 	let tableReady = true;
 
-	if (pembinaMode && user?.id && sekolahId) {
+	if (pembinaMode && user?.id && sekolahId && activeSemesterId) {
 		try {
 			const kelasRows = await db
 				.select({ id: tableKelas.id })
 				.from(tableKelas)
-				.where(eq(tableKelas.sekolahId, sekolahId));
+				.where(
+					and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+				);
 			const kelasIds = kelasRows.map((row) => row.id);
 			if (kelasIds.length) {
 				ekstrakurikulerRaw = await db.query.tableEkstrakurikuler.findMany({
@@ -88,7 +95,7 @@ export async function load({ depends, parent, locals }) {
 				throw error;
 			}
 		}
-	} else if (kelasId && sekolahId) {
+	} else if (kelasId && sekolahId && activeSemesterId) {
 		try {
 			const rows = await db
 				.select({ ekstra: tableEkstrakurikuler })
@@ -97,6 +104,7 @@ export async function load({ depends, parent, locals }) {
 				.where(
 					and(
 						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, activeSemesterId),
 						or(eq(tableEkstrakurikuler.kelasId, kelasId), eq(tableEkstrakurikuler.semuaKelas, 1))
 					)
 				)
@@ -111,13 +119,15 @@ export async function load({ depends, parent, locals }) {
 			}
 		}
 	} else if (umumMode) {
-		if (sekolahId) {
+		if (sekolahId && activeSemesterId) {
 			try {
 				const kelasIds = (
 					await db
 						.select({ id: tableKelas.id })
 						.from(tableKelas)
-						.where(eq(tableKelas.sekolahId, sekolahId))
+						.where(
+							and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+						)
 				).map((row) => row.id);
 				if (kelasIds.length) {
 					ekstrakurikulerRaw = await db.query.tableEkstrakurikuler.findMany({
@@ -245,6 +255,12 @@ export const actions = {
 			if (!sekolahId) {
 				return fail(400, { fail: 'Sekolah aktif tidak ditemukan' });
 			}
+			const activeSemesterId =
+				locals.activeSemesterId ??
+				(await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+			if (!activeSemesterId) {
+				return fail(400, { fail: 'Semester aktif tidak ditemukan' });
+			}
 			try {
 				const bentrok = await db
 					.select({ id: tableEkstrakurikuler.id })
@@ -253,6 +269,7 @@ export const actions = {
 					.where(
 						and(
 							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, activeSemesterId),
 							eq(tableEkstrakurikuler.semuaKelas, 1),
 							sql`lower(trim(${tableEkstrakurikuler.nama})) = ${nama.toLowerCase()}`
 						)
@@ -261,15 +278,17 @@ export const actions = {
 				if (bentrok.length) {
 					return fail(400, { fail: 'Ekstrakurikuler umum dengan nama itu sudah ada.' });
 				}
-				// Kelas acuan: kelas pertama sekolah (ekskul umum tetap butuh kelas_id).
+				// Kelas acuan: kelas pertama semester aktif (ekskul umum tetap butuh kelas_id).
 				const [pertama] = await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
-					.where(eq(tableKelas.sekolahId, sekolahId))
+					.where(
+						and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+					)
 					.orderBy(asc(tableKelas.nama))
 					.limit(1);
 				if (!pertama) {
-					return fail(400, { fail: 'Belum ada kelas di sekolah ini.' });
+					return fail(400, { fail: 'Belum ada kelas pada semester aktif.' });
 				}
 				await db.insert(tableEkstrakurikuler).values({
 					kelasId: pertama.id,
@@ -303,12 +322,18 @@ export const actions = {
 		if (!sekolahId) {
 			return fail(401, { fail: 'Sekolah aktif tidak ditemukan' });
 		}
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 		const kelasOwned = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
 		});
 		if (!kelasOwned) {
-			return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif' });
+			return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif' });
 		}
 
 		// Server-side permission: non-admin hanya boleh menambah di kelas yang diampu/diwali
@@ -390,9 +415,11 @@ export const actions = {
 		if (!sekolahId) {
 			return fail(401, { fail: 'Sekolah aktif tidak ditemukan' });
 		}
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
 		// Tanpa kelasId (mode Semua Kelas): hanya admin/kepala sekolah, dan hanya
-		// baris ekstrakurikuler umum milik sekolah aktif yang boleh diubah.
+		// baris ekstrakurikuler umum milik sekolah + semester aktif yang boleh diubah.
 		if (!kelasIdRaw) {
 			if (!isAdminUser(locals.user ?? undefined)) {
 				return fail(403, { fail: 'Pilih kelas terlebih dahulu.' });
@@ -409,7 +436,8 @@ export const actions = {
 						and(
 							eq(tableEkstrakurikuler.id, id),
 							eq(tableEkstrakurikuler.semuaKelas, 1),
-							eq(tableKelas.sekolahId, sekolahId)
+							eq(tableKelas.sekolahId, sekolahId),
+							activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
 						)
 					)
 					.limit(1);
@@ -442,10 +470,14 @@ export const actions = {
 		}
 		const kelasOwned = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
 		});
 		if (!kelasOwned) {
-			return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif' });
+			return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif' });
 		}
 
 		const adminUpdate = isAdminUser(locals.user ?? undefined);
@@ -462,7 +494,12 @@ export const actions = {
 				await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
-					.where(eq(tableKelas.sekolahId, sekolahId))
+					.where(
+						and(
+							eq(tableKelas.sekolahId, sekolahId),
+							activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+						)
+					)
 			).map((k) => k.id);
 			const updated = await db
 				.update(tableEkstrakurikuler)
@@ -526,14 +563,24 @@ export const actions = {
 				where: inArray(tableEkstrakurikuler.id, ids)
 			});
 
-			// Scope sekolah: semua baris harus milik kelas di sekolah aktif.
+			// Scope sekolah + semester: semua baris harus milik kelas di semester aktif.
 			const sekolahId = locals.sekolah?.id;
-			const kelasSekolah = sekolahId
-				? await db
-						.select({ id: tableKelas.id })
-						.from(tableKelas)
-						.where(eq(tableKelas.sekolahId, sekolahId))
-				: [];
+			const activeSemesterId = sekolahId
+				? (locals.activeSemesterId ??
+					(await resolveSekolahAcademicContext(sekolahId)).activeSemesterId)
+				: null;
+			const kelasSekolah =
+				sekolahId && activeSemesterId
+					? await db
+							.select({ id: tableKelas.id })
+							.from(tableKelas)
+							.where(
+								and(
+									eq(tableKelas.sekolahId, sekolahId),
+									eq(tableKelas.semesterId, activeSemesterId)
+								)
+							)
+					: [];
 			const kelasSekolahIds = new Set(kelasSekolah.map((row) => row.id));
 
 			const admin = isAdminUser(locals.user ?? undefined);
@@ -576,9 +623,15 @@ export const actions = {
 	},
 
 	import_ekstra: async ({ request, cookies, locals }) => {
-		// Mode Semua Kelas: cookie bernilai `semua` dianggap tanpa kelas. Admin/
-		// kepala sekolah boleh mengimpor sebagai ekstrakurikuler umum.
-		const kelasId = kelasIdDariCookie(cookies.get(cookieNames.ACTIVE_KELAS_ID));
+		const formData = await request.formData();
+		const rawFormKelasId = formData.get('kelasId')?.toString().trim();
+		// Mode Semua Kelas: `semua` dianggap tanpa kelas (admin/kepala sekolah mengimpor ekstra umum).
+		const kelasId =
+			rawFormKelasId === 'semua'
+				? null
+				: rawFormKelasId && Number.isInteger(Number(rawFormKelasId)) && Number(rawFormKelasId) > 0
+					? Number(rawFormKelasId)
+					: kelasIdDariCookie(cookies.get(cookieNames.ACTIVE_KELAS_ID));
 		const importUser = locals.user as { type?: string; pegawaiId?: number | null } | null;
 		const admin = isAdminUser(importUser);
 		// Mode Semua Kelas (tanpa kelas aktif): hanya admin/kepala sekolah; hasil
@@ -594,13 +647,22 @@ export const actions = {
 		if (!locals.user || locals.user.type === 'pembina_eskul') {
 			return fail(403, { fail: 'Pembina eskul eksternal tidak dapat mengimpor ekstrakurikuler.' });
 		}
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+		if (!activeSemesterId) {
+			return fail(400, { fail: 'Semester aktif tidak ditemukan.' });
+		}
 		if (kelasId) {
 			const kelasOwned = await db.query.tableKelas.findFirst({
 				columns: { id: true },
-				where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+				where: and(
+					eq(tableKelas.id, kelasId),
+					eq(tableKelas.sekolahId, sekolahId),
+					eq(tableKelas.semesterId, activeSemesterId)
+				)
 			});
 			if (!kelasOwned) {
-				return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif.' });
+				return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
 			}
 			if (!admin && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
 				return fail(403, { fail: 'Anda tidak memiliki izin untuk mengimpor di kelas ini.' });
@@ -621,7 +683,6 @@ export const actions = {
 			return type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 		}
 
-		const formData = await request.formData();
 		const file = formData.get('file');
 		if (!(file instanceof File) || file.size === 0) {
 			return fail(400, { fail: 'File Excel belum dipilih.' });
@@ -664,6 +725,10 @@ export const actions = {
 			});
 		}
 
+		const headerCols = (rawRows[headerIndex] ?? []).map((c) => normalizeCell(c).toLowerCase());
+		const idxEkstra = headerCols.findIndex((h) => h.includes('ekstrakurikuler'));
+		const idxTujuan = headerCols.findIndex((h) => h.includes('tujuan'));
+
 		const dataRows = rawRows.slice(headerIndex + 1).filter(Boolean);
 		if (!dataRows.length) return fail(400, { fail: 'Tidak ada data pada file.' });
 
@@ -673,8 +738,8 @@ export const actions = {
 		let currentEkstra = '';
 
 		for (const row of dataRows as (string | number | null | undefined)[][]) {
-			const col0 = normalizeCell(row?.[0] ?? ''); // Ekstrakurikuler
-			const col1 = normalizeCell(row?.[1] ?? ''); // Tujuan
+			const col0 = normalizeCell(row?.[idxEkstra >= 0 ? idxEkstra : 0] ?? ''); // Ekstrakurikuler
+			const col1 = normalizeCell(row?.[idxTujuan >= 0 ? idxTujuan : 1] ?? ''); // Tujuan
 
 			if (col0) {
 				currentEkstra = col0;
@@ -683,7 +748,6 @@ export const actions = {
 				// skip rows before first ekstrakurikuler name
 				continue;
 			}
-			if (!col1) continue; // no tujuan
 
 			const key = currentEkstra;
 			let entries = parsed.get(key);
@@ -692,10 +756,14 @@ export const actions = {
 				parsed.set(key, entries);
 			}
 
-			entries.push({ deskripsi: col1 });
+			if (col1) {
+				entries.push({ deskripsi: col1 });
+			}
 		}
 
-		if (parsed.size === 0) return fail(400, { fail: 'Tidak ada tujuan yang ditemukan.' });
+		if (parsed.size === 0) return fail(400, { fail: 'Tidak ada ekstrakurikuler yang ditemukan.' });
+
+		await ensureEkstrakurikulerSchema();
 
 		// Persist into DB: create new ekstrakurikuler when not found, otherwise insert tujuan
 		// for existing ekstrakurikuler. Avoid duplicate tujuan entries.
@@ -703,21 +771,23 @@ export const actions = {
 		let insertedTujuan = 0;
 		let skippedTujuan = 0;
 
-		// Kelas milik sekolah: kandidat ekstra umum untuk cek duplikat.
+		// Kelas milik semester aktif: kandidat ekstra umum untuk cek duplikat.
 		const kelasSekolahIds = lingkupUmum
 			? (
 					await db
 						.select({ id: tableKelas.id })
 						.from(tableKelas)
-						.where(eq(tableKelas.sekolahId, sekolahId))
+						.where(
+							and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+						)
 						.orderBy(asc(tableKelas.nama))
 				).map((row) => row.id)
 			: [];
-		// Kelas acuan penyimpanan: ekstra umum memakai kelas pertama sekolah
+		// Kelas acuan penyimpanan: ekstra umum memakai kelas pertama semester aktif
 		// (semuaKelas=1 tetap butuh kelas_id), lingkup kelas memakai kelas aktif.
 		const kelasAcuan = lingkupUmum ? (kelasSekolahIds[0] ?? null) : kelasId;
 		if (kelasAcuan == null) {
-			return fail(400, { fail: 'Belum ada kelas di sekolah ini.' });
+			return fail(400, { fail: 'Belum ada kelas pada semester aktif.' });
 		}
 
 		try {
@@ -730,7 +800,10 @@ export const actions = {
 								inArray(tableEkstrakurikuler.kelasId, kelasSekolahIds),
 								eq(tableEkstrakurikuler.semuaKelas, 1)
 							)
-						: eq(tableEkstrakurikuler.kelasId, kelasAcuan),
+						: and(
+								eq(tableEkstrakurikuler.kelasId, kelasAcuan),
+								eq(tableEkstrakurikuler.semuaKelas, 0)
+							),
 					columns: { id: true, nama: true }
 				});
 
@@ -785,7 +858,9 @@ export const actions = {
 					}
 
 					if (toInsertTujuan.length) {
-						await tx.insert(tableEkstrakurikulerTujuan).values(toInsertTujuan);
+						await insertInChunks(toInsertTujuan, 2, (part) =>
+							tx.insert(tableEkstrakurikulerTujuan).values(part)
+						);
 						insertedTujuan += toInsertTujuan.length;
 					}
 				}
@@ -825,6 +900,12 @@ export const actions = {
 			return fail(400, { fail: 'Ekstrakurikuler tidak valid.' });
 		}
 
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+		if (!activeSemesterId) {
+			return fail(400, { fail: 'Semester aktif tidak ditemukan.' });
+		}
+
 		const [ekstra] = await db
 			.select({
 				id: tableEkstrakurikuler.id,
@@ -835,7 +916,11 @@ export const actions = {
 			.from(tableEkstrakurikuler)
 			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
 			.where(
-				and(eq(tableEkstrakurikuler.id, ekstrakurikulerId), eq(tableKelas.sekolahId, sekolahId))
+				and(
+					eq(tableEkstrakurikuler.id, ekstrakurikulerId),
+					eq(tableKelas.sekolahId, sekolahId),
+					eq(tableKelas.semesterId, activeSemesterId)
+				)
 			)
 			.limit(1);
 
@@ -859,7 +944,20 @@ export const actions = {
 			) {
 				return fail(403, { fail: 'Anda tidak memiliki izin mengelola peserta.' });
 			}
-			const owned = await ownedKelasIdSet(user);
+			const rawOwned = await ownedKelasIdSet(user);
+			const activeSemesterKelas = rawOwned.size
+				? await db
+						.select({ id: tableKelas.id })
+						.from(tableKelas)
+						.where(
+							and(
+								eq(tableKelas.sekolahId, sekolahId),
+								eq(tableKelas.semesterId, activeSemesterId),
+								inArray(tableKelas.id, [...rawOwned])
+							)
+						)
+				: [];
+			const owned = new Set(activeSemesterKelas.map((k) => k.id));
 			if (!owned.size) {
 				return fail(403, { fail: 'Hanya wali kelas atau admin yang dapat mengatur peserta.' });
 			}

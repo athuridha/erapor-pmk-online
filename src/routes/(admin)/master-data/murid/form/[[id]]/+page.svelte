@@ -6,7 +6,13 @@
 	// deletion handled elsewhere; removed unused modal/toast imports
 	let { data } = $props();
 	let activeTab = $state(0);
-	const totalTabs = 5;
+	const totalTabs = 4;
+	const canChangeKelas = $derived(data.canChangeKelas !== false);
+	const currentKelasLabel = $derived.by(() => {
+		const matched = data.daftarKelas?.find((k: { id: number }) => k.id === data.murid?.kelasId);
+		if (!matched) return '-';
+		return matched.fase ? `${matched.nama} • ${matched.fase}` : matched.nama;
+	});
 
 	// openDeleteModal removed — deletion moved to dedicated route/modal
 </script>
@@ -40,7 +46,7 @@
 >
 	{#snippet children({ submitting, invalid })}
 		<h2 class="mb-4 text-lg font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-			{data.murid?.id ? 'Formulir Edit Murid Manual' : 'Formulir Tambah Murid Manual'}
+			{data.murid?.id ? 'Formulir Edit Data Murid' : 'Formulir Tambah Murid Manual'}
 		</h2>
 		<div class="max-h-[60vh] overflow-y-auto sm:max-h-none sm:overflow-y-visible">
 			<!-- Tab Isian -->
@@ -59,11 +65,13 @@
 					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<!-- NIS -->
 						<label class="flex flex-col gap-1.5">
-							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">NIS</span>
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+								NIS <span class="text-red-600 dark:text-red-400">*</span>
+							</span>
 							<input
 								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
 								placeholder="Contoh: 0030"
 								name="nis"
 							/>
@@ -72,10 +80,9 @@
 						<label class="flex flex-col gap-1.5">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">NISN</span>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: 8371612"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: 8371612 (opsional)"
 								name="nisn"
 							/>
 						</label>
@@ -84,12 +91,13 @@
 					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<!-- Nama Murid -->
 						<label class="flex flex-col gap-1.5">
-							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Nama Murid</span
-							>
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+								Nama Murid <span class="text-red-600 dark:text-red-400">*</span>
+							</span>
 							<input
 								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
 								placeholder="Contoh: Chairil Anwar"
 								name="nama"
 							/>
@@ -98,26 +106,56 @@
 						<!-- Kelas -->
 						<label class="flex flex-col gap-1.5">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Kelas</span>
-							<div class="relative flex items-center">
-								<select
-									class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-									title="Pilih kelas atau kosongkan bila belum ditempatkan"
-									name="kelasId"
-								>
-									<option value="">Belum Ada Kelas (Ditentukan Nanti)</option>
-									{#each data.daftarKelas as kelas (kelas.id)}
-										<option value={kelas.id}>
-											{kelas.nama}{kelas.fase ? ` • ${kelas.fase}` : ''}
-										</option>
-									{/each}
-								</select>
-								<span
-									aria-hidden="true"
-									class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-								>
-									<Icon name="down" class="h-3.5 w-3.5" />
-								</span>
-							</div>
+							{#if canChangeKelas}
+								<div class="relative flex items-center">
+									<select
+										class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+										title="Pilih kelas atau kosongkan bila belum ditempatkan"
+										name="kelasId"
+									>
+										<option value="">Belum Ada Kelas (Ditentukan Nanti)</option>
+										{#each data.daftarKelas as kelas (kelas.id)}
+											<option value={kelas.id}>
+												{kelas.nama}{kelas.fase ? ` • ${kelas.fase}` : ''}
+											</option>
+										{/each}
+									</select>
+									<span
+										aria-hidden="true"
+										class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+									>
+										<Icon name="down" class="h-3.5 w-3.5" />
+									</span>
+								</div>
+							{:else if (data.daftarKelas?.length ?? 0) > 1}
+								<div class="relative flex items-center">
+									<select
+										class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+										title="Kelas perwalian Anda"
+										name="kelasId"
+									>
+										{#each data.daftarKelas as kelas (kelas.id)}
+											<option value={kelas.id}>
+												{kelas.nama}{kelas.fase ? ` • ${kelas.fase}` : ''}
+											</option>
+										{/each}
+									</select>
+									<span
+										aria-hidden="true"
+										class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+									>
+										<Icon name="down" class="h-3.5 w-3.5" />
+									</span>
+								</div>
+							{:else}
+								<input type="hidden" name="kelasId" value={data.murid?.kelasId ?? ''} />
+								<input
+									type="text"
+									readonly
+									value={currentKelasLabel}
+									class="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
+								/>
+							{/if}
 						</label>
 					</div>
 
@@ -128,10 +166,9 @@
 								>Tempat Lahir</span
 							>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: Kembayan"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: Karawang (opsional)"
 								name="tempatLahir"
 							/>
 						</label>
@@ -142,21 +179,20 @@
 							>
 							<input
 								type="date"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
 								name="tanggalLahir"
-								required
 							/>
 						</label>
 					</div>
 					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<!-- Jenis Kelamin -->
 						<label class="flex flex-col gap-1.5">
-							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-								>Jenis Kelamin</span
-							>
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+								Jenis Kelamin <span class="text-red-600 dark:text-red-400">*</span>
+							</span>
 							<div class="relative flex items-center">
 								<select
-									class="validator h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									class="validator h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
 									name="jenisKelamin"
 									required
 								>
@@ -177,10 +213,9 @@
 						<label class="flex flex-col gap-1.5">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Agama</span>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: Islam"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: Islam (opsional)"
 								name="agama"
 							/>
 						</label>
@@ -192,10 +227,9 @@
 								>Pendidikan Sebelumnya</span
 							>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: TK Kencana Pertiwi"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: SMPN 1 (opsional)"
 								name="pendidikanSebelumnya"
 							/>
 						</label>
@@ -206,9 +240,8 @@
 							>
 							<input
 								type="date"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
 								name="tanggalMasuk"
-								required
 							/>
 						</label>
 					</div>
@@ -289,14 +322,16 @@
 				<div
 					class="tab-content mt-2 space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
 				>
+					<p class="text-[11px] text-slate-600 dark:text-zinc-400">
+						Seluruh kolom di tab ini bersifat opsional dan dapat dilengkapi kapan saja.
+					</p>
 					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						<!-- Nama Ayah -->
 						<label class="flex flex-col gap-1.5">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Nama Ayah</span>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
 								placeholder="Contoh: Agus"
 								name="ayah.nama"
 							/>
@@ -305,9 +340,8 @@
 						<label class="flex flex-col gap-1.5">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Nama Ibu</span>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
 								placeholder="Contoh: Ratih"
 								name="ibu.nama"
 							/>
@@ -320,10 +354,9 @@
 								>Pekerjaan Ayah</span
 							>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: Tani"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: Wiraswasta"
 								name="ayah.pekerjaan"
 							/>
 						</label>
@@ -333,10 +366,9 @@
 								>Pekerjaan Ibu</span
 							>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: IRT"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: Ibu Rumah Tangga"
 								name="ibu.pekerjaan"
 							/>
 						</label>
@@ -345,9 +377,8 @@
 					<label class="flex flex-col gap-1.5">
 						<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Kontak</span>
 						<input
-							required
 							type="text"
-							class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+							class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
 							placeholder="Nomor telepon atau WhatsApp"
 							name="ayah.kontak"
 						/>
@@ -365,14 +396,16 @@
 				<div
 					class="tab-content mt-2 space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
 				>
+					<p class="text-[11px] text-slate-600 dark:text-zinc-400">
+						Kolom alamat boleh dikosongkan dulu dan dilengkapi kemudian.
+					</p>
 					<!-- Alamat Jalan -->
 					<label class="flex flex-col gap-1.5">
 						<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Jalan</span>
 						<input
-							required
 							type="text"
-							class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-							placeholder="Contoh: Jalan Raya Noyan, Dusun Periji"
+							class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+							placeholder="Contoh: Jl. Melati No. 3"
 							name="alamat.jalan"
 						/>
 					</label>
@@ -383,10 +416,9 @@
 								>Kelurahan/Desa</span
 							>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: Sungai Dangin"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: Purwasari"
 								name="alamat.desa"
 							/>
 						</label>
@@ -394,10 +426,9 @@
 						<label class="flex flex-col gap-1.5">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Kecamatan</span>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: Noyan"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: Purwasari"
 								name="alamat.kecamatan"
 							/>
 						</label>
@@ -407,10 +438,9 @@
 						<label class="flex flex-col gap-1.5">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Kabupaten</span>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: Sanggau"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: Karawang"
 								name="alamat.kabupaten"
 							/>
 						</label>
@@ -418,10 +448,9 @@
 						<label class="flex flex-col gap-1.5">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Provinsi</span>
 							<input
-								required
 								type="text"
-								class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-								placeholder="Contoh: Kalimantan Barat"
+								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+								placeholder="Contoh: Jawa Barat"
 								name="alamat.provinsi"
 							/>
 						</label>
@@ -525,14 +554,15 @@
 
 				<div
 					class="tooltip tooltip-left tooltip-error {data.murid?.id}"
-					data-tip={submitting || invalid
-						? 'Ada data lain yang belum terisi, mohon periksa terlebih dahulu!'
+					data-tip={invalid
+						? 'Isi NIS, Nama Murid, dan Jenis Kelamin di tab Data Murid terlebih dahulu.'
 						: ''}
 				>
 					<button
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+						class="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
 						type="submit"
 						disabled={submitting || invalid}
+						aria-disabled={submitting || invalid}
 					>
 						{#if submitting}
 							<span class="loading loading-spinner loading-sm"></span>

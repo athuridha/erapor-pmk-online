@@ -3,7 +3,6 @@ import {
 	ensureTeknikPenilaianSchema,
 	seedDefaultTeknikPenilaian
 } from '$lib/server/db/ensure-teknik-penilaian.js';
-import { ensureAgamaMapelForClasses } from '$lib/server/mapel-agama.js';
 import { ensurePksMapelForClasses } from '$lib/server/mapel-pks.js';
 import {
 	tableMataPelajaran,
@@ -12,7 +11,7 @@ import {
 	tableAuthUserMataPelajaran,
 	tableAuthUser
 } from '$lib/server/db/schema.js';
-import { agamaMapelNames, agamaMapelOptions, pksMapelNames, pksMapelOptions } from '$lib/statics';
+import { pksMapelNames, pksMapelOptions } from '$lib/statics';
 import { unflattenFormData } from '$lib/utils';
 import { fail } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
@@ -155,12 +154,8 @@ export async function load({ depends, params, parent, locals }) {
 
 	await ensureTeknikPenilaianSchema();
 
-	// pull mapel and user from parent so we can adapt behaviour for assigned agama teachers
 	const { mapel } = await parent();
 
-	if (mapel.nama === 'Pendidikan Agama dan Budi Pekerti' || /^pendidikan agama/i.test(mapel.nama)) {
-		await ensureAgamaMapelForClasses([mapel.kelasId]);
-	}
 	if (mapel.nama === 'Pendalaman Kitab Suci' || /^pendalaman kitab suci/i.test(mapel.nama)) {
 		await ensurePksMapelForClasses([mapel.kelasId]);
 	}
@@ -176,17 +171,17 @@ export async function load({ depends, params, parent, locals }) {
 		isActive: boolean;
 	}> = [];
 
-	// Determine which religion-based subject group we're working with
+	// Determine whether this is a PKS variant-grouped subject
 	const isPksMapel = (pksMapelNames as readonly string[]).includes(mapel.nama);
-	const targetNames: string[] = isPksMapel ? [...pksMapelNames] : [...agamaMapelNames];
-	const targetOptions = isPksMapel ? pksMapelOptions : agamaMapelOptions;
+	const targetNames: string[] = isPksMapel ? [...pksMapelNames] : [];
+	const targetOptions = isPksMapel ? pksMapelOptions : [];
 
-	// prepare container for religion-based variant mapel in this kelas
+	// prepare container for PKS variant mapel in this kelas
 	let kelasAgamaMapel: Array<{ id: number; nama: string }> = [];
 
-	// Collect user's assigned agama variant names early (for filtering agamaOptions)
+	// Collect user's assigned PKS variant names early (for filtering options)
 	const userAssignedAgamaNames = new Set<string>();
-	if (user && user.type === 'user' && user.id) {
+	if (isPksMapel && user && user.type === 'user' && user.id) {
 		try {
 			const userAssignedMapels = await db.query.tableAuthUserMataPelajaran.findMany({
 				columns: { mataPelajaranId: true },
@@ -209,13 +204,12 @@ export async function load({ depends, params, parent, locals }) {
 				}
 			}
 		} catch (err) {
-			console.warn('[tp-rl] failed to collect userAssignedAgamaNames', err);
+			console.warn('[tp-rl] failed to collect userAssignedPksNames', err);
 		}
 	}
 
-	// Check if mapel is agama parent OR if user has agama variant assigned
 	const shouldShowAgamaOptions =
-		targetNames.includes(mapel.nama) || userAssignedAgamaNames.size > 0;
+		isPksMapel && (targetNames.includes(mapel.nama) || userAssignedAgamaNames.size > 0);
 
 	if (shouldShowAgamaOptions) {
 		kelasAgamaMapel = await db.query.tableMataPelajaran.findMany({
@@ -263,7 +257,7 @@ export async function load({ depends, params, parent, locals }) {
 	let assignedGlobalName: string | null = null;
 	let userHasMultiAgama = false;
 	try {
-		if (user && user.type === 'user') {
+		if (isPksMapel && user && user.type === 'user') {
 			// Check if user has multi-mapel in join table FIRST, regardless of legacy mataPelajaranId
 			if (user.id) {
 				const userAssignedMapels = await db.query.tableAuthUserMataPelajaran.findMany({
@@ -375,11 +369,12 @@ export async function load({ depends, params, parent, locals }) {
 
 	let agamaSelection = agamaOptions.find((item) => item.isActive)?.id?.toString() ?? '';
 	if (
+		isPksMapel &&
 		agamaOptions.length > 0 &&
 		user &&
 		user.type === 'user' &&
 		assignedLocalMapelId &&
-		normalizeText(mapel.nama) === normalizeText(agamaMapelOptions[0].name)
+		normalizeText(mapel.nama) === normalizeText(pksMapelOptions[0].name)
 	) {
 		const assignedLocal = agamaOptions.find((opt) => opt.id === assignedLocalMapelId);
 		if (assignedLocal) {
@@ -417,8 +412,8 @@ export async function load({ depends, params, parent, locals }) {
 					user?.mataPelajaranId && // Only if user has legacy single mataPelajaranId
 					assignedGlobalId &&
 					((): boolean => {
-						const name = assignedGlobalName as (typeof agamaMapelNames)[number] | undefined;
-						return Boolean(name && agamaMapelNames.includes(name));
+						const name = assignedGlobalName as (typeof pksMapelNames)[number] | undefined;
+						return Boolean(name && pksMapelNames.includes(name));
 					})()
 				),
 				lockedAgamaSelectionId: assignedLocalMapelId ?? assignedGlobalId,
@@ -440,12 +435,13 @@ export async function load({ depends, params, parent, locals }) {
 	});
 
 	const agamaSelectDisabledValue = Boolean(
+		isPksMapel &&
 		user?.type === 'user' &&
 		user?.mataPelajaranId && // Only if user has legacy single mataPelajaranId
 		assignedGlobalId &&
 		((): boolean => {
-			const name = assignedGlobalName as (typeof agamaMapelNames)[number] | undefined;
-			return Boolean(name && agamaMapelNames.includes(name));
+			const name = assignedGlobalName as (typeof pksMapelNames)[number] | undefined;
+			return Boolean(name && pksMapelNames.includes(name));
 		})()
 	);
 
@@ -1142,12 +1138,25 @@ export const actions = {
 		}
 
 		let headerIndex = -1;
+		let colLingkup = 0;
+		let colTujuan = 1;
 		for (let index = 0; index < rawRows.length; index += 1) {
 			const row = rawRows[index];
-			const colA = normalizeCell(row?.[0] ?? '');
-			const colB = normalizeCell(row?.[1] ?? '');
-			if (colA.toLowerCase().includes('lingkup') && colB.toLowerCase().includes('tujuan')) {
+			if (!Array.isArray(row)) continue;
+			const foundLingkup = row.findIndex((cell) =>
+				normalizeCell(cell ?? '')
+					.toLowerCase()
+					.includes('lingkup')
+			);
+			const foundTujuan = row.findIndex((cell) =>
+				normalizeCell(cell ?? '')
+					.toLowerCase()
+					.includes('tujuan')
+			);
+			if (foundLingkup !== -1 && foundTujuan !== -1 && foundLingkup !== foundTujuan) {
 				headerIndex = index;
+				colLingkup = foundLingkup;
+				colTujuan = foundTujuan;
 				break;
 			}
 		}
@@ -1165,8 +1174,8 @@ export const actions = {
 
 		for (const row of dataRows) {
 			if (!row) continue;
-			const lingkupValue = normalizeCell(row[0] ?? '');
-			const tujuanValue = normalizeCell(row[1] ?? '');
+			const lingkupValue = normalizeCell(row[colLingkup] ?? '');
+			const tujuanValue = normalizeCell(row[colTujuan] ?? '');
 
 			if (lingkupValue) {
 				currentLingkup = lingkupValue;
@@ -1252,6 +1261,9 @@ export const actions = {
 		}
 
 		await insertInChunks(toInsert, 3, (part) => db.insert(tableTujuanPembelajaran).values(part));
+		if (locals.sekolah) {
+			await recalcMapelSumatifScores([mataPelajaranId], locals.sekolah);
+		}
 
 		const parts = [`Berhasil mengimpor ${toInsert.length} tujuan pembelajaran.`];
 		if (formData.get('terapkanSemuaKelas') === '1') {

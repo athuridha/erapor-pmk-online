@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import ExcelJS from 'exceljs';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableMurid, tableKelas, tableSemester, tablePegawai } from '$lib/server/db/schema';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { isAuthorizedUser } from '../../../pengguna/permissions';
@@ -47,6 +48,8 @@ export async function POST({ request, locals }) {
 	}
 
 	try {
+		const academicContext = await resolveSekolahAcademicContext(sekolah.id);
+
 		// Fetch kelas data
 		const kelas = await db.query.tableKelas.findFirst({
 			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolah.id))
@@ -54,6 +57,9 @@ export async function POST({ request, locals }) {
 
 		if (!kelas) {
 			return json({ error: 'Kelas tidak ditemukan.' }, { status: 404 });
+		}
+		if (academicContext.activeSemesterId && kelas.semesterId !== academicContext.activeSemesterId) {
+			return json({ error: 'Kelas tidak berada pada semester aktif.' }, { status: 403 });
 		}
 
 		if (!(await canAccessKelas(locals.user, sekolah.id, kelasId))) {

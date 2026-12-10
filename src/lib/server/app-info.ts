@@ -1,6 +1,6 @@
 import packageJson from '../../../package.json' with { type: 'json' };
 
-const fallbackVersion = '0.0.0';
+const fallbackVersion = '1.0.0';
 const versionValue =
 	typeof packageJson.version === 'string' && packageJson.version.trim()
 		? packageJson.version.trim()

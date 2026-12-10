@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
 import { ensureAsesmenEkstrakurikulerSchema } from '$lib/server/db/ensure-asesmen-ekstrakurikuler';
 import { resolveEkstrakurikulerPeserta } from '$lib/server/ekstrakurikuler-anggota';
@@ -63,31 +64,63 @@ export async function load({ parent, url, depends, locals }) {
 	const meta: PageMeta = { title: 'Nilai Ekstrakurikuler' };
 	const user = locals.user;
 	const sekolahId = locals.sekolah?.id ?? null;
+	const activeSemesterId = sekolahId
+		? (locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId)
+		: null;
 	const pembinaMode = user?.type === 'pembina_eskul';
 
 	if (pembinaMode) {
 		if (!isAuthorizedUser(['input_nilai_nilai_ekstrakurikuler'], user)) {
 			throw error(403, 'Anda tidak memiliki izin membuka nilai ekstrakurikuler.');
 		}
-		if (!sekolahId || !user?.id) {
+		if (!sekolahId || !user?.id || !activeSemesterId) {
 			return emptyPayload(meta, true);
 		}
-	} else if (!kelasAktif?.id) {
+	} else if (!kelasAktif?.id || !sekolahId || !activeSemesterId) {
 		return emptyPayload(meta, false);
 	}
 
 	const sekolahKelasIds =
-		pembinaMode && sekolahId
+		pembinaMode && sekolahId && activeSemesterId
 			? (
 					await db
 						.select({ id: tableKelas.id })
 						.from(tableKelas)
-						.where(eq(tableKelas.sekolahId, sekolahId))
+						.where(
+							and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+						)
 				).map((k) => k.id)
 			: [];
 
 	if (pembinaMode && sekolahKelasIds.length === 0) {
 		return emptyPayload(meta, true);
+	}
+
+	let ekstrakWhere;
+	if (pembinaMode) {
+		ekstrakWhere = and(
+			inArray(tableEkstrakurikuler.kelasId, sekolahKelasIds),
+			eq(tableEkstrakurikuler.pembinaUserId, user!.id)
+		);
+	} else {
+		const allowedEkstraRows = await db
+			.select({ id: tableEkstrakurikuler.id })
+			.from(tableEkstrakurikuler)
+			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+			.where(
+				and(
+					eq(tableKelas.sekolahId, sekolahId!),
+					eq(tableKelas.semesterId, activeSemesterId!),
+					or(
+						eq(tableEkstrakurikuler.kelasId, kelasAktif!.id),
+						eq(tableEkstrakurikuler.semuaKelas, 1)
+					)
+				)
+			);
+		const allowedEkstraIds = allowedEkstraRows.map((row) => row.id);
+		ekstrakWhere = allowedEkstraIds.length
+			? inArray(tableEkstrakurikuler.id, allowedEkstraIds)
+			: eq(tableEkstrakurikuler.id, -1);
 	}
 
 	const ekstrakRecords = await db.query.tableEkstrakurikuler.findMany({
@@ -101,15 +134,7 @@ export async function load({ parent, url, depends, locals }) {
 			pembinaNama: true
 		},
 		with: { tujuan: { columns: { id: true } } },
-		where: pembinaMode
-			? and(
-					inArray(tableEkstrakurikuler.kelasId, sekolahKelasIds),
-					eq(tableEkstrakurikuler.pembinaUserId, user!.id)
-				)
-			: or(
-					eq(tableEkstrakurikuler.kelasId, kelasAktif!.id),
-					eq(tableEkstrakurikuler.semuaKelas, 1)
-				),
+		where: ekstrakWhere,
 		orderBy: asc(tableEkstrakurikuler.createdAt)
 	});
 

@@ -2,6 +2,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
+	import ExcelQuickImport from '$lib/components/excel-quick-import.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import { searchQueryMarker } from '$lib/utils';
 	import { onDestroy } from 'svelte';
@@ -245,6 +246,16 @@
 					Batal
 				</button>
 			{:else}
+				<ExcelQuickImport
+					compact
+					templateUrl={`/api/keputusan/template?kelas_id=${kelasAktif?.id ?? ''}`}
+					importUrl={`/api/keputusan/import?kelas_id=${kelasAktif?.id ?? ''}`}
+					disabled={!kelasAktif?.id || !data.tableReady || !canEdit}
+					disabledTitle={!kelasAktif?.id
+						? 'Pilih kelas aktif terlebih dahulu'
+						: 'Anda tidak memiliki izin untuk mengedit'}
+					onSuccess={() => invalidate('app:keputusan')}
+				/>
 				<button
 					type="button"
 					class="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"

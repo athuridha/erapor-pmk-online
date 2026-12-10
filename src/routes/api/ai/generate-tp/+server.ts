@@ -1,4 +1,6 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	ensureTeknikPenilaianSchema,
@@ -93,6 +95,21 @@ export const POST = async ({ request, locals }) => {
 	}
 	if (locals.sekolah?.id && mapel.kelas.sekolahId !== locals.sekolah.id) {
 		return json({ message: 'Mata pelajaran tidak ditemukan.' }, { status: 404 });
+	}
+	if (locals.sekolah?.id) {
+		const academic = await resolveSekolahAcademicContext(locals.sekolah.id);
+		if (academic.activeSemesterId && mapel.kelas.semesterId !== academic.activeSemesterId) {
+			return json(
+				{ message: 'Mata pelajaran tidak ditemukan pada semester aktif.' },
+				{ status: 404 }
+			);
+		}
+		if (!(await canAccessKelas(user, locals.sekolah.id, mapel.kelasId))) {
+			return json(
+				{ message: 'Anda tidak memiliki akses ke kelas mata pelajaran ini.' },
+				{ status: 403 }
+			);
+		}
 	}
 
 	let teknikRows = await db.query.tableTeknikPenilaian.findMany({

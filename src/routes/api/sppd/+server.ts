@@ -4,14 +4,13 @@ import {
 	tableDinasLuarPermohonan,
 	tableSppd,
 	tableSppdPegawai,
-	tableSppdPengikut,
-	tableTahunAjaran,
-	tableSemester
+	tableSppdPengikut
 } from '$lib/server/db/schema';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { deleteBuktiFile, deleteUndanganFile } from '$lib/server/dinas-luar';
 import { listGuruBySekolah } from '$lib/server/pegawai';
-import { eq, desc } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isAdminUser } from '../../pengguna/permissions';
@@ -26,23 +25,12 @@ async function resolveSekolahContext(sekolahId?: number) {
 		sid = sekolah.id;
 	}
 
-	let tahunAjaranId: number | null = null;
-	let semesterId: number | null = null;
-
-	const ta = await db.query.tableTahunAjaran.findFirst({
-		where: eq(tableTahunAjaran.sekolahId, sid),
-		orderBy: [desc(tableTahunAjaran.id)]
-	});
-	if (ta) {
-		tahunAjaranId = ta.id;
-		const smt = await db.query.tableSemester.findFirst({
-			where: eq(tableSemester.tahunAjaranId, ta.id),
-			orderBy: [desc(tableSemester.id)]
-		});
-		if (smt) semesterId = smt.id;
-	}
-
-	return { sekolahId: sid, tahunAjaranId, semesterId };
+	const academicContext = await resolveSekolahAcademicContext(sid);
+	return {
+		sekolahId: sid,
+		tahunAjaranId: academicContext.activeTahunAjaranId,
+		semesterId: academicContext.activeSemesterId
+	};
 }
 
 type SppdFieldValues = {

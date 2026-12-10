@@ -15,6 +15,8 @@ declare global {
 		interface Locals {
 			sekolah?: Omit<Sekolah, 'logo'>;
 			sekolahDirty?: boolean;
+			activeSemesterId?: number | null;
+			activeTahunAjaranId?: number | null;
 			user?: Pick<
 				AuthUser,
 				| 'id'
@@ -77,6 +79,11 @@ declare global {
 				| 'sekolahId'
 				| 'mustChangePassword'
 			>;
+			activeSemesterId?: number | null;
+			activeTahunAjaranId?: number | null;
+			activeSemesterTipe?: 'ganjil' | 'genap' | null;
+			activeSemesterNama?: string | null;
+			academicContext?: import('$lib/server/db/academic').AcademicContext | null;
 			setupNeeded?: boolean;
 		}
 		interface PageState {

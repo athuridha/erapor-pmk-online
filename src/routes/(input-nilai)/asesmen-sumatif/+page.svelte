@@ -14,8 +14,6 @@
 	import SumatifBobotModal from '$lib/components/sumatif-bobot-modal.svelte';
 	import { downloadTemplateXLSX } from '$lib/excel/template';
 	import { showModal } from '$lib/components/global-modal.svelte';
-	import AgamaSelectBody from '$lib/components/asesmen-sumatif/AgamaSelectBody.svelte';
-	import { agamaVariantOptions, agamaParentName } from '$lib/statics';
 	import ImportModalBody from '$lib/components/asesmen-sumatif/ImportModalBody.svelte';
 	import MatriksTable from '$lib/components/asesmen-sumatif/matriks-table.svelte';
 
@@ -197,87 +195,6 @@
 
 			const currentMapelName =
 				data.selectedMapel?.nama ?? data.mapelList?.[0]?.nama ?? 'Nama Mata Pelajaran';
-			// If the current mapel is the generic agama mapel, prompt to choose specific agama
-			if (currentMapelName === agamaParentName) {
-				let getter: () => string = () => agamaVariantOptions[0].key;
-				showModal({
-					title: 'Pilih Agama untuk Template',
-					body: AgamaSelectBody,
-					bodyProps: {
-						setGetter: (fn: () => string) => (getter = fn),
-						options: agamaVariantOptions
-					},
-					onPositive: {
-						label: 'Download',
-						icon: 'download',
-						action: async ({ close }: { close: () => void }) => {
-							const chosenKey = getter();
-							const chosen =
-								agamaVariantOptions.find((o) => o.key === chosenKey) ?? agamaVariantOptions[0];
-							close();
-							try {
-								// Try to resolve a local mapel id for the chosen agama variant so
-								// we can fetch accurate lingkup/TP counts from the DB and include
-								// the resolved mapel id in the downloaded filename.
-								let finalLingkupGroups = lingkupGroups;
-								let resolvedMapelId: number | null = null;
-								const kelasId =
-									((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.id ?? null;
-								if (kelasId && chosen && chosen.name) {
-									try {
-										const q = new URLSearchParams({ kelas_id: String(kelasId), name: chosen.name });
-										const resResolve = await fetch(`/api/mapel/resolve-by-name?${q.toString()}`);
-										if (resResolve.ok) {
-											const body = await resResolve.json().catch(() => ({}) as any);
-											const resolvedId = Number(body?.mapelId ?? NaN);
-											if (Number.isInteger(resolvedId) && resolvedId > 0) {
-												resolvedMapelId = resolvedId;
-												try {
-													const resGroups = await fetch(`/api/tujuan-count/${resolvedId}`);
-													if (resGroups.ok) {
-														const json = await resGroups.json().catch(() => ({}) as any);
-														if (json?.groups && Array.isArray(json.groups)) {
-															finalLingkupGroups = json.groups.map(
-																(g: { name: string; count: number }) => ({
-																	name: String(g.name ?? ''),
-																	tpCount: Number(g.count || 0)
-																})
-															);
-														}
-													}
-												} catch (_) {
-													// ignore and fall back to defaults
-												}
-											}
-										}
-									} catch (_) {
-										// ignore resolve errors
-									}
-								}
-								const filteredMurid = Array.isArray(daftarMuridExport)
-									? daftarMuridExport.filter(
-											(m: any) => !('agama' in m) || normalizeAgamaToKey(m.agama) === chosenKey
-										)
-									: daftarMuridExport;
-								await downloadTemplateXLSX({
-									mapelName: chosen.name,
-									kelasName: (data.kelasKontenAktif ?? data.kelasAktif)?.nama ?? 'Nama Kelas',
-									daftarMurid: filteredMurid,
-									lingkupGroups: finalLingkupGroups,
-									mapelId: resolvedMapelId,
-									kelasId: kelasId
-								});
-							} catch (err) {
-								toast('Gagal membuat template: ' + String((err as Error)?.message ?? err), 'error');
-							}
-						}
-					},
-					onNeutral: { label: 'Batal', icon: 'close' },
-					spreadActions: true,
-					dismissible: true
-				});
-				return;
-			}
 
 			await downloadTemplateXLSX({
 				mapelName: currentMapelName,
@@ -293,47 +210,20 @@
 	}
 
 	async function openImportModal() {
-		const currentMapelName =
-			data.selectedMapel?.nama ?? data.mapelList?.[0]?.nama ?? 'Nama Mata Pelajaran';
-
-		// If the selected mata pelajaran is the generic agama parent, open the
-		// file-import modal and let that modal show the agama select (so we
-		// don't use a separate "Pilih Agama untuk Import" modal).
-		if (currentMapelName === agamaParentName) {
-			openFileImportModal(null, { showAgamaSelect: true, agamaOptions: agamaVariantOptions });
-			return;
-		}
-
-		// not agama parent — resolve a numeric id when possible
 		const mapelIdStr =
 			selectedMapelValue ?? data.selectedMapel?.id ?? data.mapelList?.[0]?.value ?? '';
 		const mapelId = Number(mapelIdStr);
 		openFileImportModal(Number.isInteger(mapelId) && mapelId > 0 ? mapelId : null);
 	}
 
-	function openFileImportModal(
-		resolvedMapelId: number | null,
-		opts?: {
-			showAgamaSelect?: boolean;
-			agamaOptions?: { key: string; label: string; name: string }[];
-		}
-	) {
+	function openFileImportModal(resolvedMapelId: number | null) {
 		let uploader: () => File | null = () => null;
-		let agamaGetter: () => string = () => agamaVariantOptions[0].key;
 
 		showModal({
 			title: 'Import Nilai dari Excel',
 			body: ImportModalBody,
 			bodyProps: {
-				setUploader: (fn: () => File | null) => (uploader = fn),
-				// if requested, let the modal expose a getter for chosen agama key
-				...(opts?.showAgamaSelect
-					? {
-							showAgamaSelect: true,
-							agamaOptions: opts?.agamaOptions,
-							setAgamaGetter: (fn: () => string) => (agamaGetter = fn)
-						}
-					: {})
+				setUploader: (fn: () => File | null) => (uploader = fn)
 			},
 			onPositive: {
 				label: 'Import',
@@ -348,31 +238,7 @@
 						const form = new FormData();
 						form.append('file', file);
 
-						let finalMapelId: number | null = resolvedMapelId;
-
-						// if modal had agama selector, resolve chosen agama to a mapel id
-						if (opts?.showAgamaSelect) {
-							const chosenKey = agamaGetter();
-							const chosen =
-								(opts?.agamaOptions ?? agamaVariantOptions).find((o) => o.key === chosenKey) ??
-								(opts?.agamaOptions ?? agamaVariantOptions)[0];
-							const kelasId = ((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.id;
-							if (kelasId && chosen && chosen.name) {
-								try {
-									const q = new URLSearchParams({ kelas_id: String(kelasId), name: chosen.name });
-									const resResolve = await fetch(`/api/mapel/resolve-by-name?${q.toString()}`);
-									if (resResolve.ok) {
-										const body = await resResolve.json().catch(() => ({}) as any);
-										const resolvedId = Number(body?.mapelId ?? NaN);
-										if (Number.isInteger(resolvedId) && resolvedId > 0) {
-											finalMapelId = resolvedId;
-										}
-									}
-								} catch (_) {
-									// ignore resolve errors and fall back to selectedMapelValue
-								}
-							}
-						}
+						const finalMapelId: number | null = resolvedMapelId;
 
 						if (finalMapelId != null) form.append('mapel_id', String(finalMapelId));
 						else

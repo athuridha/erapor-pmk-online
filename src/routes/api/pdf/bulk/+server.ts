@@ -6,6 +6,8 @@ import { getRaporPreviewPayload } from '../../../cetak/rapor/preview-data';
 import { getCoverPreviewPayload } from '../../../cetak/cover/preview-data';
 import { getBiodataPreviewPayload } from '../../../cetak/biodata/preview-data';
 import { getPiagamPreviewPayload } from '../../../cetak/piagam/preview-data';
+import { getBukuIndukPreviewPayload } from '../../../cetak/buku-induk/preview-data';
+import { getTranskripNilaiPreviewPayload } from '../../../cetak/transkrip-nilai/preview-data';
 
 import type { RequestHandler } from './$types';
 
@@ -19,7 +21,11 @@ type BulkRequest = {
 	docLabel?: string;
 	kelasLabel?: string;
 	bgLogo?: boolean;
+	showPkl?: boolean;
 	raporPeriode?: string;
+	transkripMode?: 'ringkas' | 'rinci';
+	nomorTranskrip?: string;
+	tanggalTranskrip?: string;
 };
 
 async function fetchStudentData(
@@ -36,7 +42,13 @@ async function fetchStudentData(
 		url.searchParams.set('krit_baik', String(body.criteria.kritBaik));
 	}
 	if (body.bgLogo) url.searchParams.set('bg_logo', '1');
+	if (typeof body.showPkl === 'boolean') {
+		url.searchParams.set('show_pkl', body.showPkl ? '1' : '0');
+	}
 	if (body.raporPeriode) url.searchParams.set('rapor_periode', body.raporPeriode);
+	if (body.transkripMode) url.searchParams.set('mode', body.transkripMode);
+	if (body.nomorTranskrip) url.searchParams.set('nomor_transkrip', body.nomorTranskrip);
+	if (body.tanggalTranskrip) url.searchParams.set('tanggal_transkrip', body.tanggalTranskrip);
 
 	await assertCanPreviewMuridPdf(locals, url);
 
@@ -56,6 +68,14 @@ async function fetchStudentData(
 		case 'piagam': {
 			const p = await getPiagamPreviewPayload({ locals, url });
 			return p.piagamData as unknown as Record<string, unknown>;
+		}
+		case 'buku-induk': {
+			const p = await getBukuIndukPreviewPayload({ locals, url });
+			return p.bukuIndukData as unknown as Record<string, unknown>;
+		}
+		case 'transkrip-nilai': {
+			const p = await getTranskripNilaiPreviewPayload({ locals, url });
+			return p.transkripData as unknown as Record<string, unknown>;
 		}
 		default:
 			throw error(400, `Unknown document type: ${body.docType}`);

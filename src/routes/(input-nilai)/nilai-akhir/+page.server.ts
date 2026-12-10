@@ -1,8 +1,10 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
 import { loadKonfigurasiNilai, nilaiSumatifEfektif } from '$lib/server/nilai-sumatif';
 import {
 	tableAsesmenSumatif,
+	tableKelas,
 	tableMataPelajaran,
 	tableMurid,
 	tableEkstrakurikuler,
@@ -11,18 +13,69 @@ import {
 	tableAsesmenEkstrakurikuler
 } from '$lib/server/db/schema';
 import { sanitizeDimensionList } from '$lib/kokurikuler';
-import { relevanMapelUntukMurid } from '$lib/server/mapel-picker';
+import {
+	labelVarianUntukMurid,
+	muridAgamaKey,
+	relevanMapelUntukMurid
+} from '$lib/server/mapel-picker';
+import { getAksesMapelUser } from '$lib/server/mapel-access';
+import { pksMapelOptions } from '$lib/statics';
+import { isAdminUser } from '../../pengguna/permissions';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray, or } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
 
 const PER_PAGE = 20;
+const GURU_PER_PAGE = 50;
+const PKS_BASE_SUBJECT = 'Pendalaman Kitab Suci';
+const PKS_MAPEL_VALUE = 'pks';
+
+function normalizeText(value: string | null | undefined) {
+	return value?.trim().toLowerCase() ?? '';
+}
+
+function isPksSubject(name: string) {
+	return normalizeText(name).startsWith('pendalaman kitab suci');
+}
+
+function resolvePksVariantName(agama: string | null | undefined) {
+	const key = muridAgamaKey(agama);
+	return pksMapelOptions.find((option) => option.key === key)?.name ?? null;
+}
 
 function formatScore(value: number | null | undefined) {
 	if (value == null || Number.isNaN(value)) return null;
 	return Number.parseFloat(value.toFixed(2));
 }
+
+type MapelOption = { value: string; nama: string };
+
+type GuruNilaiRow = {
+	id: number;
+	peringkat: number;
+	nama: string;
+	agamaLabel: string | null;
+	naLingkup: number | null;
+	sts: number | null;
+	sas: number | null;
+	nilaiAkhirAsli: number | null;
+	nilaiRevisi: number | null;
+	nilaiAkhir: number | null;
+	tuntas: boolean | null;
+	canAccess: boolean;
+};
+
+type GuruSummary = {
+	totalMurid: number;
+	totalDinilai: number;
+	rataRata: number | null;
+	totalTuntas: number;
+	totalBelumTuntas: number;
+	tertinggi: number | null;
+	terendah: number | null;
+	kkm: number;
+};
 
 type NilaiAkhirRow = {
 	id: number;
@@ -67,7 +120,8 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 	depends('app:nilai-akhir');
 
 	const meta: PageMeta = { title: 'Rekap Nilai' };
-	const { kelasAktif } = await parent();
+	const { kelasAktif, activeModul, user } = await parent();
+	const isGuruMode = activeModul === 'guru';
 	const sekolahId = locals.sekolah?.id ?? null;
 
 	const searchParam = url.searchParams.get('q');
@@ -82,12 +136,29 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		currentPage: 1,
 		totalPages: 1,
 		totalItems: 0,
-		perPage: PER_PAGE
+		perPage: isGuruMode ? GURU_PER_PAGE : PER_PAGE
+	};
+
+	const emptyGuruSummary: GuruSummary = {
+		totalMurid: 0,
+		totalDinilai: 0,
+		rataRata: null,
+		totalTuntas: 0,
+		totalBelumTuntas: 0,
+		tertinggi: null,
+		terendah: null,
+		kkm: 75
 	};
 
 	if (!sekolahId || !kelasAktif?.id) {
 		return {
 			meta,
+			isGuruMode,
+			mapelList: [] as MapelOption[],
+			selectedMapelValue: null as string | null,
+			selectedMapel: null as { id: number | null; nama: string } | null,
+			guruNilaiList: [] as GuruNilaiRow[],
+			guruSummary: emptyGuruSummary,
 			daftarNilai: [] as NilaiAkhirRow[],
 			page: defaultState,
 			summary: {
@@ -98,11 +169,15 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		};
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const muridRecords = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true, agama: true },
 		where: and(
 			eq(tableMurid.sekolahId, sekolahId),
 			eq(tableMurid.kelasId, kelasAktif.id),
+			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
 			muridAktifDiKelas()
 		),
 		orderBy: asc(tableMurid.nama)
@@ -114,6 +189,8 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		columns: {
 			id: true,
 			nama: true,
+			namaLokal: true,
+			kkm: true,
 			urutan: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
@@ -122,16 +199,286 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		where: and(
 			eq(tableMataPelajaran.kelasId, kelasAktif.id),
 			eq(tableMataPelajaran.kategori, 'intrakurikuler')
-		)
+		),
+		orderBy: [asc(tableMataPelajaran.urutan), asc(tableMataPelajaran.nama)]
 	});
 	const mapelById = new Map(rawMapelRecords.map((m) => [m.id, m]));
 	const konfigurasiSekolah = await loadKonfigurasiNilai(sekolahId);
 
-	// Guru mapel can see all subjects on this page (read-only view)
+	await ensureAsesmenSumatifSchema();
+
+	// ---- Modul Guru: hanya nilai akhir mapel yang diampu, dengan pemilih kelas & mapel ----
+	if (isGuruMode) {
+		let allowedMapels = rawMapelRecords;
+		const allowedAgamaVariants = new Set<string>();
+		const maybeUser = user as
+			| { id?: number; type?: string; operatorLevel?: string | null; mataPelajaranId?: number }
+			| null
+			| undefined;
+
+		if (!isAdminUser(maybeUser) && maybeUser?.id) {
+			const userAkses = await getAksesMapelUser(
+				{ id: maybeUser.id, mataPelajaranId: maybeUser.mataPelajaranId },
+				kelasAktif.id
+			);
+			allowedMapels = rawMapelRecords.filter(
+				(r) => userAkses.ids.has(r.id) || userAkses.names.has(normalizeText(r.nama))
+			);
+			for (const option of pksMapelOptions) {
+				if (option.key !== 'umum' && userAkses.names.has(normalizeText(option.name))) {
+					allowedAgamaVariants.add(option.label);
+				}
+			}
+		}
+
+		const allowedByName = new Map(allowedMapels.map((r) => [normalizeText(r.nama), r]));
+
+		let pksBaseMapel: (typeof allowedMapels)[number] | null = null;
+		const pksVariantRecords: typeof allowedMapels = [];
+		const regularOptions: MapelOption[] = [];
+
+		for (const record of allowedMapels) {
+			if (isPksSubject(record.nama)) {
+				if (normalizeText(record.nama) === normalizeText(PKS_BASE_SUBJECT)) {
+					pksBaseMapel = record;
+				} else {
+					pksVariantRecords.push(record);
+				}
+			} else {
+				regularOptions.push({
+					value: String(record.id),
+					nama: record.namaLokal?.trim() || record.nama
+				});
+			}
+		}
+
+		regularOptions.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+		const mapelOptions: MapelOption[] = [...regularOptions];
+		if (pksBaseMapel || pksVariantRecords.length) {
+			mapelOptions.unshift({ value: PKS_MAPEL_VALUE, nama: PKS_BASE_SUBJECT });
+		}
+
+		const requestedValue = url.searchParams.get('mapel_id');
+		let selectedMapelValue = requestedValue ?? null;
+		if (selectedMapelValue) {
+			const reqId = Number(selectedMapelValue);
+			if (Number.isInteger(reqId) && reqId > 0) {
+				const found = allowedMapels.find((r) => r.id === reqId);
+				if (found && isPksSubject(found.nama)) {
+					selectedMapelValue = PKS_MAPEL_VALUE;
+				}
+			}
+		}
+		if (selectedMapelValue && !mapelOptions.some((o) => o.value === selectedMapelValue)) {
+			selectedMapelValue = null;
+		}
+		if (!selectedMapelValue && mapelOptions.length > 0) {
+			selectedMapelValue = mapelOptions[0].value;
+		}
+
+		const isPksSelected = selectedMapelValue === PKS_MAPEL_VALUE;
+		const selectedMapelRecord =
+			!isPksSelected && selectedMapelValue
+				? (allowedMapels.find((r) => String(r.id) === selectedMapelValue) ?? null)
+				: null;
+
+		const selectedMapel = isPksSelected
+			? { id: pksBaseMapel?.id ?? null, nama: pksBaseMapel?.nama ?? PKS_BASE_SUBJECT }
+			: selectedMapelRecord
+				? {
+						id: selectedMapelRecord.id,
+						nama: selectedMapelRecord.namaLokal?.trim() || selectedMapelRecord.nama
+					}
+				: null;
+
+		const relevantMapelIds = isPksSelected
+			? Array.from(
+					new Set([
+						...pksVariantRecords.map((r) => r.id),
+						...(pksBaseMapel ? [pksBaseMapel.id] : [])
+					])
+				)
+			: selectedMapelRecord
+				? [selectedMapelRecord.id]
+				: [];
+
+		const kkm = selectedMapelRecord?.kkm ?? pksBaseMapel?.kkm ?? pksVariantRecords[0]?.kkm ?? 75;
+
+		const sumatifRows =
+			muridIds.length && relevantMapelIds.length
+				? await db.query.tableAsesmenSumatif.findMany({
+						columns: {
+							muridId: true,
+							mataPelajaranId: true,
+							naLingkup: true,
+							sts: true,
+							sas: true,
+							nilaiAkhir: true,
+							nilaiRevisi: true
+						},
+						where: and(
+							inArray(tableAsesmenSumatif.muridId, muridIds),
+							inArray(tableAsesmenSumatif.mataPelajaranId, relevantMapelIds)
+						)
+					})
+				: [];
+
+		const sumatifByKey = new Map<string, (typeof sumatifRows)[number]>();
+		for (const rec of sumatifRows) {
+			sumatifByKey.set(`${rec.muridId}|${rec.mataPelajaranId}`, rec);
+		}
+
+		const pickMapelIdForMurid = (muridAgama: string | null | undefined): number | null => {
+			if (isPksSelected) {
+				const variantName = resolvePksVariantName(muridAgama);
+				if (variantName) {
+					const found = allowedByName.get(normalizeText(variantName));
+					if (found) return found.id;
+				}
+				return pksBaseMapel?.id ?? null;
+			}
+			return selectedMapelRecord?.id ?? null;
+		};
+
+		const rawGuruRows = muridRecords.map((murid) => {
+			const agamaLabel = isPksSelected
+				? labelVarianUntukMurid(selectedMapel?.nama ?? '', murid.agama)
+				: null;
+			const targetMapelId = pickMapelIdForMurid(murid.agama);
+			const canAccess = (() => {
+				if (isAdminUser(maybeUser)) return true;
+				if (isPksSelected && allowedAgamaVariants.size > 0) {
+					return !!agamaLabel && allowedAgamaVariants.has(agamaLabel);
+				}
+				return targetMapelId != null;
+			})();
+
+			if (!canAccess || !targetMapelId) {
+				return {
+					id: murid.id,
+					nama: murid.nama,
+					agamaLabel,
+					naLingkup: null,
+					sts: null,
+					sas: null,
+					nilaiAkhirAsli: null,
+					nilaiRevisi: null,
+					nilaiAkhir: null,
+					tuntas: null,
+					canAccess
+				};
+			}
+
+			const rec = sumatifByKey.get(`${murid.id}|${targetMapelId}`) ?? null;
+			const mapelRec = mapelById.get(targetMapelId);
+			const eff = rec
+				? nilaiSumatifEfektif(rec, mapelRec, konfigurasiSekolah)
+				: { nilaiAkhirAsli: null, nilaiAkhir: null, nilaiAkhirRts: null };
+			const nilaiAkhir = formatScore(eff.nilaiAkhir);
+			return {
+				id: murid.id,
+				nama: murid.nama,
+				agamaLabel,
+				naLingkup: formatScore(rec?.naLingkup),
+				sts: formatScore(rec?.sts),
+				sas: formatScore(rec?.sas),
+				nilaiAkhirAsli: formatScore(eff.nilaiAkhirAsli),
+				nilaiRevisi: formatScore(rec?.nilaiRevisi),
+				nilaiAkhir,
+				tuntas: nilaiAkhir != null ? nilaiAkhir >= kkm : null,
+				canAccess: true
+			};
+		});
+
+		const accessibleRows = rawGuruRows.filter((r) => r.canAccess);
+		const gradedScores = accessibleRows
+			.map((r) => r.nilaiAkhir)
+			.filter((v): v is number => v != null);
+
+		const guruSummary: GuruSummary = {
+			totalMurid: accessibleRows.length,
+			totalDinilai: gradedScores.length,
+			rataRata: gradedScores.length
+				? formatScore(gradedScores.reduce((sum, v) => sum + v, 0) / gradedScores.length)
+				: null,
+			totalTuntas: accessibleRows.filter((r) => r.tuntas === true).length,
+			totalBelumTuntas: accessibleRows.filter((r) => r.tuntas === false).length,
+			tertinggi: gradedScores.length ? Math.max(...gradedScores) : null,
+			terendah: gradedScores.length ? Math.min(...gradedScores) : null,
+			kkm
+		};
+
+		const sortedRows = [...accessibleRows].sort((a, b) => {
+			if (a.nilaiAkhir == null && b.nilaiAkhir == null) {
+				return a.nama.localeCompare(b.nama, 'id');
+			}
+			if (a.nilaiAkhir == null) return 1;
+			if (b.nilaiAkhir == null) return -1;
+			const diff = b.nilaiAkhir - a.nilaiAkhir;
+			if (Math.abs(diff) > 0.0001) return diff;
+			return a.nama.localeCompare(b.nama, 'id');
+		});
+
+		let lastScore: number | null = null;
+		let lastRank = 0;
+		const rankedGuruRows: GuruNilaiRow[] = sortedRows.map((row, idx) => {
+			let peringkat = idx + 1;
+			if (row.nilaiAkhir != null) {
+				if (lastScore != null && Math.abs(lastScore - row.nilaiAkhir) <= 0.0001) {
+					peringkat = lastRank;
+				} else {
+					lastScore = row.nilaiAkhir;
+					lastRank = peringkat;
+				}
+			} else {
+				lastScore = null;
+				lastRank = peringkat;
+			}
+			return { ...row, peringkat };
+		});
+
+		const lowerSearch = search ? search.toLowerCase() : null;
+		const filteredGuruRows = lowerSearch
+			? rankedGuruRows.filter((r) => r.nama.toLowerCase().includes(lowerSearch))
+			: rankedGuruRows;
+
+		const totalItems = filteredGuruRows.length;
+		const totalPages = Math.max(1, Math.ceil(totalItems / GURU_PER_PAGE));
+		const currentPage = Math.min(Math.max(pageNumber, 1), totalPages);
+		const offset = (currentPage - 1) * GURU_PER_PAGE;
+
+		if (pageNumber !== currentPage) {
+			const params = new URLSearchParams(url.searchParams);
+			if (currentPage <= 1) params.delete('page');
+			else params.set('page', String(currentPage));
+			throw redirect(303, `${url.pathname}${params.size ? `?${params}` : ''}`);
+		}
+
+		return {
+			meta,
+			isGuruMode: true,
+			mapelList: mapelOptions,
+			selectedMapelValue,
+			selectedMapel,
+			guruNilaiList: filteredGuruRows.slice(offset, offset + GURU_PER_PAGE),
+			guruSummary,
+			daftarNilai: [] as NilaiAkhirRow[],
+			page: {
+				search,
+				currentPage,
+				totalPages,
+				totalItems,
+				perPage: GURU_PER_PAGE
+			} satisfies PageState,
+			summary: {
+				totalMurid: accessibleRows.length,
+				totalMuridDinilai: gradedScores.length,
+				totalMapel: mapelOptions.length
+			} satisfies Summary
+		};
+	}
 
 	const mapelIds = rawMapelRecords.map((mapel) => mapel.id);
-
-	await ensureAsesmenSumatifSchema();
 
 	const sumatifRecords =
 		muridIds.length && mapelIds.length
@@ -270,19 +617,29 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 
 	const uniqueMapelCount = new Set(rawMapelRecords.map((mapel) => mapel.nama)).size;
 
-	// compute ekstrakurikuler / kokurikuler counts for the active class so the UI can show them
+	// compute ekstrakurikuler / kokurikuler counts for the active class + semester
+	let allowedEkstraIds: number[];
 	let ekstrakCount: number;
 	try {
-		const ekstrakRows = await db.query.tableEkstrakurikuler.findMany({
-			columns: { id: true },
-			where: or(
-				eq(tableEkstrakurikuler.kelasId, kelasAktif.id),
-				eq(tableEkstrakurikuler.semuaKelas, 1)
-			)
-		});
-		ekstrakCount = ekstrakRows.length;
+		const allowedEkstraRows = await db
+			.select({ id: tableEkstrakurikuler.id })
+			.from(tableEkstrakurikuler)
+			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+			.where(
+				and(
+					eq(tableKelas.sekolahId, sekolahId),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
+					or(
+						eq(tableEkstrakurikuler.kelasId, kelasAktif.id),
+						eq(tableEkstrakurikuler.semuaKelas, 1)
+					)
+				)
+			);
+		allowedEkstraIds = allowedEkstraRows.map((r) => r.id);
+		ekstrakCount = allowedEkstraIds.length;
 	} catch {
 		// ignore — table might not exist in older installations
+		allowedEkstraIds = [];
 		ekstrakCount = 0;
 	}
 
@@ -414,13 +771,10 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 	}
 
 	// compute ekstrakurikuler per-murid averages (if ekstrak rows exist)
-	if (ekstrakCount > 0) {
+	if (ekstrakCount > 0 && allowedEkstraIds.length > 0) {
 		try {
 			const ekstrakRows = await db.query.tableEkstrakurikuler.findMany({
-				where: or(
-					eq(tableEkstrakurikuler.kelasId, kelasAktif.id),
-					eq(tableEkstrakurikuler.semuaKelas, 1)
-				),
+				where: inArray(tableEkstrakurikuler.id, allowedEkstraIds),
 				orderBy: asc(tableEkstrakurikuler.createdAt),
 				with: { tujuan: { columns: { id: true } } }
 			});
@@ -514,5 +868,16 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		}
 	}
 
-	return { meta, daftarNilai, page, summary };
+	return {
+		meta,
+		isGuruMode: false,
+		mapelList: [] as MapelOption[],
+		selectedMapelValue: null as string | null,
+		selectedMapel: null as { id: number | null; nama: string } | null,
+		guruNilaiList: [] as GuruNilaiRow[],
+		guruSummary: emptyGuruSummary,
+		daftarNilai,
+		page,
+		summary
+	};
 };

@@ -1,10 +1,13 @@
 import db from '$lib/server/db';
+import { activateSchoolSemester, invalidateAcademicCache } from '$lib/server/db/academic';
+import { ensureSemesterRosterSynced } from '$lib/server/semester-roster';
 import { tableKelas, tableSekolah, tableSemester, tableTahunAjaran } from '$lib/server/db/schema';
+import { cookieNames } from '$lib/utils';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { authority } from '../../../pengguna/utils.server';
-import { isFullAdmin } from '../../../pengguna/permissions';
+import { isAdminUser, isFullAdmin } from '../../../pengguna/permissions';
 
 const meta: PageMeta = {
 	title: 'Tahun Ajaran',
@@ -66,7 +69,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const requestedId = Number(url.searchParams.get('sekolahId'));
 	const validRequested =
-		fullAdmin && Number.isFinite(requestedId) && sekolahList.some((item) => item.id === requestedId);
+		fullAdmin &&
+		Number.isFinite(requestedId) &&
+		sekolahList.some((item) => item.id === requestedId);
 
 	const fallbackId =
 		locals.sekolah?.id && sekolahList.some((item) => item.id === locals.sekolah?.id)
@@ -109,7 +114,10 @@ export const actions: Actions = {
 		if (!sekolahId || Number.isNaN(sekolahId)) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu.' });
 		}
-		if (!isFullAdmin(locals.user) && (!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)) {
+		if (
+			!isFullAdmin(locals.user) &&
+			(!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)
+		) {
 			return fail(403, { fail: 'Anda hanya dapat mengelola tahun ajaran sekolah aktif Anda.' });
 		}
 
@@ -150,6 +158,8 @@ export const actions: Actions = {
 			]);
 		});
 
+		invalidateAcademicCache(sekolahId);
+
 		return {
 			message: 'Tahun ajaran baru ditambahkan.',
 			tahunAjaran: await getTahunAjaran(sekolahId)
@@ -166,7 +176,10 @@ export const actions: Actions = {
 		if (!sekolahId || Number.isNaN(sekolahId)) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu.' });
 		}
-		if (!isFullAdmin(locals.user) && (!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)) {
+		if (
+			!isFullAdmin(locals.user) &&
+			(!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)
+		) {
 			return fail(403, { fail: 'Anda hanya dapat mengelola tahun ajaran sekolah aktif Anda.' });
 		}
 
@@ -187,6 +200,7 @@ export const actions: Actions = {
 		}
 
 		await db.update(tableTahunAjaran).set({ nama }).where(eq(tableTahunAjaran.id, tahunAjaranId));
+		invalidateAcademicCache(sekolahId);
 
 		return {
 			message: 'Tahun ajaran diperbarui.',
@@ -204,7 +218,10 @@ export const actions: Actions = {
 		if (!sekolahId || Number.isNaN(sekolahId)) {
 			return fail(400, { fail: 'Pilih sekolah terlebih dahulu.' });
 		}
-		if (!isFullAdmin(locals.user) && (!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)) {
+		if (
+			!isFullAdmin(locals.user) &&
+			(!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)
+		) {
 			return fail(403, { fail: 'Anda hanya dapat mengelola tahun ajaran sekolah aktif Anda.' });
 		}
 
@@ -215,9 +232,152 @@ export const actions: Actions = {
 		await db
 			.delete(tableTahunAjaran)
 			.where(and(eq(tableTahunAjaran.sekolahId, sekolahId), inArray(tableTahunAjaran.id, ids)));
+		invalidateAcademicCache(sekolahId);
 
 		return {
 			message: 'Tahun ajaran terhapus.',
+			tahunAjaran: await getTahunAjaran(sekolahId)
+		};
+	},
+	activateSemester: async ({ request, locals, cookies }) => {
+		authority('informasi_umum_sekolah');
+
+		const formData = await request.formData();
+		const sekolahId = Number(formData.get('sekolahId'));
+		const semesterId = Number(formData.get('semesterId'));
+
+		if (!sekolahId || Number.isNaN(sekolahId)) {
+			return fail(400, { fail: 'Pilih sekolah terlebih dahulu.' });
+		}
+		if (
+			!isFullAdmin(locals.user) &&
+			(!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)
+		) {
+			return fail(403, { fail: 'Anda hanya dapat mengelola tahun ajaran sekolah aktif Anda.' });
+		}
+		if (!Number.isInteger(semesterId) || semesterId <= 0) {
+			return fail(400, { fail: 'Semester yang dipilih tidak valid.' });
+		}
+
+		const activated = await activateSchoolSemester(sekolahId, semesterId);
+		if (!activated) {
+			return fail(404, { fail: 'Semester tidak ditemukan untuk sekolah ini.' });
+		}
+		await ensureSemesterRosterSynced(sekolahId, activated.semester.id);
+
+		if (locals.sekolah?.id === sekolahId) {
+			const secure = locals.requestIsSecure ?? false;
+			cookies.set(cookieNames.ACTIVE_SEMESTER_ID, String(activated.semester.id), {
+				path: '/',
+				maxAge: 31536000,
+				sameSite: 'lax',
+				httpOnly: false,
+				secure
+			});
+			const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+			if (!(currentKelasCookie === 'semua' && isAdminUser(locals.user))) {
+				cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+			}
+		}
+
+		return {
+			message: `Semester aktif sekolah ditetapkan ke ${activated.tahunAjaran.nama} · ${activated.semester.nama}.`,
+			tahunAjaran: await getTahunAjaran(sekolahId)
+		};
+	},
+	setStatus: async ({ request, locals, cookies }) => {
+		authority('informasi_umum_sekolah');
+
+		const formData = await request.formData();
+		const sekolahId = Number(formData.get('sekolahId'));
+		const tahunAjaranId = Number(formData.get('tahunAjaranId'));
+		const statusValue = String(formData.get('status') ?? '').trim();
+
+		if (!sekolahId || Number.isNaN(sekolahId)) {
+			return fail(400, { fail: 'Pilih sekolah terlebih dahulu.' });
+		}
+		if (
+			!isFullAdmin(locals.user) &&
+			(!locals.user?.sekolahId || sekolahId !== locals.user.sekolahId)
+		) {
+			return fail(403, { fail: 'Anda hanya dapat mengelola tahun ajaran sekolah aktif Anda.' });
+		}
+		if (!Number.isInteger(tahunAjaranId) || tahunAjaranId <= 0) {
+			return fail(400, { fail: 'Identitas tahun ajaran tidak valid.' });
+		}
+
+		const tahunAjaran = await db.query.tableTahunAjaran.findFirst({
+			where: and(eq(tableTahunAjaran.id, tahunAjaranId), eq(tableTahunAjaran.sekolahId, sekolahId)),
+			with: { semester: true }
+		});
+		if (!tahunAjaran) {
+			return fail(404, { fail: 'Data tahun ajaran tidak ditemukan.' });
+		}
+
+		const secure = locals.requestIsSecure ?? false;
+
+		if (statusValue === 'nonaktif') {
+			const nowIso = new Date().toISOString();
+			await db.transaction(async (tx) => {
+				await tx
+					.update(tableTahunAjaran)
+					.set({ isAktif: false, updatedAt: nowIso })
+					.where(eq(tableTahunAjaran.id, tahunAjaranId));
+				await tx
+					.update(tableSemester)
+					.set({ isAktif: false, updatedAt: nowIso })
+					.where(eq(tableSemester.tahunAjaranId, tahunAjaranId));
+			});
+			invalidateAcademicCache(sekolahId);
+
+			if (locals.sekolah?.id === sekolahId) {
+				const cookieSemId = Number(cookies.get(cookieNames.ACTIVE_SEMESTER_ID) ?? 0);
+				if (tahunAjaran.semester.some((s) => s.id === cookieSemId)) {
+					cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
+					const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+					if (!(currentKelasCookie === 'semua' && isAdminUser(locals.user))) {
+						cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+					}
+				}
+			}
+
+			return {
+				message: `Tahun ajaran ${tahunAjaran.nama} dinonaktifkan.`,
+				tahunAjaran: await getTahunAjaran(sekolahId)
+			};
+		}
+
+		const semMatch = /^semester:(\d+)$/.exec(statusValue);
+		const semesterId = semMatch ? Number(semMatch[1]) : NaN;
+		if (!Number.isInteger(semesterId) || semesterId <= 0) {
+			return fail(400, { fail: 'Pilihan status semester tidak valid.' });
+		}
+		if (!tahunAjaran.semester.some((s) => s.id === semesterId)) {
+			return fail(400, { fail: 'Semester tidak sesuai dengan tahun ajaran yang dipilih.' });
+		}
+
+		const activated = await activateSchoolSemester(sekolahId, semesterId);
+		if (!activated) {
+			return fail(404, { fail: 'Semester tidak ditemukan untuk sekolah ini.' });
+		}
+		await ensureSemesterRosterSynced(sekolahId, activated.semester.id);
+
+		if (locals.sekolah?.id === sekolahId) {
+			cookies.set(cookieNames.ACTIVE_SEMESTER_ID, String(activated.semester.id), {
+				path: '/',
+				maxAge: 31536000,
+				sameSite: 'lax',
+				httpOnly: false,
+				secure
+			});
+			const currentKelasCookie = cookies.get(cookieNames.ACTIVE_KELAS_ID);
+			if (!(currentKelasCookie === 'semua' && isAdminUser(locals.user))) {
+				cookies.delete(cookieNames.ACTIVE_KELAS_ID, { path: '/', secure });
+			}
+		}
+
+		return {
+			message: `Semester aktif sekolah ditetapkan ke ${activated.tahunAjaran.nama} · ${activated.semester.nama}.`,
 			tahunAjaran: await getTahunAjaran(sekolahId)
 		};
 	}

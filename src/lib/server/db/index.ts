@@ -1,7 +1,7 @@
 import { env } from '$env/dynamic/private';
 import path from 'node:path';
 import fs from 'node:fs';
-import { type Client } from '@libsql/client';
+import { createClient, type Client } from '@libsql/client';
 import { drizzle } from 'drizzle-orm/libsql/node';
 import * as schema from './schema';
 import { createD1HttpClient } from './d1-client';
@@ -35,21 +35,62 @@ loadDotEnvIfPresent();
 
 const clientKey = '__eraporPmkD1Client';
 
+export type DbDriver = 'd1' | 'turso';
+
+function readEnv(key: string): string {
+	return (process.env[key] || (env as Record<string, string | undefined>)[key] || '').trim();
+}
+
+export function readTursoConfig(): { url: string; authToken: string } | null {
+	const url = readEnv('TURSO_DATABASE_URL');
+	if (!url) return null;
+	return { url, authToken: readEnv('TURSO_AUTH_TOKEN') };
+}
+
+function readD1Config(): { url: string; token: string } | null {
+	const url = readEnv('CLOUDFLARE_API_URL');
+	const token = readEnv('CLOUDFLARE_API_TOKEN');
+	if (!url || !token) return null;
+	return { url, token };
+}
+
+/**
+ * Driver aktif. `DB_DRIVER` (d1|turso) menang; tanpa itu Turso dipakai bila
+ * kredensialnya lengkap, lalu D1. Kredensial cadangan memakai prefiks
+ * BACKUP_DB_* supaya tidak pernah ikut terdeteksi di sini.
+ */
+export function dbDriver(): DbDriver | null {
+	const forced = readEnv('DB_DRIVER').toLowerCase();
+	if (forced === 'turso') return readTursoConfig() ? 'turso' : null;
+	if (forced === 'd1') return readD1Config() ? 'd1' : null;
+	if (readTursoConfig()) return 'turso';
+	if (readD1Config()) return 'd1';
+	return null;
+}
+
 export function isD1Runtime(): boolean {
-	return true;
+	return dbDriver() === 'd1';
 }
 
 function createClientInstance(): Client {
-	const url = (process.env.CLOUDFLARE_API_URL || env.CLOUDFLARE_API_URL || '').trim();
-	const token = (process.env.CLOUDFLARE_API_TOKEN || env.CLOUDFLARE_API_TOKEN || '').trim();
-	if (!url || !token) {
-		throw new Error(
-			'Konfigurasi Cloudflare D1 belum lengkap: set CLOUDFLARE_API_URL dan CLOUDFLARE_API_TOKEN.'
-		);
+	const driver = dbDriver();
+
+	if (driver === 'turso') {
+		const cfg = readTursoConfig() as { url: string; authToken: string };
+		console.info(`[db] connecting to Turso (${cfg.url})...`);
+		return createClient({ url: cfg.url, authToken: cfg.authToken || undefined });
 	}
 
-	console.info(`[db] connecting directly to Cloudflare D1 (${url})...`);
-	return createD1HttpClient({ url, token });
+	if (driver === 'd1') {
+		const cfg = readD1Config() as { url: string; token: string };
+		console.info(`[db] connecting directly to Cloudflare D1 (${cfg.url})...`);
+		return createD1HttpClient({ url: cfg.url, token: cfg.token });
+	}
+
+	throw new Error(
+		'Konfigurasi database belum lengkap: set TURSO_DATABASE_URL + TURSO_AUTH_TOKEN, ' +
+			'atau CLOUDFLARE_API_URL + CLOUDFLARE_API_TOKEN (atau pilih lewat DB_DRIVER).'
+	);
 }
 
 function initClient(): Client {
@@ -89,7 +130,7 @@ export async function reloadDbClient() {
 		store[clientKey] = client;
 		currentClient = client;
 		currentDb = drizzle(currentClient, { casing: 'snake_case', schema });
-		console.info('[db] reloaded Cloudflare D1 client and drizzle instance');
+		console.info(`[db] reloaded ${dbDriver() ?? 'unknown'} client and drizzle instance`);
 	} catch (e) {
 		console.error('[db] failed to reload client', e);
 	}

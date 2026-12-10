@@ -1,7 +1,8 @@
 import db from '$lib/server/db';
 import { redirect } from '@sveltejs/kit';
 import { resolveSekolahAcademicContext, type AcademicContext } from '$lib/server/db/academic';
-import { tableMurid, tableAuthUserKelas, tableKelas } from '$lib/server/db/schema';
+import { canAccessKelas } from '$lib/server/kelas-akses';
+import { tableMurid } from '$lib/server/db/schema';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { isAdminUser } from '../../routes/pengguna/permissions';
 
@@ -44,66 +45,38 @@ type MuridColumn = {
  */
 export async function getKelasContextForUser(
 	locals: App.Locals,
-	url: { searchParams: URLSearchParams },
-	muridIdStr: string
+	_url: { searchParams: URLSearchParams },
+	muridIdStr: string,
+	opts?: { allowHistorical?: boolean }
 ): Promise<{ hasAccess: boolean }> {
 	const sekolahId = locals.sekolah?.id;
 	if (!sekolahId || !locals.user) return { hasAccess: false };
 
 	const muridId = Number(muridIdStr);
-	if (!Number.isInteger(muridId)) return { hasAccess: false };
+	if (!Number.isInteger(muridId) || muridId <= 0) return { hasAccess: false };
 
 	const student = await db.query.tableMurid.findFirst({
-		columns: { id: true, kelasId: true },
+		columns: { id: true, kelasId: true, semesterId: true },
 		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 	});
 	if (!student) return { hasAccess: false };
 
-	const user = locals.user as {
-		type?: string;
-		id?: number;
-		pegawaiId?: number;
-		kelasId?: number;
-	};
-	const kelasId = student.kelasId;
-
-	if (isAdminUser(user)) return { hasAccess: true };
-	if ((user.type === 'wali_kelas' || user.type === 'user') && user.pegawaiId) {
-		// Guru merangkap wali kelas (type 'user') wajib dicek sama seperti wali lama.
-		const kelasRow = await db.query.tableKelas.findFirst({
-			columns: { id: true, waliKelasId: true },
-			where: eq(tableKelas.id, kelasId)
-		});
-		if (kelasRow?.waliKelasId === user.pegawaiId) return { hasAccess: true };
-	}
-	if (user.type === 'user' && user.id) {
-		const directAccess = await db.query.tableAuthUserKelas.findFirst({
-			columns: { id: true },
-			where: and(
-				eq(tableAuthUserKelas.authUserId, user.id),
-				eq(tableAuthUserKelas.kelasId, kelasId)
-			)
-		});
-		if (directAccess) return { hasAccess: true };
-
-		// Cross-semester fallback: match by class name
-		const assigned = await db.query.tableAuthUserKelas.findMany({
-			columns: {},
-			where: eq(tableAuthUserKelas.authUserId, user.id),
-			with: { kelas: { columns: { nama: true } } }
-		});
-		const assignedNames = new Set(assigned.map((a) => a.kelas?.nama).filter(Boolean));
-		if (assignedNames.size > 0) {
-			const studentKelas = await db.query.tableKelas.findFirst({
-				columns: { nama: true },
-				where: eq(tableKelas.id, kelasId)
-			});
-			if (studentKelas?.nama && assignedNames.has(studentKelas.nama)) {
-				return { hasAccess: true };
-			}
+	if (!opts?.allowHistorical) {
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = locals.activeSemesterId ?? academic.activeSemesterId;
+		if (activeSemesterId && student.semesterId !== activeSemesterId) {
+			return { hasAccess: false };
 		}
 	}
-	return { hasAccess: false };
+
+	const user = locals.user;
+	if (isAdminUser(user)) return { hasAccess: true };
+
+	const allowed = await canAccessKelas(user, sekolahId, student.kelasId, {
+		semesterId: student.semesterId,
+		allowAnySemester: opts?.allowHistorical
+	});
+	return { hasAccess: allowed };
 }
 
 export function muridAktifDiKelas() {
@@ -149,14 +122,36 @@ export async function fetchMuridList(
 /**
  * Enforce authenticated access and class/student ownership for direct PDF preview endpoints.
  */
-export async function assertCanPreviewMuridPdf(locals: App.Locals, url: URL): Promise<void> {
+export async function assertCanPreviewMuridPdf(
+	locals: App.Locals,
+	url: URL,
+	opts?: { allowHistorical?: boolean }
+): Promise<void> {
 	if (!locals.user) {
 		throw redirect(303, '/login');
 	}
-	if (!isAdminUser(locals.user)) {
-		const muridIdParam = url.searchParams.get('murid_id');
-		if (muridIdParam) {
-			const { hasAccess } = await getKelasContextForUser(locals, url, muridIdParam);
+	const muridIdParam = url.searchParams.get('murid_id');
+	if (muridIdParam) {
+		const sekolahId = locals.sekolah?.id;
+		const muridId = Number(muridIdParam);
+		if (!sekolahId || !Number.isInteger(muridId) || muridId <= 0) {
+			throw redirect(303, '/forbidden?required=kelas_id');
+		}
+		if (!opts?.allowHistorical) {
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = locals.activeSemesterId ?? academic.activeSemesterId;
+			if (activeSemesterId) {
+				const student = await db.query.tableMurid.findFirst({
+					columns: { id: true, semesterId: true },
+					where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+				});
+				if (!student || student.semesterId !== activeSemesterId) {
+					throw redirect(303, '/forbidden?required=kelas_id');
+				}
+			}
+		}
+		if (!isAdminUser(locals.user)) {
+			const { hasAccess } = await getKelasContextForUser(locals, url, muridIdParam, opts);
 			if (!hasAccess) {
 				throw redirect(303, '/forbidden?required=kelas_id');
 			}

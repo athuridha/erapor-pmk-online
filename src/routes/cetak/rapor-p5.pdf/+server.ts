@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { type RequestHandler } from './$types';
 import { tableMurid, tableP5Nilai, tableP5Projek } from '$lib/server/db/schema';
@@ -49,10 +50,13 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 	const muridParam = Number(url.searchParams.get('murid'));
 	const muridFilter = Number.isInteger(muridParam) && muridParam > 0 ? muridParam : null;
 
+	const academicContext = await resolveSekolahAcademicContext(sekolah.id);
+	const activeSemesterId = academicContext.activeSemesterId;
+
 	const projekRows = await db.query.tableP5Projek.findMany({
 		columns: { id: true, tema: true, judul: true, catatan: true, pembinaPegawaiId: true },
 		with: {
-			kelas: { columns: { nama: true } },
+			kelas: { columns: { nama: true, semesterId: true } },
 			pembina: { columns: { id: true, nama: true, nip: true } },
 			anggota: { columns: { muridId: true } }
 		},
@@ -61,6 +65,9 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 	});
 	if (!projekRows.length) {
 		throw error(404, 'Projek P5 tidak ditemukan di sekolah aktif.');
+	}
+	if (activeSemesterId && projekRows.some((p) => p.kelas?.semesterId !== activeSemesterId)) {
+		throw error(403, 'Projek P5 tidak berada pada semester aktif.');
 	}
 
 	const muridIds = [
@@ -83,7 +90,13 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 				with: { jurusan: { columns: { kode: true, nama: true } } }
 			}
 		},
-		where: and(eq(tableMurid.sekolahId, sekolah.id), inArray(tableMurid.id, muridIds)),
+		where: activeSemesterId
+			? and(
+					eq(tableMurid.sekolahId, sekolah.id),
+					eq(tableMurid.semesterId, activeSemesterId),
+					inArray(tableMurid.id, muridIds)
+				)
+			: and(eq(tableMurid.sekolahId, sekolah.id), inArray(tableMurid.id, muridIds)),
 		orderBy: asc(tableMurid.nama)
 	});
 	if (!muridRows.length) {

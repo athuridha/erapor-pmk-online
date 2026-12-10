@@ -658,13 +658,32 @@
 										use:enhance={track(`toggle:${account.id}`)}
 									>
 										<input type="hidden" name="id" value={account.id} />
-										<button
-											type="submit"
-											class="inline-flex min-h-10 w-full cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-											disabled={busy === `toggle:${account.id}`}
-										>
-											{account.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-										</button>
+										<div class="relative flex items-center">
+											<select
+												name="status"
+												aria-label={`Status akun ${account.nama}`}
+												value={account.isActive ? 'aktif' : 'nonaktif'}
+												disabled={busy === `toggle:${account.id}`}
+												onchange={(e) => {
+													const current = account.isActive ? 'aktif' : 'nonaktif';
+													if (e.currentTarget.value !== current) {
+														e.currentTarget.form?.requestSubmit();
+													}
+												}}
+												class="min-h-10 w-full cursor-pointer appearance-none rounded-lg border pr-7 pl-2.5 text-xs font-semibold transition-colors focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:focus:border-blue-400 {account.isActive
+													? 'border-emerald-600/50 bg-emerald-50 text-emerald-900 dark:border-emerald-700/70 dark:bg-emerald-950/50 dark:text-emerald-200'
+													: 'border-slate-300 bg-white text-slate-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'}"
+											>
+												<option value="aktif">Aktif</option>
+												<option value="nonaktif">Nonaktif</option>
+											</select>
+											<span
+												aria-hidden="true"
+												class="pointer-events-none absolute right-2 flex items-center text-slate-500 dark:text-zinc-400"
+											>
+												<Icon name="down" class="h-3.5 w-3.5" />
+											</span>
+										</div>
 									</form>
 									<button
 										type="button"
@@ -759,13 +778,32 @@
 													use:enhance={track(`toggle:${account.id}`)}
 												>
 													<input type="hidden" name="id" value={account.id} />
-													<button
-														class="inline-flex h-8 cursor-pointer items-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-														type="submit"
-														disabled={busy === `toggle:${account.id}`}
-													>
-														{account.isActive ? 'Nonaktifkan' : 'Aktifkan'}
-													</button>
+													<div class="relative inline-flex items-center">
+														<select
+															name="status"
+															aria-label={`Status akun ${account.nama}`}
+															value={account.isActive ? 'aktif' : 'nonaktif'}
+															disabled={busy === `toggle:${account.id}`}
+															onchange={(e) => {
+																const current = account.isActive ? 'aktif' : 'nonaktif';
+																if (e.currentTarget.value !== current) {
+																	e.currentTarget.form?.requestSubmit();
+																}
+															}}
+															class="h-8 cursor-pointer appearance-none rounded-lg border pr-7 pl-2.5 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 {account.isActive
+																? 'border-emerald-600/50 bg-emerald-50 text-emerald-900 dark:border-emerald-700/70 dark:bg-emerald-950/50 dark:text-emerald-200'
+																: 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+														>
+															<option value="aktif">Aktif</option>
+															<option value="nonaktif">Nonaktif</option>
+														</select>
+														<span
+															aria-hidden="true"
+															class="pointer-events-none absolute right-2 flex items-center text-slate-500 dark:text-zinc-400"
+														>
+															<Icon name="down" class="h-3 w-3" />
+														</span>
+													</div>
 												</form>
 												<button
 													type="button"

@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { isWaliKelasAccount, isWaliOfKelas, ownedKelasIdSet } from '$lib/server/kelas-akses';
 import {
 	P5_TEMA,
@@ -74,21 +75,26 @@ export const load: PageServerLoad = async ({ depends, parent, locals }) => {
 	const meta: PageMeta = { title: 'P5 (Projek Pancasila)' };
 
 	const sekolahId = locals.sekolah?.id ?? null;
+	const activeSemesterId = sekolahId
+		? (locals.activeSemesterId ??
+			academicContext?.activeSemesterId ??
+			(await resolveSekolahAcademicContext(sekolahId)).activeSemesterId)
+		: null;
 
-	const daftarKelas = sekolahId
-		? await db.query.tableKelas.findMany({
-				columns: { id: true, nama: true, fase: true },
-				where: academicContext?.activeSemesterId
-					? and(
-							eq(tableKelas.sekolahId, sekolahId),
-							eq(tableKelas.semesterId, academicContext.activeSemesterId)
-						)
-					: eq(tableKelas.sekolahId, sekolahId),
-				orderBy: asc(tableKelas.nama)
-			})
-		: [];
+	const daftarKelas =
+		sekolahId && activeSemesterId
+			? await db.query.tableKelas.findMany({
+					columns: { id: true, nama: true, fase: true },
+					where: and(
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, activeSemesterId)
+					),
+					orderBy: asc(tableKelas.nama)
+				})
+			: [];
 
 	const kelasAktifId = kelasAktif?.id ?? null;
+	const activeKelasIds = daftarKelas.map((kelas) => kelas.id);
 
 	// Query helper exists so the empty-array fallback inherits the exact
 	// findMany result shape (including with-relations) via inference.
@@ -96,7 +102,9 @@ export const load: PageServerLoad = async ({ depends, parent, locals }) => {
 		db.query.tableP5Projek.findMany({
 			where: kelasAktif
 				? and(eq(tableP5Projek.sekolahId, sid), eq(tableP5Projek.kelasId, kelasAktif.id))
-				: eq(tableP5Projek.sekolahId, sid),
+				: activeKelasIds.length > 0
+					? and(eq(tableP5Projek.sekolahId, sid), inArray(tableP5Projek.kelasId, activeKelasIds))
+					: eq(tableP5Projek.id, -1),
 			with: {
 				kelas: { columns: { id: true, nama: true, fase: true } },
 				pembina: { columns: { id: true, nama: true } },
@@ -161,14 +169,12 @@ export const load: PageServerLoad = async ({ depends, parent, locals }) => {
 		: [];
 
 	const muridList =
-		daftarKelas.length > 0
+		daftarKelas.length > 0 && activeSemesterId
 			? await db.query.tableMurid.findMany({
 					columns: { id: true, nama: true, kelasId: true },
 					where: and(
-						inArray(
-							tableMurid.kelasId,
-							daftarKelas.map((kelas) => kelas.id)
-						),
+						eq(tableMurid.semesterId, activeSemesterId),
+						inArray(tableMurid.kelasId, activeKelasIds),
 						eq(tableMurid.status, 'aktif')
 					),
 					orderBy: asc(tableMurid.nama)
@@ -196,12 +202,18 @@ export const actions: Actions = {
 
 		const kelasId = parseId(formData.get('kelasId'));
 		if (!kelasId) return fail(400, { fail: 'Kelas wajib dipilih' });
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
 		const kelasRow = await db.query.tableKelas.findFirst({
-			columns: { id: true, tahunAjaranId: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			columns: { id: true, tahunAjaranId: true, semesterId: true },
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
 		});
-		if (!kelasRow) return fail(404, { fail: 'Kelas tidak ditemukan di sekolah ini' });
+		if (!kelasRow) return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif' });
 
 		if (!(await canManageKelas(locals.user, kelasId))) {
 			return fail(403, { fail: 'Anda tidak memiliki izin untuk menambah projek di kelas ini.' });
@@ -252,6 +264,7 @@ export const actions: Actions = {
 						columns: { id: true },
 						where: and(
 							eq(tableMurid.kelasId, kelasId),
+							eq(tableMurid.semesterId, kelasRow.semesterId),
 							inArray(tableMurid.id, ids),
 							eq(tableMurid.status, 'aktif')
 						)
@@ -260,7 +273,9 @@ export const actions: Actions = {
 				for (const muridChunk of chunk(muridRows, 30)) {
 					await db
 						.insert(tableP5Anggota)
-						.values(muridChunk.map((murid) => ({ sekolahId, projekId: dibuat.id, muridId: murid.id })))
+						.values(
+							muridChunk.map((murid) => ({ sekolahId, projekId: dibuat.id, muridId: murid.id }))
+						)
 						.onConflictDoNothing();
 					anggotaDitambah += muridChunk.length;
 				}
@@ -286,11 +301,17 @@ export const actions: Actions = {
 		const projekId = parseId(formData.get('projekId'));
 		if (!projekId) return fail(400, { fail: 'ID projek tidak valid' });
 
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 		const projekRow = await db.query.tableP5Projek.findFirst({
 			columns: { id: true, kelasId: true },
+			with: { kelas: { columns: { semesterId: true } } },
 			where: and(eq(tableP5Projek.id, projekId), eq(tableP5Projek.sekolahId, sekolahId))
 		});
-		if (!projekRow) return fail(404, { fail: 'Projek tidak ditemukan' });
+		if (!projekRow || (activeSemesterId && projekRow.kelas?.semesterId !== activeSemesterId)) {
+			return fail(404, { fail: 'Projek tidak ditemukan pada semester aktif' });
+		}
 
 		if (!(await canManageKelas(locals.user, projekRow.kelasId))) {
 			return fail(403, {
@@ -321,6 +342,7 @@ export const actions: Actions = {
 						columns: { id: true },
 						where: and(
 							eq(tableMurid.kelasId, projekRow.kelasId),
+							activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
 							inArray(tableMurid.id, ids),
 							eq(tableMurid.status, 'aktif')
 						)
@@ -348,11 +370,17 @@ export const actions: Actions = {
 		const id = parseId(formData.get('id'));
 		if (!id) return fail(400, { fail: 'ID projek tidak valid' });
 
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 		const projekRow = await db.query.tableP5Projek.findFirst({
 			columns: { id: true, kelasId: true },
+			with: { kelas: { columns: { semesterId: true } } },
 			where: and(eq(tableP5Projek.id, id), eq(tableP5Projek.sekolahId, sekolahId))
 		});
-		if (!projekRow) return fail(404, { fail: 'Projek tidak ditemukan atau sudah dihapus' });
+		if (!projekRow || (activeSemesterId && projekRow.kelas?.semesterId !== activeSemesterId)) {
+			return fail(404, { fail: 'Projek tidak ditemukan atau sudah dihapus' });
+		}
 
 		if (!(await canManageKelas(locals.user, projekRow.kelasId))) {
 			return fail(403, { fail: 'Anda tidak memiliki izin untuk menghapus projek ini.' });

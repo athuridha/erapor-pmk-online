@@ -5,6 +5,7 @@
 	type JenisImpor
 } from '$lib/admin/impor-nilai.server';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKelas } from '$lib/server/db/schema';
 import { fail } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
@@ -43,11 +44,17 @@ export const actions = {
 			String(formData.get('jenis') ?? 'sumatif') === 'formatif' ? 'formatif' : 'sumatif';
 		const berkas = formData.get('berkas');
 		if (!kelasId) return fail(400, { fail: 'Pilih kelas terlebih dahulu.' });
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 		const kelasOwned = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
 		});
-		if (!kelasOwned) return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif.' });
+		if (!kelasOwned) return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
 		if (!(berkas instanceof File) || berkas.size === 0) {
 			return fail(400, { fail: 'Pilih berkas .xlsx yang berisi nilai.' });
 		}
@@ -75,11 +82,17 @@ export const actions = {
 			String(formData.get('jenis') ?? 'sumatif') === 'formatif' ? 'formatif' : 'sumatif';
 		const berkas = formData.get('berkas');
 		if (!kelasId) return fail(400, { fail: 'Pilih kelas terlebih dahulu.' });
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 		const kelasOwned = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
 		});
-		if (!kelasOwned) return fail(404, { fail: 'Kelas tidak ditemukan di sekolah aktif.' });
+		if (!kelasOwned) return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
 		if (!(berkas instanceof File) || berkas.size === 0) {
 			return fail(400, { fail: 'Pilih berkas .xlsx yang berisi nilai.' });
 		}

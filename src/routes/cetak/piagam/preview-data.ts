@@ -1,11 +1,13 @@
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableMurid } from '$lib/server/db/schema';
 import { computeNilaiAkhirRekap } from '$lib/server/nilai-akhir';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { personSignatureDataUrl } from '$lib/server/ttd';
 import type { PiagamPrintData } from '$lib/server/pdf/templates/piagam';
+import { getPiagamBgDataUri } from '$lib/components/piagam-bg.server';
 import { isAdminUser } from '../../pengguna/permissions';
 import {
 	requireInteger,
@@ -69,6 +71,9 @@ export async function getPiagamPreviewPayload({ locals, url }: { locals: App.Loc
 		throw error(404, 'Sekolah tidak ditemukan.');
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolah.id);
+	const activeSemesterId = locals.activeSemesterId ?? academicContext.activeSemesterId;
+
 	const muridId = requireInteger('murid_id', url.searchParams.get('murid_id'));
 	const kelasId = optionalInteger('kelas_id', url.searchParams.get('kelas_id'));
 
@@ -112,6 +117,9 @@ export async function getPiagamPreviewPayload({ locals, url }: { locals: App.Loc
 	if (!murid) {
 		throw error(404, 'Data murid tidak ditemukan.');
 	}
+	if (activeSemesterId && murid.semesterId !== activeSemesterId) {
+		throw error(403, 'Murid tidak berada pada semester aktif.');
+	}
 
 	if (kelasId && murid.kelasId !== kelasId) {
 		throw error(400, 'Murid tidak terdaftar pada kelas yang diminta.');
@@ -121,7 +129,10 @@ export async function getPiagamPreviewPayload({ locals, url }: { locals: App.Loc
 	if (!kelasMurid) {
 		throw error(404, 'Data kelas murid tidak ditemukan.');
 	}
-	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolah.id, kelasMurid.id))) {
+	if (
+		!isAdminUser(locals.user) &&
+		!(await canAccessKelas(locals.user, sekolah.id, kelasMurid.id))
+	) {
 		throw error(403, 'Anda tidak berwenang mengakses piagam murid ini.');
 	}
 
@@ -135,9 +146,11 @@ export async function getPiagamPreviewPayload({ locals, url }: { locals: App.Loc
 	const muridRanking =
 		muridRekap && muridRekap.jumlahMapelDinilai > 0 ? muridRekap.peringkat : null;
 
-	const [logoSrc, logoDinasSrc] = await Promise.all([
+	const [logoSrc, logoDinasSrc, customBg1DataUri, customBg2DataUri] = await Promise.all([
 		getLogoSrc(sekolah.id),
-		getLogoDinasSrc(sekolah.id)
+		getLogoDinasSrc(sekolah.id),
+		getPiagamBgDataUri(sekolah.id, '1'),
+		getPiagamBgDataUri(sekolah.id, '2')
 	]);
 
 	const piagamData: PiagamPrintData = {
@@ -159,7 +172,9 @@ export async function getPiagamPreviewPayload({ locals, url }: { locals: App.Loc
 			website: sekolah.website ?? null,
 			email: sekolah.email ?? null,
 			logoUrl: logoSrc,
-			logoDinasUrl: logoDinasSrc
+			logoDinasUrl: logoDinasSrc,
+			customBg1DataUri,
+			customBg2DataUri
 		},
 		murid: {
 			nama: murid.nama

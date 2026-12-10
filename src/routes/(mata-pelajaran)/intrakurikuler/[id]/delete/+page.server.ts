@@ -1,11 +1,13 @@
 import db from '$lib/server/db/index.js';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { normMapelName } from '$lib/server/dapodik';
 import {
 	canManageKelasMapel,
 	resolveKelompokByKey,
 	resolveKelompokForKelasId
 } from '$lib/server/intrakurikuler-kelompok';
-import { tableMataPelajaran, tableTujuanPembelajaran } from '$lib/server/db/schema.js';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
+import { tableKelas, tableMataPelajaran, tableTujuanPembelajaran } from '$lib/server/db/schema.js';
 import { eq, inArray, and, like } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
 
@@ -86,17 +88,24 @@ export const actions = {
 		}
 		try {
 			// Get the mapel being deleted
-			const mapel = await db.query.tableMataPelajaran.findFirst({
-				columns: { id: true, nama: true, kelasId: true },
-				where: eq(tableMataPelajaran.id, id),
-				with: { kelas: { columns: { sekolahId: true } } }
-			});
+			const [academic, mapel] = await Promise.all([
+				resolveSekolahAcademicContext(sekolahId),
+				db.query.tableMataPelajaran.findFirst({
+					columns: { id: true, nama: true, kelasId: true },
+					where: eq(tableMataPelajaran.id, id),
+					with: { kelas: { columns: { sekolahId: true, semesterId: true } } }
+				})
+			]);
 
-			if (!mapel || mapel.kelas.sekolahId !== sekolahId) {
-				return fail(404, { fail: 'Mata pelajaran tidak ditemukan.' });
+			if (
+				!mapel ||
+				mapel.kelas.sekolahId !== sekolahId ||
+				(academic.activeSemesterId && mapel.kelas.semesterId !== academic.activeSemesterId)
+			) {
+				return fail(404, { fail: 'Mata pelajaran tidak ditemukan pada semester aktif.' });
 			}
 
-			if (!(await canManageKelasMapel(locals.user, mapel.kelasId))) {
+			if (!(await canManageKelasMapel(locals.user, mapel.kelasId, academic.activeSemesterId))) {
 				return fail(403, { fail: 'Anda tidak memiliki izin untuk menghapus di kelas ini.' });
 			}
 
@@ -106,7 +115,9 @@ export const actions = {
 				if (group && group.kelasIds.includes(mapel.kelasId)) {
 					const allowed: number[] = [];
 					for (const kId of group.kelasIds) {
-						if (await canManageKelasMapel(locals.user, kId)) allowed.push(kId);
+						if (await canManageKelasMapel(locals.user, kId, academic.activeSemesterId)) {
+							allowed.push(kId);
+						}
 					}
 					if (allowed.includes(mapel.kelasId)) targetKelasIds = allowed;
 				}
@@ -128,18 +139,16 @@ export const actions = {
 				.map((r) => r.id);
 
 			const isPksParent = mapel.nama === 'Pendalaman Kitab Suci';
-			const isAgamaParent = mapel.nama === 'Pendidikan Agama dan Budi Pekerti';
 
 			const idsToDelete = new Set<number>(baseIds);
 
-			// If deleting parent PKS or Agama, also delete all variants in the target classes
-			if (isPksParent || isAgamaParent) {
-				const pattern = isPksParent ? 'Pendalaman Kitab Suci%' : 'Pendidikan Agama%';
+			// If deleting parent PKS, also delete its variants in the target classes
+			if (isPksParent) {
 				const variants = await db.query.tableMataPelajaran.findMany({
 					columns: { id: true },
 					where: and(
 						inArray(tableMataPelajaran.kelasId, targetKelasIds),
-						like(tableMataPelajaran.nama, pattern)
+						like(tableMataPelajaran.nama, 'Pendalaman Kitab Suci%')
 					)
 				});
 				for (const v of variants) idsToDelete.add(v.id);
@@ -153,7 +162,23 @@ export const actions = {
 				.where(inArray(tableTujuanPembelajaran.mataPelajaranId, deleteList));
 
 			// lalu hapus mata pelajaran
-			await db.delete(tableMataPelajaran).where(inArray(tableMataPelajaran.id, deleteList));
+			const deletedMapels = await db
+				.delete(tableMataPelajaran)
+				.where(inArray(tableMataPelajaran.id, deleteList))
+				.returning({ kelasId: tableMataPelajaran.kelasId });
+
+			const affectedKelasIds = [...new Set(deletedMapels.map((m) => m.kelasId))];
+			if (affectedKelasIds.length > 0) {
+				const kelasRows = await db
+					.select({ id: tableKelas.id, semesterId: tableKelas.semesterId })
+					.from(tableKelas)
+					.where(
+						and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, affectedKelasIds))
+					);
+				for (const k of kelasRows) {
+					if (k.semesterId) await markRekapKelasStale(k.id, k.semesterId);
+				}
+			}
 
 			const deletedCount = deleteList.length;
 			const message =

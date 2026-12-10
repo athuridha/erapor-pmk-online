@@ -89,7 +89,12 @@
 		}
 	};
 
+	const isLockedByPasswordChange = $derived(
+		Boolean(page.data.user?.mustChangePassword && !page.data.impersonator)
+	);
+
 	$effect(() => {
+		if (isLockedByPasswordChange) return;
 		if (kelasAktifId === previousKelasId) return;
 		previousKelasId = kelasAktifId;
 		resetInput();

@@ -1,4 +1,5 @@
 ﻿import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableAsesmenFormatif,
 	tableAsesmenSumatif,
@@ -11,6 +12,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import { readBufferToAoA, writeAoaToBuffer } from '$lib/utils/excel.js';
 import { catatAudit } from '$lib/admin/audit.server';
 import { loadKunciNilai } from '$lib/server/nilai-kunci';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 
 export type JenisImpor = 'sumatif' | 'formatif';
 
@@ -66,29 +68,44 @@ function parseTuntas(raw: unknown): number | boolean | null {
 	if (raw == null) return null;
 	const teks = norm(raw);
 	if (teks === '') return null;
-	if (['y', 'ya', 't', 'true', '1'].includes(teks)) return true;
-	if (['n', 'tidak', 'f', 'false', '0'].includes(teks)) return false;
+	if (['y', 'ya', 'true', '1', 'tuntas'].includes(teks)) return true;
+	if (['n', 't', 'tidak', 'f', 'false', '0', 'belum'].includes(teks)) return false;
 	return NaN;
 }
 
-/** Daftar kelas yang bisa diimpor (kelas pada semester aktif/terakhir). */
+/** Daftar kelas yang bisa diimpor (kelas pada semester aktif). */
 export async function daftarKelasImpor(sekolahId: number): Promise<OpsiKelasImpor[]> {
+	const { activeSemesterId, tahunAjaranList } = await resolveSekolahAcademicContext(sekolahId);
+	if (!activeSemesterId) return [];
+
+	const semesterLabelById = new Map<number, string>();
+	for (const ta of tahunAjaranList) {
+		for (const sem of ta.semester) {
+			semesterLabelById.set(sem.id, `${ta.nama} · ${sem.nama}`);
+		}
+	}
+
 	const kelas = await db.query.tableKelas.findMany({
 		columns: { id: true, nama: true, semesterId: true },
-		where: eq(tableKelas.sekolahId, sekolahId),
+		where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId)),
 		orderBy: asc(tableKelas.nama)
 	});
 	return kelas.map((row) => ({
 		id: row.id,
 		nama: row.nama,
-		semesterLabel: String(row.semesterId ?? '')
+		semesterLabel: semesterLabelById.get(row.semesterId) ?? String(row.semesterId ?? '')
 	}));
 }
 
 async function ambilKelas(sekolahId: number, kelasId: number) {
+	const { activeSemesterId } = await resolveSekolahAcademicContext(sekolahId);
 	return db.query.tableKelas.findFirst({
 		columns: { id: true, nama: true, semesterId: true },
-		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		where: and(
+			eq(tableKelas.id, kelasId),
+			eq(tableKelas.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+		)
 	});
 }
 
@@ -100,10 +117,14 @@ async function ambilMapelKelas(kelasId: number) {
 	});
 }
 
-async function ambilMuridKelas(sekolahId: number, kelasId: number) {
+async function ambilMuridKelas(sekolahId: number, kelasId: number, semesterId?: number | null) {
 	return db.query.tableMurid.findMany({
 		columns: { id: true, nis: true, nisn: true, nama: true },
-		where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId)),
+		where: and(
+			eq(tableMurid.sekolahId, sekolahId),
+			eq(tableMurid.kelasId, kelasId),
+			semesterId ? eq(tableMurid.semesterId, semesterId) : undefined
+		),
 		orderBy: asc(tableMurid.nama)
 	});
 }
@@ -115,9 +136,9 @@ export async function buatTemplateNilai(
 	jenis: JenisImpor
 ): Promise<{ buffer: Buffer; namaFile: string }> {
 	const kelas = await ambilKelas(sekolahId, kelasId);
-	if (!kelas) throw new Error('Kelas tidak ditemukan.');
+	if (!kelas) throw new Error('Kelas tidak ditemukan pada semester aktif.');
 	const mapel = await ambilMapelKelas(kelasId);
-	const murid = await ambilMuridKelas(sekolahId, kelasId);
+	const murid = await ambilMuridKelas(sekolahId, kelasId, kelas.semesterId);
 
 	const header = ['NIS', 'NISN', 'Nama', ...mapel.map((m) => m.nama)];
 	const baris = murid.map((m) => [m.nis, m.nisn, m.nama, ...mapel.map(() => '')]);
@@ -156,7 +177,7 @@ export async function parseBerkasNilai(
 ): Promise<HasilImpor> {
 	const kelas = await ambilKelas(sekolahId, kelasId);
 	const mapel = kelas ? await ambilMapelKelas(kelasId) : [];
-	const murid = kelas ? await ambilMuridKelas(sekolahId, kelasId) : [];
+	const murid = kelas ? await ambilMuridKelas(sekolahId, kelasId, kelas.semesterId) : [];
 	const pesanUmum: string[] = [];
 
 	if (!kelas) {
@@ -237,9 +258,12 @@ export async function parseBerkasNilai(
 	const muridByNisn = new Map<string, { id: number; nama: string }>();
 	const muridByNama = new Map<string, { id: number; nama: string }>();
 	for (const m of murid) {
-		muridByNis.set(norm(m.nis), { id: m.id, nama: m.nama });
-		muridByNisn.set(norm(m.nisn), { id: m.id, nama: m.nama });
-		muridByNama.set(norm(m.nama), { id: m.id, nama: m.nama });
+		const nisKey = norm(m.nis);
+		if (nisKey) muridByNis.set(nisKey, { id: m.id, nama: m.nama });
+		const nisnKey = norm(m.nisn);
+		if (nisnKey) muridByNisn.set(nisnKey, { id: m.id, nama: m.nama });
+		const namaKey = norm(m.nama);
+		if (namaKey) muridByNama.set(namaKey, { id: m.id, nama: m.nama });
 	}
 
 	const barisHasil: BarisImpor[] = [];
@@ -254,7 +278,7 @@ export async function parseBerkasNilai(
 
 		if (!nis && !nisn && !nama) continue;
 
-		let ditemukan = muridByNis.get(norm(nis));
+		let ditemukan = nis ? muridByNis.get(norm(nis)) : undefined;
 		if (!ditemukan && nisn) ditemukan = muridByNisn.get(norm(nisn));
 		if (!ditemukan && nama) ditemukan = muridByNama.get(norm(nama));
 		if (!ditemukan) {
@@ -267,7 +291,11 @@ export async function parseBerkasNilai(
 			const parsed = jenis === 'sumatif' ? parseNilai(mentah) : parseTuntas(mentah);
 			if (parsed == null) continue;
 			if (typeof parsed === 'number' && Number.isNaN(parsed)) {
-				masalah.push(`Nilai "${kolom.nama}" bukan angka.`);
+				masalah.push(
+					jenis === 'sumatif'
+						? `Nilai "${kolom.nama}" bukan angka.`
+						: `Nilai "${kolom.nama}" harus Y/N.`
+				);
 				continue;
 			}
 			if (typeof parsed === 'number' && (parsed < 0 || parsed > 100)) {
@@ -337,6 +365,10 @@ export async function simpanImporNilai(
 	hasil: HasilImpor,
 	aktor: { userId?: number | null; nama?: string | null }
 ): Promise<{ tersimpan: number; dilewati: number }> {
+	const kelas = await ambilKelas(sekolahId, kelasId);
+	if (!kelas) {
+		return { tersimpan: 0, dilewati: hasil.totalNilai };
+	}
 	const now = new Date().toISOString();
 	let tersimpan = 0;
 	let dilewati = 0;
@@ -385,13 +417,27 @@ export async function simpanImporNilai(
 					.values({
 						muridId: baris.muridId,
 						mataPelajaranId: mapelId,
+						naLingkup: null,
+						sts: null,
+						sas: null,
 						nilaiAkhirAsli: nilai,
+						nilaiRevisi: null,
 						nilaiAkhir: nilai,
+						nilaiAkhirRts: null,
 						updatedAt: now
 					})
 					.onConflictDoUpdate({
 						target: [tableAsesmenSumatif.muridId, tableAsesmenSumatif.mataPelajaranId],
-						set: { nilaiAkhirAsli: nilai, nilaiAkhir: nilai, updatedAt: now }
+						set: {
+							naLingkup: null,
+							sts: null,
+							sas: null,
+							nilaiAkhirAsli: nilai,
+							nilaiRevisi: null,
+							nilaiAkhir: nilai,
+							nilaiAkhirRts: null,
+							updatedAt: now
+						}
 					});
 				tersimpan += 1;
 				if (sebelumnya && sebelumnya.nilaiAkhir !== nilai) {
@@ -440,6 +486,10 @@ export async function simpanImporNilai(
 				}
 			}
 		}
+	}
+
+	if (jenis === 'sumatif' && tersimpan > 0) {
+		await markRekapKelasStale(kelasId, kelas.semesterId);
 	}
 
 	await catatAudit({

@@ -148,6 +148,23 @@ interface RaporPrintData {
 	}>;
 	kokurikuler: string;
 	hasKokurikuler: boolean;
+	/** Urutan & huruf kelompok rapor yang diatur admin (format Dapodik). */
+	kelompokRaporConfig?: {
+		entries: Array<{ label: string; order: number; letter: string }>;
+		hidden: string[];
+	} | null;
+	/** Nilai PKL per tujuan pembelajaran, dicetak di bawah kokurikuler. */
+	pkl?: Array<{
+		urutan: number | null;
+		deskripsi: string;
+		nilai: string;
+		predikat: string | null;
+	}> | null;
+	pklInfo?: {
+		tempat?: string | null;
+		periode?: string | null;
+		catatan?: string | null;
+	} | null;
 	ekstrakurikuler: Array<{
 		nama: string;
 		deskripsi: string;
@@ -298,16 +315,30 @@ declare module 'exceljs' {
 		rowCount: number;
 		columnCount: number;
 		getRow(index: number): Row;
-		getCell(address: string): Cell;
+		getCell(addressOrRow: string | number, col?: number): Cell;
 		addRow(values: Array<unknown>): Row;
 		addRows(rows: Array<unknown>): void;
-		getColumn(index: number): { width?: number };
-		mergeCells(range: string): void;
+		getColumn(index: number | string): { width?: number; numFmt?: string };
+		mergeCells(rangeOrTop: string | number, left?: number, bottom?: number, right?: number): void;
+		eachRow(callback: (row: Row, rowNumber: number) => void): void;
+		eachRow(
+			options: { includeEmpty?: boolean },
+			callback: (row: Row, rowNumber: number) => void
+		): void;
+		columns?: Array<{ width?: number; numFmt?: string }>;
 		views?: unknown;
 	}
 
 	export interface Row {
+		height?: number;
+		font?: unknown;
+		alignment?: unknown;
 		getCell(index: number | string): Cell;
+		eachCell(callback: (cell: Cell, colNumber: number) => void): void;
+		eachCell(
+			options: { includeEmpty?: boolean },
+			callback: (cell: Cell, colNumber: number) => void
+		): void;
 		values: Array<unknown>;
 	}
 
@@ -316,6 +347,7 @@ declare module 'exceljs' {
 		text: string;
 		font?: unknown;
 		fill?: unknown;
+		border?: unknown;
 		alignment?: unknown;
 		numFmt?: string;
 		dataValidation?: unknown;

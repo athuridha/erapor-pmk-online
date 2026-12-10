@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenEkstrakurikulerSchema } from '$lib/server/db/ensure-asesmen-ekstrakurikuler';
 import {
 	tableAsesmenEkstrakurikuler,
@@ -69,9 +70,16 @@ export async function load({ parent, url, depends, locals }) {
 		throw error(400, 'Parameter ekstrakurikuler tidak valid');
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const murid = await db.query.tableMurid.findFirst({
 		columns: { id: true, nama: true, kelasId: true },
-		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+		where: and(
+			eq(tableMurid.id, muridId),
+			eq(tableMurid.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+		)
 	});
 	if (!murid) {
 		throw error(404, 'Data murid tidak ditemukan');
@@ -92,7 +100,11 @@ export async function load({ parent, url, depends, locals }) {
 	}
 	const ekstrakKelas = await db.query.tableKelas.findFirst({
 		columns: { id: true },
-		where: and(eq(tableKelas.id, ekstrak.kelasId), eq(tableKelas.sekolahId, sekolahId))
+		where: and(
+			eq(tableKelas.id, ekstrak.kelasId),
+			eq(tableKelas.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+		)
 	});
 	if (!ekstrakKelas) {
 		throw error(404, 'Data ekstrakurikuler tidak ditemukan');
@@ -102,7 +114,11 @@ export async function load({ parent, url, depends, locals }) {
 	if (userType === 'pembina_eskul' && !isPembinaOwner) {
 		throw error(403, 'Ekstrakurikuler ini bukan binaan Anda');
 	}
-	if (!isAdminUser(locals.user) && !isPembinaOwner && !(await canAccessKelas(locals.user, sekolahId, murid.kelasId))) {
+	if (
+		!isAdminUser(locals.user) &&
+		!isPembinaOwner &&
+		!(await canAccessKelas(locals.user, sekolahId, murid.kelasId))
+	) {
 		throw error(403, 'Anda tidak berwenang mengakses nilai murid di kelas ini');
 	}
 
@@ -193,10 +209,16 @@ export const actions = {
 		if (!sekolahId) {
 			return fail(401, { fail: 'Sekolah aktif tidak ditemukan' });
 		}
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
 		const muridRecord = await db.query.tableMurid.findFirst({
 			columns: { id: true, kelasId: true },
-			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+			where: and(
+				eq(tableMurid.id, muridId),
+				eq(tableMurid.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+			)
 		});
 		if (!muridRecord) {
 			return fail(404, { fail: 'Data murid tidak ditemukan' });
@@ -211,7 +233,11 @@ export const actions = {
 		}
 		const ekstrakKelas = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, ekstrakRecord.kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: and(
+				eq(tableKelas.id, ekstrakRecord.kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
 		});
 		if (!ekstrakKelas) {
 			return fail(404, { fail: 'Data ekstrakurikuler tidak ditemukan' });

@@ -40,7 +40,7 @@ export async function load({ parent, locals, url, depends }) {
 
 	if (!locals.user) throw redirect(303, '/login');
 
-	const { kelasAktif, activeSemesterTipe } = await parent();
+	const { kelasAktif, activeSemesterTipe, activeSemesterId } = await parent();
 	if (activeSemesterTipe !== 'genap') {
 		throw redirect(303, '/');
 	}
@@ -73,6 +73,7 @@ export async function load({ parent, locals, url, depends }) {
 
 	const baseFilter = and(
 		eq(tableMurid.sekolahId, sekolahId),
+		activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
 		eq(tableMurid.kelasId, kelasAktif.id),
 		muridAktifDiKelas()
 	);
@@ -218,13 +219,20 @@ export const actions = {
 			updates.push({ muridId, naik: naikVal === 'true' });
 		}
 
+		const activeSemesterId = academicContext?.activeSemesterId ?? null;
 		const kepMuridIds = [...new Set(updates.map((u) => u.muridId))];
 		const kepMuridList = await db
 			.select({ id: tableMurid.id, kelasId: tableMurid.kelasId })
 			.from(tableMurid)
-			.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, kepMuridIds)));
+			.where(
+				and(
+					eq(tableMurid.sekolahId, sekolahId),
+					activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+					inArray(tableMurid.id, kepMuridIds)
+				)
+			);
 		if (kepMuridList.length !== kepMuridIds.length) {
-			return fail(403, { fail: 'Sebagian data murid bukan milik sekolah aktif.' });
+			return fail(403, { fail: 'Sebagian data murid bukan milik sekolah atau semester aktif.' });
 		}
 
 		// Wali kelas (tipe legacy maupun guru-wali) diverifikasi terhadap kelas semua murid terpilih.
@@ -237,10 +245,14 @@ export const actions = {
 			const kepUniqueKelasIds = new Set(kepMuridList.map((m) => m.kelasId));
 			for (const kId of kepUniqueKelasIds) {
 				const kelasRow = await db.query.tableKelas.findFirst({
-					columns: { id: true, waliKelasId: true },
+					columns: { id: true, waliKelasId: true, semesterId: true },
 					where: eq(tableKelas.id, kId)
 				});
-				if (!kelasRow || kelasRow.waliKelasId !== pegawaiId) {
+				if (
+					!kelasRow ||
+					kelasRow.waliKelasId !== pegawaiId ||
+					(activeSemesterId && kelasRow.semesterId !== activeSemesterId)
+				) {
 					return fail(403, { fail: 'Anda bukan wali kelas dari murid yang dipilih.' });
 				}
 			}

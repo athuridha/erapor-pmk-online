@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableAbsensi,
 	tableJadwalPelajaran,
@@ -7,9 +8,7 @@ import {
 	tableKetidakhadiranHarian,
 	tableKetidakhadiranRapor,
 	tableMataPelajaran,
-	tablePresensiSettings,
-	tableSemester,
-	tableTahunAjaran
+	tablePresensiSettings
 } from '$lib/server/db/schema';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { chunk, queryInChunks } from '$lib/server/db/chunk';
@@ -85,21 +84,15 @@ export async function resolveKelasAttendanceContext(sekolahId: number, kelasId: 
 	if (!kelas) return null;
 
 	let tahunAjaranId: number | null = kelas.tahunAjaranId ?? null;
-	if (!tahunAjaranId) {
-		const activeTa = await db.query.tableTahunAjaran.findFirst({
-			columns: { id: true },
-			where: and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableTahunAjaran.isAktif, true))
-		});
-		tahunAjaranId = activeTa?.id ?? null;
-	}
-
 	let semesterId: number | null = kelas.semesterId ?? null;
-	if (!semesterId && tahunAjaranId) {
-		const activeSem = await db.query.tableSemester.findFirst({
-			columns: { id: true },
-			where: and(eq(tableSemester.tahunAjaranId, tahunAjaranId), eq(tableSemester.isAktif, true))
-		});
-		semesterId = activeSem?.id ?? null;
+	if (!tahunAjaranId || !semesterId) {
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		if (!tahunAjaranId) {
+			tahunAjaranId = academicContext.activeTahunAjaranId;
+		}
+		if (!semesterId) {
+			semesterId = academicContext.activeSemesterId;
+		}
 	}
 
 	return {

@@ -9,14 +9,23 @@ import { eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { tableAppMeta } from '$lib/server/db/schema';
 
-export const DOKUMEN_CETAK = ['cover', 'biodata', 'rapor', 'piagam'] as const;
+export const DOKUMEN_CETAK = [
+	'cover',
+	'biodata',
+	'rapor',
+	'piagam',
+	'buku-induk',
+	'transkrip-nilai'
+] as const;
 export type DokumenCetak = (typeof DOKUMEN_CETAK)[number];
 
 export const LABEL_DOKUMEN: Record<DokumenCetak, string> = {
 	cover: 'Cover',
 	biodata: 'Biodata Murid',
 	rapor: 'Rapor',
-	piagam: 'Piagam'
+	piagam: 'Piagam',
+	'buku-induk': 'Buku Induk',
+	'transkrip-nilai': 'Transkrip Nilai'
 };
 
 export interface CustomLayout {
@@ -92,6 +101,8 @@ export interface CustomTeks {
 	tampilkanLogo: boolean;
 	/** Tampilkan watermark. */
 	tampilkanWatermark: boolean;
+	/** Tampilkan tabel nilai PKL di rapor semester. */
+	tampilkanPkl: boolean;
 }
 
 export interface CustomCetak {
@@ -106,14 +117,18 @@ export const DEFAULT_JUDUL: Record<DokumenCetak, string> = {
 	cover: 'LAPORAN',
 	biodata: 'IDENTITAS MURID',
 	rapor: 'LAPORAN HASIL BELAJAR',
-	piagam: ''
+	piagam: '',
+	'buku-induk': 'BUKU INDUK PESERTA DIDIK',
+	'transkrip-nilai': 'TRANSKRIP NILAI'
 };
 
 export const DEFAULT_SUBJUDUL: Record<DokumenCetak, string> = {
 	cover: 'HASIL BELAJAR MURID',
 	biodata: '',
 	rapor: '(RAPOR)',
-	piagam: ''
+	piagam: '',
+	'buku-induk': '',
+	'transkrip-nilai': ''
 };
 
 export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
@@ -146,11 +161,26 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 		tanggal: '',
 		judul: { ...DEFAULT_JUDUL },
 		subjudul: { ...DEFAULT_SUBJUDUL },
-		kopBaris: { cover: [], biodata: [], rapor: [], piagam: [] },
-		catatan: { cover: '', biodata: '', rapor: '', piagam: '' },
+		kopBaris: {
+			cover: [],
+			biodata: [],
+			rapor: [],
+			piagam: [],
+			'buku-induk': [],
+			'transkrip-nilai': []
+		},
+		catatan: {
+			cover: '',
+			biodata: '',
+			rapor: '',
+			piagam: '',
+			'buku-induk': '',
+			'transkrip-nilai': ''
+		},
 		tampilkanFoto: true,
 		tampilkanLogo: true,
-		tampilkanWatermark: true
+		tampilkanWatermark: true,
+		tampilkanPkl: true
 	},
 	gambar: {
 		logo: null,
@@ -216,9 +246,18 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 		cover: [],
 		biodata: [],
 		rapor: [],
-		piagam: []
+		piagam: [],
+		'buku-induk': [],
+		'transkrip-nilai': []
 	};
-	const catatan: Record<DokumenCetak, string> = { cover: '', biodata: '', rapor: '', piagam: '' };
+	const catatan: Record<DokumenCetak, string> = {
+		cover: '',
+		biodata: '',
+		rapor: '',
+		piagam: '',
+		'buku-induk': '',
+		'transkrip-nilai': ''
+	};
 	for (const doc of DOKUMEN_CETAK) {
 		// Judul/subjudul kosong berarti pakai bawaan template.
 		judul[doc] = teks(teksRaw.judul?.[doc]).trim() || DEFAULT_JUDUL[doc];
@@ -277,7 +316,8 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 			catatan,
 			tampilkanFoto: bool(teksRaw.tampilkanFoto, true),
 			tampilkanLogo: bool(teksRaw.tampilkanLogo, true),
-			tampilkanWatermark: bool(teksRaw.tampilkanWatermark, true)
+			tampilkanWatermark: bool(teksRaw.tampilkanWatermark, true),
+			tampilkanPkl: bool(teksRaw.tampilkanPkl, true)
 		},
 		gambar: {
 			logo: safeRasterDataUri(gambar.logo),
@@ -489,7 +529,8 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 		kopBaris: custom.teks.kopBaris[docType] ?? [],
 		kopBaris1: custom.teks.kopBaris[docType]?.[0] ?? '',
 		kopBaris2: custom.teks.kopBaris[docType]?.[1] ?? '',
-		catatan: custom.teks.catatan[docType] || ''
+		catatan: custom.teks.catatan[docType] || '',
+		tampilkanPkl: custom.teks.tampilkanPkl
 	};
 
 	return hasil as T;

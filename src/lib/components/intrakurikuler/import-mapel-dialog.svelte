@@ -94,10 +94,22 @@
 					</span>
 				</div>
 			{/if}
-			<p class="text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
-				Unggah file Excel (.xlsx) sesuai format di bawah. Baris kosong akan diabaikan. <br />Jenis
-				terdiri atas: wajib, pilihan, dan mulok.
-			</p>
+			<div
+				class="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-blue-200/80 bg-blue-50/75 px-3.5 py-2.5 text-xs dark:border-blue-900/60 dark:bg-blue-950/35"
+			>
+				<p class="leading-relaxed text-slate-700 dark:text-zinc-300">
+					Unggah berkas Excel (.xlsx) sesuai format di bawah. Baris kosong diabaikan. Jenis: wajib,
+					pilihan, mulok, atau kejuruan.
+				</p>
+				<a
+					href="/api/impor/template/mapel"
+					download="Template Impor Mapel Intrakurikuler.xlsx"
+					class="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-blue-300 bg-white px-3 text-xs font-semibold text-blue-700 shadow-2xs transition-colors hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none sm:h-8 sm:min-h-0 dark:border-blue-800 dark:bg-zinc-900 dark:text-blue-300 dark:hover:bg-zinc-800"
+				>
+					<span aria-hidden="true"><Icon name="download" class="h-3.5 w-3.5" /></span>
+					Unduh Template Excel
+				</a>
+			</div>
 
 			<div
 				class="overflow-x-auto rounded-xl border border-slate-200/80 bg-white text-xs dark:border-zinc-800 dark:bg-zinc-900"

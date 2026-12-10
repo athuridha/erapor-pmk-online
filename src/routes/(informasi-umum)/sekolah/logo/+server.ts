@@ -1,10 +1,9 @@
 import db from '$lib/server/db/index.js';
 import { tableSekolah } from '$lib/server/db/schema.js';
-import { asc, eq } from 'drizzle-orm';
+import { asc } from 'drizzle-orm';
 import { tutwuriLogoDataUri, dataUriBytes } from '$lib/server/bundled-assets';
-import { sekolahLogoBinaryCache } from '$lib/server/pdf/preview-utils';
+import { getSekolahLogoBinary } from '$lib/server/pdf/preview-utils';
 
-const LOGO_CACHE_TTL = 60_000; // 60 seconds
 let placeholderCache: Uint8Array | null = null;
 
 async function getPlaceholder() {
@@ -16,7 +15,6 @@ async function getPlaceholder() {
 	return placeholderCache;
 }
 
-const SAFE_LOGO_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 const SECURITY_HEADERS = {
 	'Content-Security-Policy': "sandbox; default-src 'none'",
 	'X-Content-Type-Options': 'nosniff'
@@ -53,38 +51,15 @@ export async function GET({ locals }) {
 	}
 
 	const cacheControl = isAuthenticated ? 'private, max-age=60' : 'public, max-age=60';
-	const cached = sekolahLogoBinaryCache.get(targetSekolahId);
-	if (cached && cached.expires > Date.now()) {
-		return new Response(Buffer.from(cached.data), {
+	const binary = await getSekolahLogoBinary(targetSekolahId, 'logo');
+	if (binary?.data.length) {
+		return new Response(Buffer.from(binary.data), {
 			headers: {
-				'Content-Type': cached.type,
+				'Content-Type': binary.type,
 				'Cache-Control': cacheControl,
 				...SECURITY_HEADERS
 			}
 		});
-	}
-
-	const sekolah = await db.query.tableSekolah.findFirst({
-		columns: { logo: true, logoType: true },
-		where: eq(tableSekolah.id, targetSekolahId)
-	});
-
-	if (sekolah?.logo?.length) {
-		const rawType = (sekolah.logoType || 'image/png').toLowerCase();
-		if (SAFE_LOGO_MIMES.has(rawType)) {
-			sekolahLogoBinaryCache.set(targetSekolahId, {
-				data: sekolah.logo,
-				type: rawType,
-				expires: Date.now() + LOGO_CACHE_TTL
-			});
-			return new Response(Buffer.from(sekolah.logo), {
-				headers: {
-					'Content-Type': rawType,
-					'Cache-Control': cacheControl,
-					...SECURITY_HEADERS
-				}
-			});
-		}
 	}
 
 	const data = await getPlaceholder();

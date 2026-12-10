@@ -1,6 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { eq } from 'drizzle-orm';
+import db from '$lib/server/db';
+import { tableAppMeta } from '$lib/server/db/schema';
 import { uploadsDir } from '$lib/server/data-dirs';
+import {
+	deleteBlobFile,
+	isBlobEnabled,
+	readBlobDataUri,
+	readBlobFile,
+	uploadBlobFile
+} from '$lib/server/blob-storage';
 import {
 	bgCertificateDataUri,
 	bgCertificate2DataUri,
@@ -37,6 +47,41 @@ function filenameFor(sekolahId: number, template: string) {
 	return `sekolah-${sekolahId}-piagam-bg-${template}.png`;
 }
 
+function metaKeyFor(sekolahId: number, template: string) {
+	return `sekolah.${sekolahId}.piagam_bg.${template}`;
+}
+
+async function readPiagamBlobUrl(sekolahId: number, template: string): Promise<string | null> {
+	try {
+		const row = await db.query.tableAppMeta.findFirst({
+			where: eq(tableAppMeta.key, metaKeyFor(sekolahId, template))
+		});
+		const url = row?.value?.trim();
+		return url || null;
+	} catch {
+		return null;
+	}
+}
+
+/** Read custom piagam background as a PNG data URI (Blob first, then local disk). */
+export async function getPiagamBgDataUri(
+	sekolahId: number,
+	template: '1' | '2'
+): Promise<string | null> {
+	const blobUrl = await readPiagamBlobUrl(sekolahId, template);
+	if (blobUrl) {
+		const uri = await readBlobDataUri(blobUrl, 'image/png');
+		if (uri) return uri;
+	}
+	try {
+		const filePath = path.join(uploadsDir(), filenameFor(sekolahId, template));
+		const data = await fs.readFile(filePath);
+		return `data:image/png;base64,${Buffer.from(data).toString('base64')}`;
+	} catch {
+		return null;
+	}
+}
+
 export async function handleGet({
 	params,
 	locals
@@ -59,6 +104,16 @@ export async function handleGet({
 		return new Response(Buffer.from(await staticFile(resolved)), {
 			headers: { 'Content-Type': 'image/png' }
 		});
+	}
+
+	const blobUrl = await readPiagamBlobUrl(sekolahId, resolved);
+	if (blobUrl) {
+		const blob = await readBlobFile(blobUrl);
+		if (blob?.data.length) {
+			return new Response(new Uint8Array(blob.data), {
+				headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' }
+			});
+		}
 	}
 
 	const dir = await ensureUploadsDir();
@@ -113,6 +168,29 @@ export async function handlePost({
 		return new Response('File bukan PNG yang valid.', { status: 400 });
 	}
 
+	if (isBlobEnabled()) {
+		const previousUrl = await readPiagamBlobUrl(sekolahId, resolved);
+		const uploaded = await uploadBlobFile(
+			`piagam-bg/${filenameFor(sekolahId, resolved)}`,
+			buffer,
+			'image/png',
+			{ addRandomSuffix: true }
+		);
+		const now = new Date().toISOString();
+		const key = metaKeyFor(sekolahId, resolved);
+		await db
+			.insert(tableAppMeta)
+			.values({ key, value: uploaded.url, createdAt: now, updatedAt: now })
+			.onConflictDoUpdate({
+				target: tableAppMeta.key,
+				set: { value: uploaded.url, updatedAt: now }
+			});
+		if (previousUrl && previousUrl !== uploaded.url) {
+			await deleteBlobFile(previousUrl);
+		}
+		return new Response('OK');
+	}
+
 	const dir = await ensureUploadsDir();
 	const resolvedPath = path.resolve(dir, filenameFor(sekolahId, resolved));
 	if (!resolvedPath.startsWith(path.resolve(dir) + path.sep)) {
@@ -136,6 +214,15 @@ export async function handleDelete({
 	if (!canMutate(locals.user)) return new Response('Akses ditolak.', { status: 403 });
 	const resolved = resolveTemplate(template);
 	if (!resolved) return new Response('Template tidak valid.', { status: 400 });
+
+	const blobUrl = await readPiagamBlobUrl(sekolahId, resolved);
+	if (blobUrl) {
+		await deleteBlobFile(blobUrl);
+		await db
+			.delete(tableAppMeta)
+			.where(eq(tableAppMeta.key, metaKeyFor(sekolahId, resolved)))
+			.catch(() => {});
+	}
 
 	const dir = await ensureUploadsDir();
 	const filePath = path.join(dir, filenameFor(sekolahId, resolved));

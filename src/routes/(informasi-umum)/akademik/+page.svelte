@@ -2,7 +2,7 @@
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { resolve } from '$app/paths';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import type { PageData } from './$types';
 
 	type TahunAjaranRow = typeof import('$lib/server/db/schema').tableTahunAjaran.$inferSelect;
@@ -20,6 +20,8 @@
 	const activeTahunAjaranId = data.activeTahunAjaranId ?? null;
 	// svelte-ignore state_referenced_locally
 	const activeSemesterId = data.activeSemesterId ?? null;
+	// svelte-ignore state_referenced_locally
+	let defaultSemesterId = $state<number | null>(data.defaultSemesterId ?? null);
 	// svelte-ignore state_referenced_locally
 	const tanggalBagiRaport = data.tanggalBagiRaport as {
 		ganjilId?: number;
@@ -141,6 +143,7 @@
 		activeSekolahId?: number;
 		activeTahunAjaranId?: number | null;
 		activeSemesterId?: number | null;
+		defaultSemesterId?: number | null;
 		tanggalBagiRaport?: {
 			ganjilId?: number;
 			ganjil?: string | null;
@@ -172,6 +175,10 @@
 
 		if ('activeSemesterId' in data) {
 			selectedSemesterId = data.activeSemesterId ? String(data.activeSemesterId) : '';
+		}
+
+		if ('defaultSemesterId' in data) {
+			defaultSemesterId = data.defaultSemesterId ?? null;
 		}
 
 		const rapor = data.tanggalBagiRaport ?? {
@@ -209,12 +216,14 @@
 		};
 	};
 
-	const handleSwitchSuccess = ({ data }: { data?: AcademicPayload }) => {
+	const handleSwitchSuccess = async ({ data }: { data?: AcademicPayload }) => {
 		applyAcademicContext(data);
+		await invalidateAll();
 	};
 
-	const handleSaveSuccess = ({ data }: { data?: AcademicPayload }) => {
+	const handleSaveSuccess = async ({ data }: { data?: AcademicPayload }) => {
 		applyAcademicContext(data);
+		await invalidateAll();
 	};
 
 	// permission runes (single permission for managing akademik)
@@ -364,6 +373,86 @@
 				<p class="text-xs text-slate-500 dark:text-zinc-400">
 					Operator dapat memilih sekolah aktif di sini.
 				</p>
+			</div>
+
+			<div
+				class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-800/40"
+			>
+				<div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+					<span class="font-medium text-slate-600 dark:text-zinc-400">
+						Semester aktif sekolah:
+					</span>
+					{#if canRaporManage && tahunAjaranOptions.some((ta) => ta.semester.length > 0)}
+						<FormEnhance action="?/set-semester" onsuccess={handleSaveSuccess}>
+							{#snippet children({ submitting })}
+								<div class="relative inline-flex items-center">
+									<select
+										name="semesterId"
+										aria-label="Pilih semester aktif sekolah"
+										disabled={submitting}
+										value={defaultSemesterId != null ? String(defaultSemesterId) : ''}
+										onchange={(e) => {
+											const val = Number(e.currentTarget.value);
+											if (Number.isInteger(val) && val > 0 && val !== defaultSemesterId) {
+												e.currentTarget.form?.requestSubmit();
+											}
+										}}
+										class="h-8 max-w-full cursor-pointer appearance-none truncate rounded-lg border border-emerald-600/40 bg-white pr-7 pl-2.5 text-xs font-semibold text-slate-900 transition-colors hover:border-emerald-600 focus:border-blue-600 focus:outline-none disabled:cursor-wait disabled:opacity-60 dark:border-emerald-700/70 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									>
+										{#if defaultSemesterId == null}
+											<option value="" disabled>Belum diatur</option>
+										{/if}
+										{#each tahunAjaranOptions as ta (ta.id)}
+											{#if ta.semester.length > 0}
+												<optgroup label={`Tahun Ajaran ${ta.nama}`}>
+													{#each ta.semester as sem (sem.id)}
+														<option value={String(sem.id)}>
+															{ta.nama} · {sem.nama}
+														</option>
+													{/each}
+												</optgroup>
+											{/if}
+										{/each}
+									</select>
+									<span
+										aria-hidden="true"
+										class="pointer-events-none absolute right-2 flex items-center text-slate-500 dark:text-zinc-400"
+									>
+										<Icon name="down" class="h-3.5 w-3.5" />
+									</span>
+								</div>
+							{/snippet}
+						</FormEnhance>
+					{:else}
+						<strong class="font-semibold text-slate-900 dark:text-zinc-100">
+							{tahunAjaranOptions
+								.flatMap((ta) => ta.semester.map((s) => ({ ta, s })))
+								.find(({ s }) =>
+									defaultSemesterId != null ? s.id === defaultSemesterId : s.isAktif
+								)
+								? (() => {
+										const match = tahunAjaranOptions
+											.flatMap((ta) => ta.semester.map((s) => ({ ta, s })))
+											.find(({ s }) =>
+												defaultSemesterId != null ? s.id === defaultSemesterId : s.isAktif
+											);
+										return match ? `${match.ta.nama} · ${match.s.nama}` : 'Belum diatur';
+									})()
+								: 'Belum diatur'}
+						</strong>
+					{/if}
+				</div>
+				{#if canRaporManage}
+					<a
+						href={selectedSekolahId
+							? `/sekolah/tahun-ajaran?sekolahId=${selectedSekolahId}`
+							: '/sekolah/tahun-ajaran'}
+						class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+					>
+						<Icon name="calendar" class="h-3.5 w-3.5" />
+						Kelola Tahun Ajaran
+					</a>
+				{/if}
 			</div>
 
 			<FormEnhance
@@ -600,18 +689,20 @@
 								Jadwal dan Bell
 							</button>
 						</div>
-						<button
-							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full"
-							type="submit"
-							disabled={submitting || invalid || disabledSave || !canRaporManage}
-							aria-disabled={!canRaporManage}
-							title={!canRaporManage
-								? 'Anda tidak memiliki izin untuk menyimpan pengaturan rapor'
-								: ''}
-						>
-							<Icon name="save" class="h-4 w-4" />
-							{submitting ? 'Menyimpan…' : 'Simpan'}
-						</button>
+						<div class="flex flex-col gap-2 sm:flex-row">
+							<button
+								class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full"
+								type="submit"
+								disabled={submitting || invalid || disabledSave || !canRaporManage}
+								aria-disabled={!canRaporManage}
+								title={!canRaporManage
+									? 'Anda tidak memiliki izin untuk menyimpan pengaturan rapor'
+									: ''}
+							>
+								<Icon name="save" class="h-4 w-4" />
+								{submitting ? 'Menyimpan…' : 'Simpan'}
+							</button>
+						</div>
 					</div>
 				{/snippet}
 			</FormEnhance>

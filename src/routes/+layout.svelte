@@ -1,11 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { dev } from '$app/environment';
-	import { invalidate, invalidateAll, onNavigate } from '$app/navigation';
+	import { goto, invalidate, invalidateAll, onNavigate } from '$app/navigation';
 	import GlobalModal, { showModal, hideModal } from '$lib/components/global-modal.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import ForcedPasswordChangeBody from '$lib/components/settings/forced-password-change-body.svelte';
-	import ForcedSignatureSetupBody from '$lib/components/settings/forced-signature-setup-body.svelte';
 	import WaliReminderModal from '$lib/components/modals/wali-reminder-modal.svelte';
 	import Menu from '$lib/components/menu.svelte';
 	import KelasPickerLokal from '$lib/components/kelas-picker-lokal.svelte';
@@ -102,7 +101,9 @@
 	let isJadwalPage = $derived(page.url.pathname === '/akademik/jadwal-pelajaran');
 
 	const activeSemesterNama = $derived(
-		(page.data as { activeSemesterNama?: string | null } | null)?.activeSemesterNama ?? null
+		data.activeSemesterNama ??
+			(page.data as { activeSemesterNama?: string | null } | null)?.activeSemesterNama ??
+			null
 	);
 
 	const SIMULASI_STORAGE_KEY = 'erapor-pmk-simulasi-tanggal-jam';
@@ -145,34 +146,11 @@
 			bodyProps: {
 				onPasswordChanged: async () => {
 					hideModal();
-					await invalidateAll();
-				}
-			},
-			dismissible: false
-		});
-	});
-
-	let forcedSignatureModalOpened = $state(false);
-	const forcedSignatureModalShown = $derived(
-		!forcedPasswordModalShown &&
-			data.signatureSetup?.required === true &&
-			data.signatureSetup?.pegawaiId != null
-	);
-	$effect(() => {
-		if (!forcedSignatureModalShown) {
-			forcedSignatureModalOpened = false;
-			return;
-		}
-		if (forcedSignatureModalOpened || !data.signatureSetup?.pegawaiId) return;
-		forcedSignatureModalOpened = true;
-		showModal({
-			body: ForcedSignatureSetupBody,
-			bodyProps: {
-				pegawaiId: data.signatureSetup.pegawaiId,
-				namaPegawai: data.signatureSetup.namaPegawai,
-				kelasNames: data.signatureSetup.kelasNames,
-				onSignatureSaved: async () => {
-					hideModal();
+					toast('Kata sandi berhasil diperbarui.', 'success');
+					if (page.url.pathname === '/pengaturan' && page.url.searchParams.get('force') === '1') {
+						await goto('/', { invalidateAll: true });
+						return;
+					}
 					await invalidateAll();
 				}
 			},
@@ -182,7 +160,6 @@
 
 	const waliReminderEligible = $derived(
 		!forcedPasswordModalShown &&
-			!forcedSignatureModalShown &&
 			!isLoginPage &&
 			!isTamuPage &&
 			!isJadwalPublikPage &&

@@ -240,16 +240,23 @@ export function createD1HttpClient(config: D1HttpConfig): Client {
 		}
 
 		// Normalize args: D1 expects blobs as number arrays or standard primitives
-		const params = args.map((v) => {
+		const params = args.map((raw) => {
+			const v: unknown = raw;
 			if (v === null || v === undefined) return null;
+			if (v instanceof ArrayBuffer) {
+				return Array.from(new Uint8Array(v));
+			}
+			if (v instanceof Uint8Array || Buffer.isBuffer(v)) {
+				return Array.from(v);
+			}
 			if (
-				Buffer.isBuffer(v) ||
-				v instanceof Uint8Array ||
-				(typeof v === 'object' && 'type' in v && (v as { type: string }).type === 'Buffer')
+				typeof v === 'object' &&
+				'type' in v &&
+				(v as { type?: unknown }).type === 'Buffer' &&
+				'data' in v &&
+				Array.isArray((v as { data?: unknown }).data)
 			) {
-				return Array.from(
-					new Uint8Array((v as { data?: ArrayLike<number> }).data || (v as ArrayLike<number>))
-				);
+				return (v as { data: number[] }).data;
 			}
 			return v;
 		});

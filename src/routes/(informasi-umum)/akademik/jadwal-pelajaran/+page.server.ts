@@ -1,5 +1,6 @@
 import db from '$lib/server/db';
-import { insertInChunks, queryInChunks } from '$lib/server/db/chunk';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { soundsDir } from '$lib/server/data-dirs';
 import { ensureJadwalBellSchema } from '$lib/server/db/ensure-jadwal-bell';
 import { ensurePresensiSettingsSchema } from '$lib/server/db/ensure-presensi-settings';
@@ -41,29 +42,54 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 	await ensureJadwalBellSchema();
 	await ensurePresensiSettingsSchema();
 
-	const [bellSettings, kegiatanCustom, jadwalPelajaran, bellSounds, presensiSettings, kelasRows] =
-		await Promise.all([
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academicContext.activeSemesterId;
+	const activeTahunAjaranId = academicContext.activeTahunAjaranId;
+
+	const [bellSettings, kegiatanCustom, bellSounds, presensiSettings, kelasRows] = await Promise.all(
+		[
 			db.query.tableBellSettings.findFirst({
 				where: eq(tableBellSettings.sekolahId, sekolahId)
 			}),
 			db.query.tableKegiatanCustom.findMany({
 				where: eq(tableKegiatanCustom.sekolahId, sekolahId)
 			}),
-			db.query.tableJadwalPelajaran.findMany({
-				where: eq(tableJadwalPelajaran.sekolahId, sekolahId)
-			}),
 			db.query.tableBellSounds.findMany({
 				where: eq(tableBellSounds.sekolahId, sekolahId)
 			}),
 			db.query.tablePresensiSettings.findFirst({
-				where: eq(tablePresensiSettings.sekolahId, sekolahId),
+				where: activeTahunAjaranId
+					? and(
+							eq(tablePresensiSettings.sekolahId, sekolahId),
+							eq(tablePresensiSettings.tahunAjaranId, activeTahunAjaranId)
+						)
+					: eq(tablePresensiSettings.sekolahId, sekolahId),
 				orderBy: [desc(tablePresensiSettings.id)]
 			}),
-			db.query.tableKelas.findMany({
-				where: eq(tableKelas.sekolahId, sekolahId),
-				columns: { id: true, nama: true }
-			})
-		]);
+			activeSemesterId
+				? db.query.tableKelas.findMany({
+						where: and(
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, activeSemesterId)
+						),
+						columns: { id: true, nama: true }
+					})
+				: Promise.resolve([])
+		]
+	);
+
+	const kelasIdList = kelasRows.map((k) => k.id);
+	const jadwalPelajaran =
+		kelasIdList.length > 0
+			? await queryInChunks(kelasIdList, (ids) =>
+					db.query.tableJadwalPelajaran.findMany({
+						where: and(
+							eq(tableJadwalPelajaran.sekolahId, sekolahId),
+							inArray(tableJadwalPelajaran.kelasId, ids)
+						)
+					})
+				)
+			: [];
 
 	const hariSekolah = presensiSettings?.hariSekolah ?? 6;
 	const hariSekolahCustom = presensiSettings?.hariSekolahCustom ?? null;
@@ -86,7 +112,6 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 		}
 	}
 
-	const kelasIdList = kelasRows.map((k) => k.id);
 	const [daftarMapel, daftarKokurikulerRows] = await Promise.all([
 		kelasIdList.length > 0
 			? queryInChunks(kelasIdList, (ids) =>
@@ -214,7 +239,9 @@ export const actions: Actions = {
 
 		if (!nama || !kode) return fail(400, { fail: 'Nama dan kode harus diisi' });
 		if (!/^[A-Z0-9_-]{1,10}$/.test(kode)) {
-			return fail(400, { fail: 'Kode hanya boleh huruf, angka, garis bawah, atau tanda hubung (maks 10 karakter)' });
+			return fail(400, {
+				fail: 'Kode hanya boleh huruf, angka, garis bawah, atau tanda hubung (maks 10 karakter)'
+			});
 		}
 		if (durasi !== null && (isNaN(durasi) || durasi < 1)) {
 			return fail(400, { fail: 'Durasi harus berupa angka positif' });
@@ -315,7 +342,9 @@ export const actions: Actions = {
 
 		if (!kodeLama || !nama || !kode) return fail(400, { fail: 'Nama dan kode harus diisi' });
 		if (!/^[A-Z0-9_-]{1,10}$/.test(kode) || !/^[A-Z0-9_-]{1,10}$/.test(kodeLama)) {
-			return fail(400, { fail: 'Kode hanya boleh huruf, angka, garis bawah, atau tanda hubung (maks 10 karakter)' });
+			return fail(400, {
+				fail: 'Kode hanya boleh huruf, angka, garis bawah, atau tanda hubung (maks 10 karakter)'
+			});
 		}
 		if (durasi !== null && (isNaN(durasi) || durasi < 1)) {
 			return fail(400, { fail: 'Durasi harus berupa angka positif' });
@@ -331,7 +360,10 @@ export const actions: Actions = {
 		const soundDir = path.resolve(soundsDir());
 		const oldSoundPath = path.resolve(soundDir, `${sekolahId}_custom_${kodeLama}.mp3`);
 		const newSoundPath = path.resolve(soundDir, `${sekolahId}_custom_${kode}.mp3`);
-		if (!oldSoundPath.startsWith(soundDir + path.sep) || !newSoundPath.startsWith(soundDir + path.sep)) {
+		if (
+			!oldSoundPath.startsWith(soundDir + path.sep) ||
+			!newSoundPath.startsWith(soundDir + path.sep)
+		) {
 			return fail(400, { fail: 'Kode kegiatan tidak valid' });
 		}
 		let soundFileName: string | null | undefined = undefined;
@@ -406,14 +438,22 @@ export const actions: Actions = {
 			return fail(400, { fail: 'Format data tidak valid' });
 		}
 
-		const schoolKelasIds = new Set(
-			(
-				await db
-					.select({ id: tableKelas.id })
-					.from(tableKelas)
-					.where(eq(tableKelas.sekolahId, sekolahId))
-			).map((k) => k.id)
-		);
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
+		if (!activeSemesterId) {
+			return fail(400, { fail: 'Semester aktif belum diatur' });
+		}
+
+		const activeSemesterKelasIds = (
+			await db
+				.select({ id: tableKelas.id })
+				.from(tableKelas)
+				.where(
+					and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+				)
+		).map((k) => k.id);
+
+		const schoolKelasIds = new Set(activeSemesterKelasIds);
 		const safeEntries = entries.filter(
 			(e) =>
 				typeof e.hari === 'string' &&
@@ -425,7 +465,18 @@ export const actions: Actions = {
 		await ensureJadwalBellSchema();
 
 		await db.transaction(async (tx) => {
-			await tx.delete(tableJadwalPelajaran).where(eq(tableJadwalPelajaran.sekolahId, sekolahId));
+			if (activeSemesterKelasIds.length > 0) {
+				await runInChunks(activeSemesterKelasIds, (ids) =>
+					tx
+						.delete(tableJadwalPelajaran)
+						.where(
+							and(
+								eq(tableJadwalPelajaran.sekolahId, sekolahId),
+								inArray(tableJadwalPelajaran.kelasId, ids)
+							)
+						)
+				);
+			}
 
 			if (safeEntries.length > 0) {
 				const rows = safeEntries.map((e) => ({

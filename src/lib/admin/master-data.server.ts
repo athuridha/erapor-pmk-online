@@ -1,5 +1,11 @@
 import db from '$lib/server/db';
 import {
+	activateSchoolSemester,
+	activateSchoolTahunAjaran,
+	invalidateAcademicCache,
+	resolveSekolahAcademicContext
+} from '$lib/server/db/academic';
+import {
 	tableAlamat,
 	tableAsesmenFormatif,
 	tableAsesmenSumatif,
@@ -20,13 +26,30 @@ import {
 	tableWaliMurid
 } from '$lib/server/db/schema';
 import { and, asc, count, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
-import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
+import { chunk, insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk';
+import { isD1Runtime } from '$lib/server/db';
+import { propagateMapelToOtherSemesters } from '$lib/server/semester-roster';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { normalizeKelompokRaporInput } from '$lib/rapor-kelompok';
 import { MASTER_DATA } from '$lib/admin/master-data';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
+
+async function markRekapForKelasIds(sekolahId: number, kelasIds: number[]) {
+	const uniqueIds = [...new Set(kelasIds.filter((id) => Number.isInteger(id) && id > 0))];
+	if (!uniqueIds.length) return;
+	const rows = await queryInChunks(uniqueIds, (ids) =>
+		db
+			.select({ id: tableKelas.id, semesterId: tableKelas.semesterId })
+			.from(tableKelas)
+			.where(and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, ids)))
+	);
+	for (const r of rows) {
+		if (r.semesterId) await markRekapKelasStale(r.id, r.semesterId);
+	}
+}
 
 export interface OpsiRelasi {
 	value: number;
@@ -39,6 +62,8 @@ export type PetaRelasi = Partial<
 
 /** Daftar pilihan relasi yang dipakai form master data. */
 export async function loadOpsiRelasi(sekolahId: number): Promise<PetaRelasi> {
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academic.activeSemesterId;
 	const [tahunAjaran, semester, kelas, mapel, pegawai, pembinaRows] = await Promise.all([
 		db
 			.select({ id: tableTahunAjaran.id, nama: tableTahunAjaran.nama })
@@ -58,13 +83,21 @@ export async function loadOpsiRelasi(sekolahId: number): Promise<PetaRelasi> {
 		db
 			.select({ id: tableKelas.id, nama: tableKelas.nama })
 			.from(tableKelas)
-			.where(eq(tableKelas.sekolahId, sekolahId))
+			.where(
+				activeSemesterId
+					? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+					: eq(tableKelas.sekolahId, sekolahId)
+			)
 			.orderBy(asc(tableKelas.nama)),
 		db
 			.select({ id: tableMataPelajaran.id, nama: tableMataPelajaran.nama })
 			.from(tableMataPelajaran)
 			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
-			.where(eq(tableKelas.sekolahId, sekolahId))
+			.where(
+				activeSemesterId
+					? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+					: eq(tableKelas.sekolahId, sekolahId)
+			)
 			.orderBy(asc(tableMataPelajaran.nama)),
 		db
 			.select({ id: tablePegawai.id, nama: tablePegawai.nama })
@@ -169,6 +202,9 @@ async function muatSemuaBaris(
 	like: string,
 	kelasIdsFilter: number[] | null = null
 ): Promise<BarisMaster[]> {
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academic.activeSemesterId;
+
 	switch (key) {
 		case 'tahun_ajaran': {
 			const rows = await db
@@ -192,6 +228,7 @@ async function muatSemuaBaris(
 			const rows = await db
 				.select({
 					id: tableSemester.id,
+					tahun_ajaran_id: tableSemester.tahunAjaranId,
 					nama: tableSemester.nama,
 					tahun_ajaran: sql<string>`(select ta.nama from tahun_ajaran ta where ta.id = semester.tahun_ajaran_id)`,
 					tipe: tableSemester.tipe,
@@ -203,7 +240,14 @@ async function muatSemuaBaris(
 				})
 				.from(tableSemester)
 				.innerJoin(tableTahunAjaran, eq(tableSemester.tahunAjaranId, tableTahunAjaran.id))
-				.where(eq(tableTahunAjaran.sekolahId, sekolahId))
+				.where(
+					q
+						? and(
+								eq(tableTahunAjaran.sekolahId, sekolahId),
+								sql`(${tableSemester.nama} like ${like} or ${tableTahunAjaran.nama} like ${like})`
+							)
+						: eq(tableTahunAjaran.sekolahId, sekolahId)
+				)
 				.orderBy(desc(tableTahunAjaran.nama), asc(tableSemester.tipe));
 			return rows.map((row) => ({ ...row, is_aktif: row.is_aktif ? 'Ya' : 'Tidak' }));
 		}
@@ -244,9 +288,11 @@ async function muatSemuaBaris(
 				})
 				.from(tableKelas)
 				.where(
-					q
-						? and(eq(tableKelas.sekolahId, sekolahId), sql`kelas.nama like ${like}`)
-						: eq(tableKelas.sekolahId, sekolahId)
+					and(
+						eq(tableKelas.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
+						q ? sql`kelas.nama like ${like}` : undefined
+					)
 				)
 				.orderBy(asc(tableKelas.nama));
 			return rows;
@@ -260,10 +306,20 @@ async function muatSemuaBaris(
 						await db
 							.select({ count: count() })
 							.from(tableKelas)
-							.where(eq(tableKelas.sekolahId, sekolahId))
+							.where(
+								activeSemesterId
+									? and(
+											eq(tableKelas.sekolahId, sekolahId),
+											eq(tableKelas.semesterId, activeSemesterId)
+										)
+									: eq(tableKelas.sekolahId, sekolahId)
+							)
 					)[0]?.count ?? 0);
 
 			const filterConditions = [eq(tableKelas.sekolahId, sekolahId)];
+			if (activeSemesterId) {
+				filterConditions.push(eq(tableKelas.semesterId, activeSemesterId));
+			}
 			if (hasFilter) {
 				filterConditions.push(inArray(tableMataPelajaran.kelasId, kelasIdsFilter));
 			}
@@ -340,12 +396,13 @@ async function muatSemuaBaris(
 				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
 				.leftJoin(tablePegawai, eq(tableMataPelajaran.pengampuId, tablePegawai.id))
 				.where(
-					q
-						? and(
-								eq(tableKelas.sekolahId, sekolahId),
-								sql`(${tableMataPelajaran.nama} like ${like} or ${tableKelas.nama} like ${like} or ${tablePegawai.nama} like ${like})`
-							)
-						: eq(tableKelas.sekolahId, sekolahId)
+					and(
+						eq(tableKelas.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
+						q
+							? sql`(${tableMataPelajaran.nama} like ${like} or ${tableKelas.nama} like ${like} or ${tablePegawai.nama} like ${like})`
+							: undefined
+					)
 				)
 				.orderBy(
 					asc(tableKelas.nama),
@@ -381,9 +438,11 @@ async function muatSemuaBaris(
 				.from(tableEkstrakurikuler)
 				.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
 				.where(
-					q
-						? and(eq(tableKelas.sekolahId, sekolahId), sql`ekstrakurikuler.nama like ${like}`)
-						: eq(tableKelas.sekolahId, sekolahId)
+					and(
+						eq(tableKelas.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
+						q ? sql`ekstrakurikuler.nama like ${like}` : undefined
+					)
 				)
 				.orderBy(asc(tableEkstrakurikuler.nama));
 			return rows;
@@ -449,7 +508,7 @@ async function muatSemuaBaris(
 					nis: tableMurid.nis,
 					nisn: tableMurid.nisn,
 					nama: tableMurid.nama,
-					kelas: sql<string | null>`(select k.nama from kelas k where k.id = murid.kelas_id)`,
+					kelas: tableKelas.nama,
 					jk: tableMurid.jenisKelamin,
 					agama: tableMurid.agama,
 					tempat_lahir: tableMurid.tempatLahir,
@@ -457,35 +516,52 @@ async function muatSemuaBaris(
 					tanggal_masuk: tableMurid.tanggalMasuk,
 					pendidikan_sebelumnya: tableMurid.pendidikanSebelumnya,
 					alamat_id: tableMurid.alamatId,
-					alamat: sql<string | null>`(select a.jalan from alamat a where a.id = murid.alamat_id)`,
-					ayah_nama: sql<
-						string | null
-					>`(select w.nama from wali_murid w where w.id = murid.ayah_id)`,
-					ibu_nama: sql<string | null>`(select w.nama from wali_murid w where w.id = murid.ibu_id)`,
-					wali_nama: sql<
-						string | null
-					>`(select w.nama from wali_murid w where w.id = murid.wali_id)`,
+					alamat: tableAlamat.jalan,
+					ayahId: tableMurid.ayahId,
+					ibuId: tableMurid.ibuId,
+					waliId: tableMurid.waliId,
 					nik: tableMurid.nik,
 					anak_ke: tableMurid.anakKe,
 					status: tableMurid.status,
 					tanggal_lulus: tableMurid.tanggalLulus
 				})
 				.from(tableMurid)
+				.leftJoin(tableKelas, eq(tableKelas.id, tableMurid.kelasId))
+				.leftJoin(tableAlamat, eq(tableAlamat.id, tableMurid.alamatId))
 				.where(
-					q
-						? and(
-								eq(tableMurid.sekolahId, sekolahId),
-								sql`(murid.nama like ${like} or murid.nis like ${like} or murid.nisn like ${like})`
-							)
-						: eq(tableMurid.sekolahId, sekolahId)
+					and(
+						eq(tableMurid.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+						q
+							? sql`(murid.nama like ${like} or murid.nis like ${like} or murid.nisn like ${like})`
+							: undefined
+					)
 				)
 				.orderBy(asc(tableMurid.nama))
 				.limit(2000);
+
+			const waliIds = [
+				...new Set(
+					rows
+						.flatMap((r) => [r.ayahId, r.ibuId, r.waliId])
+						.filter((id): id is number => id != null && id > 0)
+				)
+			];
+			const waliRows = waliIds.length
+				? await queryInChunks(waliIds, (ids) =>
+						db
+							.select({ id: tableWaliMurid.id, nama: tableWaliMurid.nama })
+							.from(tableWaliMurid)
+							.where(inArray(tableWaliMurid.id, ids))
+					)
+				: [];
+			const waliNamaMap = new Map(waliRows.map((w) => [w.id, w.nama]));
+
 			return rows.map((row) => ({
 				...row,
-				ayah: row.ayah_nama,
-				ibu: row.ibu_nama,
-				wali: row.wali_nama
+				ayah: row.ayahId ? (waliNamaMap.get(row.ayahId) ?? null) : null,
+				ibu: row.ibuId ? (waliNamaMap.get(row.ibuId) ?? null) : null,
+				wali: row.waliId ? (waliNamaMap.get(row.waliId) ?? null) : null
 			}));
 		}
 		case 'ortu': {
@@ -636,9 +712,39 @@ export async function simpanMasterData(
 						.update(tableTahunAjaran)
 						.set(values)
 						.where(and(eq(tableTahunAjaran.id, id), eq(tableTahunAjaran.sekolahId, sekolahId)));
+					if (values.isAktif) {
+						await activateSchoolTahunAjaran(sekolahId, id);
+					} else {
+						invalidateAcademicCache(sekolahId);
+					}
 					return { message: 'Tahun ajaran diperbarui.' };
 				}
-				await db.insert(tableTahunAjaran).values({ ...values, sekolahId, createdAt: now });
+				const insertedId = await db.transaction(async (tx) => {
+					const [inserted] = await tx
+						.insert(tableTahunAjaran)
+						.values({ ...values, sekolahId, createdAt: now })
+						.returning({ id: tableTahunAjaran.id });
+					await tx.insert(tableSemester).values([
+						{
+							tahunAjaranId: inserted.id,
+							tipe: 'ganjil',
+							nama: 'Semester Ganjil',
+							createdAt: now
+						},
+						{
+							tahunAjaranId: inserted.id,
+							tipe: 'genap',
+							nama: 'Semester Genap',
+							createdAt: now
+						}
+					]);
+					return inserted.id;
+				});
+				if (values.isAktif) {
+					await activateSchoolTahunAjaran(sekolahId, insertedId);
+				} else {
+					invalidateAcademicCache(sekolahId);
+				}
 				return { message: 'Tahun ajaran ditambahkan.' };
 			} catch (error) {
 				if (isUniqueConstraintError(error)) {
@@ -688,7 +794,7 @@ export async function simpanMasterData(
 				nama,
 				tanggalMulai: teks(formData, 'tanggal_mulai') || null,
 				tanggalSelesai: teks(formData, 'tanggal_selesai') || null,
-				tanggalBagiRapor: teks(formData, 'tanggal_bagi_raport') || null,
+				tanggalBagiRaport: teks(formData, 'tanggal_bagi_raport') || null,
 				tanggalMasuk: teks(formData, 'tanggal_masuk') || null,
 				isAktif: formData.get('is_aktif') === 'on' || formData.get('is_aktif') === 'true',
 				updatedAt: now
@@ -708,9 +814,22 @@ export async function simpanMasterData(
 						.where(
 							and(eq(tableSemester.id, id), inArray(tableSemester.tahunAjaranId, tahunAjaranIds))
 						);
+					if (values.isAktif) {
+						await activateSchoolSemester(sekolahId, id);
+					} else {
+						invalidateAcademicCache(sekolahId);
+					}
 					return { message: 'Semester diperbarui.' };
 				}
-				await db.insert(tableSemester).values({ ...values, createdAt: now });
+				const [inserted] = await db
+					.insert(tableSemester)
+					.values({ ...values, createdAt: now })
+					.returning({ id: tableSemester.id });
+				if (values.isAktif && inserted?.id) {
+					await activateSchoolSemester(sekolahId, inserted.id);
+				} else {
+					invalidateAcademicCache(sekolahId);
+				}
 				return { message: 'Semester ditambahkan.' };
 			} catch (error) {
 				if (isUniqueConstraintError(error)) {
@@ -729,6 +848,32 @@ export async function simpanMasterData(
 			if (!tahunAjaranId || !semesterId) {
 				return { fail: 'Tahun ajaran dan semester wajib dipilih.' };
 			}
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = academic.activeSemesterId;
+			const [tahunAjaran] = await db
+				.select({ id: tableTahunAjaran.id })
+				.from(tableTahunAjaran)
+				.where(
+					and(eq(tableTahunAjaran.id, tahunAjaranId), eq(tableTahunAjaran.sekolahId, sekolahId))
+				)
+				.limit(1);
+			if (!tahunAjaran) {
+				return { fail: 'Tahun ajaran tidak valid untuk sekolah ini.' };
+			}
+			const [semester] = await db
+				.select({ id: tableSemester.id })
+				.from(tableSemester)
+				.where(
+					and(eq(tableSemester.id, semesterId), eq(tableSemester.tahunAjaranId, tahunAjaranId))
+				)
+				.limit(1);
+			if (!semester) {
+				return { fail: 'Semester tidak valid untuk tahun ajaran yang dipilih.' };
+			}
+			if (activeSemesterId && semester.id !== activeSemesterId) {
+				return { fail: 'Kelas hanya dapat dikelola pada semester aktif.' };
+			}
+
 			const waliKelasId = Number(teks(formData, 'wali_kelas_id')) || null;
 			const values = {
 				nama: teks(formData, 'nama'),
@@ -739,13 +884,25 @@ export async function simpanMasterData(
 				updatedAt: now
 			};
 			if (id) {
+				const existing = await db.query.tableKelas.findFirst({
+					columns: { id: true, semesterId: true },
+					where: and(eq(tableKelas.id, id), eq(tableKelas.sekolahId, sekolahId))
+				});
+				if (!existing) {
+					return { fail: 'Kelas tidak ditemukan di sekolah ini.' };
+				}
+				if (activeSemesterId && existing.semesterId !== activeSemesterId) {
+					return { fail: 'Kelas bukan bagian dari semester aktif.' };
+				}
 				await db
 					.update(tableKelas)
 					.set(values)
 					.where(and(eq(tableKelas.id, id), eq(tableKelas.sekolahId, sekolahId)));
+				invalidateAcademicCache(sekolahId);
 				return { message: 'Kelas diperbarui.' };
 			}
 			await db.insert(tableKelas).values({ ...values, sekolahId, createdAt: now });
+			invalidateAcademicCache(sekolahId);
 			return { message: 'Kelas ditambahkan.' };
 		}
 		case 'mata_pelajaran': {
@@ -765,14 +922,25 @@ export async function simpanMasterData(
 			const hasUrutan = formData.has('urutan');
 			const urutan = hasUrutan ? angkaAtau(formData, 'urutan', null) : undefined;
 
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = academic.activeSemesterId;
 			const allSchoolKelasIds = (
 				await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
-					.where(eq(tableKelas.sekolahId, sekolahId))
+					.where(
+						activeSemesterId
+							? and(
+									eq(tableKelas.sekolahId, sekolahId),
+									eq(tableKelas.semesterId, activeSemesterId)
+								)
+							: eq(tableKelas.sekolahId, sekolahId)
+					)
 			).map((row) => row.id);
 
-			if (!allSchoolKelasIds.length) return { fail: 'Belum ada kelas terdaftar di sekolah ini.' };
+			if (!allSchoolKelasIds.length) {
+				return { fail: 'Belum ada kelas terdaftar pada semester aktif sekolah ini.' };
+			}
 
 			let scopeKelasIds: number[] = [];
 			try {
@@ -834,12 +1002,19 @@ export async function simpanMasterData(
 				};
 			}
 
-			for (const kId of targetKelasIds) {
-				const existing = await db.query.tableMataPelajaran.findFirst({
-					where: and(eq(tableMataPelajaran.kelasId, kId), eq(tableMataPelajaran.nama, nama))
-				});
-				if (existing) {
-					await db
+			const existingRows = await queryInChunks(targetKelasIds, (ids) =>
+				db
+					.select({ id: tableMataPelajaran.id, kelasId: tableMataPelajaran.kelasId })
+					.from(tableMataPelajaran)
+					.where(and(inArray(tableMataPelajaran.kelasId, ids), eq(tableMataPelajaran.nama, nama)))
+			);
+			const existingIds = existingRows.map((r) => r.id);
+			const existingKelasSet = new Set(existingRows.map((r) => r.kelasId));
+			const missingKelasIds = targetKelasIds.filter((kId) => !existingKelasSet.has(kId));
+
+			if (existingIds.length > 0) {
+				await runInChunks(existingIds, (ids) =>
+					db
 						.update(tableMataPelajaran)
 						.set({
 							jenis,
@@ -851,29 +1026,48 @@ export async function simpanMasterData(
 							...(hasPengampu ? { pengampuId } : {}),
 							updatedAt: now
 						})
-						.where(eq(tableMataPelajaran.id, existing.id));
-				} else {
-					await db.insert(tableMataPelajaran).values({
-						kelasId: kId,
-						nama,
-						jenis,
-						kelompokRapor,
-						kategori,
-						kode,
-						kkm,
-						...(urutan !== undefined ? { urutan } : {}),
-						pengampuId: hasPengampu && pengampuId ? pengampuId : null,
-						createdAt: now
-					});
-				}
+						.where(inArray(tableMataPelajaran.id, ids))
+				);
 			}
+
+			if (missingKelasIds.length > 0) {
+				const insertValues = missingKelasIds.map((kId) => ({
+					kelasId: kId,
+					nama,
+					jenis,
+					kelompokRapor,
+					kategori,
+					kode,
+					kkm,
+					...(urutan !== undefined ? { urutan } : {}),
+					pengampuId: hasPengampu && pengampuId ? pengampuId : null,
+					createdAt: now
+				}));
+				await insertInChunks(insertValues, isD1Runtime() ? 11 : 3, (part) =>
+					db.insert(tableMataPelajaran).values(part).onConflictDoNothing()
+				);
+			}
+
+			await propagateMapelToOtherSemesters(sekolahId, targetKelasIds, [
+				{
+					nama,
+					kode,
+					kkm,
+					jenis,
+					kategori,
+					pengampuId: hasPengampu && pengampuId ? pengampuId : null,
+					urutan: urutan ?? null,
+					kelompokRapor
+				}
+			]);
+			invalidateAcademicCache(sekolahId);
 
 			if (id && !semuaKelas) {
 				const scopeForUncheck = scopeKelasIds.length ? scopeKelasIds : allSchoolKelasIds;
 				const unselectedKelasIds = scopeForUncheck.filter((kId) => !targetKelasIds.includes(kId));
 				if (unselectedKelasIds.length > 0) {
 					const orphanedMapels = await db
-						.select({ id: tableMataPelajaran.id })
+						.select({ id: tableMataPelajaran.id, kelasId: tableMataPelajaran.kelasId })
 						.from(tableMataPelajaran)
 						.where(
 							and(
@@ -895,10 +1089,16 @@ export async function simpanMasterData(
 							await runInChunks(orphanIds, (ids) =>
 								db.delete(tableMataPelajaran).where(inArray(tableMataPelajaran.id, ids))
 							);
+							await markRekapForKelasIds(
+								sekolahId,
+								orphanedMapels.map((m) => m.kelasId)
+							);
 						}
 					}
 				}
 			}
+
+			await markRekapForKelasIds(sekolahId, targetKelasIds);
 
 			const ketKelas =
 				targetKelasIds.length === allSchoolKelasIds.length
@@ -929,22 +1129,38 @@ export async function simpanMasterData(
 				pembinaUserId = foundPembina.id;
 			}
 
-			// Kelas acuan: kelas yang dipilih, atau kelas pertama sekolah untuk ekstra umum.
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = academic.activeSemesterId;
+
+			// Kelas acuan: kelas yang dipilih, atau kelas pertama sekolah pada semester aktif.
 			let kelasId = Number(kelasRaw) || null;
 			if (kelasId) {
 				const kelas = await db.query.tableKelas.findFirst({
 					columns: { id: true },
-					where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+					where: activeSemesterId
+						? and(
+								eq(tableKelas.id, kelasId),
+								eq(tableKelas.sekolahId, sekolahId),
+								eq(tableKelas.semesterId, activeSemesterId)
+							)
+						: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 				});
-				if (!kelas) return { fail: 'Kelas tidak valid.' };
+				if (!kelas) return { fail: 'Kelas tidak valid untuk semester aktif.' };
 			} else {
 				const [pertama] = await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
-					.where(eq(tableKelas.sekolahId, sekolahId))
+					.where(
+						activeSemesterId
+							? and(
+									eq(tableKelas.sekolahId, sekolahId),
+									eq(tableKelas.semesterId, activeSemesterId)
+								)
+							: eq(tableKelas.sekolahId, sekolahId)
+					)
 					.orderBy(asc(tableKelas.nama))
 					.limit(1);
-				if (!pertama) return { fail: 'Belum ada kelas di sekolah ini.' };
+				if (!pertama) return { fail: 'Belum ada kelas pada semester aktif sekolah ini.' };
 				kelasId = pertama.id;
 			}
 
@@ -955,6 +1171,7 @@ export async function simpanMasterData(
 				.where(
 					and(
 						eq(tableKelas.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
 						semuaKelas
 							? eq(tableEkstrakurikuler.semuaKelas, 1)
 							: and(
@@ -987,9 +1204,16 @@ export async function simpanMasterData(
 					await db
 						.select({ id: tableKelas.id })
 						.from(tableKelas)
-						.where(eq(tableKelas.sekolahId, sekolahId))
+						.where(
+							activeSemesterId
+								? and(
+										eq(tableKelas.sekolahId, sekolahId),
+										eq(tableKelas.semesterId, activeSemesterId)
+									)
+								: eq(tableKelas.sekolahId, sekolahId)
+						)
 				).map((row) => row.id);
-				if (!kelasIds.length) return { fail: 'Data tidak ditemukan di sekolah ini.' };
+				if (!kelasIds.length) return { fail: 'Data tidak ditemukan pada semester aktif.' };
 				await db
 					.update(tableEkstrakurikuler)
 					.set(values)
@@ -1023,11 +1247,19 @@ export async function simpanMasterData(
 		case 'murid': {
 			const kelasId = Number(teks(formData, 'kelas_id'));
 			if (!kelasId) return { fail: 'Kelas wajib dipilih.' };
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = academic.activeSemesterId;
 			const kelas = await db.query.tableKelas.findFirst({
 				columns: { id: true, semesterId: true },
-				where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+				where: activeSemesterId
+					? and(
+							eq(tableKelas.id, kelasId),
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, activeSemesterId)
+						)
+					: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 			});
-			if (!kelas) return { fail: 'Kelas tidak valid.' };
+			if (!kelas) return { fail: 'Kelas tidak valid untuk semester aktif.' };
 
 			// Alamat: pakai baris yang sudah ada milik murid sekolah ini, atau buat baru bila diisi.
 			const alamatIdLamaRaw = Number(teks(formData, 'alamat_id')) || null;
@@ -1112,13 +1344,27 @@ export async function simpanMasterData(
 			};
 
 			if (id) {
+				const existingMurid = await db.query.tableMurid.findFirst({
+					columns: { kelasId: true, semesterId: true, belumAdaKelas: true },
+					where: and(
+						eq(tableMurid.id, id),
+						eq(tableMurid.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+					)
+				});
+				if (!existingMurid) return { fail: 'Data murid tidak ditemukan pada semester aktif.' };
 				await db
 					.update(tableMurid)
 					.set(values)
 					.where(and(eq(tableMurid.id, id), eq(tableMurid.sekolahId, sekolahId)));
+				if (!existingMurid.belumAdaKelas && existingMurid.kelasId && existingMurid.semesterId) {
+					await markRekapKelasStale(existingMurid.kelasId, existingMurid.semesterId);
+				}
+				await markRekapKelasStale(kelasId, kelas.semesterId);
 				return { message: 'Data murid diperbarui.' };
 			}
 			await db.insert(tableMurid).values({ ...values, sekolahId, createdAt: now });
+			await markRekapKelasStale(kelasId, kelas.semesterId);
 			return { message: 'Data murid ditambahkan.' };
 		}
 		case 'ortu': {
@@ -1201,11 +1447,19 @@ export async function simpanMasterDataMassal(
 	];
 	if (!kelasIds.length) return { fail: 'Pilih minimal satu kelas.' };
 
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academic.activeSemesterId;
 	const kelasValid = (
 		await db
 			.select({ id: tableKelas.id })
 			.from(tableKelas)
-			.where(and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, kelasIds)))
+			.where(
+				and(
+					eq(tableKelas.sekolahId, sekolahId),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
+					inArray(tableKelas.id, kelasIds)
+				)
+			)
 	).map((row) => row.id);
 	if (!kelasValid.length) return { fail: 'Kelas yang dipilih tidak valid.' };
 
@@ -1235,6 +1489,7 @@ export async function simpanMasterDataMassal(
 
 	let dibuat = 0;
 	let dilewati = 0;
+	const createdKelasIds: number[] = [];
 	for (const kelasId of kelasValid) {
 		if (sudahAda.has(kelasId)) {
 			dilewati += 1;
@@ -1253,6 +1508,10 @@ export async function simpanMasterDataMassal(
 			updatedAt: now
 		});
 		dibuat += 1;
+		createdKelasIds.push(kelasId);
+	}
+	if (createdKelasIds.length > 0) {
+		await markRekapForKelasIds(sekolahId, createdKelasIds);
 	}
 
 	return {
@@ -1279,6 +1538,7 @@ export async function hapusMasterData(
 			await db
 				.delete(tableTahunAjaran)
 				.where(and(eq(tableTahunAjaran.id, id), eq(tableTahunAjaran.sekolahId, sekolahId)));
+			invalidateAcademicCache(sekolahId);
 			return { message: 'Tahun ajaran dihapus.' };
 		}
 		case 'semester': {
@@ -1297,9 +1557,16 @@ export async function hapusMasterData(
 				return { fail: `Semester masih dipakai ${n} kelas. Hapus kelasnya lebih dulu.` };
 			}
 			await db.delete(tableSemester).where(eq(tableSemester.id, id));
+			invalidateAcademicCache(sekolahId);
 			return { message: 'Semester dihapus.' };
 		}
 		case 'kelas': {
+			const targetKelas = await db.query.tableKelas.findFirst({
+				columns: { id: true, semesterId: true },
+				where: and(eq(tableKelas.id, id), eq(tableKelas.sekolahId, sekolahId))
+			});
+			if (!targetKelas) return { fail: 'Kelas tidak ditemukan di sekolah ini.' };
+
 			const [{ n } = { n: 0 }] = await db
 				.select({ n: count() })
 				.from(tableMurid)
@@ -1315,7 +1582,13 @@ export async function hapusMasterData(
 				const [penggantiMurid] = await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
-					.where(and(eq(tableKelas.sekolahId, sekolahId), ne(tableKelas.id, id)))
+					.where(
+						and(
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, targetKelas.semesterId),
+							ne(tableKelas.id, id)
+						)
+					)
 					.orderBy(asc(tableKelas.nama))
 					.limit(1);
 				if (!penggantiMurid) {
@@ -1337,7 +1610,7 @@ export async function hapusMasterData(
 					fail: `Kelas masih memiliki ${nMapel} mata pelajaran. Hapus mapelnya lebih dulu.`
 				};
 			}
-			// Ekstrakurikuler khusus kelas diblokir; ekstrakurikuler umum dipindah ke kelas lain.
+			// Ekstrakurikuler khusus kelas diblokir; ekstrakurikuler umum dipindah ke kelas lain pada semester yang sama.
 			const [{ n: nEkstraKhusus } = { n: 0 }] = await db
 				.select({ n: count() })
 				.from(tableEkstrakurikuler)
@@ -1355,7 +1628,13 @@ export async function hapusMasterData(
 				const [pengganti] = await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
-					.where(and(eq(tableKelas.sekolahId, sekolahId), ne(tableKelas.id, id)))
+					.where(
+						and(
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, targetKelas.semesterId),
+							ne(tableKelas.id, id)
+						)
+					)
 					.orderBy(asc(tableKelas.nama))
 					.limit(1);
 				if (!pengganti) {
@@ -1378,11 +1657,20 @@ export async function hapusMasterData(
 			});
 			if (!target) return { fail: 'Mata pelajaran tidak ditemukan.' };
 
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = academic.activeSemesterId;
 			const schoolKelasIds = (
 				await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
-					.where(eq(tableKelas.sekolahId, sekolahId))
+					.where(
+						activeSemesterId
+							? and(
+									eq(tableKelas.sekolahId, sekolahId),
+									eq(tableKelas.semesterId, activeSemesterId)
+								)
+							: eq(tableKelas.sekolahId, sekolahId)
+					)
 			).map((r) => r.id);
 			const kelasIds =
 				Array.isArray(scopeKelasIds) && scopeKelasIds.length > 0
@@ -1391,7 +1679,7 @@ export async function hapusMasterData(
 			if (!kelasIds.length) return { fail: 'Belum ada kelas pada cakupan ini.' };
 
 			const matchingMapels = await db
-				.select({ id: tableMataPelajaran.id })
+				.select({ id: tableMataPelajaran.id, kelasId: tableMataPelajaran.kelasId })
 				.from(tableMataPelajaran)
 				.where(
 					and(
@@ -1470,14 +1758,26 @@ export async function hapusMasterData(
 					}.`
 				};
 			}
+			await markRekapForKelasIds(
+				sekolahId,
+				matchingMapels.map((m) => m.kelasId)
+			);
 			return { message: `Mata pelajaran "${target.nama}" berhasil dihapus.` };
 		}
 		case 'ekstrakurikuler': {
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = academic.activeSemesterId;
 			const ekstra = await db
 				.select({ id: tableEkstrakurikuler.id })
 				.from(tableEkstrakurikuler)
 				.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-				.where(and(eq(tableEkstrakurikuler.id, id), eq(tableKelas.sekolahId, sekolahId)))
+				.where(
+					and(
+						eq(tableEkstrakurikuler.id, id),
+						eq(tableKelas.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+					)
+				)
 				.limit(1);
 			if (!ekstra.length) return { fail: 'Ekstrakurikuler tidak ditemukan.' };
 			await db.delete(tableEkstrakurikuler).where(eq(tableEkstrakurikuler.id, id));
@@ -1594,9 +1894,27 @@ export async function hapusMasterData(
 			return { message: 'Data pegawai dihapus.' };
 		}
 		case 'murid': {
-			await db
+			const academic = await resolveSekolahAcademicContext(sekolahId);
+			const activeSemesterId = academic.activeSemesterId;
+			const deletedRows = await db
 				.delete(tableMurid)
-				.where(and(eq(tableMurid.id, id), eq(tableMurid.sekolahId, sekolahId)));
+				.where(
+					and(
+						eq(tableMurid.id, id),
+						eq(tableMurid.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+					)
+				)
+				.returning({
+					kelasId: tableMurid.kelasId,
+					semesterId: tableMurid.semesterId,
+					belumAdaKelas: tableMurid.belumAdaKelas
+				});
+			for (const row of deletedRows) {
+				if (!row.belumAdaKelas && row.kelasId && row.semesterId) {
+					await markRekapKelasStale(row.kelasId, row.semesterId);
+				}
+			}
 			return { message: 'Data murid dihapus (nilai & absensinya ikut terhapus).' };
 		}
 		case 'ortu': {
@@ -1628,6 +1946,8 @@ export interface DataAnggotaEkstrakurikuler {
 export async function loadAnggotaEkstrakurikuler(
 	sekolahId: number
 ): Promise<DataAnggotaEkstrakurikuler> {
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academic.activeSemesterId;
 	const [muridRows, kelasRows, ekstraRows] = await Promise.all([
 		db
 			.select({
@@ -1639,18 +1959,30 @@ export async function loadAnggotaEkstrakurikuler(
 			})
 			.from(tableMurid)
 			.innerJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
-			.where(eq(tableMurid.sekolahId, sekolahId))
+			.where(
+				activeSemesterId
+					? and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.semesterId, activeSemesterId))
+					: eq(tableMurid.sekolahId, sekolahId)
+			)
 			.orderBy(asc(tableMurid.nama)),
 		db
 			.select({ id: tableKelas.id, nama: tableKelas.nama })
 			.from(tableKelas)
-			.where(eq(tableKelas.sekolahId, sekolahId))
+			.where(
+				activeSemesterId
+					? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+					: eq(tableKelas.sekolahId, sekolahId)
+			)
 			.orderBy(asc(tableKelas.nama)),
 		db
 			.select({ id: tableEkstrakurikuler.id })
 			.from(tableEkstrakurikuler)
 			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-			.where(eq(tableKelas.sekolahId, sekolahId))
+			.where(
+				activeSemesterId
+					? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+					: eq(tableKelas.sekolahId, sekolahId)
+			)
 	]);
 
 	const ekstraIds = ekstraRows.map((row) => row.id);
@@ -1671,19 +2003,31 @@ export async function loadAnggotaEkstrakurikuler(
 	return { murid: muridRows, kelas: kelasRows, anggota };
 }
 
-/** Ganti daftar anggota satu ekstrakurikuler. Murid harus dari sekolah yang sama. */
+/** Ganti daftar anggota satu ekstrakurikuler. Murid harus dari sekolah & semester yang sama. */
 export async function simpanAnggotaEkstrakurikuler(
 	sekolahId: number,
 	ekstrakurikulerId: number,
 	muridIds: number[]
 ): Promise<HasilSimpan> {
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academic.activeSemesterId;
 	const ekstra = await db
-		.select({ id: tableEkstrakurikuler.id, nama: tableEkstrakurikuler.nama })
+		.select({
+			id: tableEkstrakurikuler.id,
+			nama: tableEkstrakurikuler.nama,
+			semesterId: tableKelas.semesterId
+		})
 		.from(tableEkstrakurikuler)
 		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-		.where(and(eq(tableEkstrakurikuler.id, ekstrakurikulerId), eq(tableKelas.sekolahId, sekolahId)))
+		.where(
+			and(
+				eq(tableEkstrakurikuler.id, ekstrakurikulerId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
+		)
 		.limit(1);
-	if (!ekstra.length) return { fail: 'Ekstrakurikuler tidak ditemukan.' };
+	if (!ekstra.length) return { fail: 'Ekstrakurikuler tidak ditemukan pada semester aktif.' };
 
 	const validIds = muridIds.length
 		? (
@@ -1691,7 +2035,13 @@ export async function simpanAnggotaEkstrakurikuler(
 					db
 						.select({ id: tableMurid.id })
 						.from(tableMurid)
-						.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
+						.where(
+							and(
+								eq(tableMurid.sekolahId, sekolahId),
+								eq(tableMurid.semesterId, ekstra[0].semesterId),
+								inArray(tableMurid.id, ids)
+							)
+						)
 				)
 			).map((row) => row.id)
 		: [];

@@ -4,7 +4,7 @@ import { error } from '@sveltejs/kit';
 import { isAdminUser } from '../../pengguna/permissions';
 
 export const load = async ({ locals }) => {
-	const meta: PageMeta = { title: 'Master Data' };
+	const meta: PageMeta = { title: 'Referensi Sekolah' };
 	const sekolahId = locals.sekolah?.id ?? null;
 	const user = locals.user;
 
@@ -12,7 +12,7 @@ export const load = async ({ locals }) => {
 		throw error(401, 'Sekolah aktif tidak ditemukan');
 	}
 	if (!user || !isAdminUser(user)) {
-		throw error(403, 'Master data hanya bisa dikelola admin dan kepala sekolah.');
+		throw error(403, 'Halaman ini hanya bisa dikelola admin dan kepala sekolah.');
 	}
 
 	const daftar = [];

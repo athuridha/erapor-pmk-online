@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { invalidate } from '$app/navigation';
+	import { invalidate, invalidateAll } from '$app/navigation';
+	import ExcelQuickImport from '$lib/components/excel-quick-import.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 
@@ -89,7 +90,14 @@
 				</h1>
 			{/if}
 		</div>
-		<div class="flex flex-row gap-2 max-sm:w-full max-sm:self-end">
+		<div class="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:self-end">
+			<ExcelQuickImport
+				templateUrl={`/api/p5/template?projek_id=${data.projekId}`}
+				importUrl={`/api/p5/import?projek_id=${data.projekId}`}
+				disabled={!data.tableReady || !data.projek || data.anggotaRows.length === 0}
+				disabledTitle="Projek belum memiliki anggota murid"
+				onSuccess={() => invalidateAll()}
+			/>
 			<a
 				href={`/cetak/rapor-p5.pdf?projek=${data.projekId}`}
 				class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"

@@ -11,7 +11,9 @@ async function readBufferToAoA(buffer) {
 	// Accept Buffer or ArrayBuffer-like
 	const nodeBuf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
 	await wb.xlsx.load(nodeBuf);
-	const ws = wb.worksheets[0];
+	const ws =
+		wb.worksheets.find((sheet) => sheet.name.trim().toLowerCase() !== 'petunjuk') ??
+		wb.worksheets[0];
 	if (!ws) return [];
 
 	const rows = [];
@@ -25,15 +27,28 @@ async function readBufferToAoA(buffer) {
 			let val = cell.value;
 			if (val == null) {
 				val = '';
-			} else if (
-				typeof val === 'object' &&
-				val !== null &&
-				Object.prototype.hasOwnProperty.call(val, 'result') &&
-				Object.prototype.hasOwnProperty.call(val, 'formula')
-			) {
-				val = val.result ?? '';
-			} else if (typeof val === 'object' && cell.text != null) {
-				val = cell.text ?? '';
+			} else if (typeof val === 'object' && val !== null) {
+				if (Object.prototype.hasOwnProperty.call(val, 'error') && !('result' in val)) {
+					val = '';
+				} else if (Object.prototype.hasOwnProperty.call(val, 'result')) {
+					const res = val.result;
+					val =
+						res == null || (typeof res === 'object' && res !== null && 'error' in res) ? '' : res;
+				} else if (Array.isArray(val.richText)) {
+					val = val.richText
+						.map((part) => (part && part.text != null ? String(part.text) : ''))
+						.join('');
+				} else if (typeof val.text === 'string') {
+					val = val.text;
+				} else if (typeof val.hyperlink === 'string') {
+					val = val.hyperlink;
+				} else if (val instanceof Date) {
+					// keep Date for ISO conversion below
+				} else if (cell.text != null) {
+					val = cell.text;
+				} else {
+					val = '';
+				}
 			}
 
 			if (val instanceof Date) vals.push(val.toISOString());

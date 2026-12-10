@@ -1,13 +1,18 @@
 import db from '$lib/server/db';
+import { batchUpdateById, type BatchUpdateRow } from '$lib/server/db/batch';
+import { cached } from '$lib/server/cache';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import { queryInChunks } from '$lib/server/db/chunk';
 import {
 	tableAsesmenSumatif,
 	tableAsesmenSumatifTujuan,
+	tableKelas,
 	tableMataPelajaran,
 	tableSekolah,
 	tableTujuanPembelajaran
 } from '$lib/server/db/schema';
-import { eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray } from 'drizzle-orm';
+import { computeLingkupWeightedAverage } from '$lib/nilai-sumatif-lingkup';
 
 /**
  * Perhitungan nilai akhir penilaian terpadu (Formatif F, Sumatif S, Sumatif AS,
@@ -141,21 +146,23 @@ export function nilaiEfektifAkhir(
 	return null;
 }
 
-/** Ambil konfigurasi nilai sekolah langsung dari database. */
+/** Ambil konfigurasi nilai sekolah (di-cache: bobot jarang berubah, tapi dibaca tiap halaman nilai). */
 export async function loadKonfigurasiNilai(sekolahId: number): Promise<KonfigurasiNilai> {
-	const sekolah = await db.query.tableSekolah.findFirst({
-		columns: {
-			sumatifBobotLingkup: true,
-			sumatifBobotSts: true,
-			sumatifBobotSas: true,
-			sumatifBobotRtsLingkup: true,
-			sumatifBobotRtsSts: true,
-			raporKriteriaCukup: true,
-			raporKriteriaBaik: true
-		},
-		where: eq(tableSekolah.id, sekolahId)
+	return cached(`konfigurasi:${sekolahId}`, async () => {
+		const sekolah = await db.query.tableSekolah.findFirst({
+			columns: {
+				sumatifBobotLingkup: true,
+				sumatifBobotSts: true,
+				sumatifBobotSas: true,
+				sumatifBobotRtsLingkup: true,
+				sumatifBobotRtsSts: true,
+				raporKriteriaCukup: true,
+				raporKriteriaBaik: true
+			},
+			where: eq(tableSekolah.id, sekolahId)
+		});
+		return konfigurasiNilaiDariSekolah(sekolah ?? null);
 	});
-	return konfigurasiNilaiDariSekolah(sekolah ?? null);
 }
 
 function bulatkan(nilai: number) {
@@ -280,17 +287,19 @@ export async function recalcMapelSumatifScores(
 			.select({
 				id: tableTujuanPembelajaran.id,
 				mataPelajaranId: tableTujuanPembelajaran.mataPelajaranId,
+				lingkupMateri: tableTujuanPembelajaran.lingkupMateri,
 				jenisAsesmen: tableTujuanPembelajaran.jenisAsesmen,
 				bobot: tableTujuanPembelajaran.bobot
 			})
 			.from(tableTujuanPembelajaran)
 			.where(inArray(tableTujuanPembelajaran.mataPelajaranId, ids))
+			.orderBy(asc(tableTujuanPembelajaran.id))
 	);
 
 	const tujuanByMapel = new Map<
 		number,
 		{
-			formatif: Array<{ id: number; bobot: number }>;
+			formatif: Array<{ id: number; lingkupMateri: string; bobot: number }>;
 			sumatif: Array<{ id: number; bobot: number }>;
 			as: Array<{ id: number; bobot: number }>;
 		}
@@ -303,7 +312,15 @@ export async function recalcMapelSumatifScores(
 		}
 		const jenis: JenisAsesmen =
 			t.jenisAsesmen === 'sumatif' || t.jenisAsesmen === 'as' ? t.jenisAsesmen : 'formatif';
-		bucket[jenis].push({ id: t.id, bobot: t.bobot ?? 0 });
+		if (jenis === 'formatif') {
+			bucket.formatif.push({
+				id: t.id,
+				lingkupMateri: t.lingkupMateri ?? '',
+				bobot: t.bobot ?? 0
+			});
+		} else {
+			bucket[jenis].push({ id: t.id, bobot: t.bobot ?? 0 });
+		}
 	}
 
 	const existingRows = await queryInChunks(uniqueIds, (ids) =>
@@ -350,6 +367,11 @@ export async function recalcMapelSumatifScores(
 
 	const nowIso = new Date().toISOString();
 
+	// Kumpulkan perubahan dulu, lalu tulis dalam satu statement per potongan.
+	// Sebelumnya tiap baris = satu `UPDATE ... WHERE id = ?`, jadi satu mapel
+	// dengan 36 murid berarti 36 perjalanan terpisah ke D1.
+	const perubahan: BatchUpdateRow[] = [];
+
 	for (const rec of existingRows) {
 		const mapel = mapelById.get(rec.mataPelajaranId);
 		const bobot = bobotMapelEfektif(mapel, konfigurasiSekolah);
@@ -362,9 +384,7 @@ export async function recalcMapelSumatifScores(
 
 		const naLingkup =
 			cols.formatif.length > 0
-				? hitungRataBerbobot(
-						cols.formatif.map((c) => ({ nilai: studentScores.get(c.id), bobot: c.bobot }))
-					)
+				? computeLingkupWeightedAverage(cols.formatif, (tpId) => studentScores.get(tpId))
 				: null;
 		const sts =
 			cols.sumatif.length > 0
@@ -391,18 +411,43 @@ export async function recalcMapelSumatifScores(
 			nilaiAkhir !== rec.nilaiAkhir ||
 			nilaiAkhirRts !== rec.nilaiAkhirRts
 		) {
-			await db
-				.update(tableAsesmenSumatif)
-				.set({
-					naLingkup,
+			perubahan.push({
+				id: rec.id,
+				values: {
+					na_lingkup: naLingkup,
 					sts,
 					sas,
-					nilaiAkhirAsli,
-					nilaiAkhir,
-					nilaiAkhirRts,
-					updatedAt: nowIso
-				})
-				.where(eq(tableAsesmenSumatif.id, rec.id));
+					nilai_akhir_asli: nilaiAkhirAsli,
+					nilai_akhir: nilaiAkhir,
+					nilai_akhir_rts: nilaiAkhirRts,
+					updated_at: nowIso
+				}
+			});
 		}
+	}
+
+	if (perubahan.length > 0) {
+		await batchUpdateById('asesmen_sumatif', 'id', perubahan);
+	}
+
+	// Rekap tersimpan ikut berubah; tandai basi supaya dihitung ulang saat
+	// dibutuhkan (bukan di sini, agar penyimpanan nilai tetap cepat).
+	await tandaiRekapBasiUntukMapel(uniqueIds);
+}
+
+/** Tandai rekap kelas/semester terkait basi setelah nilai sebuah mapel berubah. */
+async function tandaiRekapBasiUntukMapel(mapelIds: number[]): Promise<void> {
+	if (mapelIds.length === 0) return;
+	const rows = await queryInChunks(mapelIds, (ids) =>
+		db
+			.select({ kelasId: tableMataPelajaran.kelasId, semesterId: tableKelas.semesterId })
+			.from(tableMataPelajaran)
+			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+			.where(inArray(tableMataPelajaran.id, ids))
+	);
+	const pasangan = new Set(rows.map((row) => `${row.kelasId}:${row.semesterId}`));
+	for (const key of pasangan) {
+		const [kelasId, semesterId] = key.split(':').map(Number);
+		await markRekapKelasStale(kelasId, semesterId);
 	}
 }

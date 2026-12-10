@@ -4,12 +4,16 @@ import { timingSafeEqual } from 'node:crypto';
 import { env } from '$env/dynamic/private';
 import { applySessionCookie, resolveSession } from '$lib/server/auth';
 import db from '$lib/server/db';
-import { tableSekolah } from '$lib/server/db/schema';
+import {
+	resolveSekolahAcademicContext,
+	runWithAcademicRequestContext
+} from '$lib/server/db/academic';
+import { tableKelas, tableSekolah } from '$lib/server/db/schema';
 import { isSecureRequest, resolveRequestProtocol } from '$lib/server/http';
 import { cookieNames } from '$lib/utils';
 import { error, redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
 	readCombinedOriginsFromEnvAndFile,
 	normalizeOrigin as normalizeFileOrigin
@@ -20,7 +24,6 @@ import {
 	isFullAdmin,
 	resolveRoutePermission
 } from './routes/pengguna/permissions';
-import { resolveWaliSignatureRequirement } from '$lib/server/wali-onboarding';
 import { startBellScheduler } from '$lib/server/bell-scheduler';
 import { markActivity } from '$lib/server/activity';
 import { isVercel } from '$lib/server/vercel-env';
@@ -144,6 +147,7 @@ const PUBLIC_ROUTE_IDS = new Set([
 	'/tamu',
 	'/jadwal-pelajaran',
 	'/api/buku-tamu',
+	'/api/cron/backup-db',
 	'/(informasi-umum)/sekolah/logo',
 	// Verifikasi rapor (publik) — orang tua memindai QR code pada rapor.
 	'/rapor/verifikasi',
@@ -167,6 +171,20 @@ function resolveRedirectTarget(value: string | null) {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * Mirrors SvelteKit's named form action resolution (the first query key
+ * starting with '/'). Using searchParams instead of raw `url.search` ensures
+ * Vercel's adapter URL rewrite (`?%2Fchange-password=`) still matches cleanly.
+ */
+function resolveFormActionName(url: URL): string {
+	for (const [key] of url.searchParams) {
+		if (key.startsWith('/')) {
+			return key.slice(1);
+		}
+	}
+	return 'default';
 }
 
 const authGuard: Handle = async ({ event, resolve }) => {
@@ -253,7 +271,12 @@ const authGuard: Handle = async ({ event, resolve }) => {
 		if (kelasIdParam != null) {
 			const kelasIdNumber = Number(kelasIdParam);
 			if (Number.isInteger(kelasIdNumber)) {
-				const u = event.locals.user as { type?: string; kelasId?: number; permissions?: string[] };
+				const u = event.locals.user as {
+					type?: string;
+					kelasId?: number;
+					pegawaiId?: number | null;
+					permissions?: string[];
+				};
 				const activeModulCookie = event.cookies.get(cookieNames.ACTIVE_MODUL);
 				if (
 					u.type === 'wali_kelas' &&
@@ -265,7 +288,18 @@ const authGuard: Handle = async ({ event, resolve }) => {
 						const hasAccessOther = Array.isArray(u.permissions)
 							? u.permissions.includes('kelas_pindah')
 							: false;
-						if (!hasAccessOther) {
+						let isHomeroomOfRequested = false;
+						if (!hasAccessOther && u.pegawaiId) {
+							const ownKelas = await db.query.tableKelas.findFirst({
+								columns: { id: true },
+								where: and(
+									eq(tableKelas.id, kelasIdNumber),
+									eq(tableKelas.waliKelasId, u.pegawaiId)
+								)
+							});
+							isHomeroomOfRequested = Boolean(ownKelas);
+						}
+						if (!hasAccessOther && !isHomeroomOfRequested) {
 							throw redirect(303, `/forbidden?required=kelas_id`);
 						}
 					}
@@ -285,12 +319,20 @@ const authGuard: Handle = async ({ event, resolve }) => {
 		}
 		const isPengaturanRoot = pathname === '/pengaturan' || pathname === '/pengaturan/';
 		const isLogout = pathname === '/logout' || pathname === '/login';
+		const isLogoGet =
+			event.request.method === 'GET' &&
+			PERMISSION_EXEMPT_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + '/'));
 		const isChangePasswordPost =
 			isPengaturanRoot &&
 			event.request.method === 'POST' &&
-			event.url.search === '?/change-password';
+			resolveFormActionName(event.url) === 'change-password';
 
-		if (!isLogout && !(isPengaturanRoot && event.request.method === 'GET') && !isChangePasswordPost) {
+		if (
+			!isLogout &&
+			!isLogoGet &&
+			!(isPengaturanRoot && event.request.method === 'GET') &&
+			!isChangePasswordPost
+		) {
 			throw redirect(303, '/pengaturan?force=1');
 		}
 	}
@@ -360,98 +402,78 @@ const cookieParser: Handle = async ({ event, resolve }) => {
 		}
 	}
 
-	if (sekolahId === event.locals.sekolah?.id && !event.locals.sekolahDirty) {
-		return resolve(event);
-	}
-
-	let sekolah = await db.query.tableSekolah.findFirst({
-		columns: { logo: false, logoDinas: false },
-		with: { alamat: true, kepalaSekolah: true },
-		where: sekolahId ? eq(tableSekolah.id, sekolahId) : undefined
-	});
-
-	if (!sekolah) {
-		sekolah = await db.query.tableSekolah.findFirst({
+	if (!(sekolahId === event.locals.sekolah?.id && !event.locals.sekolahDirty)) {
+		let sekolah = await db.query.tableSekolah.findFirst({
 			columns: { logo: false, logoDinas: false },
-			with: { alamat: true, kepalaSekolah: true }
+			with: { alamat: true, kepalaSekolah: true },
+			where: sekolahId ? eq(tableSekolah.id, sekolahId) : undefined
 		});
-		if (sekolah?.id) {
+
+		if (!sekolah) {
+			sekolah = await db.query.tableSekolah.findFirst({
+				columns: { logo: false, logoDinas: false },
+				with: { alamat: true, kepalaSekolah: true }
+			});
+			if (sekolah?.id) {
+				event.cookies.set(cookieNames.ACTIVE_SEKOLAH_ID, String(sekolah.id), {
+					path: '/',
+					secure
+				});
+			} else if (sekolahId) {
+				event.cookies.delete(cookieNames.ACTIVE_SEKOLAH_ID, { path: '/', secure });
+			}
+		} else if (!sekolahId) {
 			event.cookies.set(cookieNames.ACTIVE_SEKOLAH_ID, String(sekolah.id), {
 				path: '/',
 				secure
 			});
-		} else if (sekolahId) {
-			event.cookies.delete(cookieNames.ACTIVE_SEKOLAH_ID, { path: '/', secure });
 		}
-	} else if (!sekolahId) {
-		event.cookies.set(cookieNames.ACTIVE_SEKOLAH_ID, String(sekolah.id), {
-			path: '/',
-			secure
-		});
-	}
 
-	if (
-		!sekolah?.id &&
-		event.route.id != '/(informasi-umum)/sekolah/form' &&
-		// Modal sinkronisasi Dapodik dirender di atas /sekolah/form; tetap harus
-		// bisa dimuat saat init agar tombolnya berfungsi sebelum sekolah disimpan.
-		event.route.id != '/(informasi-umum)/sekolah/form/sync-dapodik' &&
-		event.route.id != '/api/database/import' &&
-		event.route.id != '/server-limit' &&
-		event.route.id != '/limit'
-	) {
-		throw redirect(303, `/sekolah/form?init`);
-	}
-
-	event.locals.sekolah = sekolah as Omit<Sekolah, 'logo'> | undefined;
-	return resolve(event);
-};
-
-const waliSignatureGuard: Handle = async ({ event, resolve }) => {
-	const routeId = event.route.id;
-	const isPublicRoute = !routeId || PUBLIC_ROUTE_IDS.has(routeId);
-	if (
-		isPublicRoute ||
-		!event.locals.user ||
-		!event.locals.sekolah?.id ||
-		event.locals.impersonator ||
-		event.locals.user.mustChangePassword
-	) {
-		return resolve(event);
-	}
-
-	const allowedPaths = [
-		'/tanda-tangan',
-		'/api/tanda-tangan',
-		'/api/ttd',
-		'/pengaturan',
-		'/logout',
-		'/api/auth/switch-user',
-		'/sekolah/logo',
-		'/sekolah/logo-dinas'
-	];
-	const isAllowed = allowedPaths.some(
-		(p) => event.url.pathname === p || event.url.pathname.startsWith(p + '/')
-	);
-	const isReadOnlyChromeApi =
-		event.request.method === 'GET' &&
-		(event.url.pathname === '/api/tasks' || event.url.pathname === '/api/favorites');
-	if (isAllowed || isReadOnlyChromeApi) {
-		return resolve(event);
-	}
-
-	const { required } = await resolveWaliSignatureRequirement({
-		user: event.locals.user,
-		impersonator: event.locals.impersonator,
-		sekolahId: event.locals.sekolah.id
-	});
-	if (required) {
-		if (event.url.pathname.startsWith('/api/')) {
-			throw error(403, 'Silakan lengkapi tanda tangan wali kelas terlebih dahulu.');
+		if (
+			!sekolah?.id &&
+			event.route.id != '/(informasi-umum)/sekolah/form' &&
+			// Modal sinkronisasi Dapodik dirender di atas /sekolah/form; tetap harus
+			// bisa dimuat saat init agar tombolnya berfungsi sebelum sekolah disimpan.
+			event.route.id != '/(informasi-umum)/sekolah/form/sync-dapodik' &&
+			event.route.id != '/api/database/import' &&
+			event.route.id != '/server-limit' &&
+			event.route.id != '/limit'
+		) {
+			throw redirect(303, `/sekolah/form?init`);
 		}
-		if (event.request.method !== 'GET') {
-			throw redirect(303, '/tanda-tangan?setup=1');
+
+		event.locals.sekolah = sekolah as Omit<Sekolah, 'logo'> | undefined;
+	}
+
+	if (event.locals.sekolah?.id) {
+		const rawSemesterCookie = event.cookies.get(cookieNames.ACTIVE_SEMESTER_ID);
+		const parsedSemesterId = rawSemesterCookie ? Number(rawSemesterCookie) : NaN;
+		const validCookieSemesterId =
+			Number.isInteger(parsedSemesterId) && parsedSemesterId > 0 ? parsedSemesterId : null;
+
+		const academic = await resolveSekolahAcademicContext(
+			event.locals.sekolah.id,
+			validCookieSemesterId
+		);
+
+		if (
+			rawSemesterCookie !== undefined &&
+			(validCookieSemesterId === null || academic.activeSemesterId !== validCookieSemesterId)
+		) {
+			event.cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
 		}
+
+		event.locals.activeSemesterId = academic.activeSemesterId;
+		event.locals.activeTahunAjaranId = academic.activeTahunAjaranId;
+
+		return runWithAcademicRequestContext(
+			{
+				sekolahId: event.locals.sekolah.id,
+				semesterId: academic.activeSemesterId,
+				tahunAjaranId: academic.activeTahunAjaranId
+			},
+			() => resolve(event)
+		);
 	}
 
 	return resolve(event);
@@ -474,7 +496,7 @@ function parseAsBytes(value: string | undefined, fallback = '512K') {
 // Compose the middleware sequence but ensure every internal `resolve` call
 // uses the `bodySizeLimit` derived from `process.env.BODY_SIZE_LIMIT` so
 // parsing limits follow the .env configuration in dev and prod.
-const _composed = sequence(csrfGuard, authGuard, cookieParser, waliSignatureGuard);
+const _composed = sequence(csrfGuard, authGuard, cookieParser);
 export const handle: Handle = async ({ event, resolve }) => {
 	// Catat aktivitas setiap request — dipakai deteksi "aplikasi menganggur"
 	// oleh mesin auto update sebelum installer dijalankan otomatis.
@@ -538,7 +560,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// Security headers
 	response.headers.set(
 		'Content-Security-Policy',
-		"default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'self' blob:; embed-src 'self' blob:; frame-src 'self' blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		"default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://*.blob.vercel-storage.com; object-src 'self' blob:; embed-src 'self' blob:; frame-src 'self' blob:; font-src 'self'; connect-src 'self' https://*.public.blob.vercel-storage.com https://*.blob.vercel-storage.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 	);
 	response.headers.set('X-Frame-Options', 'DENY');
 	response.headers.set('X-Content-Type-Options', 'nosniff');

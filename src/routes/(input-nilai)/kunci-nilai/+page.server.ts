@@ -1,6 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKelas, tableMataPelajaran } from '$lib/server/db/schema';
 import { authority } from '../../pengguna/utils.server';
 import { ensureKunciNilaiSchema } from '$lib/server/db/ensure-kunci-nilai';
@@ -62,15 +63,16 @@ export const load = async ({ parent, locals }) => {
 	};
 };
 
-function mapelMilikSekolah(mapelId: number, sekolahId: number) {
+function mapelMilikSekolah(mapelId: number, sekolahId: number, activeSemesterId: number | null) {
 	return db.query.tableMataPelajaran
 		.findFirst({
 			columns: { id: true, nama: true, kelasId: true },
-			with: { kelas: { columns: { sekolahId: true } } },
+			with: { kelas: { columns: { sekolahId: true, semesterId: true } } },
 			where: eq(tableMataPelajaran.id, mapelId)
 		})
 		.then((row) => {
 			if (!row || row.kelas?.sekolahId !== sekolahId) return null;
+			if (activeSemesterId && row.kelas?.semesterId !== activeSemesterId) return null;
 			return row;
 		});
 }
@@ -88,7 +90,8 @@ export const actions = {
 			return fail(400, { fail: 'Mata pelajaran tidak valid.' });
 		}
 
-		const mapel = await mapelMilikSekolah(mapelId, sekolahId);
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const mapel = await mapelMilikSekolah(mapelId, sekolahId, academicContext.activeSemesterId);
 		if (!mapel) return fail(404, { fail: 'Mata pelajaran tidak ditemukan.' });
 
 		await kunciNilaiMapel({
@@ -114,7 +117,8 @@ export const actions = {
 			return fail(400, { fail: 'Mata pelajaran tidak valid.' });
 		}
 
-		const mapel = await mapelMilikSekolah(mapelId, sekolahId);
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const mapel = await mapelMilikSekolah(mapelId, sekolahId, academicContext.activeSemesterId);
 		if (!mapel) return fail(404, { fail: 'Mata pelajaran tidak ditemukan.' });
 
 		await bukaKunciNilaiMapel({
@@ -135,9 +139,17 @@ export const actions = {
 
 		const formData = await request.formData();
 		const kelasId = Number(formData.get('kelasId') ?? 0);
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
 		const kelas = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: activeSemesterId
+				? and(
+						eq(tableKelas.id, kelasId),
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, activeSemesterId)
+					)
+				: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 		});
 		if (!kelas) return fail(404, { fail: 'Kelas tidak ditemukan.' });
 
@@ -163,9 +175,17 @@ export const actions = {
 
 		const formData = await request.formData();
 		const kelasId = Number(formData.get('kelasId') ?? 0);
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
 		const kelas = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: activeSemesterId
+				? and(
+						eq(tableKelas.id, kelasId),
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, activeSemesterId)
+					)
+				: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 		});
 		if (!kelas) return fail(404, { fail: 'Kelas tidak ditemukan.' });
 

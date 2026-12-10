@@ -1,6 +1,7 @@
 import db from '$lib/server/db/index.js';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableMurid } from '$lib/server/db/schema.js';
-import { canAccessKelas } from '$lib/server/kelas-akses';
+import { canAccessKelas, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../../../pengguna/permissions';
@@ -15,14 +16,26 @@ export async function load({ params, locals }) {
 	const muridId = Number(params.id);
 	if (!Number.isInteger(muridId) || muridId <= 0) error(400, 'ID murid tidak valid');
 
-	const murid = await db.query.tableMurid.findFirst({
-		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId)),
-		with: { kelas: true, alamat: true, ibu: true, ayah: true, wali: true, lampiran: true }
-	});
+	const [academic, murid] = await Promise.all([
+		resolveSekolahAcademicContext(sekolahId),
+		db.query.tableMurid.findFirst({
+			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId)),
+			with: { kelas: true, alamat: true, ibu: true, ayah: true, wali: true, lampiran: true }
+		})
+	]);
 	if (!murid) error(404, `Data murid tidak ditemukan`);
-	if (!isAdminUser(locals.user) && !murid.belumAdaKelas && murid.kelasId) {
+	if (academic.activeSemesterId && murid.semesterId !== academic.activeSemesterId) {
+		error(404, `Data murid tidak ditemukan pada semester aktif`);
+	}
+	const adminMode = isAdminUser(locals.user);
+	if (!adminMode && !murid.belumAdaKelas && murid.kelasId) {
 		const allowed = await canAccessKelas(locals.user, sekolahId, murid.kelasId);
 		if (!allowed) error(403, 'Anda tidak berwenang mengakses murid dari kelas ini');
 	}
-	return { murid, meta: { title: 'Detail Murid' } };
+	const waliSet = !adminMode
+		? await managedWaliKelasIdSet(locals.user, sekolahId, academic.activeSemesterId)
+		: new Set<number>();
+	const canEditMurid =
+		adminMode || Boolean(!murid.belumAdaKelas && murid.kelasId && waliSet.has(murid.kelasId));
+	return { murid, canEditMurid, meta: { title: 'Detail Murid' } };
 }

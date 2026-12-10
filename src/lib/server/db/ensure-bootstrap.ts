@@ -1,5 +1,5 @@
 import { ensureDefaultAdmin } from '$lib/server/auth';
-import { ensureSmkPratamaMulya } from './ensure-smk-pratama-mulya';
+import { ensureSmkPratamaMulya, resetSmkPratamaMulyaCache } from './ensure-smk-pratama-mulya';
 import { ensureAcademicModulesSchema } from './ensure-academic-modules';
 import { ensureAbsensiSchema } from './ensure-absensi';
 import { ensureAsesmenEkstrakurikulerSchema } from './ensure-asesmen-ekstrakurikuler';
@@ -21,6 +21,8 @@ import { ensureMuridArsipSchema } from './ensure-murid-arsip';
 import { ensureSppdSchema } from './ensure-sppd';
 import { ensurePortalOrangtuaSchema } from './ensure-portal-orangtua';
 import { ensureAuditLogSchema } from './ensure-audit-log';
+import { ensurePerformaIndexSchema } from './ensure-performa-index';
+import { ensureRekapSchema } from './ensure-rekap';
 import { ensureKepalaSekolahAccounts } from '$lib/server/kepala-sekolah';
 import { ensurePegawaiConsolidation } from '$lib/server/pengguna-consolidation';
 import { ensureAiSettingsSchema } from './ensure-ai-settings';
@@ -94,6 +96,8 @@ async function runStartupEnsuresInternal() {
 	await ensureSppdSchema();
 	await ensurePortalOrangtuaSchema();
 	await ensureAuditLogSchema();
+	await ensureRekapSchema();
+	await ensurePerformaIndexSchema();
 	await ensureDefaultAdmin();
 	await ensurePermissionMigration();
 	await ensureKepalaSekolahAccounts();
@@ -113,4 +117,5 @@ async function runStartupEnsuresInternal() {
 export function resetStartupEnsures() {
 	startupEnsuresDone = false;
 	resetEnsuredSchemas();
+	resetSmkPratamaMulyaCache();
 }

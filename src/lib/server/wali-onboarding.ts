@@ -17,6 +17,7 @@ export type WaliReminderInfo = {
 	isDekatRaport: boolean;
 	isSangatDekatRaport: boolean;
 	todayKey: string;
+	signatureMissing?: boolean;
 };
 
 /** Resolve today's calendar date in Asia/Jakarta (WIB) as YYYY-MM-DD. */
@@ -59,8 +60,8 @@ function diffDaysYmd(fromYmd: string, toYmd: string): number | null {
 }
 
 /**
- * Resolve whether an authenticated homeroom teacher still needs to set up
- * their digital signature before using mutating features in the app.
+ * Check optional digital signature status for a homeroom teacher. Uploading a
+ * signature is optional and never blocks app access.
  */
 export async function resolveWaliSignatureRequirement(params: {
 	user: App.Locals['user'] | null | undefined;
@@ -68,19 +69,19 @@ export async function resolveWaliSignatureRequirement(params: {
 	sekolahId?: number | null;
 	activeSemesterId?: number | null;
 	ownKelasIds?: number[];
-}): Promise<{ required: boolean; pegawaiId: number | null }> {
+}): Promise<{ required: boolean; optionalMissing: boolean; pegawaiId: number | null }> {
 	const { user, impersonator, sekolahId, ownKelasIds } = params;
 	if (!user || impersonator || user.mustChangePassword || isAdminUser(user)) {
-		return { required: false, pegawaiId: null };
+		return { required: false, optionalMissing: false, pegawaiId: null };
 	}
 
 	if (!sekolahId) {
-		return { required: false, pegawaiId: null };
+		return { required: false, optionalMissing: false, pegawaiId: null };
 	}
 
 	const pegawaiId = Number((user as { pegawaiId?: number | null }).pegawaiId ?? 0) || null;
 	if (!pegawaiId) {
-		return { required: false, pegawaiId: null };
+		return { required: false, optionalMissing: false, pegawaiId: null };
 	}
 
 	let isWaliKelas = user.type === 'wali_kelas';
@@ -107,11 +108,11 @@ export async function resolveWaliSignatureRequirement(params: {
 	}
 
 	if (!isWaliKelas) {
-		return { required: false, pegawaiId: null };
+		return { required: false, optionalMissing: false, pegawaiId: null };
 	}
 
 	const hasSig = await hasPersonSignature(pegawaiId);
-	return { required: !hasSig, pegawaiId };
+	return { required: false, optionalMissing: !hasSig, pegawaiId };
 }
 
 /**
@@ -125,9 +126,17 @@ export function buildWaliReminderSummary(params: {
 	academicContext: AcademicContext | null;
 	activeSemesterNama: string | null;
 	ownKelasIds: number[];
+	signatureMissing?: boolean;
 }): WaliReminderInfo | null {
-	const { user, impersonator, sekolahId, academicContext, activeSemesterNama, ownKelasIds } =
-		params;
+	const {
+		user,
+		impersonator,
+		sekolahId,
+		academicContext,
+		activeSemesterNama,
+		ownKelasIds,
+		signatureMissing
+	} = params;
 	if (!user?.id || !sekolahId || impersonator || isAdminUser(user)) {
 		return null;
 	}
@@ -161,6 +170,7 @@ export function buildWaliReminderSummary(params: {
 		hariMenujuRapor,
 		isDekatRaport: hariMenujuRapor !== null && hariMenujuRapor <= 14,
 		isSangatDekatRaport: hariMenujuRapor !== null && hariMenujuRapor <= 7,
-		todayKey
+		todayKey,
+		signatureMissing: Boolean(signatureMissing)
 	};
 }

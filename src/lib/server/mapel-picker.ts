@@ -14,13 +14,6 @@ export type MapelPickerOption = { id: number; nama: string };
 
 const FAMILIES = [
 	{
-		// Sama dengan RE_MAPEL_AGAMA di form intrakurikuler: mencakup varian
-		// "Pendidikan Agama ..." dan "Pendidikan Kepercayaan terhadap Tuhan YME ...".
-		re: /^pendidikan (agama|kepercayaan)/i,
-		base: 'pendidikan agama dan budi pekerti',
-		label: 'Pendidikan Agama dan Budi Pekerti'
-	},
-	{
 		re: /^pendalaman kitab suci/i,
 		base: 'pendalaman kitab suci',
 		label: 'Pendalaman Kitab Suci'
@@ -31,9 +24,9 @@ function norm(value: string | null | undefined) {
 	return (value ?? '').trim().toLowerCase();
 }
 
-/** Keluarga mapel agama (termasuk varian "Pendidikan Kepercayaan ...")? */
-export function isKeluargaAgama(nama: string | null | undefined) {
-	return /^pendidikan (agama|kepercayaan)/i.test((nama ?? '').trim());
+/** Keluarga mapel agama dinonaktifkan — semua mapel agama diperlakukan sebagai mapel biasa. */
+export function isKeluargaAgama(_nama: string | null | undefined) {
+	return false;
 }
 
 /** Keluarga mapel Pendalaman Kitab Suci? */
@@ -87,15 +80,12 @@ export function namaVarianUntukMurid(
 	muridAgama: string | null | undefined
 ): string | null {
 	const n = norm(mapelNama);
-	let family: 'agama' | 'pks' | null = null;
-	if (/^pendidikan (agama|kepercayaan)/i.test(n)) family = 'agama';
-	else if (/^pendalaman kitab suci/i.test(n)) family = 'pks';
+	const family: 'agama' | 'pks' | null = /^pendalaman kitab suci/i.test(n) ? 'pks' : null;
 	if (!family) return null;
 
 	const key = muridAgamaKey(muridAgama);
 	if (!key || key === 'umum') {
-		// Murid tanpa agama dikenal / induk umum.
-		return family === 'agama' ? agamaParentName : pksParentName;
+		return pksParentName;
 	}
 	return namaVarianDariKey(family, key);
 }

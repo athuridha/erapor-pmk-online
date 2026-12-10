@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKelas, tableKokurikuler } from '$lib/server/db/schema';
 import {
 	profilPelajarPancasilaDimensionLabelByKey,
@@ -12,11 +13,15 @@ import { isAdminUser } from '../../../pengguna/permissions';
 
 export async function GET({ cookies, url, locals }) {
 	if (!locals.user) {
-		return new Response(JSON.stringify({ fail: 'Silakan login terlebih dahulu.' }), { status: 401 });
+		return new Response(JSON.stringify({ fail: 'Silakan login terlebih dahulu.' }), {
+			status: 401
+		});
 	}
 	const sekolahId = locals.sekolah?.id ?? null;
 	if (!sekolahId) {
-		return new Response(JSON.stringify({ fail: 'Sekolah aktif tidak ditemukan.' }), { status: 401 });
+		return new Response(JSON.stringify({ fail: 'Sekolah aktif tidak ditemukan.' }), {
+			status: 401
+		});
 	}
 
 	const kelasIdParam = Number(url.searchParams.get('kelas_id'));
@@ -33,12 +38,18 @@ export async function GET({ cookies, url, locals }) {
 		});
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 	const kelasRow = await db.query.tableKelas.findFirst({
 		columns: { id: true, nama: true },
-		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		where: and(
+			eq(tableKelas.id, kelasId),
+			eq(tableKelas.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+		)
 	});
 	if (!kelasRow) {
-		return new Response(JSON.stringify({ fail: 'Kelas tidak ditemukan di sekolah aktif.' }), {
+		return new Response(JSON.stringify({ fail: 'Kelas tidak ditemukan pada semester aktif.' }), {
 			status: 404
 		});
 	}

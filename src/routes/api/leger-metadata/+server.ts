@@ -1,5 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableKelas,
 	tableMataPelajaran,
@@ -25,9 +26,8 @@ function normalizeText(value: string | null | undefined) {
 	return value?.trim().toLowerCase() ?? '';
 }
 
-function isAgamaSubject(name: string) {
-	// Mencakup varian "Pendidikan Kepercayaan terhadap Tuhan YME dan Budi Pekerti".
-	return isKeluargaAgama(name) || /^pendidikan (agama|kepercayaan)/i.test(normalizeText(name));
+function isAgamaSubject(_name: string) {
+	return false;
 }
 
 function isPksSubject(name: string) {
@@ -48,8 +48,13 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	}
 	const konfigurasiSekolah = konfigurasiNilaiDariSekolah(sekolah);
 
+	const academicContext = await resolveSekolahAcademicContext(sekolah.id);
+	const activeSemesterId = academicContext.activeSemesterId;
+
 	const kelasIdParam = url.searchParams.get('kelas_id');
 	let kelasIdNum: number | null = null;
+	let kelasSemesterId: number | null = null;
+	let kelasTanggalBagiRaport: string | null = null;
 	let waliKelas = null;
 	let kelasNama: string | null = null;
 
@@ -60,15 +65,25 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		}
 		const kelas = await db.query.tableKelas.findFirst({
 			where: and(eq(tableKelas.id, id), eq(tableKelas.sekolahId, sekolah.id)),
-			with: { waliKelas: true }
+			with: {
+				waliKelas: true,
+				semester: { columns: { tanggalBagiRaport: true } }
+			}
 		});
 		if (!kelas) {
 			return new Response(JSON.stringify({ error: 'Kelas tidak ditemukan' }), { status: 404 });
+		}
+		if (activeSemesterId && kelas.semesterId !== activeSemesterId) {
+			return new Response(JSON.stringify({ error: 'Kelas tidak berada pada semester aktif' }), {
+				status: 403
+			});
 		}
 		if (!(await canAccessKelas(locals.user, sekolah.id, id))) {
 			return new Response(JSON.stringify({ error: 'Akses kelas ditolak' }), { status: 403 });
 		}
 		kelasIdNum = id;
+		kelasSemesterId = kelas.semesterId;
+		kelasTanggalBagiRaport = kelas.semester?.tanggalBagiRaport ?? null;
 		if (kelas.waliKelas) {
 			const wk = kelas.waliKelas as { nama?: string; nip?: string };
 			waliKelas = { nama: wk.nama || '', nip: wk.nip || '' };
@@ -324,74 +339,81 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	let ekstrakRows: Array<{ id: number; nama: string }> = [];
 	const eksByMuridValues = new Map<number, Record<string, string | null>>();
 	try {
-		if (kelasIdParam) {
-			const id = Number(kelasIdParam);
-			if (Number.isInteger(id)) {
-				const rawEks = await db.query.tableEkstrakurikuler.findMany({
-					// Ekstra umum (semuaKelas=1) berlaku untuk semua kelas.
-					where: or(eq(tableEkstrakurikuler.kelasId, id), eq(tableEkstrakurikuler.semuaKelas, 1)),
-					columns: { id: true, nama: true, createdAt: true },
-					orderBy: [asc(tableEkstrakurikuler.createdAt)]
-				});
-				ekstrakRows = rawEks.map((e) => ({ id: e.id, nama: e.nama }));
-				const eksIds = ekstrakRows.map((k) => k.id);
-				const muridIds = muridList.map((m) => m.id);
-				if (eksIds.length && muridIds.length) {
-					try {
-						const asesmenEks = await db.query.tableAsesmenEkstrakurikuler.findMany({
-							columns: { muridId: true, ekstrakurikulerId: true, kategori: true },
-							where: and(
-								inArray(tableAsesmenEkstrakurikuler.muridId, muridIds),
-								inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, eksIds)
-							)
-						});
-						// build map muridId -> ekstrakId -> kategori[]
-						const asesmenByMuridEks = new Map<number, Map<number, string[]>>();
-						for (const a of asesmenEks) {
-							let mur = asesmenByMuridEks.get(a.muridId);
-							if (!mur) {
-								mur = new Map();
-								asesmenByMuridEks.set(a.muridId, mur);
-							}
-							const arr = mur.get(a.ekstrakurikulerId) ?? [];
-							arr.push(a.kategori);
-							mur.set(a.ekstrakurikulerId, arr);
+		if (kelasIdNum && kelasSemesterId) {
+			const rawEks = await db
+				.select({
+					id: tableEkstrakurikuler.id,
+					nama: tableEkstrakurikuler.nama,
+					createdAt: tableEkstrakurikuler.createdAt
+				})
+				.from(tableEkstrakurikuler)
+				.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+				.where(
+					and(
+						eq(tableKelas.sekolahId, sekolah.id),
+						eq(tableKelas.semesterId, kelasSemesterId),
+						or(eq(tableEkstrakurikuler.kelasId, kelasIdNum), eq(tableEkstrakurikuler.semuaKelas, 1))
+					)
+				)
+				.orderBy(asc(tableEkstrakurikuler.createdAt));
+			ekstrakRows = rawEks.map((e) => ({ id: e.id, nama: e.nama }));
+			const eksIds = ekstrakRows.map((k) => k.id);
+			const muridIds = muridList.map((m) => m.id);
+			if (eksIds.length && muridIds.length) {
+				try {
+					const asesmenEks = await db.query.tableAsesmenEkstrakurikuler.findMany({
+						columns: { muridId: true, ekstrakurikulerId: true, kategori: true },
+						where: and(
+							inArray(tableAsesmenEkstrakurikuler.muridId, muridIds),
+							inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, eksIds)
+						)
+					});
+					// build map muridId -> ekstrakId -> kategori[]
+					const asesmenByMuridEks = new Map<number, Map<number, string[]>>();
+					for (const a of asesmenEks) {
+						let mur = asesmenByMuridEks.get(a.muridId);
+						if (!mur) {
+							mur = new Map();
+							asesmenByMuridEks.set(a.muridId, mur);
 						}
-
-						const kategoriToNumberEks: Record<string, number> = {
-							'perlu-bimbingan': 1,
-							cukup: 2,
-							baik: 3,
-							'sangat-baik': 4
-						};
-
-						for (const m of muridList) {
-							const valsForMurid: Record<string, string | null> = {};
-							for (const e of ekstrakRows) {
-								const arr = asesmenByMuridEks.get(m.id)?.get(e.id) ?? [];
-								const nums: number[] = [];
-								for (const cat of arr) {
-									const n = kategoriToNumberEks[cat] ?? null;
-									if (n != null && Number.isFinite(n)) nums.push(n);
-								}
-								if (nums.length > 0) {
-									const avg = nums.reduce((a, b) => a + b, 0) / nums.length;
-									const avgFixed = Number.parseFloat(avg.toFixed(2));
-									let kriteria: string | null = null;
-									if (avgFixed >= 3.51) kriteria = 'Sangat Baik';
-									else if (avgFixed >= 2.51) kriteria = 'Baik';
-									else if (avgFixed >= 1.51) kriteria = 'Cukup';
-									else kriteria = 'Perlu bimbingan';
-									valsForMurid[`eks_${e.id}`] = kriteria;
-								} else {
-									valsForMurid[`eks_${e.id}`] = null;
-								}
-							}
-							eksByMuridValues.set(m.id, valsForMurid);
-						}
-					} catch {
-						// ignore ekstrak assessment errors
+						const arr = mur.get(a.ekstrakurikulerId) ?? [];
+						arr.push(a.kategori);
+						mur.set(a.ekstrakurikulerId, arr);
 					}
+
+					const kategoriToNumberEks: Record<string, number> = {
+						'perlu-bimbingan': 1,
+						cukup: 2,
+						baik: 3,
+						'sangat-baik': 4
+					};
+
+					for (const m of muridList) {
+						const valsForMurid: Record<string, string | null> = {};
+						for (const e of ekstrakRows) {
+							const arr = asesmenByMuridEks.get(m.id)?.get(e.id) ?? [];
+							const nums: number[] = [];
+							for (const cat of arr) {
+								const n = kategoriToNumberEks[cat] ?? null;
+								if (n != null && Number.isFinite(n)) nums.push(n);
+							}
+							if (nums.length > 0) {
+								const avg = nums.reduce((a, b) => a + b, 0) / nums.length;
+								const avgFixed = Number.parseFloat(avg.toFixed(2));
+								let kriteria: string | null = null;
+								if (avgFixed >= 3.51) kriteria = 'Sangat Baik';
+								else if (avgFixed >= 2.51) kriteria = 'Baik';
+								else if (avgFixed >= 1.51) kriteria = 'Cukup';
+								else kriteria = 'Perlu bimbingan';
+								valsForMurid[`eks_${e.id}`] = kriteria;
+							} else {
+								valsForMurid[`eks_${e.id}`] = null;
+							}
+						}
+						eksByMuridValues.set(m.id, valsForMurid);
+					}
+				} catch {
+					// ignore ekstrak assessment errors
 				}
 			}
 		}
@@ -414,12 +436,15 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 
 	// expose lokasi tanda tangan and tanggal bagi rapor when available so clients
 	// (like the Excel exporter) can render signatures correctly.
+	const activeTa = academicContext.tahunAjaranList.find(
+		(ta) => ta.id === academicContext.activeTahunAjaranId
+	);
+	const activeSem = activeTa?.semester.find((sem) => sem.id === academicContext.activeSemesterId);
 	const sekolahTyped = s as unknown as {
 		lokasiTandaTangan?: string;
-		semesterAktif?: { tanggalBagiRaport?: string };
 	} | null;
 	const lokasiTandaTangan = sekolahTyped?.lokasiTandaTangan ?? null;
-	const tanggalBagiRaport = sekolahTyped?.semesterAktif?.tanggalBagiRaport ?? null;
+	const tanggalBagiRaport = kelasTanggalBagiRaport ?? activeSem?.tanggalBagiRaport ?? null;
 
 	return new Response(
 		JSON.stringify({

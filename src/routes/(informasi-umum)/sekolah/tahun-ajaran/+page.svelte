@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { invalidateAll } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import type { PageData } from './$types';
@@ -101,26 +102,34 @@
 		editingId = null;
 	};
 
-	const handleUpdateSuccess = ({ data }: { data?: TahunAjaranActionPayload }) => {
+	const handleUpdateSuccess = async ({ data }: { data?: TahunAjaranActionPayload }) => {
 		applyLatestList(data);
 		selectedIdsSet = new Set();
 		editFormState = { submitting: false, invalid: true };
 		editingId = null;
+		await invalidateAll();
 	};
 
-	const handleCreateSuccess = ({ data }: { data?: TahunAjaranActionPayload }) => {
+	const handleCreateSuccess = async ({ data }: { data?: TahunAjaranActionPayload }) => {
 		applyLatestList(data);
 		selectedIdsSet = new Set();
 		createFormState = { submitting: false, invalid: true };
 		editingId = null;
+		await invalidateAll();
 	};
 
-	const handleDeleteSuccess = ({ data }: { data?: TahunAjaranActionPayload }) => {
+	const handleDeleteSuccess = async ({ data }: { data?: TahunAjaranActionPayload }) => {
 		applyLatestList(data);
 		selectedIdsSet = new Set();
 		createFormState = { submitting: false, invalid: true };
 		editFormState = { submitting: false, invalid: true };
 		editingId = null;
+		await invalidateAll();
+	};
+
+	const handleActivateSuccess = async ({ data }: { data?: TahunAjaranActionPayload }) => {
+		applyLatestList(data);
+		await invalidateAll();
 	};
 </script>
 
@@ -195,6 +204,7 @@
 					</th>
 					<th class="px-3 py-2.5" style="width: 50px; min-width: 40px;">No</th>
 					<th class="w-full px-3 py-2.5" style="min-width: 140px;">Tahun Ajaran</th>
+					<th class="px-3 py-2.5" style="min-width: 220px;">Semester Aktif</th>
 					<th class="px-3 py-2.5" style="width: 120px;">Rombel</th>
 					<th class="px-3 py-2.5 text-right" style="width: 160px;">Aksi</th>
 				</tr>
@@ -202,7 +212,7 @@
 			<tbody class="divide-y divide-slate-200 dark:divide-zinc-800">
 				{#if !selectedSekolahId}
 					<tr>
-						<td colspan="5" class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400"
+						<td colspan="6" class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400"
 							>Pilih sekolah terlebih dahulu.</td
 						>
 					</tr>
@@ -234,6 +244,7 @@
 								</FormEnhance>
 							</td>
 							<td class="px-3 py-2.5 text-slate-500 dark:text-zinc-400">-</td>
+							<td class="px-3 py-2.5 text-slate-500 dark:text-zinc-400">-</td>
 							<td class="px-3 py-2.5">
 								<div class="flex justify-end gap-1.5">
 									<button
@@ -258,7 +269,7 @@
 
 					{#if !tahunAjaranState.length && editingId !== 'new'}
 						<tr>
-							<td colspan="5" class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400">
+							<td colspan="6" class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400">
 								Belum ada tahun ajaran yang tercatat untuk sekolah ini.
 							</td>
 						</tr>
@@ -292,6 +303,7 @@
 											{/snippet}
 										</FormEnhance>
 									</td>
+									<td class="px-3 py-2.5 text-slate-500 dark:text-zinc-400">-</td>
 									<td class="px-3 py-2.5 text-slate-700 tabular-nums dark:text-zinc-300"
 										>{item.rombel ?? 0}</td
 									>
@@ -344,6 +356,54 @@
 												>
 											{/if}
 										</div>
+									</td>
+									<td class="px-3 py-2.5">
+										{#if item.semester}
+											{@const sortedSems = [...item.semester].sort((a, b) =>
+												a.tipe === b.tipe ? a.id - b.id : a.tipe === 'ganjil' ? -1 : 1
+											)}
+											{@const activeSem = item.isAktif
+												? (sortedSems.find((s) => s.isAktif) ?? sortedSems[0] ?? null)
+												: null}
+											{@const currentStatus = activeSem ? `semester:${activeSem.id}` : 'nonaktif'}
+											<FormEnhance action="?/setStatus" onsuccess={handleActivateSuccess}>
+												{#snippet children({ submitting })}
+													<input type="hidden" name="sekolahId" value={selectedSekolahId} />
+													<input type="hidden" name="tahunAjaranId" value={item.id} />
+													<div class="relative inline-flex w-full max-w-[210px] items-center">
+														<select
+															name="status"
+															aria-label={`Status aktif tahun ajaran ${item.nama}`}
+															value={currentStatus}
+															disabled={submitting || !selectedSekolahId || sortedSems.length === 0}
+															onchange={(e) => {
+																if (e.currentTarget.value !== currentStatus) {
+																	e.currentTarget.form?.requestSubmit();
+																}
+															}}
+															class="h-8 w-full cursor-pointer appearance-none truncate rounded-xl border pr-7 pl-2.5 text-xs font-semibold transition-colors focus:border-blue-600 focus:outline-none disabled:cursor-wait disabled:opacity-50 dark:focus:border-blue-400 {activeSem
+																? 'border-emerald-600/50 bg-emerald-50 text-emerald-900 dark:border-emerald-700/70 dark:bg-emerald-950/50 dark:text-emerald-200'
+																: 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+														>
+															<option value="nonaktif">Nonaktif</option>
+															{#each sortedSems as sem (sem.id)}
+																<option value={`semester:${sem.id}`}>
+																	Aktif: {sem.tipe === 'ganjil'
+																		? 'Semester Ganjil'
+																		: 'Semester Genap'}
+																</option>
+															{/each}
+														</select>
+														<span
+															aria-hidden="true"
+															class="pointer-events-none absolute right-2 flex items-center text-slate-500 dark:text-zinc-400"
+														>
+															<Icon name="down" class="h-3.5 w-3.5" />
+														</span>
+													</div>
+												{/snippet}
+											</FormEnhance>
+										{/if}
 									</td>
 									<td class="px-3 py-2.5 text-slate-700 tabular-nums dark:text-zinc-300"
 										>{item.rombel ?? 0}</td

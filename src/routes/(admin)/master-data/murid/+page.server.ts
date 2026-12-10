@@ -1,11 +1,14 @@
 import db from '$lib/server/db/index.js';
+import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
+import { propagateExpulsionToSiblingGenap } from '$lib/server/semester-roster';
 import { tableJurusan, tableKelas, tableMurid } from '$lib/server/db/schema.js';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { buildKelasContext } from '$lib/server/route-utils';
 import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { pindahkanMuridKelas } from '$lib/server/murid-pindah-kelas';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import { isAdminUser } from '../../../pengguna/permissions';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { queryInChunks, runInChunks } from '$lib/server/db/chunk';
@@ -20,6 +23,23 @@ function parseMuridIds(formData: FormData, key = 'muridIds'): number[] {
 				.filter((id) => Number.isInteger(id) && id > 0)
 		)
 	];
+}
+
+async function markRekapForPairs(
+	pairs: Array<{
+		kelasId: number | null | undefined;
+		semesterId: number | null | undefined;
+		belumAdaKelas?: boolean | null;
+	}>
+) {
+	const seen = new Set<string>();
+	for (const p of pairs) {
+		if (p.belumAdaKelas || !p.kelasId || !p.semesterId) continue;
+		const key = `${p.kelasId}:${p.semesterId}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		await markRekapKelasStale(p.kelasId, p.semesterId);
+	}
 }
 
 /** Urutan fase untuk validasi kenaikan kelas (E → F). */
@@ -43,8 +63,9 @@ export async function load({ locals, url, depends, parent }) {
 		url
 	);
 
-	// Target classes for bulk move, grouped by semester in the UI. Only classes
-	// in the same semester as the selected students are accepted by the action.
+	const activeSemesterId = academicContext?.activeSemesterId ?? null;
+
+	// Target classes for bulk move/promote, strictly scoped to activeSemesterId.
 	const [kelasTujuan, daftarJurusan] = sekolahId
 		? await Promise.all([
 				db.query.tableKelas
@@ -57,7 +78,12 @@ export async function load({ locals, url, depends, parent }) {
 								with: { tahunAjaran: { columns: { nama: true } } }
 							}
 						},
-						where: eq(tableKelas.sekolahId, sekolahId),
+						where: activeSemesterId
+							? and(
+									eq(tableKelas.sekolahId, sekolahId),
+									eq(tableKelas.semesterId, activeSemesterId)
+								)
+							: eq(tableKelas.sekolahId, sekolahId),
 						orderBy: [desc(tableKelas.semesterId), asc(tableKelas.nama)]
 					})
 					.then((rows) =>
@@ -103,9 +129,8 @@ export async function load({ locals, url, depends, parent }) {
 	const effectiveKelasId = kelasParamRaw === 'belum' && adminMode ? 'belum' : kelasId;
 	const waliSet =
 		sekolahId && !adminMode
-			? await managedWaliKelasIdSet(locals.user, sekolahId)
+			? await managedWaliKelasIdSet(locals.user, sekolahId, activeSemesterId)
 			: new Set<number>();
-	const activeSemesterId = academicContext?.activeSemesterId ?? null;
 	const kelasKelolaMasuk = adminMode
 		? kelasTujuan.filter((k) => !activeSemesterId || k.semesterId === activeSemesterId)
 		: kelasTujuan.filter((k) => waliSet.has(k.id));
@@ -309,14 +334,32 @@ export const actions = {
 			return fail(400, { fail: 'Pilih minimal satu murid untuk dihapus' });
 		}
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
 		let terhapus = 0;
+		const affectedPairs: Array<{ kelasId: number; semesterId: number; belumAdaKelas: boolean }> =
+			[];
 		await runInChunks(muridIds, async (ids) => {
 			const rows = await db
 				.delete(tableMurid)
-				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
-				.returning({ id: tableMurid.id });
+				.where(
+					and(
+						eq(tableMurid.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+						inArray(tableMurid.id, ids)
+					)
+				)
+				.returning({
+					id: tableMurid.id,
+					kelasId: tableMurid.kelasId,
+					semesterId: tableMurid.semesterId,
+					belumAdaKelas: tableMurid.belumAdaKelas
+				});
 			terhapus += rows.length;
+			affectedPairs.push(...rows);
 		});
+		await markRekapForPairs(affectedPairs);
+		invalidateAcademicCache(sekolahId);
 
 		if (!terhapus) {
 			return fail(400, { fail: 'Tidak ada murid milik sekolah ini yang terhapus.' });
@@ -341,9 +384,38 @@ export const actions = {
 		const formData = await request.formData();
 		const muridIds = parseMuridIds(formData);
 		const kelasId = Number(formData.get('kelasId'));
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
+
+		if (!Number.isInteger(kelasId) || kelasId <= 0) {
+			return fail(400, { fail: 'Pilih kelas tujuan' });
+		}
+		const kelasTujuan = await db.query.tableKelas.findFirst({
+			columns: { id: true, semesterId: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		});
+		if (!kelasTujuan) {
+			return fail(404, { fail: 'Kelas tujuan tidak ditemukan di sekolah ini' });
+		}
+		if (activeSemesterId && kelasTujuan.semesterId !== activeSemesterId) {
+			return fail(403, { fail: 'Kelas tujuan bukan bagian dari semester aktif.' });
+		}
+
+		const sourceMurids = muridIds.length
+			? await queryInChunks(muridIds, (ids) =>
+					db.query.tableMurid.findMany({
+						columns: { kelasId: true, semesterId: true, belumAdaKelas: true },
+						where: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids))
+					})
+				)
+			: [];
 
 		const hasil = await pindahkanMuridKelas({ sekolahId, muridIds, kelasId });
 		if (!hasil.fail) {
+			await markRekapForPairs([
+				...sourceMurids,
+				{ kelasId: kelasTujuan.id, semesterId: kelasTujuan.semesterId }
+			]);
 			return { message: hasil.message };
 		}
 
@@ -361,6 +433,10 @@ export const actions = {
 				fail: `${hasil.fail} (${gagal.length} murid gagal dipindahkan)`
 			});
 		}
+		await markRekapForPairs([
+			...sourceMurids,
+			{ kelasId: kelasTujuan.id, semesterId: kelasTujuan.semesterId }
+		]);
 		return {
 			message: `${berhasil} murid dipindahkan, ${gagal.length} gagal${
 				gagal.length ? ` (contoh: ${gagal[0].alasan})` : ''
@@ -388,11 +464,20 @@ export const actions = {
 			return fail(400, { fail: 'Pilih kelas tujuan kenaikan kelas.' });
 		}
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
+
 		const kelasTujuan = await db.query.tableKelas.findFirst({
 			columns: { id: true, nama: true, fase: true, semesterId: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
 		});
-		if (!kelasTujuan) return fail(400, { fail: 'Kelas tujuan tidak ditemukan di sekolah ini.' });
+		if (!kelasTujuan) {
+			return fail(400, { fail: 'Kelas tujuan tidak ditemukan pada semester aktif.' });
+		}
 
 		const muridRows = await queryInChunks(muridIds, async (ids) =>
 			db
@@ -427,6 +512,7 @@ export const actions = {
 		const faseTujuan = faseKeAngka(kelasTujuan.fase);
 
 		let berhasil = 0;
+		const validIds: number[] = [];
 		const gagal: Array<{ nama: string; alasan: string }> = [];
 		const now = new Date().toISOString();
 
@@ -443,8 +529,12 @@ export const actions = {
 				});
 				continue;
 			}
-			try {
-				await db
+			validIds.push(murid.id);
+		}
+
+		if (validIds.length > 0) {
+			await runInChunks(validIds, async (ids) => {
+				const rows = await db
 					.update(tableMurid)
 					.set({
 						kelasId: kelasTujuan.id,
@@ -452,12 +542,17 @@ export const actions = {
 						belumAdaKelas: false,
 						updatedAt: now
 					})
-					.where(and(eq(tableMurid.id, murid.id), eq(tableMurid.sekolahId, sekolahId)));
-				berhasil += 1;
-			} catch (error) {
-				console.error('[murid] naik kelas gagal', error);
-				gagal.push({ nama: murid.nama, alasan: 'gagal menyimpan' });
-			}
+					.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
+					.returning({ id: tableMurid.id });
+				berhasil += rows.length;
+			});
+		}
+
+		if (berhasil > 0) {
+			await markRekapForPairs([
+				...muridRows,
+				{ kelasId: kelasTujuan.id, semesterId: kelasTujuan.semesterId }
+			]);
 		}
 
 		const takDitemukan = muridIds.length - muridRows.length;
@@ -506,9 +601,16 @@ export const actions = {
 			return fail(400, { fail: 'Data murid tidak valid' });
 		}
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
+
 		const targetMurid = await db.query.tableMurid.findFirst({
-			columns: { id: true, kelasId: true, belumAdaKelas: true },
-			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+			columns: { id: true, kelasId: true, semesterId: true, belumAdaKelas: true, nis: true },
+			where: and(
+				eq(tableMurid.id, muridId),
+				eq(tableMurid.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+			)
 		});
 		if (!targetMurid) {
 			return fail(404, { fail: 'Data murid tidak ditemukan' });
@@ -529,6 +631,7 @@ export const actions = {
 					updatedAt: now
 				})
 				.where(and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId)));
+			await markRekapForPairs([targetMurid]);
 
 			return { message: 'Murid berhasil dikeluarkan dari kelas ini.' };
 		}
@@ -542,6 +645,11 @@ export const actions = {
 				updatedAt: now
 			})
 			.where(and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId)));
+		await markRekapForPairs([targetMurid]);
+		await propagateExpulsionToSiblingGenap(sekolahId, targetMurid.semesterId, [targetMurid.nis], {
+			tanggalKeluar,
+			alasanKeluar
+		});
 
 		return { message: 'Murid berhasil dikeluarkan dari sekolah.' };
 	},
@@ -563,9 +671,16 @@ export const actions = {
 			return fail(400, { fail: 'Data murid tidak valid' });
 		}
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
+
 		const targetMurid = await db.query.tableMurid.findFirst({
-			columns: { id: true, kelasId: true, belumAdaKelas: true },
-			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+			columns: { id: true, kelasId: true, semesterId: true, belumAdaKelas: true, nis: true },
+			where: and(
+				eq(tableMurid.id, muridId),
+				eq(tableMurid.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+			)
 		});
 		if (!targetMurid) {
 			return fail(404, { fail: 'Data murid tidak ditemukan' });
@@ -583,6 +698,8 @@ export const actions = {
 				updatedAt: new Date().toISOString()
 			})
 			.where(and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId)));
+		await markRekapForPairs([targetMurid]);
+		invalidateAcademicCache(sekolahId);
 
 		return { message: 'Status murid berhasil diaktifkan kembali.' };
 	},
@@ -613,9 +730,12 @@ export const actions = {
 		const alasanKeluar =
 			formData.get('alasanKeluar')?.toString()?.trim() || 'Dikeluarkan oleh pihak sekolah';
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
 		const waliIdsArr = [...waliSet];
 		const now = new Date().toISOString();
 		let diubah = 0;
+		const affectedPairs: Array<{ kelasId: number; semesterId: number; nis: string }> = [];
 		await runInChunks(muridIds, async (ids) => {
 			const rows = await db
 				.update(tableMurid)
@@ -638,15 +758,31 @@ export const actions = {
 				.where(
 					and(
 						eq(tableMurid.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
 						inArray(tableMurid.id, ids),
 						!adminMode
 							? and(inArray(tableMurid.kelasId, waliIdsArr), eq(tableMurid.belumAdaKelas, false))
 							: undefined
 					)
 				)
-				.returning({ id: tableMurid.id });
+				.returning({
+					id: tableMurid.id,
+					kelasId: tableMurid.kelasId,
+					semesterId: tableMurid.semesterId,
+					nis: tableMurid.nis
+				});
 			diubah += rows.length;
+			affectedPairs.push(...rows);
 		});
+		await markRekapForPairs(affectedPairs);
+		if (modeKeluarkan === 'keluar_sekolah' && affectedPairs.length > 0 && activeSemesterId) {
+			await propagateExpulsionToSiblingGenap(
+				sekolahId,
+				activeSemesterId,
+				affectedPairs.map((r) => r.nis),
+				{ tanggalKeluar, alasanKeluar }
+			);
+		}
 
 		if (!diubah) return fail(400, { fail: 'Tidak ada murid yang dapat dikeluarkan.' });
 		const dilewati = muridIds.length - diubah;
@@ -680,12 +816,19 @@ export const actions = {
 			return fail(403, { fail: 'Anda hanya dapat memasukkan murid ke kelas perwalian Anda.' });
 		}
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
+
 		const kelasTujuan = await db.query.tableKelas.findFirst({
 			columns: { id: true, nama: true, semesterId: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
 		});
 		if (!kelasTujuan) {
-			return fail(404, { fail: 'Kelas tujuan tidak ditemukan di sekolah ini.' });
+			return fail(404, { fail: 'Kelas tujuan tidak ditemukan pada semester aktif.' });
 		}
 
 		const kandidatRows = await queryInChunks(muridIds, (ids) =>
@@ -721,6 +864,10 @@ export const actions = {
 				.returning({ id: tableMurid.id });
 			dimasukkan += rows.length;
 		});
+
+		if (dimasukkan > 0) {
+			await markRekapForPairs([{ kelasId: kelasTujuan.id, semesterId: kelasTujuan.semesterId }]);
+		}
 
 		const dilewati = muridIds.length - dimasukkan;
 		return {

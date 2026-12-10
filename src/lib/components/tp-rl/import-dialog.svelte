@@ -77,6 +77,19 @@
 			</button>
 		</div>
 
+		<div class="mb-3 flex items-center justify-between gap-2">
+			<span class="text-xs font-medium text-slate-600 dark:text-zinc-300"
+				>Contoh struktur tabel</span
+			>
+			<a
+				href="/api/impor/template/tp-rl"
+				class="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-800/60 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-900/50"
+			>
+				<Icon name="download" class="h-3.5 w-3.5" />
+				<span>Unduh Template Excel</span>
+			</a>
+		</div>
+
 		<div
 			class="mb-4 overflow-x-auto rounded-xl border border-slate-200/80 bg-white text-xs dark:border-zinc-800 dark:bg-zinc-900"
 		>

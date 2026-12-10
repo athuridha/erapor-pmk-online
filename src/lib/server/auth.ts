@@ -135,11 +135,16 @@ export async function authenticateUser(username: string, password: string) {
 
 	if (!identifier) return null;
 	try {
+		const compactId = identifier.replace(/\s+/g, '');
+		const lookupConditions = [eq(tablePegawai.nik, identifier), eq(tablePegawai.nip, identifier)];
+		if (compactId && compactId !== identifier) {
+			lookupConditions.push(eq(tablePegawai.nik, compactId), eq(tablePegawai.nip, compactId));
+		}
 		const [byPegawai] = await db
 			.select({ user: tableAuthUser })
 			.from(tableAuthUser)
 			.innerJoin(tablePegawai, eq(tableAuthUser.pegawaiId, tablePegawai.id))
-			.where(or(eq(tablePegawai.nik, identifier), eq(tablePegawai.nip, identifier)))
+			.where(or(...lookupConditions))
 			.limit(1);
 		if (!byPegawai?.user) return null;
 		const valid = verifyPassword(

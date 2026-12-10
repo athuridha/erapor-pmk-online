@@ -1,5 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKelas, tableMataPelajaran } from '$lib/server/db/schema';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { and, eq } from 'drizzle-orm';
@@ -16,9 +17,16 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	}
 
 	try {
+		const activeSemesterId =
+			locals.activeSemesterId ??
+			(await resolveSekolahAcademicContext(locals.sekolah.id)).activeSemesterId;
 		const kelas = await db.query.tableKelas.findFirst({
 			columns: { id: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, locals.sekolah.id))
+			where: and(
+				eq(tableKelas.id, kelasId),
+				eq(tableKelas.sekolahId, locals.sekolah.id),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
 		});
 		if (!kelas || !(await canAccessKelas(locals.user, locals.sekolah.id, kelasId))) {
 			return new Response(JSON.stringify({ error: 'Akses kelas ditolak' }), { status: 403 });

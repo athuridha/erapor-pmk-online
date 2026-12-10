@@ -1,10 +1,11 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { loadEkstrakurikulerAnggota } from '$lib/server/ekstrakurikuler-anggota';
 import { ownedKelasIdSet } from '$lib/server/kelas-akses';
 import { tableEkstrakurikuler, tableKelas } from '$lib/server/db/schema';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../../../pengguna/permissions';
 
 export const GET: RequestHandler = async ({ params, locals, url }) => {
@@ -19,6 +20,9 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
 		return json({ message: 'ID ekstrakurikuler tidak valid.' }, { status: 400 });
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const [ekstra] = await db
 		.select({
 			id: tableEkstrakurikuler.id,
@@ -28,7 +32,13 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
 		})
 		.from(tableEkstrakurikuler)
 		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-		.where(and(eq(tableEkstrakurikuler.id, ekstrakurikulerId), eq(tableKelas.sekolahId, sekolahId)))
+		.where(
+			and(
+				eq(tableEkstrakurikuler.id, ekstrakurikulerId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
+		)
 		.limit(1);
 
 	if (!ekstra) {
@@ -38,7 +48,18 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
 	const admin = isAdminUser(user);
 	const isPembina = user.type === 'pembina_eskul';
 	const kelasParamRaw = Number(url.searchParams.get('kelas_id') ?? '');
-	const scopeKelasId = Number.isInteger(kelasParamRaw) && kelasParamRaw > 0 ? kelasParamRaw : null;
+	let scopeKelasId = Number.isInteger(kelasParamRaw) && kelasParamRaw > 0 ? kelasParamRaw : null;
+	if (scopeKelasId && activeSemesterId) {
+		const validScope = await db.query.tableKelas.findFirst({
+			columns: { id: true },
+			where: and(
+				eq(tableKelas.id, scopeKelasId),
+				eq(tableKelas.sekolahId, sekolahId),
+				eq(tableKelas.semesterId, activeSemesterId)
+			)
+		});
+		if (!validScope) scopeKelasId = null;
+	}
 
 	let restrictKelasIds: number[] | null = null;
 	if (admin) {
@@ -56,7 +77,21 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
 		) {
 			return json({ message: 'Anda tidak memiliki izin mengelola peserta.' }, { status: 403 });
 		}
-		const owned = await ownedKelasIdSet(user);
+		const rawOwned = await ownedKelasIdSet(user);
+		const ownedRows =
+			rawOwned.size && activeSemesterId
+				? await db
+						.select({ id: tableKelas.id })
+						.from(tableKelas)
+						.where(
+							and(
+								eq(tableKelas.sekolahId, sekolahId),
+								eq(tableKelas.semesterId, activeSemesterId),
+								inArray(tableKelas.id, [...rawOwned])
+							)
+						)
+				: [];
+		const owned = activeSemesterId ? new Set(ownedRows.map((k) => k.id)) : rawOwned;
 		if (!owned.size) {
 			return json(
 				{ message: 'Hanya wali kelas atau admin yang dapat mengatur peserta.' },

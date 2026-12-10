@@ -2,6 +2,7 @@
 	import { invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
+	import GenerateTpEkstraModal from '$lib/components/ekstrakurikuler/generate-tp-ekstra-modal.svelte';
 
 	let {
 		data
@@ -21,6 +22,7 @@
 	let deskripsiInput = $state('');
 	let createFormSubmitting = $state(false);
 	let editFormSubmitting = $state(false);
+	let aiModalOpen = $state(false);
 	let deleteDialogState = $state<
 		| { source: 'bulk'; ids: number[] }
 		| { source: 'single'; ids: number[]; item: EkstrakurikulerTujuan }
@@ -118,6 +120,15 @@
 	}
 </script>
 
+<GenerateTpEkstraModal
+	bind:open={aiModalOpen}
+	ekstrakurikulerId={data.ekstrakurikuler.id}
+	ekstrakurikulerNama={data.ekstrakurikuler.nama}
+	onSaved={() => {
+		invalidate('app:ekstrakurikuler:tp');
+	}}
+/>
+
 <div
 	class="w-full rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
 >
@@ -149,17 +160,30 @@
 					Hapus TP
 				</button>
 			{:else}
-				<button
-					class={isCreateMode
-						? 'inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300'
-						: 'inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto'}
-					type="button"
-					onclick={isCreateMode ? closeForm : openCreateForm}
-					disabled={!canManage || isEditMode}
-				>
-					<Icon name={isCreateMode ? 'close' : 'plus'} class="h-4 w-4" />
-					{isCreateMode ? 'Batal' : 'Tambah TP'}
-				</button>
+				<div class="flex flex-wrap items-center gap-2 sm:ml-auto">
+					<button
+						type="button"
+						class="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9 sm:flex-initial dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+						onclick={() => (aiModalOpen = true)}
+						disabled={!canManage || isEditMode || isCreateMode}
+						aria-disabled={!canManage || isEditMode || isCreateMode}
+						title="Susun tujuan pembelajaran ekstrakurikuler dengan AI"
+					>
+						<Icon name="sparkles" class="h-4 w-4 text-blue-600 dark:text-blue-400" />
+						<span>Buat TP dengan AI</span>
+					</button>
+					<button
+						class={isCreateMode
+							? 'inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9 sm:flex-initial dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300'
+							: 'inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9 sm:flex-initial'}
+						type="button"
+						onclick={isCreateMode ? closeForm : openCreateForm}
+						disabled={!canManage || isEditMode}
+					>
+						<Icon name={isCreateMode ? 'close' : 'plus'} class="h-4 w-4" />
+						{isCreateMode ? 'Batal' : 'Tambah TP'}
+					</button>
+				</div>
 			{/if}
 		</div>
 	</div>

@@ -1,8 +1,11 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
 import { tableAsesmenSumatif, tableMataPelajaran, tableMurid } from '$lib/server/db/schema';
+import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { relevanMapelUntukMurid } from '$lib/server/mapel-picker';
 import { loadKonfigurasiNilai, nilaiSumatifEfektif } from '$lib/server/nilai-sumatif';
+import { isAdminUser } from '../../../pengguna/permissions';
 import { error } from '@sveltejs/kit';
 import { and, eq, inArray } from 'drizzle-orm';
 
@@ -36,7 +39,7 @@ const defaultRingkasan: RingkasanNilai = {
 export async function load({ parent, url, locals, depends }) {
 	depends('app:nilai-akhir-detail');
 	const meta: PageMeta = { title: 'Rekapitulasi Nilai Akhir Murid' };
-	const { kelasAktif } = await parent();
+	const { kelasAktif, activeModul, user } = await parent();
 	const sekolahId = locals.sekolah?.id ?? null;
 
 	if (!sekolahId) {
@@ -69,12 +72,16 @@ export async function load({ parent, url, locals, depends }) {
 		};
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const murid = await db.query.tableMurid.findFirst({
 		columns: { id: true, nama: true, agama: true },
 		where: and(
 			eq(tableMurid.id, muridId),
 			eq(tableMurid.sekolahId, sekolahId),
-			eq(tableMurid.kelasId, kelasAktif.id)
+			eq(tableMurid.kelasId, kelasAktif.id),
+			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
 		)
 	});
 
@@ -103,9 +110,22 @@ export async function load({ parent, url, locals, depends }) {
 		)
 	});
 
-	// Guru mapel can see all subjects on this page (read-only view)
+	let scopedMapels = rawMapelRecords;
+	const maybeUser = user as
+		| { id?: number; type?: string; operatorLevel?: string | null; mataPelajaranId?: number }
+		| null
+		| undefined;
+	if (activeModul === 'guru' && !isAdminUser(maybeUser) && maybeUser?.id) {
+		const userAkses = await getAksesMapelUser(
+			{ id: maybeUser.id, mataPelajaranId: maybeUser.mataPelajaranId },
+			kelasAktif.id
+		);
+		scopedMapels = rawMapelRecords.filter(
+			(r) => userAkses.ids.has(r.id) || userAkses.names.has(r.nama.trim().toLowerCase())
+		);
+	}
 
-	const mapelRecords = relevanMapelUntukMurid(rawMapelRecords, murid.agama);
+	const mapelRecords = relevanMapelUntukMurid(scopedMapels, murid.agama);
 	const mapelById = new Map(rawMapelRecords.map((m) => [m.id, m]));
 	const konfigurasiSekolah = await loadKonfigurasiNilai(sekolahId);
 

@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	tableAsesmenSumatif,
@@ -11,6 +12,7 @@ import {
 } from '$lib/server/db/schema';
 import { and, eq, inArray } from 'drizzle-orm';
 import { queryInChunks } from '$lib/server/db/chunk';
+import { cached } from '$lib/server/cache';
 import { relevanMapelUntukMurid } from '$lib/server/mapel-picker';
 import {
 	loadKonfigurasiNilai,
@@ -144,6 +146,8 @@ export interface OpsiRekap {
 	filterMapel?: string | null;
 	/** Filter mata pelajaran yang diampu guru tertentu. */
 	pengampuId?: number | null;
+	/** Batasi riwayat & kohort ke semester tertentu (default: activeSemesterId). */
+	semesterId?: number | null;
 }
 
 type Akumulator = { sum: number; count: number; sumKkm: number };
@@ -191,49 +195,54 @@ function kosong(konfigurasi?: KonfigurasiNilai): RekapKeseluruhan {
 }
 
 export async function daftarSemester(sekolahId: number) {
-	const tahunAjaran = await db.query.tableTahunAjaran.findMany({
-		columns: { id: true, nama: true, tanggalMulai: true },
-		where: eq(tableTahunAjaran.sekolahId, sekolahId)
-	});
-	const tahunAjaranIds = tahunAjaran.map((row) => row.id);
-	const semesterRows = tahunAjaranIds.length
-		? await db.query.tableSemester.findMany({
-				columns: { id: true, tahunAjaranId: true, tipe: true, nama: true },
-				where: inArray(tableSemester.tahunAjaranId, tahunAjaranIds)
-			})
-		: [];
-
-	const semuaPunyaTanggal = tahunAjaran.every((row) => (row.tanggalMulai ?? '').trim() !== '');
-	const urutanTahunAjaran = new Map<number, number>();
-	[...tahunAjaran]
-		.sort((a, b) => {
-			if (semuaPunyaTanggal) {
-				const dateA = (a.tanggalMulai ?? '').trim();
-				const dateB = (b.tanggalMulai ?? '').trim();
-				if (dateA !== dateB) return dateA < dateB ? -1 : 1;
-			}
-			return collator.compare(a.nama, b.nama);
-		})
-		.forEach((row, index) => urutanTahunAjaran.set(row.id, index));
-
-	const namaTahunAjaran = new Map(tahunAjaran.map((row) => [row.id, row.nama]));
-	const semesterInfo = new Map<number, SemesterColumn>();
-	for (const row of semesterRows) {
-		const taUrutan = urutanTahunAjaran.get(row.tahunAjaranId) ?? 0;
-		const namaTa = namaTahunAjaran.get(row.tahunAjaranId) ?? '-';
-		semesterInfo.set(row.id, {
-			semesterId: row.id,
-			tahunAjaran: namaTa,
-			tipe: row.tipe,
-			label: `${namaTa} - ${row.nama}`,
-			urut: taUrutan * 10 + (row.tipe === 'ganjil' ? 1 : 2)
+	return cached(`akademik:semester:${sekolahId}`, async () => {
+		const tahunAjaran = await db.query.tableTahunAjaran.findMany({
+			columns: { id: true, nama: true, tanggalMulai: true },
+			where: eq(tableTahunAjaran.sekolahId, sekolahId)
 		});
-	}
-	return [...semesterInfo.values()].sort((a, b) => a.urut - b.urut);
+		const tahunAjaranIds = tahunAjaran.map((row) => row.id);
+		const semesterRows = tahunAjaranIds.length
+			? await db.query.tableSemester.findMany({
+					columns: { id: true, tahunAjaranId: true, tipe: true, nama: true },
+					where: inArray(tableSemester.tahunAjaranId, tahunAjaranIds)
+				})
+			: [];
+
+		const semuaPunyaTanggal = tahunAjaran.every((row) => (row.tanggalMulai ?? '').trim() !== '');
+		const urutanTahunAjaran = new Map<number, number>();
+		[...tahunAjaran]
+			.sort((a, b) => {
+				if (semuaPunyaTanggal) {
+					const dateA = (a.tanggalMulai ?? '').trim();
+					const dateB = (b.tanggalMulai ?? '').trim();
+					if (dateA !== dateB) return dateA < dateB ? -1 : 1;
+				}
+				return collator.compare(a.nama, b.nama);
+			})
+			.forEach((row, index) => urutanTahunAjaran.set(row.id, index));
+
+		const namaTahunAjaran = new Map(tahunAjaran.map((row) => [row.id, row.nama]));
+		const semesterInfo = new Map<number, SemesterColumn>();
+		for (const row of semesterRows) {
+			const taUrutan = urutanTahunAjaran.get(row.tahunAjaranId) ?? 0;
+			const namaTa = namaTahunAjaran.get(row.tahunAjaranId) ?? '-';
+			semesterInfo.set(row.id, {
+				semesterId: row.id,
+				tahunAjaran: namaTa,
+				tipe: row.tipe,
+				label: `${namaTa} - ${row.nama}`,
+				urut: taUrutan * 10 + (row.tipe === 'ganjil' ? 1 : 2)
+			});
+		}
+		return [...semesterInfo.values()].sort((a, b) => a.urut - b.urut);
+	});
 }
 
 /** Daftar kelas sekolah beserta label semesternya (dipakai untuk pemilih kelas). */
-export async function daftarKelasSekolah(sekolahId: number): Promise<OpsiKelas[]> {
+export async function daftarKelasSekolah(
+	sekolahId: number,
+	semesterId: number | null = null
+): Promise<OpsiKelas[]> {
 	await ensureJurusanSchema();
 	const semuaSemester = await daftarSemester(sekolahId);
 	const labelSemester = new Map(semuaSemester.map((sem) => [sem.semesterId, sem.label]));
@@ -246,7 +255,9 @@ export async function daftarKelasSekolah(sekolahId: number): Promise<OpsiKelas[]
 				with: { tahunAjaran: { columns: { nama: true } } }
 			}
 		},
-		where: eq(tableKelas.sekolahId, sekolahId)
+		where: semesterId
+			? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semesterId))
+			: eq(tableKelas.sekolahId, sekolahId)
 	});
 	return kelas
 		.map((row) => {
@@ -286,6 +297,10 @@ export async function buildRekapKeseluruhan(
 		kriteriaBaik: konfigurasi.kriteriaBaik
 	};
 	const kelasId = opsi.kelasId ?? null;
+	const targetSemesterId =
+		opsi.semesterId !== undefined
+			? opsi.semesterId
+			: (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
 	const kelasRow = kelasId
 		? await db.query.tableKelas.findFirst({
@@ -293,7 +308,12 @@ export async function buildRekapKeseluruhan(
 				where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 			})
 		: null;
-	if (kelasId && !kelasRow) return kosong(konfigurasi);
+	if (kelasId && (!kelasRow || (targetSemesterId && kelasRow.semesterId !== targetSemesterId))) {
+		return kosong(konfigurasi);
+	}
+	if (!kelasId && targetSemesterId === null) {
+		return kosong(konfigurasi);
+	}
 
 	const kelasInfo = await db.query.tableKelas.findMany({
 		columns: {
@@ -307,12 +327,16 @@ export async function buildRekapKeseluruhan(
 	});
 	const kelasMap = new Map(kelasInfo.map((row) => [row.id, row]));
 
-	// 1) Kohort: murid kelas terpilih, atau semua murid sekolah.
+	// 1) Kohort: murid kelas terpilih, atau murid sekolah pada semester aktif.
 	const cohort = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true, nis: true, nisn: true, agama: true, kelasId: true },
 		where: and(
 			eq(tableMurid.sekolahId, sekolahId),
-			kelasId ? eq(tableMurid.kelasId, kelasId) : undefined
+			kelasId
+				? eq(tableMurid.kelasId, kelasId)
+				: targetSemesterId
+					? eq(tableMurid.semesterId, targetSemesterId)
+					: undefined
 		)
 	});
 
@@ -341,7 +365,24 @@ export async function buildRekapKeseluruhan(
 		};
 	}
 
-	// 2) Semua baris murid sekolah ini untuk menyambung riwayat per identitas.
+	// 2) Semua semester hingga semester terpilih (agar nilai semester setelahnya tidak bocor).
+	const semuaSemester = await daftarSemester(sekolahId);
+	const targetSemInfo = targetSemesterId
+		? (semuaSemester.find((row) => row.semesterId === targetSemesterId) ?? null)
+		: null;
+	const allowedSemesterIds = new Set(
+		(targetSemInfo
+			? semuaSemester.filter((row) => row.urut <= targetSemInfo.urut)
+			: semuaSemester
+		).map((row) => row.semesterId)
+	);
+	const semesterLookup = new Map(
+		semuaSemester
+			.filter((row) => allowedSemesterIds.has(row.semesterId))
+			.map((row) => [row.semesterId, row])
+	);
+
+	// 3) Baris murid sekolah ini pada semester yang diizinkan untuk menyambung riwayat per identitas.
 	const semuaMurid = await db.query.tableMurid.findMany({
 		columns: {
 			id: true,
@@ -358,18 +399,27 @@ export async function buildRekapKeseluruhan(
 	const muridCohort = new Map<number, string>();
 	const kelasMurid = new Map<number, number>();
 	for (const murid of semuaMurid) {
+		if (!allowedSemesterIds.has(murid.semesterId)) continue;
 		const key = identityOf(murid.nis, murid.nisn);
 		if (!key || !identitas.has(key)) continue;
 		muridCohort.set(murid.id, key);
 		kelasMurid.set(murid.id, murid.kelasId);
 	}
 
-	// 3) Semester (urut kronologis) dari database.
-	const semuaSemester = await daftarSemester(sekolahId);
-	const semesterLookup = new Map(semuaSemester.map((row) => [row.semesterId, row]));
-
-	// 4) Mapel per kelas + semester mapel tersebut + daftar mapel & guru.
-	const kelasIds = kelasInfo.map((row) => row.id);
+	// 4) Mapel per kelas + semester mapel tersebut.
+	//    `semuaMapel` memuat riwayat hingga semester target (untuk sel nilai per semester),
+	//    sedangkan `daftarMapel`, `daftarGuru`, `rekapMapel`, dan `rekapGuru` hanya berasal
+	//    dari kelas/semester target agar mapel/guru semester lain tidak bocor ke filter & ringkasan.
+	const kelasIds = kelasInfo
+		.filter((row) => allowedSemesterIds.has(row.semesterId))
+		.map((row) => row.id);
+	const targetKelasIdSet = new Set(
+		kelasRow
+			? [kelasRow.id]
+			: targetSemesterId
+				? kelasInfo.filter((row) => row.semesterId === targetSemesterId).map((row) => row.id)
+				: kelasIds
+	);
 	const semuaMapel = await queryInChunks(kelasIds, (ids) =>
 		db.query.tableMataPelajaran.findMany({
 			columns: {
@@ -386,6 +436,7 @@ export async function buildRekapKeseluruhan(
 			where: inArray(tableMataPelajaran.kelasId, ids)
 		})
 	);
+	const targetMapelRows = semuaMapel.filter((row) => targetKelasIdSet.has(row.kelasId));
 
 	const pengampuIds = [
 		...new Set(semuaMapel.map((row) => row.pengampuId).filter((v) => v != null))
@@ -401,7 +452,7 @@ export async function buildRekapKeseluruhan(
 	const mapelGuru = new Map<string, Map<number, string>>();
 	const guruMapel = new Map<number, Set<string>>();
 	const semuaNamaMapel = new Set<string>();
-	for (const mapel of semuaMapel) {
+	for (const mapel of targetMapelRows) {
 		const nama = mapel.nama ?? '';
 		if (!nama) continue;
 		semuaNamaMapel.add(nama);
@@ -531,6 +582,9 @@ export async function buildRekapKeseluruhan(
 		current.sumKkm += kkmMapel.get(row.mataPelajaranId) ?? 0;
 		akumulator.set(mapKey, current);
 
+		const kelasDariMapel = kelasMapelId.get(row.mataPelajaranId);
+		if (!kelasDariMapel || !targetKelasIdSet.has(kelasDariMapel)) continue;
+
 		const perMapel = akumulatorMapel.get(namaMapel) ?? {
 			sum: 0,
 			count: 0,
@@ -538,8 +592,7 @@ export async function buildRekapKeseluruhan(
 		};
 		perMapel.sum += nilai;
 		perMapel.count += 1;
-		const kelasDariMapel = kelasMapelId.get(row.mataPelajaranId);
-		if (kelasDariMapel) perMapel.kelas.add(kelasDariMapel);
+		perMapel.kelas.add(kelasDariMapel);
 		akumulatorMapel.set(namaMapel, perMapel);
 
 		const pengampu = pengampuMapelId.get(row.mataPelajaranId);

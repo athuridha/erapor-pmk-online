@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { asc, and, eq, or } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { canAccessKelas } from '$lib/server/kelas-akses';
@@ -13,9 +14,12 @@ import {
 	tableAsesmenSumatif,
 	tableAsesmenSumatifTujuan,
 	tableEkstrakurikuler,
+	tableKelas,
 	tableMurid,
 	tableMuridEkstrakurikuler,
-	tablePegawai
+	tablePegawai,
+	tablePklMurid,
+	tablePklNilai
 } from '$lib/server/db/schema';
 import { parseRaporPeriode } from '$lib/rapor-params';
 import {
@@ -41,6 +45,7 @@ import {
 } from '$lib/ekstrakurikuler';
 import { buildCapaianKompetensi, type TujuanScoreEntry } from '$lib/rapor-modes';
 import { konfigurasiNilaiDariSekolah, nilaiSumatifEfektif } from '$lib/server/nilai-sumatif';
+import { loadKelompokRaporConfig } from '$lib/server/rapor-kelompok-config';
 import {
 	requireInteger,
 	optionalInteger,
@@ -114,6 +119,9 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		throw error(404, 'Sekolah tidak ditemukan.');
 	}
 
+	const academicContext = await resolveSekolahAcademicContext(sekolah.id);
+	const activeSemesterId = locals.activeSemesterId ?? academicContext.activeSemesterId;
+
 	const muridId = requireInteger('murid_id', url.searchParams.get('murid_id'));
 	const kelasId = optionalInteger('kelas_id', url.searchParams.get('kelas_id'));
 
@@ -157,6 +165,9 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	if (!murid) {
 		throw error(404, 'Data murid tidak ditemukan.');
 	}
+	if (activeSemesterId && murid.semesterId !== activeSemesterId) {
+		throw error(403, 'Murid tidak berada pada semester aktif.');
+	}
 
 	if (kelasId && murid.kelasId !== kelasId) {
 		throw error(400, 'Murid tidak terdaftar pada kelas yang diminta.');
@@ -181,6 +192,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	const kritBaikParam = url.searchParams.get('krit_baik');
 	const kritCukup = kritCukupParam ? Number(kritCukupParam) : undefined;
 	const kritBaik = kritBaikParam ? Number(kritBaikParam) : undefined;
+
+	const targetSemesterId = murid.kelas?.semesterId ?? murid.semesterId;
 
 	const [
 		asesmenSumatif,
@@ -229,14 +242,25 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 				asc(tableAsesmenSumatifTujuan.tujuanPembelajaranId)
 			]
 		}),
-		db.query.tableEkstrakurikuler.findMany({
-			// Ekstra umum (semuaKelas=1) berlaku untuk semua kelas, termasuk kelas murid.
-			where: or(
-				eq(tableEkstrakurikuler.kelasId, murid.kelasId),
-				eq(tableEkstrakurikuler.semuaKelas, 1)
-			),
-			orderBy: [asc(tableEkstrakurikuler.nama)]
-		}),
+		db
+			.select({
+				id: tableEkstrakurikuler.id,
+				nama: tableEkstrakurikuler.nama,
+				pesertaConfigured: tableEkstrakurikuler.pesertaConfigured
+			})
+			.from(tableEkstrakurikuler)
+			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+			.where(
+				and(
+					eq(tableKelas.sekolahId, sekolah.id),
+					eq(tableKelas.semesterId, targetSemesterId),
+					or(
+						eq(tableEkstrakurikuler.kelasId, murid.kelasId),
+						eq(tableEkstrakurikuler.semuaKelas, 1)
+					)
+				)
+			)
+			.orderBy(asc(tableEkstrakurikuler.nama)),
 		db.query.tableMuridEkstrakurikuler.findMany({
 			columns: { ekstrakurikulerId: true, nilaiKosong: true },
 			where: eq(tableMuridEkstrakurikuler.muridId, murid.id)
@@ -373,19 +397,12 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			// Mapel berkategori kokurikuler dikelola terpisah, tidak muncul di rapor intrakurikuler.
 			if (mapel.kategori === 'kokurikuler') return false;
 
-			// Filter agama subject to only show the one matching murid's agama
-			if (isAgamaSubject(mapel.nama)) {
-				// Only include agama subject that matches murid's expected agama mapel
-				return normalizeText(mapel.nama) === muridExpectedAgamaMapelNormalized;
-			}
-
 			// Filter PKS subject to only show the one matching murid's agama
 			if (isPksSubject(mapel.nama)) {
 				// Only include PKS subject that matches murid's expected PKS mapel (from DB, without "Agama")
 				return normalizeText(mapel.nama) === muridExpectedPksDbMapelNormalized;
 			}
 
-			// Include non-agama and non-PKS subjects
 			return true;
 		})
 		.map((item) => {
@@ -397,11 +414,6 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 
 			// Determine display name (nama lokal menang bila diisi)
 			let displayName = mapel.namaLokal || mapel.nama;
-
-			// Handle PAPB: if parent, show variant name; if variant, show as is
-			if (isAgamaCore && normalizedName === agamaParentNameNormalized) {
-				displayName = muridAgamaSubjectName;
-			}
 
 			// Handle PKS: transform all PKS subjects to include "Agama" in display name
 			if (isPksSubject(mapel.nama)) {
@@ -579,6 +591,67 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 
 	const hasKokurikuler = kokurikulerGroups.length > 0;
 
+	// Nilai PKL (Praktik Kerja Lapangan) dicetak sebagai tabel tersendiri di
+	// bawah kokurikuler. Sumbernya `pkl_nilai` per tujuan pembelajaran, dan
+	// hanya dimuat bila murid benar-benar terdaftar pada sebuah kelompok PKL.
+	const showPklParam = url.searchParams.get('show_pkl');
+	const showPklOverride: boolean | undefined =
+		showPklParam === '0' || showPklParam === 'false'
+			? false
+			: showPklParam === '1' || showPklParam === 'true'
+				? true
+				: undefined;
+
+	const pklAnggota =
+		showPklOverride === false
+			? null
+			: await db.query.tablePklMurid.findFirst({
+					columns: { kelompokId: true, catatan: true },
+					with: {
+						kelompok: {
+							columns: {
+								id: true,
+								nama: true,
+								tanggalMulai: true,
+								tanggalSelesai: true,
+								lokasi: true
+							},
+							with: { perusahaan: { columns: { nama: true, alamat: true } } }
+						}
+					},
+					where: and(eq(tablePklMurid.muridId, murid.id), eq(tablePklMurid.sekolahId, sekolah.id))
+				});
+
+	let pkl: RaporPrintData['pkl'] = null;
+	let pklInfo: RaporPrintData['pklInfo'] = null;
+	if (pklAnggota?.kelompok) {
+		const nilaiPklRows = await db.query.tablePklNilai.findMany({
+			columns: { nilais: true, predikat: true, catatan: true },
+			with: { tujuan: { columns: { urutan: true, deskripsi: true } } },
+			where: and(eq(tablePklNilai.muridId, murid.id), eq(tablePklNilai.sekolahId, sekolah.id))
+		});
+		const terurut = [...nilaiPklRows].sort(
+			(a, b) => (a.tujuan?.urutan ?? 0) - (b.tujuan?.urutan ?? 0)
+		);
+		pkl = terurut.map((row) => ({
+			urutan: row.tujuan?.urutan ?? null,
+			deskripsi: row.tujuan?.deskripsi ?? '',
+			nilai: row.nilais ?? '',
+			predikat: row.predikat ?? null
+		}));
+		const tempatPkl =
+			pklAnggota.kelompok.perusahaan?.nama ??
+			pklAnggota.kelompok.lokasi ??
+			pklAnggota.kelompok.nama;
+		const mulai = formatTanggal(pklAnggota.kelompok.tanggalMulai);
+		const selesai = formatTanggal(pklAnggota.kelompok.tanggalSelesai);
+		pklInfo = {
+			tempat: tempatPkl ?? null,
+			periode: mulai && selesai ? `${mulai} s.d. ${selesai}` : mulai || selesai || null,
+			catatan: terurut.find((row) => row.catatan)?.catatan ?? pklAnggota.catatan ?? null
+		};
+	}
+
 	const ttdTanggal = formatTanggal(murid.semester?.tanggalBagiRaport);
 
 	const showBgLogo = url.searchParams.get('bg_logo') === '1';
@@ -630,6 +703,9 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			? await computeRaporAttendance(sekolah.id, tahunAjaranData.id, murid.id, semesterData)
 			: { sakit: 0, izin: 0, alfa: 0 };
 
+	// Urutan & huruf kelompok rapor (diatur admin agar sesuai format Dapodik).
+	const kelompokRaporConfig = await loadKelompokRaporConfig(sekolah.id);
+
 	const raporData: RaporPrintData = {
 		sekolah: {
 			nama: sekolah.nama,
@@ -639,6 +715,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			jenjangPendidikan: sekolah.jenjangPendidikan ?? null
 		},
 		showBgLogo,
+		...(showPklOverride !== undefined ? { showPkl: showPklOverride } : {}),
 		raporPeriode,
 		murid: {
 			nama: murid.nama,
@@ -670,6 +747,9 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		nilaiIntrakurikuler,
 		kokurikuler,
 		hasKokurikuler,
+		kelompokRaporConfig,
+		pkl,
+		pklInfo,
 		ekstrakurikuler,
 		ketidakhadiran: {
 			sakit: computedKehadiran.sakit,

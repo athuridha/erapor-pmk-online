@@ -2,6 +2,7 @@ import { createClient, type InValue } from '@libsql/client';
 import { env } from '$env/dynamic/private';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { queryInChunks } from '$lib/server/db/chunk';
 import {
 	tableAsesmenSumatif,
@@ -376,18 +377,19 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 		(await db.query.tableSekolah.findFirst());
 	if (!school) throw new Error('Data sekolah belum ada.');
 
+	const academicContext = await resolveSekolahAcademicContext(school.id);
+	const activeTahunAjaran =
+		academicContext.tahunAjaranList.find((ta) => ta.id === academicContext.activeTahunAjaranId) ??
+		null;
 	const activeSemester =
-		(await db.query.tableSemester.findFirst({
-			where: eq(tableSemester.isAktif, true)
-		})) ??
-		(await db.query.tableSemester.findFirst({ orderBy: (table, { desc }) => [desc(table.id)] }));
+		activeTahunAjaran?.semester.find((s) => s.id === academicContext.activeSemesterId) ?? null;
 	if (!activeSemester) throw new Error('Semester aktif belum diatur.');
 
 	const [tahunAjaranRows, addressRows, classRows, waliRows, allPegawai] = await Promise.all([
-		db.query.tableTahunAjaran.findMany({ where: eq(tableTahunAjaran.sekolahId, sekolahId) }),
+		db.query.tableTahunAjaran.findMany({ where: eq(tableTahunAjaran.sekolahId, school.id) }),
 		db.query.tableAlamat.findMany(),
 		db.query.tableKelas.findMany({
-			where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemester.id))
+			where: and(eq(tableKelas.sekolahId, school.id), eq(tableKelas.semesterId, activeSemester.id))
 		}),
 		db.query.tableWaliMurid.findMany(),
 		db.query.tablePegawai.findMany()
@@ -403,7 +405,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 		classIds.length
 			? db.query.tableMurid.findMany({
 					where: and(
-						eq(tableMurid.sekolahId, sekolahId),
+						eq(tableMurid.sekolahId, school.id),
 						eq(tableMurid.semesterId, activeSemester.id),
 						inArray(tableMurid.kelasId, classIds),
 						eq(tableMurid.belumAdaKelas, false)
@@ -415,7 +417,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 					where: inArray(tableMataPelajaran.kelasId, classIds)
 				})
 			: Promise.resolve([]),
-		db.query.tablePortalOrangtua.findMany({ where: eq(tablePortalOrangtua.sekolahId, sekolahId) })
+		db.query.tablePortalOrangtua.findMany({ where: eq(tablePortalOrangtua.sekolahId, school.id) })
 	]);
 
 	const studentIds = studentRows.map((row) => row.id);
@@ -562,7 +564,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 			tanggal_mulai: row.tanggalMulai,
 			tanggal_selesai: row.tanggalSelesai,
 			tanggal_bagi_rapor: row.tanggalBagiRaport,
-			is_aktif: row.isAktif ? 1 : 0
+			is_aktif: row.id === activeSemester.id ? 1 : 0
 		}))
 	);
 

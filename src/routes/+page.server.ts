@@ -1,27 +1,46 @@
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { getAiSettings } from '$lib/server/ai';
+import { ensureAuditLogSchema } from '$lib/server/db/ensure-audit-log';
+import { ensureCatatanWaliSchema } from '$lib/server/db/ensure-catatan-wali';
+import { ensureEkspansiModulSchema } from '$lib/server/db/ensure-ekspansi-modul';
+import { ensureKunciNilaiSchema } from '$lib/server/db/ensure-kunci-nilai';
 import {
 	tableAsesmenEkstrakurikuler,
-	tableAsesmenSumatif,
 	tableAsesmenKokurikuler,
+	tableAuthUser,
+	tableAuthUserMataPelajaran,
 	tableBellSettings,
+	tableCatatanWaliKelas,
 	tableEkstrakurikuler,
 	tableKokurikuler,
 	tableKegiatanCustom,
 	tableKelas,
+	tableKeputusanMurid,
+	tableKunciNilai,
 	tableJadwalPelajaran,
 	tableMataPelajaran,
 	tableMurid,
 	tableMuridEkstrakurikuler,
+	tableP5Nilai,
+	tableP5Projek,
+	tablePegawai,
+	tablePklKelompok,
+	tablePklNilai,
 	tablePresensiSettings,
 	tableUserFavorites
 } from '$lib/server/db/schema';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { chunk, queryInChunks } from '$lib/server/db/chunk';
-import { loadKetidakhadiranSummaryForMurids } from '$lib/server/absen/rapor-ketidakhadiran';
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { queryInChunks } from '$lib/server/db/chunk';
 import { getRingkasanKelas } from '$lib/server/statistik-kelas';
+import { loadRekapKelas } from '$lib/server/rekap-nilai';
+import { getBackupConfigOverview, loadStoredBackupStatus } from '$lib/server/db-backup-sync';
+import { loadAuditLog } from '$lib/admin/audit.server';
+import { muridAktifDiKelas } from '$lib/server/route-utils';
+import { pksVariantNames } from '$lib/statics';
+import { isFullAdmin } from './pengguna/permissions';
 
-const AGAMA_BASE_SUBJECT = 'Pendidikan Agama dan Budi Pekerti';
+const MAPEL_VARIAN_SET = new Set<string>([...pksVariantNames]);
 
 type MataPelajaranJenis = 'wajib' | 'mulok' | 'pilihan';
 
@@ -36,9 +55,6 @@ const normalizeText = (value: string | null | undefined) =>
 		.replace(/\p{Diacritic}/gu, '')
 		.toLowerCase()
 		.trim();
-
-const isAgamaSubject = (name: string | null | undefined) =>
-	/^pendidikan (agama|kepercayaan)/i.test(normalizeText(name));
 
 const calculatePercentage = (completed: number, total: number) =>
 	total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
@@ -75,33 +91,76 @@ export async function load(event) {
 		}
 	};
 
+	const dashboardExtras = {
+		tanggalBagiRaport: null as string | null,
+		tanggalMasuk: null as string | null,
+		aiConfigured: false,
+		totalPegawaiAktif: 0,
+		mapelDiampu: [] as Array<{
+			id: number;
+			nama: string;
+			kode: string | null;
+			jenis: string | null;
+			kelasId: number;
+			kelasNama: string;
+			fase: string | null;
+		}>,
+		eskulBinaan: [] as Array<{
+			id: number;
+			nama: string;
+			semuaKelas: number;
+			jumlahAnggota: number;
+		}>
+	};
+
 	if (!sekolahId) {
 		return {
 			...parentData,
-			statistikDashboard
+			statistikDashboard,
+			dashboardExtras
 		};
 	}
 
-	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const academicContext =
+		parentData.academicContext ?? (await resolveSekolahAcademicContext(sekolahId));
 	const activeSemesterId = academicContext?.activeSemesterId ?? null;
+	const activeTahunAjaranId = academicContext?.activeTahunAjaranId ?? null;
 	const activeModul = parentData.activeModul ?? 'guru';
+
+	const semTipe = academicContext?.activeSemesterTipe ?? null;
+	dashboardExtras.tanggalBagiRaport =
+		semTipe === 'ganjil'
+			? (academicContext?.tanggalBagiRaport?.ganjil ?? null)
+			: semTipe === 'genap'
+				? (academicContext?.tanggalBagiRaport?.genap ?? null)
+				: null;
+	dashboardExtras.tanggalMasuk =
+		semTipe === 'ganjil'
+			? (academicContext?.tanggalMasuk?.ganjil ?? null)
+			: semTipe === 'genap'
+				? (academicContext?.tanggalMasuk?.genap ?? null)
+				: null;
 
 	let daftarKelas: Array<{ id: number; fase: string | null }> = [];
 	if (activeModul === 'pembina_eskul' && event.locals.user?.id) {
-		const eskulBinaan = await db
-			.select({
-				id: tableEkstrakurikuler.id,
-				kelasId: tableEkstrakurikuler.kelasId,
-				semuaKelas: tableEkstrakurikuler.semuaKelas
-			})
-			.from(tableEkstrakurikuler)
-			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-			.where(
-				and(
-					eq(tableKelas.sekolahId, sekolahId),
-					eq(tableEkstrakurikuler.pembinaUserId, event.locals.user.id)
-				)
-			);
+		const eskulBinaan = activeSemesterId
+			? await db
+					.select({
+						id: tableEkstrakurikuler.id,
+						nama: tableEkstrakurikuler.nama,
+						kelasId: tableEkstrakurikuler.kelasId,
+						semuaKelas: tableEkstrakurikuler.semuaKelas
+					})
+					.from(tableEkstrakurikuler)
+					.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+					.where(
+						and(
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, activeSemesterId),
+							eq(tableEkstrakurikuler.pembinaUserId, event.locals.user.id)
+						)
+					)
+			: [];
 		statistikDashboard.ekstrakurikuler.total = eskulBinaan.length;
 		statistikDashboard.rombel.total = eskulBinaan.length;
 		const umumCount = eskulBinaan.filter((e) => e.semuaKelas === 1).length;
@@ -111,6 +170,7 @@ export async function load(event) {
 			...(kelasCount > 0 ? [{ fase: 'Kelas', label: 'Per Kelas', jumlah: kelasCount }] : [])
 		];
 
+		const anggotaCountByEskul = new Map<number, number>();
 		const eskulIds = eskulBinaan.map((e) => e.id);
 		if (eskulIds.length > 0) {
 			const anggotaRows = await queryInChunks(eskulIds, (ids) =>
@@ -122,6 +182,12 @@ export async function load(event) {
 					.from(tableMuridEkstrakurikuler)
 					.where(inArray(tableMuridEkstrakurikuler.ekstrakurikulerId, ids))
 			);
+			for (const row of anggotaRows) {
+				anggotaCountByEskul.set(
+					row.ekstrakurikulerId,
+					(anggotaCountByEskul.get(row.ekstrakurikulerId) ?? 0) + 1
+				);
+			}
 			const uniqueMuridIds = new Set(anggotaRows.map((a) => a.muridId));
 			// Fallback for class-scoped eskul without explicit member rows.
 			const extraIdsWithMembers = new Set(anggotaRows.map((a) => a.ekstrakurikulerId));
@@ -135,11 +201,22 @@ export async function load(event) {
 			if (fallbackKelasIds.length > 0) {
 				const fallbackMurid = await queryInChunks(fallbackKelasIds, (ids) =>
 					db.query.tableMurid.findMany({
-						columns: { id: true },
+						columns: { id: true, kelasId: true },
 						where: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.kelasId, ids))
 					})
 				);
-				for (const m of fallbackMurid) uniqueMuridIds.add(m.id);
+				const fallbackByKelas = new Map<number, number>();
+				for (const m of fallbackMurid) {
+					uniqueMuridIds.add(m.id);
+					if (m.kelasId != null) {
+						fallbackByKelas.set(m.kelasId, (fallbackByKelas.get(m.kelasId) ?? 0) + 1);
+					}
+				}
+				for (const e of eskulBinaan) {
+					if (e.semuaKelas !== 1 && !extraIdsWithMembers.has(e.id)) {
+						anggotaCountByEskul.set(e.id, fallbackByKelas.get(e.kelasId) ?? 0);
+					}
+				}
 			}
 
 			const memberIdList = [...uniqueMuridIds];
@@ -165,6 +242,13 @@ export async function load(event) {
 				};
 			}
 		}
+
+		dashboardExtras.eskulBinaan = eskulBinaan.map((e) => ({
+			id: e.id,
+			nama: e.nama,
+			semuaKelas: e.semuaKelas,
+			jumlahAnggota: anggotaCountByEskul.get(e.id) ?? 0
+		}));
 	} else {
 		if (activeModul === 'admin') {
 			const kelasFilter = activeSemesterId
@@ -240,9 +324,7 @@ export async function load(event) {
 
 		for (const mapel of mataPelajaranRows) {
 			const trimmedName = mapel.nama?.trim() ?? '';
-			const key = isAgamaSubject(mapel.nama)
-				? AGAMA_BASE_SUBJECT
-				: trimmedName || `Mata Pelajaran ${mapel.id}`;
+			const key = trimmedName || `Mata Pelajaran ${mapel.id}`;
 			const jenis = (mapel.jenis ?? 'wajib') as MataPelajaranJenis;
 			let bucket = uniqueSubjects.get(key);
 			if (!bucket) {
@@ -271,14 +353,17 @@ export async function load(event) {
 			(item) => item.jenis === 'pilihan'
 		).length;
 
-		const ekstrakurikulerRows = await db.query.tableEkstrakurikuler.findMany({
-			columns: { id: true },
-			// Ekstra umum (semuaKelas=1) ikut dihitung untuk setiap kelas.
-			where: or(
-				eq(tableEkstrakurikuler.kelasId, kelasAktifId),
-				eq(tableEkstrakurikuler.semuaKelas, 1)
-			)
-		});
+		const ekstrakurikulerRows = await db
+			.select({ id: tableEkstrakurikuler.id })
+			.from(tableEkstrakurikuler)
+			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+			.where(
+				and(
+					eq(tableKelas.sekolahId, sekolahId),
+					...(activeSemesterId ? [eq(tableKelas.semesterId, activeSemesterId)] : []),
+					or(eq(tableEkstrakurikuler.kelasId, kelasAktifId), eq(tableEkstrakurikuler.semuaKelas, 1))
+				)
+			);
 		statistikDashboard.ekstrakurikuler.total = ekstrakurikulerRows.length;
 
 		// kokurikuler (separate table) — tampilkan jumlahnya di bagian Intrakurikuler
@@ -304,83 +389,57 @@ export async function load(event) {
 
 		const muridRows = await db.query.tableMurid.findMany({
 			columns: { id: true, semesterId: true },
-			where: eq(tableMurid.kelasId, kelasAktifId)
+			where: activeSemesterId
+				? and(eq(tableMurid.kelasId, kelasAktifId), eq(tableMurid.semesterId, activeSemesterId))
+				: eq(tableMurid.kelasId, kelasAktifId)
 		});
 		const muridIds = muridRows.map((murid) => murid.id);
 		const totalStudents = muridIds.length;
 		const totalMapelBaris = mataPelajaranRows.length;
-		const mapelIdList = mataPelajaranRows.map((mapel) => mapel.id);
 
-		let akademikCompleted = 0;
-		if (totalStudents > 0 && totalMapelBaris > 0) {
-			const sumatifRows: { muridId: number; mataPelajaranId: number }[] = [];
-			for (const muridChunk of chunk(muridIds, 45)) {
-				for (const mapelChunk of chunk(mapelIdList, 45)) {
-					const part = await db
-						.select({
-							muridId: tableAsesmenSumatif.muridId,
-							mataPelajaranId: tableAsesmenSumatif.mataPelajaranId
-						})
-						.from(tableAsesmenSumatif)
-						.where(
-							and(
-								inArray(tableAsesmenSumatif.muridId, muridChunk),
-								inArray(tableAsesmenSumatif.mataPelajaranId, mapelChunk)
-							)
-						);
-					sumatifRows.push(...part);
-				}
-			}
-
-			const completedPairs = new Set<string>();
-			for (const row of sumatifRows) {
-				completedPairs.add(`${row.muridId}:${row.mataPelajaranId}`);
-			}
-			akademikCompleted = completedPairs.size;
-		}
+		// Angka akademik & absensi dibaca dari rekap tersimpan (1 baris per murid),
+		// bukan menghitung ulang seluruh `asesmen_sumatif` tiap dashboard dibuka.
+		const rekapMuridRows = muridIds.length
+			? await loadRekapKelas({
+					sekolahId,
+					kelasId: kelasAktifId,
+					semesterId: activeSemesterId ?? muridRows[0]?.semesterId ?? 0
+				})
+			: [];
+		const akademikCompleted = rekapMuridRows.reduce((total, row) => total + row.mapelDinilai, 0);
+		const absensiCompleted = rekapMuridRows.filter((row) => row.punyaPresensi).length;
 		// Denominator mengikuti jumlah baris mapel (sama dengan /master-data/kelas/[id]:
 		// murid × baris mapel), bukan jumlah mapel unik hasil penggabungan varian
 		// agama — supaya persentase tidak bertentangan dengan kartu/daftar mapel.
-		const expectedAcademic = totalStudents * totalMapelBaris;
+		const expectedAcademic = rekapMuridRows.reduce(
+			(total, row) => total + row.mapelRelevan,
+			totalStudents * totalMapelBaris
+		);
 
-		let absensiCompleted = 0;
-		if (totalStudents > 0) {
-			const summaryMap = await loadKetidakhadiranSummaryForMurids(
-				muridRows.map((m) => ({
-					id: m.id,
-					semesterId: m.semesterId ?? activeSemesterId ?? null
-				}))
-			);
-			for (const entry of summaryMap.values()) {
-				if (entry.hasRecord) absensiCompleted += 1;
-			}
-		}
-
-		let ekstrakCompleted = 0;
-		if (totalStudents > 0) {
-			const asesmenEkstrakRows = await queryInChunks(muridIds, (part) =>
-				db
-					.select({ muridId: tableAsesmenEkstrakurikuler.muridId })
-					.from(tableAsesmenEkstrakurikuler)
-					.where(inArray(tableAsesmenEkstrakurikuler.muridId, part))
-			);
-
-			const ekstrakSet = new Set(asesmenEkstrakRows.map((row) => row.muridId));
-			ekstrakCompleted = ekstrakSet.size;
-		}
-
-		let kokurCompleted = 0;
-		if (totalStudents > 0) {
-			const asesmenKokurRows = await queryInChunks(muridIds, (part) =>
-				db
-					.select({ muridId: tableAsesmenKokurikuler.muridId })
-					.from(tableAsesmenKokurikuler)
-					.where(inArray(tableAsesmenKokurikuler.muridId, part))
-			);
-
-			const kokurSet = new Set(asesmenKokurRows.map((row) => row.muridId));
-			kokurCompleted = kokurSet.size;
-		}
+		// Ekstrakurikuler & kokurikuler: cukup jumlah murid yang punya nilai.
+		// Query sebelumnya menarik satu baris per nilai lalu menyaring duplikat.
+		const [ekstrakCount, kokurCount] = await Promise.all([
+			muridIds.length
+				? queryInChunks(muridIds, (part) =>
+						db
+							.select({ muridId: tableAsesmenEkstrakurikuler.muridId })
+							.from(tableAsesmenEkstrakurikuler)
+							.where(inArray(tableAsesmenEkstrakurikuler.muridId, part))
+							.groupBy(tableAsesmenEkstrakurikuler.muridId)
+					)
+				: Promise.resolve([]),
+			muridIds.length
+				? queryInChunks(muridIds, (part) =>
+						db
+							.select({ muridId: tableAsesmenKokurikuler.muridId })
+							.from(tableAsesmenKokurikuler)
+							.where(inArray(tableAsesmenKokurikuler.muridId, part))
+							.groupBy(tableAsesmenKokurikuler.muridId)
+					)
+				: Promise.resolve([])
+		]);
+		const ekstrakCompleted = new Set(ekstrakCount.map((row) => row.muridId)).size;
+		const kokurCompleted = new Set(kokurCount.map((row) => row.muridId)).size;
 
 		statistikDashboard.progress = {
 			akademik: {
@@ -410,21 +469,32 @@ export async function load(event) {
 		// padahal tabel per kelas berisi mapel.
 		const kelasIds = daftarKelas.map((kelas) => kelas.id);
 		if (kelasIds.length > 0) {
-			const semuaMapelRows = await queryInChunks(kelasIds, (part) =>
-				db.query.tableMataPelajaran.findMany({
-					columns: { id: true, nama: true, jenis: true },
-					where: and(
-						inArray(tableMataPelajaran.kelasId, part),
-						eq(tableMataPelajaran.kategori, 'intrakurikuler')
+			// Statistik mapel dihitung di SQL. Sebelumnya seluruh 460 baris mapel
+			// ditarik hanya untuk menghitung jumlah, memakai GROUP BY nama.
+			// Baris yang perlu dihitung saja yang kembali (puluhan, bukan ratusan).
+			const mapelRingkas = await queryInChunks(kelasIds, (part) =>
+				db
+					.select({
+						nama: tableMataPelajaran.nama,
+						jenis: tableMataPelajaran.jenis,
+						jumlah: sql<number>`count(*)`
+					})
+					.from(tableMataPelajaran)
+					.where(
+						and(
+							inArray(tableMataPelajaran.kelasId, part),
+							eq(tableMataPelajaran.kategori, 'intrakurikuler')
+						)
 					)
-				})
+					.groupBy(tableMataPelajaran.nama, tableMataPelajaran.jenis)
 			);
 			const namaUnik = new Map<string, MataPelajaranJenis>();
-			for (const mapel of semuaMapelRows) {
+			let totalBarisMapel = 0;
+			for (const mapel of mapelRingkas) {
+				const jumlah = Number(mapel.jumlah);
+				totalBarisMapel += jumlah;
 				const trimmedName = mapel.nama?.trim() ?? '';
-				const key = isAgamaSubject(mapel.nama)
-					? AGAMA_BASE_SUBJECT
-					: trimmedName || `Mata Pelajaran ${mapel.id}`;
+				const key = trimmedName || 'Mata Pelajaran tanpa nama';
 				const jenis = (mapel.jenis ?? 'wajib') as MataPelajaranJenis;
 				const ada = namaUnik.get(key);
 				if (!ada) namaUnik.set(key, jenis);
@@ -432,17 +502,22 @@ export async function load(event) {
 			}
 			const jenisUnik = [...namaUnik.values()];
 			statistikDashboard.mapel.total = namaUnik.size;
-			statistikDashboard.mapel.baris = semuaMapelRows.length;
+			statistikDashboard.mapel.baris = totalBarisMapel;
 			statistikDashboard.mapel.wajib = jenisUnik.filter((jenis) => jenis === 'wajib').length;
 			statistikDashboard.mapel.mulok = jenisUnik.filter((jenis) => jenis === 'mulok').length;
 			statistikDashboard.mapel.lainnya = jenisUnik.filter((jenis) => jenis === 'pilihan').length;
 		}
 
 		const [ekstraRows, kokurRows] = await Promise.all([
-			db.query.tableEkstrakurikuler.findMany({
-				columns: { id: true },
-				where: eq(tableEkstrakurikuler.semuaKelas, 1)
-			}),
+			activeSemesterId
+				? db
+						.select({ id: tableEkstrakurikuler.id })
+						.from(tableEkstrakurikuler)
+						.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+						.where(
+							and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+						)
+				: Promise.resolve([]),
 			kelasIds.length
 				? queryInChunks(kelasIds, (part) =>
 						db.query.tableKokurikuler.findMany({
@@ -455,6 +530,21 @@ export async function load(event) {
 		statistikDashboard.ekstrakurikuler.total = ekstraRows.length;
 		statistikDashboard.mapel.kokurikuler = kokurRows.length;
 	}
+
+	const activeSemesterKelasIds =
+		sekolahId && activeSemesterId
+			? activeModul === 'admin'
+				? daftarKelas.map((k) => k.id)
+				: (
+						await db.query.tableKelas.findMany({
+							columns: { id: true },
+							where: and(
+								eq(tableKelas.sekolahId, sekolahId),
+								eq(tableKelas.semesterId, activeSemesterId)
+							)
+						})
+					).map((k) => k.id)
+			: [];
 
 	const [bellRow, presensiRow, kegiatanCustom, jadwalPelajaran] = await Promise.all([
 		sekolahId
@@ -471,7 +561,12 @@ export async function load(event) {
 						liburNasional: true,
 						liburSemester: true
 					},
-					where: eq(tablePresensiSettings.sekolahId, sekolahId),
+					where: activeTahunAjaranId
+						? and(
+								eq(tablePresensiSettings.sekolahId, sekolahId),
+								eq(tablePresensiSettings.tahunAjaranId, activeTahunAjaranId)
+							)
+						: eq(tablePresensiSettings.sekolahId, sekolahId),
 					orderBy: [desc(tablePresensiSettings.id)]
 				})
 			: Promise.resolve(null),
@@ -481,26 +576,33 @@ export async function load(event) {
 					columns: { kode: true, nama: true, durasi: true }
 				})
 			: Promise.resolve([]),
-		sekolahId
-			? db.query.tableJadwalPelajaran.findMany({
-					where: eq(tableJadwalPelajaran.sekolahId, sekolahId),
-					columns: { hari: true, jamKe: true, kelasId: true, kodeKegiatan: true }
-				})
+		sekolahId && activeSemesterKelasIds.length > 0
+			? queryInChunks(activeSemesterKelasIds, (ids) =>
+					db.query.tableJadwalPelajaran.findMany({
+						where: and(
+							eq(tableJadwalPelajaran.sekolahId, sekolahId),
+							inArray(tableJadwalPelajaran.kelasId, ids)
+						),
+						columns: { hari: true, jamKe: true, kelasId: true, kodeKegiatan: true }
+					})
+				)
 			: Promise.resolve([])
 	]);
 
 	let daftarKodeMapel: string[] = [];
-	if (sekolahId) {
-		const kelasIds = daftarKelas.map((k) => k.id);
-		if (kelasIds.length > 0) {
-			const mapelRows = await queryInChunks(kelasIds, (part) =>
-				db.query.tableMataPelajaran.findMany({
-					where: inArray(tableMataPelajaran.kelasId, part),
-					columns: { kode: true }
-				})
-			);
-			daftarKodeMapel = [...new Set(mapelRows.map((r) => r.kode).filter(Boolean))] as string[];
-		}
+	if (sekolahId && daftarKelas.length > 0) {
+		// Hanya kode unik yang dibutuhkan, jadi GROUP BY di SQL — bukan menarik
+		// seluruh baris mapel lalu membuang duplikatnya di memori.
+		const kodeRows = await queryInChunks(
+			daftarKelas.map((k) => k.id),
+			(part) =>
+				db
+					.select({ kode: tableMataPelajaran.kode })
+					.from(tableMataPelajaran)
+					.where(inArray(tableMataPelajaran.kelasId, part))
+					.groupBy(tableMataPelajaran.kode)
+		);
+		daftarKodeMapel = [...new Set(kodeRows.map((r) => r.kode).filter(Boolean))] as string[];
 	}
 
 	const hariSekolah = presensiRow?.hariSekolah ?? 6;
@@ -540,7 +642,48 @@ export async function load(event) {
 		daftarKelas: Awaited<ReturnType<typeof getRingkasanKelas>>['daftarKelas'];
 	} | null = null;
 
+	let adminDashboard: {
+		jumlahJurusan: number;
+		penugasanMapelTotal: number;
+		mapelTanpaPengampu: number;
+		kelasTanpaWali: number;
+		akun: {
+			total: number;
+			belumGantiSandi: number;
+			perPeran: {
+				operator: number;
+				waliKelas: number;
+				guru: number;
+				pembinaEskul: number;
+			};
+		};
+		kunciNilai: {
+			terkunci: number;
+			totalMapel: number;
+		};
+		kesiapan: {
+			catatanWali: { percentage: number; completed: number; total: number };
+			keputusan: { percentage: number; completed: number; total: number } | null;
+			p5: { projek: number; muridDinilai: number };
+			pkl: { kelompok: number; muridDinilai: number };
+		};
+		cloudBackup: {
+			config: ReturnType<typeof getBackupConfigOverview>;
+			status: Awaited<ReturnType<typeof loadStoredBackupStatus>>;
+		};
+		auditTerbaru: Awaited<ReturnType<typeof loadAuditLog>>;
+	} | null = null;
+
 	if (canSeeRingkasanKelas && sekolahId) {
+		await Promise.all(
+			[
+				ensureKunciNilaiSchema(),
+				ensureAuditLogSchema(),
+				ensureCatatanWaliSchema(),
+				ensureEkspansiModulSchema()
+			].map((p) => p.catch(() => {}))
+		);
+
 		const hasil = await getRingkasanKelas(sekolahId, activeSemesterId);
 		ringkasanKelas = { ringkasan: hasil.ringkasan, daftarKelas: hasil.daftarKelas };
 		// Satu sumber hitungan: progress nilai akademik memakai angka yang sama
@@ -559,13 +702,287 @@ export async function load(event) {
 			total: nilaiDiharapkan,
 			percentage: calculatePercentage(nilaiTerisi, nilaiDiharapkan)
 		};
+
+		const totalMuridAktif = ringkasanKelas.ringkasan.totalMurid;
+		const muridAktifScope = activeSemesterId
+			? and(
+					eq(tableMurid.sekolahId, sekolahId),
+					eq(tableMurid.semesterId, activeSemesterId),
+					muridAktifDiKelas()
+				)
+			: and(eq(tableMurid.sekolahId, sekolahId), muridAktifDiKelas());
+		const kelasScope = activeSemesterId
+			? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+			: eq(tableKelas.sekolahId, sekolahId);
+		const adminViewerIsFull = isFullAdmin(event.locals.user);
+
+		const [
+			catatanWaliCountRows,
+			kokurCompletedRows,
+			ekskulCompletedRows,
+			keputusanCountRows,
+			mapelPengampuRows,
+			allMapelCountRows,
+			lockedMapelCountRows,
+			authUserRows,
+			p5ProjekCountRows,
+			p5MuridCountRows,
+			pklKelompokCountRows,
+			pklMuridCountRows,
+			cloudBackupStatus,
+			auditTerbaru
+		] = await Promise.all([
+			db
+				.select({ total: sql<number>`count(distinct ${tableCatatanWaliKelas.muridId})` })
+				.from(tableCatatanWaliKelas)
+				.innerJoin(tableMurid, eq(tableCatatanWaliKelas.muridId, tableMurid.id))
+				.where(
+					and(
+						muridAktifScope,
+						sql`length(trim(coalesce(${tableCatatanWaliKelas.catatan}, ''))) > 0`
+					)
+				)
+				.catch(() => [{ total: 0 }]),
+			db
+				.select({ total: sql<number>`count(distinct ${tableAsesmenKokurikuler.muridId})` })
+				.from(tableAsesmenKokurikuler)
+				.innerJoin(tableMurid, eq(tableAsesmenKokurikuler.muridId, tableMurid.id))
+				.where(muridAktifScope)
+				.catch(() => [{ total: 0 }]),
+			db
+				.select({ total: sql<number>`count(distinct ${tableAsesmenEkstrakurikuler.muridId})` })
+				.from(tableAsesmenEkstrakurikuler)
+				.innerJoin(tableMurid, eq(tableAsesmenEkstrakurikuler.muridId, tableMurid.id))
+				.where(muridAktifScope)
+				.catch(() => [{ total: 0 }]),
+			semTipe === 'genap'
+				? db
+						.select({ total: sql<number>`count(distinct ${tableKeputusanMurid.muridId})` })
+						.from(tableKeputusanMurid)
+						.innerJoin(tableMurid, eq(tableKeputusanMurid.muridId, tableMurid.id))
+						.where(muridAktifScope)
+						.catch(() => [{ total: 0 }])
+				: Promise.resolve([]),
+			db
+				.select({
+					id: tableMataPelajaran.id,
+					nama: tableMataPelajaran.nama,
+					pengampuId: tableMataPelajaran.pengampuId
+				})
+				.from(tableMataPelajaran)
+				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+				.where(and(kelasScope, eq(tableMataPelajaran.kategori, 'intrakurikuler')))
+				.catch(() => []),
+			db
+				.select({ total: sql<number>`count(*)` })
+				.from(tableMataPelajaran)
+				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+				.where(kelasScope)
+				.catch(() => [{ total: 0 }]),
+			db
+				.select({ total: sql<number>`count(distinct ${tableKunciNilai.mataPelajaranId})` })
+				.from(tableKunciNilai)
+				.innerJoin(tableMataPelajaran, eq(tableKunciNilai.mataPelajaranId, tableMataPelajaran.id))
+				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+				.where(kelasScope)
+				.catch(() => [{ total: 0 }]),
+			db
+				.select({
+					id: tableAuthUser.id,
+					type: tableAuthUser.type,
+					mustChangePassword: tableAuthUser.mustChangePassword
+				})
+				.from(tableAuthUser)
+				.where(
+					adminViewerIsFull
+						? or(eq(tableAuthUser.sekolahId, sekolahId), isNull(tableAuthUser.sekolahId))
+						: and(eq(tableAuthUser.sekolahId, sekolahId), ne(tableAuthUser.type, 'admin'))
+				)
+				.catch(() => []),
+			db
+				.select({ total: sql<number>`count(*)` })
+				.from(tableP5Projek)
+				.innerJoin(tableKelas, eq(tableP5Projek.kelasId, tableKelas.id))
+				.where(kelasScope)
+				.catch(() => [{ total: 0 }]),
+			db
+				.select({ total: sql<number>`count(distinct ${tableP5Nilai.muridId})` })
+				.from(tableP5Nilai)
+				.innerJoin(tableMurid, eq(tableP5Nilai.muridId, tableMurid.id))
+				.where(muridAktifScope)
+				.catch(() => [{ total: 0 }]),
+			db
+				.select({ total: sql<number>`count(*)` })
+				.from(tablePklKelompok)
+				.innerJoin(tableKelas, eq(tablePklKelompok.kelasId, tableKelas.id))
+				.where(kelasScope)
+				.catch(() => [{ total: 0 }]),
+			db
+				.select({ total: sql<number>`count(distinct ${tablePklNilai.muridId})` })
+				.from(tablePklNilai)
+				.innerJoin(tableMurid, eq(tablePklNilai.muridId, tableMurid.id))
+				.where(muridAktifScope)
+				.catch(() => [{ total: 0 }]),
+			loadStoredBackupStatus(),
+			loadAuditLog(sekolahId, { limit: 5 }).catch(() => [])
+		]);
+
+		const presensiCompleted = ringkasanKelas.daftarKelas.reduce(
+			(total, kelas) => total + kelas.muridDenganPresensi,
+			0
+		);
+		const kokurCompleted = Number(kokurCompletedRows[0]?.total ?? 0);
+		const ekskulCompleted = Number(ekskulCompletedRows[0]?.total ?? 0);
+		const catatanWaliCompleted = Number(catatanWaliCountRows[0]?.total ?? 0);
+		const keputusanCompleted = Number(keputusanCountRows[0]?.total ?? 0);
+
+		statistikDashboard.progress.absensi = {
+			completed: presensiCompleted,
+			total: totalMuridAktif,
+			percentage: calculatePercentage(presensiCompleted, totalMuridAktif)
+		};
+		statistikDashboard.progress.kokurikuler = {
+			completed: kokurCompleted,
+			total: totalMuridAktif,
+			percentage: calculatePercentage(kokurCompleted, totalMuridAktif)
+		};
+		statistikDashboard.progress.ekstrakurikuler = {
+			completed: ekskulCompleted,
+			total: totalMuridAktif,
+			percentage: calculatePercentage(ekskulCompleted, totalMuridAktif)
+		};
+
+		const penugasanMapelRows = mapelPengampuRows.filter(
+			(row) => !MAPEL_VARIAN_SET.has(row.nama.trim())
+		);
+		const mapelTanpaPengampu = penugasanMapelRows.filter((row) => row.pengampuId == null).length;
+
+		const operatorCount = authUserRows.filter(
+			(u) => u.type === 'admin' || u.type === 'kepala_sekolah'
+		).length;
+		const waliKelasCount = authUserRows.filter((u) => u.type === 'wali_kelas').length;
+		const guruCount = authUserRows.filter((u) => u.type === 'user').length;
+		const pembinaEskulCount = authUserRows.filter((u) => u.type === 'pembina_eskul').length;
+
+		adminDashboard = {
+			jumlahJurusan: new Set(
+				ringkasanKelas.daftarKelas.map((kelas) => kelas.jurusanKode).filter(Boolean)
+			).size,
+			penugasanMapelTotal: penugasanMapelRows.length,
+			mapelTanpaPengampu,
+			kelasTanpaWali: ringkasanKelas.daftarKelas.filter((kelas) => !kelas.waliKelas).length,
+			akun: {
+				total: authUserRows.length,
+				belumGantiSandi: authUserRows.filter((u) => u.mustChangePassword).length,
+				perPeran: {
+					operator: operatorCount,
+					waliKelas: waliKelasCount,
+					guru: guruCount,
+					pembinaEskul: pembinaEskulCount
+				}
+			},
+			kunciNilai: {
+				terkunci: Number(lockedMapelCountRows[0]?.total ?? 0),
+				totalMapel: Number(allMapelCountRows[0]?.total ?? 0)
+			},
+			kesiapan: {
+				catatanWali: {
+					completed: catatanWaliCompleted,
+					total: totalMuridAktif,
+					percentage: calculatePercentage(catatanWaliCompleted, totalMuridAktif)
+				},
+				keputusan:
+					semTipe === 'genap'
+						? {
+								completed: keputusanCompleted,
+								total: totalMuridAktif,
+								percentage: calculatePercentage(keputusanCompleted, totalMuridAktif)
+							}
+						: null,
+				p5: {
+					projek: Number(p5ProjekCountRows[0]?.total ?? 0),
+					muridDinilai: Number(p5MuridCountRows[0]?.total ?? 0)
+				},
+				pkl: {
+					kelompok: Number(pklKelompokCountRows[0]?.total ?? 0),
+					muridDinilai: Number(pklMuridCountRows[0]?.total ?? 0)
+				}
+			},
+			cloudBackup: {
+				config: getBackupConfigOverview(),
+				status: cloudBackupStatus
+			},
+			auditTerbaru
+		};
 	}
+
+	const [aiSettings, pegawaiAktifRows, mapelDiampuRows] = await Promise.all([
+		getAiSettings().catch(() => null),
+		activeModul === 'admin' && sekolahId
+			? db
+					.select({ total: sql<number>`count(*)` })
+					.from(tablePegawai)
+					.where(and(eq(tablePegawai.sekolahId, sekolahId), eq(tablePegawai.statusAktif, 'aktif')))
+			: Promise.resolve([]),
+		(activeModul === 'guru' || activeModul === 'wali_kelas') && sekolahId && event.locals.user
+			? (async () => {
+					const u = event.locals.user as {
+						id?: number;
+						pegawaiId?: number | null;
+						mataPelajaranId?: number | null;
+					};
+					const assignedMapelIds = new Set<number>();
+					if (u.mataPelajaranId) assignedMapelIds.add(u.mataPelajaranId);
+					if (u.id) {
+						const links = await db.query.tableAuthUserMataPelajaran.findMany({
+							columns: { mataPelajaranId: true },
+							where: eq(tableAuthUserMataPelajaran.authUserId, u.id)
+						});
+						for (const l of links) assignedMapelIds.add(l.mataPelajaranId);
+					}
+					const conds = [];
+					if (u.pegawaiId) conds.push(eq(tableMataPelajaran.pengampuId, u.pegawaiId));
+					if (assignedMapelIds.size > 0) {
+						conds.push(inArray(tableMataPelajaran.id, [...assignedMapelIds]));
+					}
+					if (conds.length === 0) return [];
+					return db
+						.select({
+							id: tableMataPelajaran.id,
+							nama: tableMataPelajaran.nama,
+							kode: tableMataPelajaran.kode,
+							jenis: tableMataPelajaran.jenis,
+							kelasId: tableKelas.id,
+							kelasNama: tableKelas.nama,
+							fase: tableKelas.fase
+						})
+						.from(tableMataPelajaran)
+						.innerJoin(tableKelas, eq(tableKelas.id, tableMataPelajaran.kelasId))
+						.where(
+							and(
+								eq(tableKelas.sekolahId, sekolahId),
+								...(activeSemesterId ? [eq(tableKelas.semesterId, activeSemesterId)] : []),
+								eq(tableMataPelajaran.kategori, 'intrakurikuler'),
+								or(...conds)
+							)
+						)
+						.orderBy(asc(tableKelas.nama), asc(tableMataPelajaran.nama))
+						.limit(12);
+				})()
+			: Promise.resolve([])
+	]);
+
+	dashboardExtras.aiConfigured = Boolean(aiSettings?.apiKey);
+	dashboardExtras.totalPegawaiAktif = Number(pegawaiAktifRows[0]?.total ?? 0);
+	dashboardExtras.mapelDiampu = mapelDiampuRows;
 
 	return {
 		...parentData,
 		favorites,
 		statistikDashboard,
+		dashboardExtras,
 		ringkasanKelas,
+		adminDashboard,
 		bellActive: bellRow?.isActive === 1,
 		hariSekolah,
 		hariSekolahCustom,

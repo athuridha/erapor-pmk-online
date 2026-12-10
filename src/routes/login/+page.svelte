@@ -8,72 +8,15 @@
 	let errorMessage = $state<string | null>(null);
 	let { data } = $props();
 
-	// Brute-force lockout countdown (epoch ms when the account/IP unlocks).
-	const LOCKOUT_STORAGE_KEY = 'erapor-pmk-login-lockout-until';
-	let lockoutEndsAt = $state<number | null>(null);
-	let now = $state(Date.now());
-
-	const remainingSeconds = $derived(
-		lockoutEndsAt === null ? 0 : Math.max(0, Math.ceil((lockoutEndsAt - now) / 1000))
-	);
-	const countdownLabel = $derived(
-		`${Math.floor(remainingSeconds / 60)
-			.toString()
-			.padStart(2, '0')}:${(remainingSeconds % 60).toString().padStart(2, '0')}`
-	);
-	const isLocked = $derived(remainingSeconds > 0);
 	const currentYear = new Date().getFullYear();
 
-	$effect(() => {
-		if (!isLocked) return;
-		const id = setInterval(() => {
-			now = Date.now();
-		}, 1000);
-		return () => clearInterval(id);
-	});
-
-	function readStoredLockout(): number | null {
-		if (!browser) return null;
-		try {
-			const raw = window.localStorage.getItem(LOCKOUT_STORAGE_KEY);
-			if (!raw) return null;
-			const end = Number(raw);
-			return Number.isFinite(end) && end > 0 ? end : null;
-		} catch {
-			return null;
-		}
-	}
-
-	function persistLockout(endAt: number | null) {
-		if (!browser) return;
-		try {
-			if (endAt === null) {
-				window.localStorage.removeItem(LOCKOUT_STORAGE_KEY);
-			} else {
-				window.localStorage.setItem(LOCKOUT_STORAGE_KEY, String(endAt));
-			}
-		} catch {
-			// ignore storage errors (private browsing, quota, ...)
-		}
-	}
-
-	// Restore the countdown on mount: prefer the freshest of the server-reported
-	// per-IP lockout and the locally persisted value so reloads keep the alert.
+	// Clear any legacy lockout timestamp stored by older sessions.
 	$effect(() => {
 		if (!browser) return;
-		const candidates: number[] = [];
-		const stored = readStoredLockout();
-		if (stored !== null) candidates.push(stored);
-		if (data.initialRetryAfterSeconds > 0) {
-			candidates.push(Date.now() + data.initialRetryAfterSeconds * 1000);
-		}
-		if (candidates.length > 0) {
-			const endAt = Math.max(...candidates);
-			if (endAt > Date.now()) {
-				lockoutEndsAt = endAt;
-			} else {
-				persistLockout(null);
-			}
+		try {
+			window.localStorage.removeItem('erapor-pmk-login-lockout-until');
+		} catch {
+			// ignore storage errors
 		}
 	});
 
@@ -83,12 +26,6 @@
 				? failData.message
 				: 'Gagal masuk. Periksa kembali data akun Anda.';
 		errorMessage = msg;
-		const retry = failData?.retryAfterSeconds;
-		if (typeof retry === 'number' && retry > 0) {
-			const endAt = Date.now() + retry * 1000;
-			lockoutEndsAt = endAt;
-			persistLockout(endAt);
-		}
 	}
 </script>
 
@@ -149,20 +86,7 @@
 				Kelola penilaian, presensi, dan laporan hasil belajar sekolah dalam satu sistem.
 			</p>
 
-			{#if isLocked}
-				<div
-					class="mt-6 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-200"
-					role="alert"
-				>
-					<span aria-hidden="true" class="mt-0.5 shrink-0">
-						<Icon name="lock" class="h-4 w-4" />
-					</span>
-					<div class="min-w-0">
-						<p>Terlalu banyak percobaan gagal. Coba lagi dalam</p>
-						<p class="mt-0.5 font-mono font-semibold tabular-nums">{countdownLabel}</p>
-					</div>
-				</div>
-			{:else if errorMessage}
+			{#if errorMessage}
 				<div
 					class="mt-6 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-200"
 					role="alert"
@@ -254,7 +178,7 @@
 							<button
 								class="login-submit mt-1 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#2563eb] px-5 text-base font-semibold text-white disabled:cursor-not-allowed disabled:opacity-55"
 								type="submit"
-								disabled={submitting || isLocked}
+								disabled={submitting}
 							>
 								{#if submitting}
 									<span

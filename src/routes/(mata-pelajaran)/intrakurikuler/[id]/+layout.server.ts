@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableMataPelajaran } from '$lib/server/db/schema.js';
 import { canAccessKelas } from '$lib/server/kelas-akses';
@@ -15,12 +16,19 @@ export async function load({ params, locals }) {
 
 	await ensureJurusanSchema();
 
-	const mapel = await db.query.tableMataPelajaran.findFirst({
-		where: eq(tableMataPelajaran.id, mapelId),
-		with: { kelas: { with: { jurusan: { columns: { id: true, kode: true, nama: true } } } } }
-	});
-	if (!mapel || mapel.kelas.sekolahId !== sekolahId) {
-		error(404, `Data mata pelajar tidak ditemukan`);
+	const [academic, mapel] = await Promise.all([
+		resolveSekolahAcademicContext(sekolahId),
+		db.query.tableMataPelajaran.findFirst({
+			where: eq(tableMataPelajaran.id, mapelId),
+			with: { kelas: { with: { jurusan: { columns: { id: true, kode: true, nama: true } } } } }
+		})
+	]);
+	if (
+		!mapel ||
+		mapel.kelas.sekolahId !== sekolahId ||
+		(academic.activeSemesterId && mapel.kelas.semesterId !== academic.activeSemesterId)
+	) {
+		error(404, `Data mata pelajaran tidak ditemukan pada semester aktif`);
 	}
 	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, mapel.kelasId))) {
 		error(403, 'Anda tidak berwenang mengakses mata pelajaran di kelas ini');

@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	tableAsesmenSumatif,
@@ -21,6 +22,7 @@ import {
 import { isValidDate } from '$lib/server/absen/utils';
 import { isAdminUser, isAuthorizedUser } from '../../../../pengguna/permissions';
 import { pindahkanMuridKelas } from '$lib/server/murid-pindah-kelas';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import type { PageServerLoad } from './$types';
 
@@ -41,6 +43,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		await ensureJurusanSchema();
 	}
 
+	const academic = sekolahId ? await resolveSekolahAcademicContext(sekolahId) : null;
 	const kelas = sekolahId
 		? await db.query.tableKelas.findFirst({
 				where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId)),
@@ -54,6 +57,9 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		: null;
 	if (!kelas) {
 		error(404, 'Kelas tidak ditemukan pada sekolah ini.');
+	}
+	if (academic?.activeSemesterId && kelas.semesterId !== academic.activeSemesterId) {
+		error(404, 'Kelas tidak ditemukan pada semester aktif.');
 	}
 
 	const kelasTujuan = await db.query.tableKelas.findMany({
@@ -314,9 +320,48 @@ export const actions = {
 			.map((value) => Number(value))
 			.filter((id) => Number.isInteger(id) && id > 0);
 		const kelasId = Number(form.get('kelasId'));
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		let targetSemesterId: number | null = academic.activeSemesterId;
+		if (Number.isInteger(kelasId) && kelasId > 0) {
+			const targetKelas = await db.query.tableKelas.findFirst({
+				columns: { id: true, semesterId: true },
+				where: and(
+					eq(tableKelas.id, kelasId),
+					eq(tableKelas.sekolahId, sekolahId),
+					academic.activeSemesterId
+						? eq(tableKelas.semesterId, academic.activeSemesterId)
+						: undefined
+				)
+			});
+			if (!targetKelas) {
+				return fail(400, { fail: 'Kelas tujuan tidak berada pada semester aktif.' });
+			}
+			targetSemesterId = targetKelas.semesterId;
+		}
+
+		const sourceMurids = muridIds.length
+			? await db.query.tableMurid.findMany({
+					columns: { kelasId: true, semesterId: true, belumAdaKelas: true },
+					where: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, muridIds))
+				})
+			: [];
 
 		const hasil = await pindahkanMuridKelas({ sekolahId, muridIds, kelasId });
 		if (hasil.fail) return fail(400, { fail: hasil.fail });
+
+		const stalePairs = new Set<string>();
+		for (const m of sourceMurids) {
+			if (!m.belumAdaKelas && m.kelasId && m.semesterId) {
+				stalePairs.add(`${m.kelasId}:${m.semesterId}`);
+			}
+		}
+		if (targetSemesterId && Number.isInteger(kelasId) && kelasId > 0) {
+			stalePairs.add(`${kelasId}:${targetSemesterId}`);
+		}
+		for (const key of stalePairs) {
+			const [kId, sId] = key.split(':').map(Number);
+			await markRekapKelasStale(kId, sId);
+		}
 		return { message: hasil.message ?? 'Murid dipindahkan.' };
 	}
 };

@@ -8,6 +8,7 @@
 	import { modalRoute, searchQueryMarker } from '$lib/utils';
 	import { onDestroy } from 'svelte';
 	import MuridModals from '$lib/components/murid/modals.svelte';
+	import ImportMuridModal from '$lib/components/murid/import-murid-modal.svelte';
 	import MasukkanMuridModal from '$lib/components/murid/masukkan-murid-modal.svelte';
 	import PindahMuridModal from '$lib/components/murid/pindah-murid-modal.svelte';
 	import { buildPageNumbers, OPSI_BARIS_PER_HALAMAN } from '$lib/utils/pagination';
@@ -77,6 +78,7 @@
 	let selectAllCheckbox = $state<HTMLInputElement | null>(null);
 	let formSubmitting = $state(false);
 	let isBulkPhotoUploadOpen = $state(false);
+	let isImportOpen = $state(false);
 	let isMasukkanOpen = $state(false);
 	let isMoveOpen = $state(false);
 	let isNaikKelasOpen = $state(false);
@@ -551,6 +553,17 @@
 			</div>
 		{:else}
 			<div class="flex flex-wrap items-center gap-2 max-sm:w-full">
+				{#if canEdit}
+					<button
+						type="button"
+						onclick={() => (isImportOpen = true)}
+						class="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none max-sm:flex-1 sm:h-9 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+						title="Impor daftar siswa dari berkas Excel atau CSV"
+					>
+						<span aria-hidden="true"><Icon name="import" class="h-3.5 w-3.5" /></span>
+						Impor Siswa
+					</button>
+				{/if}
 				{#if canKelolaKelas}
 					<button
 						type="button"
@@ -558,7 +571,7 @@
 						class="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 max-sm:flex-1 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
 						title="Masukkan siswa dari kelas lain atau siswa yang belum masuk kelas aktif"
 					>
-						<Icon name="import" class="h-3.5 w-3.5" />
+						<Icon name="users" class="h-3.5 w-3.5" />
 						Masukkan Siswa
 					</button>
 				{/if}
@@ -881,6 +894,15 @@
 										</a>
 
 										{#if canKelolaBaris}
+											<a
+												class="inline-flex h-8 w-8 items-center justify-center border-y border-r border-slate-200 bg-white text-blue-700 transition-colors hover:bg-blue-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-blue-300 dark:hover:bg-blue-950/50"
+												href="/master-data/murid/form/{murid.id}"
+												use:modalRoute={'edit-murid'}
+												title="Edit data {murid.nama}"
+												aria-label="Edit data {murid.nama}"
+											>
+												<Icon name="edit" class="h-3.5 w-3.5" />
+											</a>
 											{#if murid.status === 'keluar'}
 												<!-- Tombol Aktifkan Kembali -->
 												<FormEnhance
@@ -1003,6 +1025,17 @@
 </div>
 
 <MuridModals {formSubmitting} {submitBulkDelete} bind:isBulkPhotoUploadOpen />
+
+<ImportMuridModal
+	bind:isOpen={isImportOpen}
+	kelasPilihan={kelasKelolaMasuk}
+	defaultKelasId={data.page.kelasId && data.page.kelasId !== 'belum'
+		? Number(data.page.kelasId)
+		: null}
+	activeSemesterLabel={activeSemester
+		? `${activeSemester.nama} (${activeSemester.tahunAjaranNama})`
+		: null}
+/>
 
 <MasukkanMuridModal
 	bind:isOpen={isMasukkanOpen}

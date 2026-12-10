@@ -13,111 +13,21 @@ import {
 	type SQLWrapper
 } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
 import { tableAuthUser, tableKelas, tableMataPelajaran, tablePegawai } from '$lib/server/db/schema';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { hapusMasterData } from '$lib/admin/master-data.server';
-import { deleteSessionsForUser, hashPassword } from '$lib/server/auth';
+import { deleteSessionsForUser, hashPassword, invalidateSessionCache } from '$lib/server/auth';
 import { validatePasswordStrength } from '$lib/server/password-policy';
 import {
 	defaultPermissionsByType,
 	isAdminUser,
 	isFullAdmin
 } from '../../../../pengguna/permissions';
-import { readBufferToAoA } from '$lib/utils/excel.js';
+import { bacaDaftarGuruDariBuffer } from '$lib/server/guru-import';
 
 const MAKS_UPLOAD_DAFTAR = 2_000_000; // 2 MB
-
-/** Header kolom yang dikenali untuk import daftar guru. */
-const HEADER_USERNAME = [
-	'pengguna/password',
-	'pengguna / password',
-	'pengguna',
-	'username',
-	'user',
-	'login',
-	'akun',
-	'nip',
-	'nis'
-];
-const HEADER_NAMA = ['nama', 'nama lengkap', 'nama guru', 'nama pengguna', 'name'];
-
-function parseCsv(teks: string): string[][] {
-	const barisPertama = teks.split(/\r?\n/).find((baris) => baris.trim().length > 0) ?? '';
-	const pemisah = barisPertama.includes(';') && !barisPertama.includes(',') ? ';' : ',';
-
-	const rows: string[][] = [];
-	let row: string[] = [];
-	let sel = '';
-	let dalamKutip = false;
-
-	for (let i = 0; i < teks.length; i += 1) {
-		const ch = teks[i];
-		if (dalamKutip) {
-			if (ch === '"') {
-				if (teks[i + 1] === '"') {
-					sel += '"';
-					i += 1;
-				} else {
-					dalamKutip = false;
-				}
-			} else {
-				sel += ch;
-			}
-			continue;
-		}
-		if (ch === '"') {
-			dalamKutip = true;
-			continue;
-		}
-		if (ch === pemisah) {
-			row.push(sel.trim());
-			sel = '';
-			continue;
-		}
-		if (ch === '\n') {
-			row.push(sel.trim());
-			rows.push(row);
-			row = [];
-			sel = '';
-			continue;
-		}
-		if (ch === '\r') continue;
-		sel += ch;
-	}
-	if (sel.length || row.length) {
-		row.push(sel.trim());
-		rows.push(row);
-	}
-	return rows.filter((item) => item.some((value) => value !== ''));
-}
-
-/** Baca baris tabel dari file .xlsx atau .csv. */
-async function bacaBarisFile(file: File): Promise<string[][]> {
-	const nama = file.name.toLowerCase();
-	if (nama.endsWith('.csv') || file.type === 'text/csv') {
-		return parseCsv(await file.text());
-	}
-	return (await readBufferToAoA(await file.arrayBuffer())) as string[][];
-}
-
-/** Cari indeks kolom username & nama dari baris header. */
-function cariKolom(header: string[]): { kolomUsername: number; kolomNama: number } {
-	const normal = (value: string) =>
-		(value ?? '').toString().toLowerCase().replace(/[_.]+/g, ' ').trim();
-	let kolomUsername = -1;
-	let kolomNama = -1;
-	header.forEach((value, index) => {
-		const v = normal(value);
-		if (kolomUsername === -1 && HEADER_USERNAME.some((h) => v === h || v.startsWith(h))) {
-			kolomUsername = index;
-		}
-		if (kolomNama === -1 && HEADER_NAMA.some((h) => v === h || v.startsWith(h))) {
-			kolomNama = index;
-		}
-	});
-	return { kolomUsername, kolomNama };
-}
 
 const KELOMPOK = {
 	semua: {
@@ -190,6 +100,8 @@ export const load = async ({ params, locals, url }) => {
 	}
 
 	await ensureEkstrakurikulerSchema();
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academic.activeSemesterId;
 
 	const q = url.searchParams.get('q')?.trim() || null;
 	const like = `%${q ?? ''}%`;
@@ -226,7 +138,9 @@ export const load = async ({ params, locals, url }) => {
 		kondisi.push(
 			or(
 				eq(tableAuthUser.type, 'pembina_eskul'),
-				sql`exists (select 1 from ekstrakurikuler e where e.pembina_user_id = auth_user.id)`
+				activeSemesterId
+					? sql`exists (select 1 from ekstrakurikuler e inner join kelas ke on ke.id = e.kelas_id where e.pembina_user_id = auth_user.id and ke.sekolah_id = ${sekolahId} and ke.semester_id = ${activeSemesterId})`
+					: sql`exists (select 1 from ekstrakurikuler e inner join kelas ke on ke.id = e.kelas_id where e.pembina_user_id = auth_user.id and ke.sekolah_id = ${sekolahId})`
 			)
 		);
 	}
@@ -257,27 +171,45 @@ export const load = async ({ params, locals, url }) => {
 			operatorLevel: tableAuthUser.operatorLevel,
 			roles: tableAuthUser.roles,
 			pegawaiId: tableAuthUser.pegawaiId,
-			guruAktif: sql<number>`exists(select 1 from mata_pelajaran mp3 where mp3.pengampu_id = auth_user.pegawai_id)`,
-			waliAktif: sql<number>`exists(select 1 from kelas k3 where k3.wali_kelas_id = auth_user.pegawai_id)`,
-			kepsekAktif: sql<number>`exists(select 1 from sekolah s3 where s3.kepala_sekolah_id = auth_user.pegawai_id)`,
+			guruAktif: activeSemesterId
+				? sql<number>`exists(select 1 from mata_pelajaran mp3 inner join kelas k3 on k3.id = mp3.kelas_id where mp3.pengampu_id = auth_user.pegawai_id and k3.sekolah_id = ${sekolahId} and k3.semester_id = ${activeSemesterId})`
+				: sql<number>`exists(select 1 from mata_pelajaran mp3 inner join kelas k3 on k3.id = mp3.kelas_id where mp3.pengampu_id = auth_user.pegawai_id and k3.sekolah_id = ${sekolahId})`,
+			waliAktif: activeSemesterId
+				? sql<number>`exists(select 1 from kelas k3 where k3.wali_kelas_id = auth_user.pegawai_id and k3.sekolah_id = ${sekolahId} and k3.semester_id = ${activeSemesterId})`
+				: sql<number>`exists(select 1 from kelas k3 where k3.wali_kelas_id = auth_user.pegawai_id and k3.sekolah_id = ${sekolahId})`,
+			kepsekAktif: sql<number>`exists(select 1 from sekolah s3 where s3.kepala_sekolah_id = auth_user.pegawai_id and s3.id = ${sekolahId})`,
 			pegawaiNama: tablePegawai.nama,
 			nik: tablePegawai.nik,
-			// Kelas ampu = kolom legacy auth_user.kelas_id (kelas pada akun).
-			kelasDiampu: sql<
-				string | null
-			>`(select group_concat(distinct k.nama) from mata_pelajaran mp inner join kelas k on k.id = mp.kelas_id where mp.pengampu_id = auth_user.pegawai_id)`,
-			// Wali kelas = relasi wali_kelas_id pada tabel kelas (sumber kebenaran
-			// yang sama dengan halaman /kelas). Dipisah dari kelas ampu agar dua
-			// peran ini tidak lagi tampil tercampur di satu kolom "Kelas".
-			waliKelas: sql<
-				string | null
-			>`(select group_concat(k2.nama, ', ') from kelas k2 where k2.wali_kelas_id = auth_user.pegawai_id)`,
-			mapel: sql<
-				string | null
-			>`(select group_concat(distinct mp.nama) from mata_pelajaran mp where mp.pengampu_id = auth_user.pegawai_id)`,
-			ekskulDibina: sql<
-				string | null
-			>`(select group_concat(e.nama, ', ') from ekstrakurikuler e where e.pembina_user_id = auth_user.id)`,
+			// Kelas ampu pada semester aktif.
+			kelasDiampu: activeSemesterId
+				? sql<
+						string | null
+					>`(select group_concat(distinct k.nama) from mata_pelajaran mp inner join kelas k on k.id = mp.kelas_id where mp.pengampu_id = auth_user.pegawai_id and k.sekolah_id = ${sekolahId} and k.semester_id = ${activeSemesterId})`
+				: sql<
+						string | null
+					>`(select group_concat(distinct k.nama) from mata_pelajaran mp inner join kelas k on k.id = mp.kelas_id where mp.pengampu_id = auth_user.pegawai_id and k.sekolah_id = ${sekolahId})`,
+			// Wali kelas = relasi wali_kelas_id pada tabel kelas pada semester aktif.
+			waliKelas: activeSemesterId
+				? sql<
+						string | null
+					>`(select group_concat(k2.nama, ', ') from kelas k2 where k2.wali_kelas_id = auth_user.pegawai_id and k2.sekolah_id = ${sekolahId} and k2.semester_id = ${activeSemesterId})`
+				: sql<
+						string | null
+					>`(select group_concat(k2.nama, ', ') from kelas k2 where k2.wali_kelas_id = auth_user.pegawai_id and k2.sekolah_id = ${sekolahId})`,
+			mapel: activeSemesterId
+				? sql<
+						string | null
+					>`(select group_concat(distinct mp.nama) from mata_pelajaran mp inner join kelas k on k.id = mp.kelas_id where mp.pengampu_id = auth_user.pegawai_id and k.sekolah_id = ${sekolahId} and k.semester_id = ${activeSemesterId})`
+				: sql<
+						string | null
+					>`(select group_concat(distinct mp.nama) from mata_pelajaran mp inner join kelas k on k.id = mp.kelas_id where mp.pengampu_id = auth_user.pegawai_id and k.sekolah_id = ${sekolahId})`,
+			ekskulDibina: activeSemesterId
+				? sql<
+						string | null
+					>`(select group_concat(e.nama, ', ') from ekstrakurikuler e inner join kelas ke on ke.id = e.kelas_id where e.pembina_user_id = auth_user.id and ke.sekolah_id = ${sekolahId} and ke.semester_id = ${activeSemesterId})`
+				: sql<
+						string | null
+					>`(select group_concat(e.nama, ', ') from ekstrakurikuler e inner join kelas ke on ke.id = e.kelas_id where e.pembina_user_id = auth_user.id and ke.sekolah_id = ${sekolahId})`,
 			izin: sql<number>`(select count(*) from json_each(auth_user.permissions))`,
 			dibuat: tableAuthUser.createdAt
 		})
@@ -308,6 +240,7 @@ export const load = async ({ params, locals, url }) => {
 			username: row.username,
 			pegawaiId: row.pegawaiId,
 			bisaHapus: row.id !== 1 && row.username.trim().toLowerCase() !== 'admin',
+			bisaReset: row.id !== user.id,
 			nik: row.nik,
 			nik_username: row.nik || row.username,
 			kelasDiampu: row.kelasDiampu,
@@ -323,7 +256,11 @@ export const load = async ({ params, locals, url }) => {
 		db
 			.select({ id: tableKelas.id, nama: tableKelas.nama, fase: tableKelas.fase })
 			.from(tableKelas)
-			.where(eq(tableKelas.sekolahId, sekolahId))
+			.where(
+				activeSemesterId
+					? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+					: eq(tableKelas.sekolahId, sekolahId)
+			)
 			.orderBy(asc(tableKelas.nama)),
 		db
 			.select({
@@ -333,7 +270,11 @@ export const load = async ({ params, locals, url }) => {
 			})
 			.from(tableMataPelajaran)
 			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
-			.where(eq(tableKelas.sekolahId, sekolahId))
+			.where(
+				activeSemesterId
+					? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+					: eq(tableKelas.sekolahId, sekolahId)
+			)
 			.orderBy(asc(tableMataPelajaran.nama))
 	]);
 
@@ -391,50 +332,78 @@ export const actions = {
 			if (passwordError) return fail(400, { fail: passwordError });
 		}
 
-		let baris: string[][];
+		let hasilBaca;
 		try {
-			baris = await bacaBarisFile(file);
-		} catch (error) {
-			console.error('[master-data-pengguna] gagal membaca file daftar guru:', error);
+			const buffer = Buffer.from(await file.arrayBuffer());
+			hasilBaca = await bacaDaftarGuruDariBuffer(buffer, file.name, file.type);
+		} catch (err) {
+			console.error('[master-data-pengguna] gagal membaca file daftar guru:', err);
 			return fail(400, { fail: 'File tidak bisa dibaca. Pastikan format .xlsx atau .csv.' });
 		}
-		if (baris.length < 2) {
-			return fail(400, { fail: 'File kosong atau tidak punya baris data.' });
+		if (hasilBaca.error) {
+			return fail(400, { fail: hasilBaca.error });
 		}
-
-		const { kolomUsername, kolomNama } = cariKolom(baris[0]);
-		if (kolomUsername === -1 || kolomNama === -1) {
-			return fail(400, {
-				fail: 'Header kolom tidak dikenali. Kolom pertama harus "Pengguna/Password" dan kolom kedua "Nama".'
-			});
+		if (!hasilBaca.rows.length) {
+			return fail(400, { fail: 'File tidak memiliki baris data guru.' });
 		}
 
 		let dibuat = 0;
 		let diperbarui = 0;
 		const dilewati: string[] = [];
 
-		for (const row of baris.slice(1)) {
-			const username = String(row[kolomUsername] ?? '').trim();
-			const nama = String(row[kolomNama] ?? '').trim();
-			if (!username && !nama) continue;
+		for (const row of hasilBaca.rows) {
+			const { username, nama } = row;
 			if (!username) {
-				dilewati.push(`${nama || '(tanpa nama)'}: username kosong`);
+				dilewati.push(`Baris ${row.barisNo} (${nama || 'tanpa nama'}): username/NIK/NIP kosong`);
 				continue;
 			}
 			if (!nama) {
-				dilewati.push(`${username}: nama kosong`);
+				dilewati.push(`Baris ${row.barisNo} (${username}): nama lengkap kosong`);
+				continue;
+			}
+			if (row.nik && !/^\d{16}$/.test(row.nik)) {
+				dilewati.push(`Baris ${row.barisNo} (${nama}): NIK harus 16 digit angka`);
 				continue;
 			}
 
+			const profilPatch: Partial<typeof tablePegawai.$inferInsert> = {
+				nama,
+				sekolahId,
+				updatedAt: new Date().toISOString()
+			};
+			if (row.nip) profilPatch.nip = row.nip;
+			if (row.nik) profilPatch.nik = row.nik;
+			if (row.nuptk) profilPatch.nuptk = row.nuptk;
+			if (row.jenisKelamin) profilPatch.jenisKelamin = row.jenisKelamin;
+			if (row.tempatLahir) profilPatch.tempatLahir = row.tempatLahir;
+			if (row.tanggalLahir) profilPatch.tanggalLahir = row.tanggalLahir;
+			if (row.alamat) profilPatch.alamat = row.alamat;
+			if (row.noHp) profilPatch.noHp = row.noHp;
+			if (row.email) profilPatch.email = row.email;
+			if (row.statusKepegawaian) profilPatch.statusKepegawaian = row.statusKepegawaian;
+			if (row.jabatan) profilPatch.jabatan = row.jabatan;
+			if (row.pangkatGolongan) profilPatch.pangkatGolongan = row.pangkatGolongan;
+			if (row.statusAktif) profilPatch.statusAktif = row.statusAktif;
+			if (row.tanggalMulaiTugas) profilPatch.tanggalMulaiTugas = row.tanggalMulaiTugas;
+			if (row.pendidikanTerakhir) profilPatch.pendidikanTerakhir = row.pendidikanTerakhir;
+			if (row.programStudi) profilPatch.programStudi = row.programStudi;
+
 			const normalized = username.toLowerCase();
 			const [ada] = await db
-				.select({ id: tableAuthUser.id, pegawaiId: tableAuthUser.pegawaiId })
+				.select({
+					id: tableAuthUser.id,
+					pegawaiId: tableAuthUser.pegawaiId,
+					sekolahId: tableAuthUser.sekolahId
+				})
 				.from(tableAuthUser)
 				.where(eq(tableAuthUser.usernameNormalized, normalized))
 				.limit(1);
 
 			if (ada) {
-				// Akun sudah ada: perbarui nama bila diminta & masih satu sekolah, selain itu lewati.
+				if (ada.sekolahId !== null && ada.sekolahId !== sekolahId) {
+					dilewati.push(`${username}: username sudah dipakai di sekolah lain`);
+					continue;
+				}
 				const [pegawai] = ada.pegawaiId
 					? await db
 							.select({ id: tablePegawai.id })
@@ -448,7 +417,13 @@ export const actions = {
 							.limit(1)
 					: [];
 				if (perbaruiNama && pegawai) {
-					await db.update(tablePegawai).set({ nama }).where(eq(tablePegawai.id, pegawai.id));
+					await db.update(tablePegawai).set(profilPatch).where(eq(tablePegawai.id, pegawai.id));
+					diperbarui += 1;
+				} else if (perbaruiNama && !ada.pegawaiId && ada.sekolahId === sekolahId) {
+					await db
+						.update(tableAuthUser)
+						.set({ namaLengkap: nama, updatedAt: new Date().toISOString() })
+						.where(eq(tableAuthUser.id, ada.id));
 					diperbarui += 1;
 				} else {
 					dilewati.push(`${username}: akun sudah ada`);
@@ -456,43 +431,84 @@ export const actions = {
 				continue;
 			}
 
-			// Orang yang sama sudah punya akun (mis. kepala sekolah) dilewati.
-			const [orang] = await db
-				.select({ id: tablePegawai.id, sekolahId: tablePegawai.sekolahId })
-				.from(tablePegawai)
-				.where(
-					and(
-						eq(tablePegawai.nama, nama),
-						or(eq(tablePegawai.sekolahId, sekolahId), isNull(tablePegawai.sekolahId))
-					)
-				)
-				.limit(1);
-			// Baris pegawai lama bisa tanpa sekolah_id (dibuat sebelum kolom ini
-			// diisi) — isi sekarang supaya muncul di dropdown Guru Pengampu.
-			if (orang && !orang.sekolahId) {
-				await db.update(tablePegawai).set({ sekolahId }).where(eq(tablePegawai.id, orang.id));
-			}
-			if (orang) {
-				const [terpakai] = await db
-					.select({ id: tableAuthUser.id })
-					.from(tableAuthUser)
-					.where(eq(tableAuthUser.pegawaiId, orang.id))
-					.limit(1);
-				if (terpakai) {
-					dilewati.push(`${username}: ${nama} sudah punya akun`);
-					continue;
+			const isPembinaEksternal = row.role === 'pembina_eskul';
+			let orang: { id: number; sekolahId: number | null } | undefined;
+			if (!isPembinaEksternal) {
+				const schoolScope = or(
+					eq(tablePegawai.sekolahId, sekolahId),
+					isNull(tablePegawai.sekolahId)
+				);
+				const priorityClauses: SQLWrapper[] = [];
+				if (row.nik) priorityClauses.push(eq(tablePegawai.nik, row.nik));
+				if (row.nip) priorityClauses.push(eq(tablePegawai.nip, row.nip));
+				priorityClauses.push(eq(tablePegawai.nama, nama));
+
+				for (const clause of priorityClauses) {
+					const [matched] = await db
+						.select({ id: tablePegawai.id, sekolahId: tablePegawai.sekolahId })
+						.from(tablePegawai)
+						.where(and(clause, schoolScope))
+						.limit(1);
+					if (matched) {
+						orang = matched;
+						break;
+					}
+				}
+
+				if (orang) {
+					const [terpakai] = await db
+						.select({ id: tableAuthUser.id })
+						.from(tableAuthUser)
+						.where(eq(tableAuthUser.pegawaiId, orang.id))
+						.limit(1);
+					if (terpakai) {
+						if (perbaruiNama) {
+							await db.update(tablePegawai).set(profilPatch).where(eq(tablePegawai.id, orang.id));
+							diperbarui += 1;
+						} else {
+							dilewati.push(`${username}: ${nama} sudah punya akun`);
+						}
+						continue;
+					}
+					await db.update(tablePegawai).set(profilPatch).where(eq(tablePegawai.id, orang.id));
 				}
 			}
 
-			const sandi = pakaiSandiUsername ? username : sandiTetap;
+			const sandi = row.kataSandi || (pakaiSandiUsername ? username : sandiTetap);
+			if (row.kataSandi) {
+				const errSandi = validatePasswordStrength(row.kataSandi);
+				if (errSandi) {
+					dilewati.push(`Baris ${row.barisNo} (${username}): ${errSandi}`);
+					continue;
+				}
+			}
 			const { hash, salt } = hashPassword(sandi);
 			const timestamp = new Date().toISOString();
 
 			let pegawaiId = orang?.id ?? null;
-			if (!pegawaiId) {
+			if (!isPembinaEksternal && !pegawaiId) {
 				const [pegawai] = await db
 					.insert(tablePegawai)
-					.values({ nama, nip: username, sekolahId })
+					.values({
+						nama,
+						nip: row.nip ?? '',
+						nik: row.nik,
+						nuptk: row.nuptk,
+						jenisKelamin: row.jenisKelamin,
+						tempatLahir: row.tempatLahir,
+						tanggalLahir: row.tanggalLahir,
+						alamat: row.alamat,
+						noHp: row.noHp,
+						email: row.email,
+						statusKepegawaian: row.statusKepegawaian,
+						jabatan: row.jabatan,
+						pangkatGolongan: row.pangkatGolongan,
+						statusAktif: row.statusAktif ?? 'aktif',
+						tanggalMulaiTugas: row.tanggalMulaiTugas,
+						pendidikanTerakhir: row.pendidikanTerakhir,
+						programStudi: row.programStudi,
+						sekolahId
+					})
 					.returning({ id: tablePegawai.id });
 				pegawaiId = pegawai?.id ?? null;
 			}
@@ -500,11 +516,12 @@ export const actions = {
 			await db.insert(tableAuthUser).values({
 				username,
 				usernameNormalized: normalized,
+				namaLengkap: isPembinaEksternal ? nama : undefined,
 				passwordHash: hash,
 				passwordSalt: salt,
 				mustChangePassword: wajibGantiSandi,
-				permissions: defaultPermissionsByType.user,
-				type: 'user',
+				permissions: defaultPermissionsByType[row.role] ?? defaultPermissionsByType.user,
+				type: row.role,
 				sekolahId,
 				pegawaiId: pegawaiId ?? undefined,
 				createdAt: timestamp,
@@ -514,10 +531,11 @@ export const actions = {
 		}
 
 		const bagian = [`${dibuat} akun guru dibuat`];
-		if (diperbarui) bagian.push(`${diperbarui} nama diperbarui`);
+		if (diperbarui) bagian.push(`${diperbarui} data guru diperbarui`);
 		if (dilewati.length) bagian.push(`${dilewati.length} dilewati`);
 		const pesan =
-			bagian.join(', ') + (dilewati.length ? ` — contoh: ${dilewati.slice(0, 3).join('; ')}` : '');
+			bagian.join(', ') +
+			(dilewati.length ? `. Contoh dilewati: ${dilewati.slice(0, 3).join('; ')}` : '.');
 
 		return { message: pesan, dibuat, diperbarui, dilewati: dilewati.length };
 	},
@@ -537,8 +555,46 @@ export const actions = {
 			formData.get('type') ??
 				(key === 'operator' ? 'admin' : key === 'pembina-eskul' ? 'pembina_eskul' : 'user')
 		);
-		const kelasId = Number(formData.get('kelas_id') ?? 0) || null;
-		const mapelId = Number(formData.get('mata_pelajaran_id') ?? 0) || null;
+		const rawKelasId = Number(formData.get('kelas_id') ?? 0) || null;
+		const rawMapelId = Number(formData.get('mata_pelajaran_id') ?? 0) || null;
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
+		let kelasId: number | null = null;
+		if (rawKelasId) {
+			const validKelas = await db.query.tableKelas.findFirst({
+				columns: { id: true },
+				where: activeSemesterId
+					? and(
+							eq(tableKelas.id, rawKelasId),
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, activeSemesterId)
+						)
+					: and(eq(tableKelas.id, rawKelasId), eq(tableKelas.sekolahId, sekolahId))
+			});
+			if (!validKelas) {
+				return fail(400, { fail: 'Kelas tidak valid untuk semester aktif.' });
+			}
+			kelasId = validKelas.id;
+		}
+		let mapelId: number | null = null;
+		if (rawMapelId) {
+			const [validMapel] = await db
+				.select({ id: tableMataPelajaran.id })
+				.from(tableMataPelajaran)
+				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+				.where(
+					and(
+						eq(tableMataPelajaran.id, rawMapelId),
+						eq(tableKelas.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+					)
+				)
+				.limit(1);
+			if (!validMapel) {
+				return fail(400, { fail: 'Mata pelajaran tidak valid untuk semester aktif.' });
+			}
+			mapelId = validMapel.id;
+		}
 
 		if (!username) return fail(400, { fail: 'Nama pengguna wajib diisi.' });
 		if (!nama) return fail(400, { fail: 'Nama lengkap wajib diisi.' });
@@ -709,6 +765,191 @@ export const actions = {
 		}
 		return {
 			message: `${terhapus} akun dihapus${gagal.length ? `, ${gagal.length} gagal: ${gagal[0]}` : ''}.`
+		};
+	},
+
+	async resetAkun({ request, locals }) {
+		const sekolahId = pastikanBolehKelola(locals);
+		const fullAdmin = isFullAdmin(locals.user);
+		const formData = await request.formData();
+
+		const id = Number(formData.get('id') ?? 0);
+		if (!Number.isInteger(id) || id <= 0) {
+			return fail(400, { fail: 'Akun pengguna tidak valid.' });
+		}
+		if (id === locals.user?.id) {
+			return fail(400, { fail: 'Anda tidak dapat mereset akun yang sedang dipakai login.' });
+		}
+
+		const target = await db.query.tableAuthUser.findFirst({
+			columns: {
+				id: true,
+				username: true,
+				namaLengkap: true,
+				type: true,
+				operatorLevel: true,
+				roles: true,
+				sekolahId: true,
+				pegawaiId: true
+			},
+			where: eq(tableAuthUser.id, id)
+		});
+		if (!target) {
+			return fail(404, { fail: 'Akun pengguna tidak ditemukan.' });
+		}
+
+		const targetRoles = Array.isArray(target.roles) ? target.roles : [];
+		if (!fullAdmin) {
+			if (
+				target.type === 'admin' ||
+				target.operatorLevel === 'admin' ||
+				targetRoles.includes('admin')
+			) {
+				return fail(403, { fail: 'Hanya Admin global yang dapat mereset akun Admin.' });
+			}
+			if (target.sekolahId !== sekolahId) {
+				return fail(403, { fail: 'Anda tidak berwenang mereset akun sekolah lain.' });
+			}
+		}
+
+		const mode = String(formData.get('mode') ?? 'username') === 'custom' ? 'custom' : 'username';
+		const passwordBaru = String(formData.get('password_baru') ?? '').trim();
+		const wajibGanti = formData.get('wajib_ganti') !== 'tidak';
+		const resetIzin = formData.get('reset_izin') === 'ya';
+
+		let sandiSementara = target.username;
+		if (mode === 'custom') {
+			if (!passwordBaru) {
+				return fail(400, { fail: 'Kata sandi baru wajib diisi.' });
+			}
+			const passwordError = validatePasswordStrength(passwordBaru);
+			if (passwordError) return fail(400, { fail: passwordError });
+			sandiSementara = passwordBaru;
+		}
+
+		const { hash, salt } = hashPassword(sandiSementara);
+		const nowIso = new Date().toISOString();
+
+		const patch: Partial<typeof tableAuthUser.$inferInsert> = {
+			passwordHash: hash,
+			passwordSalt: salt,
+			passwordUpdatedAt: nowIso,
+			mustChangePassword: wajibGanti,
+			updatedAt: nowIso
+		};
+
+		if (resetIzin) {
+			const basePerms =
+				defaultPermissionsByType[target.type as keyof typeof defaultPermissionsByType] ?? [];
+			const opPerms = target.operatorLevel
+				? (defaultPermissionsByType[
+						target.operatorLevel as keyof typeof defaultPermissionsByType
+					] ?? [])
+				: [];
+			patch.permissions = Array.from(new Set([...basePerms, ...opPerms]));
+		}
+
+		await db.update(tableAuthUser).set(patch).where(eq(tableAuthUser.id, target.id));
+		await deleteSessionsForUser(target.id);
+		invalidateSessionCache(target.id);
+
+		const namaLabel = target.namaLengkap || target.username;
+		return {
+			message: `Akun ${namaLabel} (@${target.username}) berhasil direset. Kata sandi sementara: ${sandiSementara}${wajibGanti ? ' (wajib ganti saat login berikutnya)' : ''}${resetIzin ? ', hak akses dikembalikan ke bawaan' : ''}.`
+		};
+	},
+
+	async resetMassal({ request, locals }) {
+		const sekolahId = pastikanBolehKelola(locals);
+		const fullAdmin = isFullAdmin(locals.user);
+		const formData = await request.formData();
+
+		let ids: number[] = [];
+		try {
+			const parsed = JSON.parse(String(formData.get('ids') ?? '[]'));
+			if (Array.isArray(parsed)) {
+				ids = Array.from(
+					new Set(parsed.map(Number).filter((value) => Number.isInteger(value) && value > 0))
+				);
+			}
+		} catch {
+			return fail(400, { fail: 'Data pilihan tidak valid.' });
+		}
+		if (!ids.length) {
+			return fail(400, { fail: 'Tidak ada akun yang dipilih.' });
+		}
+
+		const wajibGanti = formData.get('wajib_ganti') !== 'tidak';
+		const resetIzin = formData.get('reset_izin') === 'ya';
+		const nowIso = new Date().toISOString();
+
+		const targets = await db.query.tableAuthUser.findMany({
+			columns: {
+				id: true,
+				username: true,
+				type: true,
+				operatorLevel: true,
+				roles: true,
+				sekolahId: true
+			},
+			where: inArray(tableAuthUser.id, ids)
+		});
+
+		let direset = 0;
+		const gagal: string[] = [];
+
+		for (const target of targets) {
+			if (target.id === locals.user?.id) {
+				gagal.push(`@${target.username}: akun sedang dipakai login`);
+				continue;
+			}
+			const targetRoles = Array.isArray(target.roles) ? target.roles : [];
+			if (!fullAdmin) {
+				if (
+					target.type === 'admin' ||
+					target.operatorLevel === 'admin' ||
+					targetRoles.includes('admin')
+				) {
+					gagal.push(`@${target.username}: hanya Admin global yang dapat mereset Admin`);
+					continue;
+				}
+				if (target.sekolahId !== sekolahId) {
+					gagal.push(`@${target.username}: milik sekolah lain`);
+					continue;
+				}
+			}
+
+			const { hash, salt } = hashPassword(target.username);
+			const patch: Partial<typeof tableAuthUser.$inferInsert> = {
+				passwordHash: hash,
+				passwordSalt: salt,
+				passwordUpdatedAt: nowIso,
+				mustChangePassword: wajibGanti,
+				updatedAt: nowIso
+			};
+			if (resetIzin) {
+				const basePerms =
+					defaultPermissionsByType[target.type as keyof typeof defaultPermissionsByType] ?? [];
+				const opPerms = target.operatorLevel
+					? (defaultPermissionsByType[
+							target.operatorLevel as keyof typeof defaultPermissionsByType
+						] ?? [])
+					: [];
+				patch.permissions = Array.from(new Set([...basePerms, ...opPerms]));
+			}
+
+			await db.update(tableAuthUser).set(patch).where(eq(tableAuthUser.id, target.id));
+			await deleteSessionsForUser(target.id);
+			invalidateSessionCache(target.id);
+			direset += 1;
+		}
+
+		if (direset === 0) {
+			return fail(400, { fail: gagal[0] ?? 'Tidak ada akun yang berhasil direset.' });
+		}
+
+		return {
+			message: `${direset} akun berhasil direset (kata sandi = username masing-masing${wajibGanti ? ', wajib ganti saat login' : ''})${gagal.length ? `. ${gagal.length} dilewati: ${gagal[0]}` : '.'}`
 		};
 	}
 };

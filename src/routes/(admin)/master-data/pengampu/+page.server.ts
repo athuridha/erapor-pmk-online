@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
 	tableAuthUser,
@@ -12,19 +13,13 @@ import {
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { error, fail } from '@sveltejs/kit';
 import { isAdminUser } from '../../../pengguna/permissions';
-import { agamaVariantNames, pksVariantNames } from '$lib/statics';
+import { pksVariantNames } from '$lib/statics';
 import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import type { Actions, PageServerLoad } from './$types';
 
-/**
- * Model mapel agama disatukan: varian agama/PKS (PAI, PAK, dst.) dipakai
- * internal per agama murid dan sudah disembunyikan di /intrakurikuler, maka
- * di matriks pengampu pun hanya mapel induk (PAPB/PKS) yang ditampilkan.
- * Tanpa ini matriks berisi 23 baris/kelas (460) sementara tampilan guru 17
- * baris/kelas — angka antanhalaman tidak pernah cocok.
- */
-const MAPEL_VARIAN_SET = new Set<string>([...agamaVariantNames, ...pksVariantNames]);
+const MAPEL_VARIAN_SET = new Set<string>([...pksVariantNames]);
 
 /**
  * `auth_user_mata_pelajaran` / `auth_user_kelas` diisi 4 nilai per baris
@@ -69,7 +64,10 @@ function checkboxParam(value: FormDataEntryValue | null): boolean {
 	return value === 'on' || value === '1' || value === 'true';
 }
 
-async function loadMapelSekolah(sekolahId: number): Promise<MapelSekolahRow[]> {
+async function loadMapelSekolah(
+	sekolahId: number,
+	semesterId: number | null
+): Promise<MapelSekolahRow[]> {
 	return db
 		.select({
 			id: tableMataPelajaran.id,
@@ -79,7 +77,11 @@ async function loadMapelSekolah(sekolahId: number): Promise<MapelSekolahRow[]> {
 		})
 		.from(tableMataPelajaran)
 		.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
-		.where(eq(tableKelas.sekolahId, sekolahId));
+		.where(
+			semesterId
+				? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semesterId))
+				: eq(tableKelas.sekolahId, sekolahId)
+		);
 }
 
 /** Akun login (auth_user) untuk daftar pegawai, dipecah agar aman di D1. */
@@ -188,6 +190,19 @@ async function applyPengampuChanges(
 				)
 		);
 	}
+
+	const affectedKelasIds = [...new Set(changes.map((c) => c.kelasId))];
+	if (affectedKelasIds.length) {
+		const kelasRows = await queryInChunks(affectedKelasIds, (ids) =>
+			db
+				.select({ id: tableKelas.id, semesterId: tableKelas.semesterId })
+				.from(tableKelas)
+				.where(and(eq(tableKelas.sekolahId, sekolahId), inArray(tableKelas.id, ids)))
+		);
+		for (const k of kelasRows) {
+			await markRekapKelasStale(k.id, k.semesterId);
+		}
+	}
 }
 
 /** Pastikan guru target terdaftar di sekolah aktif. */
@@ -216,10 +231,14 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 	}
 
 	await ensureJurusanSchema();
+	const academic = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = academic.activeSemesterId;
 
 	const [daftarKelasRaw, daftarGuru] = await Promise.all([
 		db.query.tableKelas.findMany({
-			where: eq(tableKelas.sekolahId, sekolahId),
+			where: activeSemesterId
+				? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+				: eq(tableKelas.sekolahId, sekolahId),
 			columns: { id: true, nama: true, fase: true, jurusanId: true },
 			with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
 			orderBy: (k, { asc }) => [asc(k.nama)]
@@ -283,7 +302,11 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 			.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
 			.leftJoin(tableJurusan, eq(tableKelas.jurusanId, tableJurusan.id))
 			.leftJoin(tablePegawai, eq(tableMataPelajaran.pengampuId, tablePegawai.id))
-			.where(eq(tableKelas.sekolahId, sekolahId))
+			.where(
+				activeSemesterId
+					? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+					: eq(tableKelas.sekolahId, sekolahId)
+			)
 			.orderBy(
 				asc(tableKelas.nama),
 				sql`coalesce(${tableMataPelajaran.urutan}, 999)`,
@@ -382,7 +405,7 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 	const totalTerisi = allMapelRows.filter((m) => m.pengampuId != null).length;
 
 	return {
-		meta: { title: 'Master Data — Guru Pengampu', hideTaskRail: true },
+		meta: { title: 'Guru Pengampu', hideTaskRail: true },
 		daftarKelas,
 		daftarJurusan,
 		daftarGuru,
@@ -413,6 +436,9 @@ export const actions: Actions = {
 			return fail(400, { fail: 'Tidak ada mata pelajaran yang dipilih.' });
 		}
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
+
 		const validMapels = await queryInChunks(mapelIds, (ids) =>
 			db
 				.select({
@@ -422,7 +448,13 @@ export const actions: Actions = {
 				})
 				.from(tableMataPelajaran)
 				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
-				.where(and(eq(tableKelas.sekolahId, sekolahId), inArray(tableMataPelajaran.id, ids)))
+				.where(
+					and(
+						eq(tableKelas.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
+						inArray(tableMataPelajaran.id, ids)
+					)
+				)
 		);
 
 		const pegawaiIds = new Set(
@@ -481,8 +513,9 @@ export const actions: Actions = {
 			return fail(404, { fail: 'Data guru tidak ditemukan di sekolah ini.' });
 		}
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
 		const newIdsSet = new Set(uniqueInts(formData.getAll('mapel_ids')));
-		const allSchoolMapels = await loadMapelSekolah(sekolahId);
+		const allSchoolMapels = await loadMapelSekolah(sekolahId, academic.activeSemesterId);
 		const schoolMapelMap = new Map(allSchoolMapels.map((m) => [m.id, m]));
 		const now = new Date().toISOString();
 
@@ -549,7 +582,10 @@ export const actions: Actions = {
 			return fail(400, { fail: 'Guru pengampu wajib dipilih.' });
 		}
 
-		// Ambil mapel yang cocok di kelas-kelas tersebut
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
+
+		// Ambil mapel yang cocok di kelas-kelas tersebut pada semester aktif
 		const targetMapels = await db
 			.select({
 				id: tableMataPelajaran.id,
@@ -561,6 +597,7 @@ export const actions: Actions = {
 			.where(
 				and(
 					eq(tableKelas.sekolahId, sekolahId),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
 					eq(tableMataPelajaran.nama, mapelNama),
 					inArray(tableMataPelajaran.kelasId, kelasIds)
 				)
@@ -619,6 +656,9 @@ export const actions: Actions = {
 			targetNama = guru.nama;
 		}
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academic.activeSemesterId;
+
 		const targetMapels = await queryInChunks(mapelIds, (ids) =>
 			db
 				.select({
@@ -628,7 +668,13 @@ export const actions: Actions = {
 				})
 				.from(tableMataPelajaran)
 				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
-				.where(and(eq(tableKelas.sekolahId, sekolahId), inArray(tableMataPelajaran.id, ids)))
+				.where(
+					and(
+						eq(tableKelas.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
+						inArray(tableMataPelajaran.id, ids)
+					)
+				)
 		);
 
 		if (targetMapels.length === 0) {
@@ -688,9 +734,10 @@ export const actions: Actions = {
 		if (!sumber) return fail(404, { fail: 'Guru sumber tidak ditemukan di sekolah ini.' });
 		if (!target) return fail(404, { fail: 'Guru target tidak ditemukan di sekolah ini.' });
 
+		const academic = await resolveSekolahAcademicContext(sekolahId);
 		const scopeKelasIds = uniqueInts(formData.getAll('kelas_ids'));
 		const timpa = checkboxParam(formData.get('timpa'));
-		const allMapels = await loadMapelSekolah(sekolahId);
+		const allMapels = await loadMapelSekolah(sekolahId, academic.activeSemesterId);
 
 		const sumberRows = allMapels.filter((m) => m.pengampuId === sumberId);
 		if (!sumberRows.length) {

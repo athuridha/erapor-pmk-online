@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureCatatanWaliSchema } from '$lib/server/db/ensure-catatan-wali';
 import { tableCatatanWaliKelas, tableMurid, tableKelas } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
@@ -62,8 +63,11 @@ export async function load({ locals, url, depends, parent }) {
 		};
 	}
 
+	const activeSemesterId = academicContext?.activeSemesterId ?? null;
+
 	const baseFilter = and(
 		eq(tableMurid.sekolahId, sekolahId),
+		activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
 		kelasId ? eq(tableMurid.kelasId, Number(kelasId)) : inArray(tableMurid.kelasId, kelasIds),
 		muridAktifDiKelas(),
 		search ? sql`${tableMurid.nama} LIKE ${'%' + search + '%'} COLLATE NOCASE` : undefined
@@ -196,13 +200,19 @@ export const actions = {
 			return fail(400, { fail: 'Data murid tidak valid' });
 		}
 
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
+
 		const murid = await db.query.tableMurid.findFirst({
-			columns: { id: true, kelasId: true },
+			columns: { id: true, kelasId: true, semesterId: true },
 			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 		});
 
 		if (!murid) {
 			return fail(404, { fail: 'Murid tidak ditemukan' });
+		}
+		if (activeSemesterId && murid.semesterId !== activeSemesterId) {
+			return fail(403, { fail: 'Murid tidak berada pada semester aktif' });
 		}
 
 		// Wali kelas (tipe legacy maupun guru-wali) diverifikasi terhadap kelas murid.
@@ -212,10 +222,14 @@ export const actions = {
 				return fail(403, { fail: 'Data wali kelas tidak lengkap.' });
 			}
 			const kelas = await db.query.tableKelas.findFirst({
-				columns: { id: true, waliKelasId: true },
+				columns: { id: true, waliKelasId: true, semesterId: true },
 				where: eq(tableKelas.id, murid.kelasId)
 			});
-			if (!kelas || kelas.waliKelasId !== pegawaiId) {
+			if (
+				!kelas ||
+				kelas.waliKelasId !== pegawaiId ||
+				(activeSemesterId && kelas.semesterId !== activeSemesterId)
+			) {
 				return fail(403, { fail: 'Anda bukan wali kelas dari murid ini.' });
 			}
 		}
@@ -288,6 +302,9 @@ export const actions = {
 			return fail(400, { fail: 'Tidak ada murid yang dipilih' });
 		}
 
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
+
 		// Wali kelas (tipe legacy maupun guru-wali) diverifikasi terhadap kelas semua murid terpilih.
 		if (!fillIsStaff) {
 			const pegawaiId = (locals.user as { pegawaiId?: number | null }).pegawaiId;
@@ -298,15 +315,28 @@ export const actions = {
 				db
 					.select({ id: tableMurid.id, kelasId: tableMurid.kelasId })
 					.from(tableMurid)
-					.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
+					.where(
+						and(
+							eq(tableMurid.sekolahId, sekolahId),
+							activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+							inArray(tableMurid.id, ids)
+						)
+					)
 			);
+			if (fillMuridList.length !== muridIds.length) {
+				return fail(403, { fail: 'Sebagian murid bukan anggota semester aktif.' });
+			}
 			const uniqueKelasIds = new Set(fillMuridList.map((m) => m.kelasId));
 			for (const kId of uniqueKelasIds) {
 				const kelasRow = await db.query.tableKelas.findFirst({
-					columns: { id: true, waliKelasId: true },
+					columns: { id: true, waliKelasId: true, semesterId: true },
 					where: eq(tableKelas.id, kId)
 				});
-				if (!kelasRow || kelasRow.waliKelasId !== pegawaiId) {
+				if (
+					!kelasRow ||
+					kelasRow.waliKelasId !== pegawaiId ||
+					(activeSemesterId && kelasRow.semesterId !== activeSemesterId)
+				) {
 					return fail(403, { fail: 'Anda bukan wali kelas dari salah satu murid yang dipilih.' });
 				}
 			}
@@ -316,7 +346,13 @@ export const actions = {
 			db
 				.select({ id: tableMurid.id })
 				.from(tableMurid)
-				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)))
+				.where(
+					and(
+						eq(tableMurid.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+						inArray(tableMurid.id, ids)
+					)
+				)
 		);
 
 		const validIds = muridList.map((item) => item.id);
@@ -355,5 +391,114 @@ export const actions = {
 		);
 
 		return { message: `Catatan diterapkan ke ${validIds.length} murid` };
+	},
+	saveBatch: async ({ request, locals }) => {
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) {
+			return fail(401, { fail: 'Sekolah tidak ditemukan' });
+		}
+
+		const batchUserType = (locals.user as { type?: string } | null)?.type;
+		const batchIsStaff = batchUserType === 'admin' || batchUserType === 'kepala_sekolah';
+		if (!batchIsStaff && !(await isWaliKelasAccount(locals.user))) {
+			return fail(403, { fail: 'Anda tidak memiliki izin untuk menulis catatan wali kelas.' });
+		}
+
+		await ensureCatatanWaliSchema();
+
+		const formData = await request.formData();
+		const itemsRaw = formData.get('items');
+		if (typeof itemsRaw !== 'string') {
+			return fail(400, { fail: 'Daftar catatan tidak valid.' });
+		}
+
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(itemsRaw);
+		} catch {
+			return fail(400, { fail: 'Format daftar catatan tidak valid.' });
+		}
+
+		if (!Array.isArray(parsed)) {
+			return fail(400, { fail: 'Format daftar catatan tidak valid.' });
+		}
+
+		const byMuridId = new Map<number, string>();
+		for (const entry of parsed) {
+			if (!entry || typeof entry !== 'object') continue;
+			const obj = entry as Record<string, unknown>;
+			const id = Number(obj.muridId);
+			const text = typeof obj.catatan === 'string' ? obj.catatan.trim() : '';
+			if (!Number.isInteger(id) || id <= 0 || !text) continue;
+			byMuridId.set(id, text);
+		}
+
+		const muridIds = Array.from(byMuridId.keys());
+		if (!muridIds.length) {
+			return fail(400, { fail: 'Tidak ada catatan terisi yang dipilih untuk disimpan.' });
+		}
+
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
+
+		const muridList = await queryInChunks(muridIds, (ids) =>
+			db
+				.select({ id: tableMurid.id, kelasId: tableMurid.kelasId })
+				.from(tableMurid)
+				.where(
+					and(
+						eq(tableMurid.sekolahId, sekolahId),
+						activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+						inArray(tableMurid.id, ids)
+					)
+				)
+		);
+
+		if (muridList.length !== muridIds.length) {
+			return fail(403, { fail: 'Sebagian murid bukan anggota semester aktif.' });
+		}
+
+		if (!batchIsStaff) {
+			const pegawaiId = (locals.user as { pegawaiId?: number | null }).pegawaiId;
+			if (!pegawaiId) {
+				return fail(403, { fail: 'Data wali kelas tidak lengkap.' });
+			}
+			const uniqueKelasIds = new Set(muridList.map((m) => m.kelasId));
+			for (const kId of uniqueKelasIds) {
+				const kelasRow = await db.query.tableKelas.findFirst({
+					columns: { id: true, waliKelasId: true, semesterId: true },
+					where: eq(tableKelas.id, kId)
+				});
+				if (
+					!kelasRow ||
+					kelasRow.waliKelasId !== pegawaiId ||
+					(activeSemesterId && kelasRow.semesterId !== activeSemesterId)
+				) {
+					return fail(403, { fail: 'Anda bukan wali kelas dari salah satu murid yang dipilih.' });
+				}
+			}
+		}
+
+		const now = new Date().toISOString();
+		const payload = muridList.map((m) => ({
+			muridId: m.id,
+			catatan: byMuridId.get(m.id)!,
+			updatedAt: now
+		}));
+
+		await insertInChunks(payload, 3, (part) =>
+			db
+				.insert(tableCatatanWaliKelas)
+				.values(part)
+				.onConflictDoUpdate({
+					target: tableCatatanWaliKelas.muridId,
+					set: {
+						catatan: sql`excluded.catatan`,
+						updatedAt: now
+					}
+				})
+		);
+
+		return { message: `Catatan AI tersimpan untuk ${payload.length} murid.` };
 	}
 };

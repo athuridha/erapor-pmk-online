@@ -1,5 +1,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import {
 	tableAsesmenSumatif,
 	tableAsesmenSumatifTujuan,
@@ -9,7 +11,7 @@ import {
 	tableMurid,
 	tableSekolah
 } from '$lib/server/db/schema';
-import { eq, and, asc, or, isNull } from 'drizzle-orm';
+import { eq, and, asc } from 'drizzle-orm';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { bolehAksesMapel, needsMapelFilter } from '$lib/server/mapel-access';
 import { muridAgamaKey } from '$lib/server/mapel-picker';
@@ -19,20 +21,23 @@ import {
 	bobotMapelEfektif,
 	hitungNilaiAkhirRts,
 	hitungNilaiAkhirSumatif,
-	konfigurasiNilaiDariSekolah
+	konfigurasiNilaiDariSekolah,
+	nilaiEfektifAkhir
 } from '$lib/server/nilai-sumatif';
-import { agamaMapelOptions, pksMapelOptions } from '$lib/statics';
+import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
+import { computeLingkupWeightedAverage, groupFormatifByLingkup } from '$lib/nilai-sumatif-lingkup';
+import {
+	buildStudentMatcher,
+	excelCellText,
+	loadExcelWorkbook,
+	parseScoreCell
+} from '$lib/server/excel-helpers';
+import { pksMapelOptions } from '$lib/statics';
 
-const AGAMA_BASE_SUBJECT = 'Pendidikan Agama dan Budi Pekerti';
 const PKS_BASE_SUBJECT = 'Pendalaman Kitab Suci';
 
 function normalizeText(value: string | null | undefined) {
 	return value?.trim().toLowerCase() ?? '';
-}
-
-function resolveAgamaVariantName(agama: string | null | undefined) {
-	const key = muridAgamaKey(agama);
-	return key ? (agamaMapelOptions.find((o) => o.key === key)?.name ?? null) : null;
 }
 
 function resolvePksVariantName(agama: string | null | undefined) {
@@ -40,79 +45,8 @@ function resolvePksVariantName(agama: string | null | undefined) {
 	return key ? (pksMapelOptions.find((o) => o.key === key)?.name ?? null) : null;
 }
 
-function parseNumericCell(value: unknown): number | null {
-	if (value == null) return null;
-	const text = typeof value === 'string' ? value.trim() : String(value).trim();
-	if (text === '') return null;
-	const normalized = text.replace(',', '.');
-	const num = Number(normalized);
-	if (!Number.isFinite(num)) return null;
-	return Math.round(num * 100) / 100;
-}
-
-function sanitizeBobot(value: number | null | undefined) {
-	if (value == null || Number.isNaN(value)) return 0;
-	const finite = Number(value);
-	if (!Number.isFinite(finite) || finite <= 0) return 0;
-	return Math.round(finite * 100) / 100;
-}
-
-function normalizeLingkup(value: string | null | undefined) {
-	const trimmed = value?.trim();
-	return trimmed && trimmed.length > 0 ? trimmed : 'Tanpa lingkup materi';
-}
-
-function deriveLingkupBobot(
-	tujuanList: Array<{ lingkupMateri: string | null; bobot: number | null }>
-) {
-	const groups = new Map<string, { bobot: number; isManual: boolean }>();
-
-	for (const tujuan of tujuanList) {
-		const lingkup = normalizeLingkup(tujuan.lingkupMateri);
-		const sanitized = sanitizeBobot(tujuan.bobot);
-		const existing = groups.get(lingkup);
-		if (!existing) {
-			groups.set(lingkup, { bobot: sanitized, isManual: sanitized > 0 });
-			continue;
-		}
-		if (!existing.isManual && sanitized > 0) {
-			existing.bobot = sanitized;
-			existing.isManual = true;
-		}
-	}
-
-	let manualSum = 0;
-	const autoKeys: string[] = [];
-
-	for (const [key, entry] of groups.entries()) {
-		if (entry.isManual && entry.bobot > 0) {
-			manualSum += entry.bobot;
-		} else {
-			autoKeys.push(key);
-		}
-	}
-
-	let remaining = 100 - manualSum;
-	if (!Number.isFinite(remaining) || remaining < 0) {
-		remaining = 0;
-	}
-
-	const autoValue = autoKeys.length > 0 ? Math.round((remaining / autoKeys.length) * 100) / 100 : 0;
-
-	const result = new Map<string, number>();
-
-	for (const [key, entry] of groups.entries()) {
-		if (entry.isManual && entry.bobot > 0) {
-			result.set(key, entry.bobot);
-		} else {
-			result.set(key, autoKeys.length > 0 ? autoValue : 0);
-		}
-	}
-
-	return result;
-}
-
 export const POST: RequestHandler = async ({ request, locals }) => {
+	await ensureAsesmenSumatifSchema();
 	const currentUser = locals.user;
 	if (!currentUser) {
 		return new Response(JSON.stringify({ error: 'Silakan login terlebih dahulu.' }), {
@@ -154,12 +88,21 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		});
 	}
 
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+
 	const kelasRow = await db.query.tableKelas.findFirst({
-		columns: { id: true },
-		where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
+		columns: { id: true, semesterId: true },
+		where: and(
+			eq(tableKelas.id, kelasId),
+			eq(tableKelas.sekolahId, sekolahId),
+			activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+		)
 	});
 	if (!kelasRow) {
-		return new Response(JSON.stringify({ error: 'Kelas tidak ditemukan.' }), { status: 404 });
+		return new Response(JSON.stringify({ error: 'Kelas tidak ditemukan pada semester aktif.' }), {
+			status: 404
+		});
 	}
 	if (!(await canAccessKelas(currentUser, sekolahId, kelasId))) {
 		return new Response(JSON.stringify({ error: 'Anda tidak memiliki akses ke kelas ini.' }), {
@@ -167,44 +110,23 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		});
 	}
 
-	// Read file buffer
-	const arrayBuffer = await file.arrayBuffer();
-	const ExcelJS = (await import('exceljs')).default ?? (await import('exceljs'));
-	type WorkbookLike = {
-		xlsx: { load(buffer: Buffer): Promise<void>; writeBuffer(): Promise<ArrayBuffer> };
-		worksheets?: unknown[];
-		getRow?: (n: number) => unknown;
-		addWorksheet?: unknown;
-	};
-	const ExcelJSImport = ExcelJS as unknown as { Workbook: { new (): WorkbookLike } };
-	const workbook = new ExcelJSImport.Workbook();
-	await workbook.xlsx.load(Buffer.from(arrayBuffer));
-	const sheet = workbook.worksheets?.[0];
-	if (!sheet) {
-		return new Response(JSON.stringify({ error: 'Sheet Excel tidak ditemukan.' }), { status: 400 });
+	const loaded = await loadExcelWorkbook(file);
+	if (!loaded.ok) {
+		return new Response(JSON.stringify({ error: loaded.error }), { status: loaded.status });
 	}
-
-	// Determine columns and groups using header rows (row 3 contains group starts, row 4 TP labels)
-	const sheetAny = sheet as unknown as {
-		getRow(n: number): { getCell(c: number): { value: unknown } };
-		columnCount: number;
-		rowCount: number;
-	};
+	const sheetAny = loaded.sheet;
 	const headerRowGroups = sheetAny.getRow(3);
 	const lastCol = sheetAny.columnCount;
 
-	// Build group name per column by scanning row 3 left-to-right. This handles merged
-	// header cells where the group name appears only on the first column of the group.
+	// Build group name per column by scanning row 3 left-to-right.
 	const groupNameByCol: string[] = [];
 	let currentGroupName = '';
 	for (let c = 2; c <= lastCol; c++) {
-		const cell = headerRowGroups.getCell(c);
-		const val = cell && cell.value != null ? String(cell.value).trim() : '';
+		const val = excelCellText(headerRowGroups.getCell(c).value);
 		if (val) currentGroupName = val;
 		groupNameByCol[c] = currentGroupName;
 	}
 
-	// Derive contiguous group ranges from groupNameByCol
 	type Group = { name: string; start: number; end: number };
 	const groups: Group[] = [];
 	let gStart = 2;
@@ -225,7 +147,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		);
 	}
 
-	// Identify STS and SAS groups by their names (the template appends these exact names)
 	const stsGroupIndex = groups.findIndex((g) => /Sumatif Tengah Semester/i.test(g.name));
 	const sasGroupIndex = groups.findIndex((g) => /Sumatif Akhir Semester/i.test(g.name));
 	if (stsGroupIndex === -1 || sasGroupIndex === -1) {
@@ -239,30 +160,20 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 	const secondLastGroup = groups[stsGroupIndex];
 	const lastGroup = groups[sasGroupIndex];
+	const lingkupGroups = groups.filter((_, idx) => idx !== stsGroupIndex && idx !== sasGroupIndex);
 
-	// Lingkup groups are all groups except STS and SAS, preserving original order
-	const lingkupGroups = groups.filter((g, idx) => idx !== stsGroupIndex && idx !== sasGroupIndex);
-
-	// Build ordered list of TP column indices (left-to-right across lingkup groups)
 	const tpColumnIndices: number[] = [];
 	for (const g of lingkupGroups) {
 		for (let c = g.start; c <= g.end; c++) tpColumnIndices.push(c);
 	}
 
-	// Read students starting row 5 until empty name cell
 	const startRow = 5;
-	const students: { rowIndex: number; name: string; values: (number | null)[] }[] = [];
+	const students: { rowIndex: number; name: string }[] = [];
 	for (let r = startRow; r <= sheetAny.rowCount; r++) {
 		const row = sheetAny.getRow(r);
-		const nameCell = row.getCell(1);
-		const name = nameCell && nameCell.value != null ? String(nameCell.value).trim() : '';
+		const name = excelCellText(row.getCell(1).value);
 		if (!name) continue;
-		const vals: (number | null)[] = [];
-		for (let c = 2; c <= lastCol; c++) {
-			const v = parseNumericCell((row.getCell(c) as { value: unknown }).value);
-			vals.push(v);
-		}
-		students.push({ rowIndex: r, name, values: vals });
+		students.push({ rowIndex: r, name });
 	}
 
 	if (!students.length) {
@@ -271,12 +182,36 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		});
 	}
 
-	// Load kelas mapel list (needed for agama resolution & permission/lock validation)
-	const kelasMapels = await db.query.tableMataPelajaran.findMany({
-		columns: { id: true, nama: true },
-		where: and(eq(tableMataPelajaran.kelasId, kelasId)),
-		orderBy: [asc(tableMataPelajaran.nama)]
-	});
+	const [kelasMapels, allMuridKelas, sekolahRow] = await Promise.all([
+		db.query.tableMataPelajaran.findMany({
+			columns: {
+				id: true,
+				nama: true,
+				bobotFormatif: true,
+				bobotSumatif: true,
+				bobotAs: true
+			},
+			where: and(eq(tableMataPelajaran.kelasId, kelasId)),
+			orderBy: [asc(tableMataPelajaran.nama)]
+		}),
+		db.query.tableMurid.findMany({
+			columns: { id: true, nama: true, nis: true, nisn: true, agama: true },
+			where: and(eq(tableMurid.kelasId, kelasId), eq(tableMurid.semesterId, kelasRow.semesterId))
+		}),
+		db.query.tableSekolah.findFirst({
+			columns: {
+				sumatifBobotLingkup: true,
+				sumatifBobotSts: true,
+				sumatifBobotSas: true,
+				sumatifBobotRtsLingkup: true,
+				sumatifBobotRtsSts: true
+			},
+			where: eq(tableSekolah.id, sekolahId)
+		})
+	]);
+
+	const konfigurasi = konfigurasiNilaiDariSekolah(sekolahRow ?? null);
+	const studentMatcher = buildStudentMatcher(allMuridKelas);
 	const kelasMapelById = new Map(kelasMapels.map((m) => [m.id, m]));
 	const kunciNilaiMap = kelasMapels.length
 		? await loadKunciNilai(kelasMapels.map((m) => m.id))
@@ -284,9 +219,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const filterByMapelAccess = needsMapelFilter(currentUser);
 	const aksesCache = new Map<number, boolean>();
 
-	// Find agama base and variants in kelas
-	const agamaBase =
-		kelasMapels.find((m) => normalizeText(m.nama) === normalizeText(AGAMA_BASE_SUBJECT)) ?? null;
 	const pksBase =
 		kelasMapels.find((m) => normalizeText(m.nama) === normalizeText(PKS_BASE_SUBJECT)) ?? null;
 
@@ -296,73 +228,56 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		errors: []
 	};
 
-	// Cache tujuan lists per mapel for mapping TP columns to tujuan IDs
 	const tujuanCache = new Map<
 		number,
-		Array<{ id: number; lingkupMateri: string | null; bobot: number | null }>
+		{
+			formatif: Array<{
+				id: number;
+				mataPelajaranId: number;
+				lingkupMateri: string;
+				bobot: number;
+			}>;
+			sumatifIds: number[];
+			asIds: number[];
+		}
 	>();
 
-	// transaction: upsert tujuan-level scores and aggregates for each found student
 	const now = new Date().toISOString();
 	await db.transaction(async (tx) => {
 		for (const s of students) {
-			// find murid by kelasId and name case-insensitive
-			const mur = await tx.query.tableMurid.findFirst({
-				columns: { id: true, nama: true, agama: true },
-				where: and(eq(tableMurid.kelasId, kelasId), eq(tableMurid.nama, s.name))
-			});
-			let muridRecord = mur;
-			if (!muridRecord) {
-				// Try case-insensitive search
-				const allInKelas = await tx.query.tableMurid.findMany({
-					columns: { id: true, nama: true, agama: true },
-					where: eq(tableMurid.kelasId, kelasId)
-				});
-				const found = allInKelas.find((m) => normalizeText(m.nama) === normalizeText(s.name));
-				if (found) muridRecord = found;
-			}
+			const matched = studentMatcher.match({ nama: s.name });
+			const muridRecord = matched.murid;
 
 			if (!muridRecord) {
 				results.skipped += 1;
-				results.errors.push(`Murid tidak ditemukan untuk baris ${s.rowIndex}: "${s.name}"`);
+				results.errors.push(
+					matched.ambiguous
+						? `Nama murid ganda pada baris ${s.rowIndex}: "${s.name}"`
+						: `Murid tidak ditemukan untuk baris ${s.rowIndex}: "${s.name}"`
+				);
 				continue;
 			}
 
-			// Determine mapel id for this student
 			let targetMapelId: number | null = null;
 			const maybeNumeric = Number(mapelIdRaw);
 			if (Number.isInteger(maybeNumeric) && maybeNumeric > 0) {
 				targetMapelId = maybeNumeric;
-			} else {
-				// grouped selection ('agama'/'pks'): resolve by student's agama.
-				// Varian agama DAN PKS wajib dipisah — tanpa ini varian agama selalu
-				// menang dan import PKS jatuh ke mapel agama.
-				const isPksMode = mapelIdRaw === 'pks';
-				const agamaVariantName = resolveAgamaVariantName(muridRecord.agama);
+			} else if (mapelIdRaw === 'pks') {
 				const pksVariantName = resolvePksVariantName(muridRecord.agama);
-
-				if (!isPksMode && agamaVariantName) {
-					const variantRecord = kelasMapels.find(
-						(rec) => normalizeText(rec.nama) === normalizeText(agamaVariantName)
-					);
-					if (variantRecord) targetMapelId = variantRecord.id;
-				}
-				if (!targetMapelId && !isPksMode && agamaBase) targetMapelId = agamaBase.id;
-
-				if (isPksMode && pksVariantName) {
+				if (pksVariantName) {
 					const variantRecord = kelasMapels.find(
 						(rec) => normalizeText(rec.nama) === normalizeText(pksVariantName)
 					);
 					if (variantRecord) targetMapelId = variantRecord.id;
 				}
-				if (!targetMapelId && isPksMode && pksBase) targetMapelId = pksBase.id;
-
-				if (!targetMapelId) targetMapelId = kelasMapels[0]?.id ?? null;
+				if (!targetMapelId && pksBase) targetMapelId = pksBase.id;
 			}
 
 			if (!targetMapelId) {
 				results.skipped += 1;
-				results.errors.push(`Tidak dapat menentukan mata pelajaran untuk murid ${s.name}`);
+				results.errors.push(
+					`Mata pelajaran tidak ditemukan untuk murid ${s.name} (baris ${s.rowIndex})`
+				);
 				continue;
 			}
 
@@ -394,88 +309,92 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 				}
 			}
 
-			// (naLingkup will be computed later using tujuan metadata and bobot)
+			const excelRow = sheetAny.getRow(s.rowIndex);
+			const rowInvalidMessages: string[] = [];
 
-			// STS group
+			const readScore = (colIdx: number, label: string): number | null => {
+				const parsed = parseScoreCell(excelRow.getCell(colIdx).value);
+				if (parsed.invalid) {
+					rowInvalidMessages.push(`${label} harus angka 0-100`);
+					return null;
+				}
+				return parsed.value;
+			};
+
 			let stsTes: number | null = null;
 			let stsNonTes: number | null = null;
 			if (secondLastGroup) {
-				stsTes = parseNumericCell(
-					(sheetAny.getRow(s.rowIndex).getCell(secondLastGroup.start) as { value: unknown }).value
-				);
-				if (secondLastGroup.end >= secondLastGroup.start + 1)
-					stsNonTes = parseNumericCell(
-						(sheetAny.getRow(s.rowIndex).getCell(secondLastGroup.start + 1) as { value: unknown })
-							.value
-					);
+				stsTes = readScore(secondLastGroup.start, 'STS Tes');
+				if (secondLastGroup.end >= secondLastGroup.start + 1) {
+					stsNonTes = readScore(secondLastGroup.start + 1, 'STS Non-Tes');
+				}
 			}
 
-			// SAS group (lastGroup)
 			let sasTes: number | null = null;
 			let sasNonTes: number | null = null;
 			if (lastGroup) {
-				sasTes = parseNumericCell(
-					(sheetAny.getRow(s.rowIndex).getCell(lastGroup.start) as { value: unknown }).value
-				);
-				if (lastGroup.end >= lastGroup.start + 1)
-					sasNonTes = parseNumericCell(
-						(sheetAny.getRow(s.rowIndex).getCell(lastGroup.start + 1) as { value: unknown }).value
-					);
+				sasTes = readScore(lastGroup.start, 'SAS Tes');
+				if (lastGroup.end >= lastGroup.start + 1) {
+					sasNonTes = readScore(lastGroup.start + 1, 'SAS Non-Tes');
+				}
 			}
 
-			const stsValues = [stsTes, stsNonTes].filter((v): v is number => v != null);
-			const sts = stsValues.length
-				? Math.round((stsValues.reduce((a, b) => a + b, 0) / stsValues.length) * 100) / 100
-				: null;
-
-			const sasValues = [sasTes, sasNonTes].filter((v): v is number => v != null);
-			const sas = sasValues.length
-				? Math.round((sasValues.reduce((a, b) => a + b, 0) / sasValues.length) * 100) / 100
-				: null;
-
-			// (nilaiAkhir will be computed after naLingkup is derived below)
-
-			// Map TP columns to tujuanPembelajaran IDs for this mapel and upsert per-tujuan scores
-			// Fetch tujuan list with lingkup & bobot to map TP columns to tujuan and
-			// to compute naLingkup using the same weighting algorithm as the form save.
-			let tujuanList = tujuanCache.get(targetMapelId) ?? null;
-			if (!tujuanList) {
-				const raw = await tx.query.tableTujuanPembelajaran.findMany({
-					columns: { id: true, lingkupMateri: true, bobot: true },
-					where: and(
-						eq(tableTujuanPembelajaran.mataPelajaranId, targetMapelId),
-						or(
-							eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif'),
-							isNull(tableTujuanPembelajaran.jenisAsesmen)
-						)
-					),
-					orderBy: [asc(tableTujuanPembelajaran.lingkupMateri), asc(tableTujuanPembelajaran.id)]
+			let tujuanBundle = tujuanCache.get(targetMapelId) ?? null;
+			if (!tujuanBundle) {
+				const allTps = await tx.query.tableTujuanPembelajaran.findMany({
+					columns: {
+						id: true,
+						mataPelajaranId: true,
+						lingkupMateri: true,
+						bobot: true,
+						jenisAsesmen: true
+					},
+					where: eq(tableTujuanPembelajaran.mataPelajaranId, targetMapelId),
+					orderBy: [asc(tableTujuanPembelajaran.id)]
 				});
-				tujuanList = raw.map((t) => ({ id: t.id, lingkupMateri: t.lingkupMateri, bobot: t.bobot }));
-				tujuanCache.set(targetMapelId, tujuanList);
+				const rawFormatif = allTps
+					.filter((t) => t.jenisAsesmen !== 'sumatif' && t.jenisAsesmen !== 'as')
+					.map((t) => ({
+						id: t.id,
+						mataPelajaranId: t.mataPelajaranId,
+						lingkupMateri: t.lingkupMateri ?? '',
+						bobot: Number(t.bobot ?? 0)
+					}));
+				// Order TPs in exact grouped Lingkup Materi order (matching template & matriks-table).
+				const orderedFormatif = groupFormatifByLingkup(rawFormatif).flatMap((g) => g.cols);
+				tujuanBundle = {
+					formatif: orderedFormatif,
+					sumatifIds: allTps.filter((t) => t.jenisAsesmen === 'sumatif').map((t) => t.id),
+					asIds: allTps.filter((t) => t.jenisAsesmen === 'as').map((t) => t.id)
+				};
+				tujuanCache.set(targetMapelId, tujuanBundle);
 			}
 
-			// Map TP columns to tujuan entries (left-to-right) and persist per-tujuan nilai
-			const maxPairs = Math.min(tujuanList.length, tpColumnIndices.length);
-			// Collect per-lingkup values to compute naLingkup with weights
-			const perLingkupValues = new Map<string, number[]>();
+			const maxPairs = Math.min(tujuanBundle.formatif.length, tpColumnIndices.length);
+			const tpValues = new Map<number, number | null>();
 			for (let i = 0; i < maxPairs; i++) {
-				const tujuan = tujuanList[i];
+				const tujuan = tujuanBundle.formatif[i];
 				const colIndex = tpColumnIndices[i];
-				const val = parseNumericCell(
-					(sheetAny.getRow(s.rowIndex).getCell(colIndex) as { value: unknown }).value
-				);
-				const lingkupKey = normalizeLingkup(tujuan.lingkupMateri);
-				if (!perLingkupValues.has(lingkupKey)) perLingkupValues.set(lingkupKey, []);
-				if (val != null) perLingkupValues.get(lingkupKey)!.push(val);
+				const val = readScore(colIndex, `TP ${i + 1}`);
+				tpValues.set(tujuan.id, val);
+			}
 
+			if (rowInvalidMessages.length > 0) {
+				results.skipped += 1;
+				results.errors.push(
+					`Baris ${s.rowIndex} (${s.name}): ${rowInvalidMessages.slice(0, 2).join(', ')}`
+				);
+				continue;
+			}
+
+			for (const [tpId, val] of tpValues.entries()) {
 				if (val == null) {
 					await tx
 						.delete(tableAsesmenSumatifTujuan)
 						.where(
 							and(
 								eq(tableAsesmenSumatifTujuan.muridId, muridRecord.id),
-								eq(tableAsesmenSumatifTujuan.tujuanPembelajaranId, tujuan.id)
+								eq(tableAsesmenSumatifTujuan.tujuanPembelajaranId, tpId)
 							)
 						);
 				} else {
@@ -484,7 +403,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 						.values({
 							muridId: muridRecord.id,
 							mataPelajaranId: targetMapelId,
-							tujuanPembelajaranId: tujuan.id,
+							tujuanPembelajaranId: tpId,
 							nilai: val,
 							updatedAt: now
 						})
@@ -498,85 +417,79 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 				}
 			}
 
-			// Compute naLingkup using tujuanList bobot grouping (replicate save action)
-			const tujuanMeta: Array<{ lingkupMateri: string | null; bobot: number | null }> =
-				tujuanList.map((t) => ({ lingkupMateri: t.lingkupMateri, bobot: t.bobot }));
-			const lingkupBobotMap = deriveLingkupBobot(tujuanMeta);
-			const grouped: Map<
-				string,
-				{
-					bobot: number | null;
-					values: number[];
-				}
-			> = new Map();
+			const stsValues = [stsTes, stsNonTes].filter((v): v is number => v != null);
+			const sts = stsValues.length
+				? Math.round((stsValues.reduce((a, b) => a + b, 0) / stsValues.length) * 100) / 100
+				: null;
 
-			for (const tujuan of tujuanList) {
-				const lingkup = normalizeLingkup(tujuan.lingkupMateri);
-				let group = grouped.get(lingkup);
-				if (!group) {
-					group = { bobot: lingkupBobotMap.get(lingkup) ?? null, values: [] };
-					grouped.set(lingkup, group);
-				}
-			}
+			const sasValues = [sasTes, sasNonTes].filter((v): v is number => v != null);
+			const sas = sasValues.length
+				? Math.round((sasValues.reduce((a, b) => a + b, 0) / sasValues.length) * 100) / 100
+				: null;
 
-			// Fill grouped values from perLingkupValues
-			for (const [lingkup, vals] of perLingkupValues.entries()) {
-				const g = grouped.get(lingkup);
-				if (g) g.values.push(...vals);
-			}
-
-			let weightedSum = 0;
-			let totalWeight = 0;
-			let averageSum = 0;
-			let averageCount = 0;
-
-			for (const group of grouped.values()) {
-				if (!group.values.length) continue;
-				const avg = group.values.reduce((total, value) => total + value, 0) / group.values.length;
-				const roundedAvg = Math.round(avg * 100) / 100;
-				averageSum += roundedAvg;
-				averageCount += 1;
-				const bobot = group.bobot ?? 0;
-				if (bobot > 0) {
-					weightedSum += roundedAvg * bobot;
-					totalWeight += bobot;
+			// Sync dynamic Sumatif (S) & AS columns if the mapel uses them so next load won't wipe sts/sas.
+			if (tujuanBundle.sumatifIds.length > 0 && sts != null) {
+				for (const sTpId of tujuanBundle.sumatifIds) {
+					await tx
+						.insert(tableAsesmenSumatifTujuan)
+						.values({
+							muridId: muridRecord.id,
+							mataPelajaranId: targetMapelId,
+							tujuanPembelajaranId: sTpId,
+							nilai: sts,
+							updatedAt: now
+						})
+						.onConflictDoUpdate({
+							target: [
+								tableAsesmenSumatifTujuan.muridId,
+								tableAsesmenSumatifTujuan.tujuanPembelajaranId
+							],
+							set: { nilai: sts, mataPelajaranId: targetMapelId, updatedAt: now }
+						});
 				}
 			}
-
-			let naLingkup: number | null = null;
-			if (totalWeight > 0) {
-				naLingkup = Math.round((weightedSum / totalWeight) * 100) / 100;
-			} else if (averageCount > 0) {
-				naLingkup = Math.round((averageSum / averageCount) * 100) / 100;
+			if (tujuanBundle.asIds.length > 0 && sas != null) {
+				for (const aTpId of tujuanBundle.asIds) {
+					await tx
+						.insert(tableAsesmenSumatifTujuan)
+						.values({
+							muridId: muridRecord.id,
+							mataPelajaranId: targetMapelId,
+							tujuanPembelajaranId: aTpId,
+							nilai: sas,
+							updatedAt: now
+						})
+						.onConflictDoUpdate({
+							target: [
+								tableAsesmenSumatifTujuan.muridId,
+								tableAsesmenSumatifTujuan.tujuanPembelajaranId
+							],
+							set: { nilai: sas, mataPelajaranId: targetMapelId, updatedAt: now }
+						});
+				}
 			}
 
-			// Compute final nilaiAkhir using per-mapel or sekolah-level weights (after naLingkup)
-			const [sekolah, targetMapelRow] = await Promise.all([
-				tx.query.tableSekolah.findFirst({
-					columns: {
-						sumatifBobotLingkup: true,
-						sumatifBobotSts: true,
-						sumatifBobotSas: true,
-						sumatifBobotRtsLingkup: true,
-						sumatifBobotRtsSts: true
-					},
-					where: eq(tableSekolah.id, sekolahId)
-				}),
-				tx.query.tableMataPelajaran.findFirst({
-					columns: { bobotFormatif: true, bobotSumatif: true, bobotAs: true },
-					where: eq(tableMataPelajaran.id, targetMapelId)
-				})
-			]);
-			const konfigurasi = konfigurasiNilaiDariSekolah(sekolah ?? null);
-			const mapelBobot = bobotMapelEfektif(targetMapelRow, konfigurasi);
+			const naLingkup =
+				tujuanBundle.formatif.length > 0
+					? computeLingkupWeightedAverage(tujuanBundle.formatif, (tpId) => tpValues.get(tpId))
+					: null;
+
+			const existingSumatif = await tx.query.tableAsesmenSumatif.findFirst({
+				columns: { nilaiRevisi: true },
+				where: and(
+					eq(tableAsesmenSumatif.muridId, muridRecord.id),
+					eq(tableAsesmenSumatif.mataPelajaranId, targetMapelId)
+				)
+			});
+
+			const mapelBobot = bobotMapelEfektif(targetMapelObj, konfigurasi);
 			const nilaiAkhirAsli = hitungNilaiAkhirSumatif(
 				{ naLingkup, sts, sas },
 				mapelBobot.bobotAkhir
 			);
-			const nilaiAkhir = nilaiAkhirAsli;
+			const nilaiAkhir = nilaiEfektifAkhir(nilaiAkhirAsli, existingSumatif?.nilaiRevisi ?? null);
 			const nilaiAkhirRts = hitungNilaiAkhirRts({ naLingkup, sts }, mapelBobot.bobotRts);
 
-			// Upsert into asesmen_sumatif
 			await tx
 				.insert(tableAsesmenSumatif)
 				.values({
@@ -614,6 +527,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			results.imported += 1;
 		}
 	});
+
+	if (results.imported > 0) {
+		await markRekapKelasStale(kelasId, kelasRow.semesterId);
+	}
 
 	return new Response(
 		JSON.stringify({

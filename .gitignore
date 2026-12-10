@@ -73,3 +73,7 @@ openclaw.json
 # local agent symlinks & large third-party skill bundle
 .claude/
 .agents/skills/design-taste-frontend/
+
+# local dev log & tutorial video project (tetap di lokal)
+dev-local.log
+video-tutorial/

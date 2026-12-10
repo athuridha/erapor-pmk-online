@@ -1,13 +1,4 @@
 import { applySessionCookie, authenticateUser, createSession } from '$lib/server/auth';
-import {
-	checkLoginBlocked,
-	clearLoginAttempts,
-	computeDelayMs,
-	recordLoginAttempt,
-	recentFailureCount,
-	remainingAttempts,
-	sleep
-} from '$lib/server/login-guard';
 import { getAppVersion } from '$lib/server/app-info';
 import { isSecureRequest, resolveRequestProtocol } from '$lib/server/http';
 import { cookieNames } from '$lib/utils';
@@ -30,7 +21,7 @@ function resolveRedirectTarget(value: string | null) {
 	}
 }
 
-export const load: PageServerLoad = async ({ locals, url, getClientAddress, cookies }) => {
+export const load: PageServerLoad = async ({ locals, url, cookies }) => {
 	const isServerLimitActive = process.env.SERVER_LIMIT_ENABLED === 'true';
 	const bypassQuery = url.searchParams.get('bypass');
 	const bypassCookie = cookies.get('bypass_limit');
@@ -43,19 +34,6 @@ export const load: PageServerLoad = async ({ locals, url, getClientAddress, cook
 	if (locals.user) {
 		const target = resolveRedirectTarget(url.searchParams.get('redirect')) ?? '/';
 		throw redirect(303, target);
-	}
-
-	// Surface an active per-IP lockout right away (even before the user submits
-	// the form) so the countdown survives page reloads. Per-username lockouts
-	// are covered client-side via localStorage + the 429 response.
-	let initialRetryAfterSeconds = 0;
-	try {
-		const block = await checkLoginBlocked(null, getClientAddress(), { silent: true });
-		if (block.blocked) {
-			initialRetryAfterSeconds = block.retryAfterSeconds;
-		}
-	} catch (err) {
-		console.warn('[login load] failed to check login lockout', err);
 	}
 
 	let logoUrl = '/sekolah/logo';
@@ -78,7 +56,7 @@ export const load: PageServerLoad = async ({ locals, url, getClientAddress, cook
 		logoUrl
 	};
 
-	return { meta, appVersion: getAppVersion(), initialRetryAfterSeconds, logoUrl };
+	return { meta, appVersion: getAppVersion(), logoUrl };
 };
 
 const LOGIN_LOG_PREFIX = '[login action]';
@@ -113,54 +91,19 @@ export const actions: Actions = {
 		});
 
 		if (!usernameRaw || !password) {
-			await recordLoginAttempt(username || null, client, false);
-			await sleep(300);
 			logLoginEvent('Missing credentials', { username, client });
-			const remaining = remainingAttempts(await recentFailureCount(username || null, client));
-			const suffix = remaining > 0 ? ` Sisa ${remaining}x percobaan sebelum akun terkunci.` : '';
 			return fail(400, {
-				message: `Nama pengguna / NIK dan kata sandi wajib diisi.${suffix}`
-			});
-		}
-
-		// Rate limiting / lockout (brute-force protection). A blocked attempt is
-		// still recorded so continued hammering keeps extending the lockout.
-		const block = await checkLoginBlocked(username, client);
-		if (block.blocked) {
-			const failures = await recentFailureCount(username, client);
-			await recordLoginAttempt(username, client, false);
-			await sleep(computeDelayMs(failures + 1));
-			logLoginEvent('Blocked by login guard', {
-				username,
-				client,
-				source: block.source,
-				retryAfterSeconds: block.retryAfterSeconds
-			});
-			const minutes = Math.ceil(block.retryAfterSeconds / 60);
-			return fail(429, {
-				message: `Terlalu banyak percobaan gagal. Coba lagi dalam ${minutes} menit.`,
-				retryAfterSeconds: block.retryAfterSeconds
+				message: 'Nama pengguna / NIK dan kata sandi wajib diisi.'
 			});
 		}
 
 		const user = await authenticateUser(username, password);
 		if (!user) {
-			const failures = await recentFailureCount(username, client);
-			await recordLoginAttempt(username, client, false);
-			await sleep(computeDelayMs(failures + 1));
 			logLoginEvent('Invalid credentials', { username, client });
-			const remaining = remainingAttempts(failures + 1);
-			const suffix = remaining > 0 ? ` Sisa ${remaining}x percobaan sebelum akun terkunci.` : '';
 			return fail(401, {
-				message: `Nama pengguna / NIK atau kata sandi tidak valid.${suffix}`
+				message: 'Nama pengguna / NIK atau kata sandi tidak valid.'
 			});
 		}
-
-		// Successful login: clear the user's own accumulated failures. Per-IP
-		// failures from other usernames are left to age out of the window so a
-		// shared (NAT) IP cannot be reset by an unrelated successful login.
-		await clearLoginAttempts(username);
-		await recordLoginAttempt(username, client, true);
 
 		const session = await createSession(user.id, {
 			userAgent: request.headers.get('user-agent'),
@@ -184,6 +127,7 @@ export const actions: Actions = {
 			host: url.host
 		});
 		applySessionCookie(cookies, session.token, session.expiresAt, secure);
+		cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
 
 		// Reset module/class cookies based on the signed-in user's role so previous
 		// browser sessions never leak another user's selected module or class.
@@ -224,7 +168,7 @@ export const actions: Actions = {
 			}
 
 			const academic = resolvedSekolahId
-				? await resolveSekolahAcademicContext(resolvedSekolahId)
+				? await resolveSekolahAcademicContext(resolvedSekolahId, null)
 				: null;
 			const activeSemesterId = academic?.activeSemesterId ?? null;
 

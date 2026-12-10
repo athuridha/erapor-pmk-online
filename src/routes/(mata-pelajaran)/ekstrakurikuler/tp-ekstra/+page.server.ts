@@ -1,4 +1,5 @@
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
 	tableEkstrakurikuler,
 	tableEkstrakurikulerTujuan,
@@ -21,11 +22,19 @@ async function verifyEkstraAccess(
 	if (!locals.user || !sekolahId) {
 		return { ok: false, status: 401, message: 'Sesi atau sekolah aktif tidak ditemukan' };
 	}
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 	const rows = await db
 		.select({ ekstra: tableEkstrakurikuler })
 		.from(tableEkstrakurikuler)
 		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-		.where(and(eq(tableEkstrakurikuler.id, ekstrakurikulerId), eq(tableKelas.sekolahId, sekolahId)))
+		.where(
+			and(
+				eq(tableEkstrakurikuler.id, ekstrakurikulerId),
+				eq(tableKelas.sekolahId, sekolahId),
+				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+			)
+		)
 		.limit(1);
 	const row = rows[0]?.ekstra ?? null;
 	if (!row) {
@@ -37,8 +46,16 @@ async function verifyEkstraAccess(
 		}
 		return { ok: true, row };
 	}
-	if (!isAdminUser(locals.user) && !row.semuaKelas && !(await canAccessKelas(locals.user, sekolahId, row.kelasId))) {
-		return { ok: false, status: 403, message: 'Anda tidak berwenang mengakses ekstrakurikuler ini' };
+	if (
+		!isAdminUser(locals.user) &&
+		!row.semuaKelas &&
+		!(await canAccessKelas(locals.user, sekolahId, row.kelasId))
+	) {
+		return {
+			ok: false,
+			status: 403,
+			message: 'Anda tidak berwenang mengakses ekstrakurikuler ini'
+		};
 	}
 	return { ok: true, row };
 }
@@ -278,6 +295,8 @@ export const actions = {
 		if (!locals.user || !sekolahId) {
 			return fail(401, { fail: 'Sesi atau sekolah aktif tidak ditemukan' });
 		}
+		const activeSemesterId =
+			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
 		const targetRows = await db
 			.select({
@@ -292,7 +311,13 @@ export const actions = {
 				eq(tableEkstrakurikulerTujuan.ekstrakurikulerId, tableEkstrakurikuler.id)
 			)
 			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-			.where(and(inArray(tableEkstrakurikulerTujuan.id, ids), eq(tableKelas.sekolahId, sekolahId)));
+			.where(
+				and(
+					inArray(tableEkstrakurikulerTujuan.id, ids),
+					eq(tableKelas.sekolahId, sekolahId),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+				)
+			);
 
 		if (targetRows.length !== ids.length) {
 			return fail(403, { fail: 'Sebagian tujuan ekstrakurikuler bukan milik sekolah aktif.' });
@@ -304,7 +329,9 @@ export const actions = {
 		} else if (!isAdminUser(locals.user)) {
 			for (const row of targetRows) {
 				if (!row.semuaKelas && !(await canAccessKelas(locals.user, sekolahId, row.kelasId))) {
-					return fail(403, { fail: 'Anda tidak berwenang menghapus tujuan ekstrakurikuler kelas ini' });
+					return fail(403, {
+						fail: 'Anda tidak berwenang menghapus tujuan ekstrakurikuler kelas ini'
+					});
 				}
 			}
 		}
@@ -321,5 +348,69 @@ export const actions = {
 		}
 
 		return { message: `${ids.length} tujuan ekstrakurikuler berhasil dihapus` };
+	},
+
+	bulkCreate: async ({ request, locals }) => {
+		const userType = (locals.user as { type?: string } | null)?.type;
+		if (
+			userType !== 'admin' &&
+			userType !== 'kepala_sekolah' &&
+			userType !== 'wali_kelas' &&
+			userType !== 'pembina_eskul'
+		) {
+			authority('mata_pelajaran_ekstrakurikuler');
+		}
+
+		const formData = await request.formData();
+		const ekstrakurikulerId = Number(formData.get('ekstrakurikulerId'));
+		const itemsRaw = formData.get('items');
+
+		if (!Number.isInteger(ekstrakurikulerId) || ekstrakurikulerId <= 0) {
+			return fail(400, { fail: 'Ekstrakurikuler tidak valid.' });
+		}
+		if (typeof itemsRaw !== 'string') {
+			return fail(400, { fail: 'Daftar tujuan ekstrakurikuler tidak valid.' });
+		}
+
+		const checked = await verifyEkstraAccess(ekstrakurikulerId, locals);
+		if (!checked.ok) {
+			return fail(checked.status, { fail: checked.message });
+		}
+
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(itemsRaw);
+		} catch {
+			return fail(400, { fail: 'Format daftar tujuan ekstrakurikuler tidak valid.' });
+		}
+		const deskripsiList = Array.isArray(parsed)
+			? Array.from(
+					new Set(
+						parsed
+							.map((v) => (typeof v === 'string' ? v.trim() : ''))
+							.filter((text) => text.length > 0)
+					)
+				)
+			: [];
+
+		if (!deskripsiList.length) {
+			return fail(400, { fail: 'Pilih minimal satu tujuan pembelajaran untuk disimpan.' });
+		}
+
+		try {
+			await db
+				.insert(tableEkstrakurikulerTujuan)
+				.values(deskripsiList.map((deskripsi) => ({ ekstrakurikulerId, deskripsi })));
+		} catch (err) {
+			if (isTableMissingError(err, 'ekstrakurikuler_tujuan')) {
+				return fail(500, { fail: TABLE_TUJUAN_MISSING_MESSAGE });
+			}
+			if (isTableMissingError(err, 'ekstrakurikuler')) {
+				return fail(500, { fail: TABLE_EKSTRA_MISSING_MESSAGE });
+			}
+			throw err;
+		}
+
+		return { message: `${deskripsiList.length} tujuan ekstrakurikuler berhasil ditambahkan.` };
 	}
 };

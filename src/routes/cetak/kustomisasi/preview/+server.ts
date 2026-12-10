@@ -1,5 +1,10 @@
 import { error, json } from '@sveltejs/kit';
+import { and, asc, eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
+import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { tableMurid } from '$lib/server/db/schema';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { renderHTMLWithCustom } from '$lib/server/pdf/generate';
 import { renderPaginatedHTML } from '$lib/server/pdf/pagedpdf';
 import { normalisasiCustomCetak, type CustomCetak } from '$lib/server/cetak/customization';
@@ -7,9 +12,11 @@ import { getBiodataPreviewPayload } from '../../biodata/preview-data';
 import { getCoverPreviewPayload } from '../../cover/preview-data';
 import { getPiagamPreviewPayload } from '../../piagam/preview-data';
 import { getRaporPreviewPayload } from '../../rapor/preview-data';
+import { getBukuIndukPreviewPayload } from '../../buku-induk/preview-data';
+import { getTranskripNilaiPreviewPayload } from '../../transkrip-nilai/preview-data';
 import { isAdminUser } from '../../../pengguna/permissions';
 
-type Dokumen = 'cover' | 'biodata' | 'rapor' | 'piagam';
+type Dokumen = 'cover' | 'biodata' | 'rapor' | 'piagam' | 'buku-induk' | 'transkrip-nilai';
 
 function pastikanAdmin(loci: App.Locals) {
 	const user = loci.user as { type?: string } | null;
@@ -25,6 +32,11 @@ function pastikanAdmin(loci: App.Locals) {
 export const POST = (async ({ request, locals, url }) => {
 	pastikanAdmin(locals);
 
+	const sekolahId = locals.sekolah?.id;
+	if (!sekolahId) {
+		throw error(404, 'Sekolah tidak ditemukan.');
+	}
+
 	const body = (await request.json().catch(() => ({}))) as {
 		doc?: string;
 		muridId?: number;
@@ -33,13 +45,45 @@ export const POST = (async ({ request, locals, url }) => {
 	};
 
 	const doc = (body.doc ?? 'rapor') as Dokumen;
-	if (!['cover', 'biodata', 'rapor', 'piagam'].includes(doc)) {
+	if (!['cover', 'biodata', 'rapor', 'piagam', 'buku-induk', 'transkrip-nilai'].includes(doc)) {
 		throw error(400, 'Dokumen tidak dikenal.');
 	}
 
-	const muridId = Number(body.muridId ?? 0);
-	if (!Number.isInteger(muridId) || muridId <= 0) {
-		throw error(400, 'Pilih satu murid untuk preview.');
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeSemesterId = locals.activeSemesterId ?? academicContext.activeSemesterId;
+
+	let muridId: number;
+	if (body.muridId == null) {
+		const sampleMurid = await db.query.tableMurid.findFirst({
+			columns: { id: true },
+			where: activeSemesterId
+				? and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.semesterId, activeSemesterId))
+				: eq(tableMurid.sekolahId, sekolahId),
+			orderBy: asc(tableMurid.nama)
+		});
+		if (!sampleMurid) {
+			throw error(400, 'Pilih satu murid untuk preview.');
+		}
+		muridId = sampleMurid.id;
+	} else {
+		muridId = Number(body.muridId);
+		if (!Number.isInteger(muridId) || muridId <= 0) {
+			throw error(400, 'Pilih satu murid untuk preview.');
+		}
+	}
+
+	const murid = await db.query.tableMurid.findFirst({
+		columns: { id: true, kelasId: true, semesterId: true },
+		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
+	});
+	if (!murid) {
+		throw error(404, 'Data murid tidak ditemukan.');
+	}
+	if (activeSemesterId && murid.semesterId !== activeSemesterId) {
+		throw error(403, 'Murid tidak berada pada semester aktif.');
+	}
+	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, murid.kelasId))) {
+		throw error(403, 'Anda tidak berwenang mengakses preview murid ini.');
 	}
 
 	const custom = normalisasiCustomCetak(body.custom ?? {});
@@ -73,6 +117,24 @@ export const POST = (async ({ request, locals, url }) => {
 			'piagam',
 			payload.piagamData as never,
 			body.template ?? '1',
+			custom,
+			previewOpts
+		);
+	} else if (doc === 'buku-induk') {
+		const payload = await getBukuIndukPreviewPayload({ locals, url: previewUrl });
+		html = renderHTMLWithCustom(
+			'buku-induk',
+			payload.bukuIndukData as never,
+			undefined,
+			custom,
+			previewOpts
+		);
+	} else if (doc === 'transkrip-nilai') {
+		const payload = await getTranskripNilaiPreviewPayload({ locals, url: previewUrl });
+		html = renderHTMLWithCustom(
+			'transkrip-nilai',
+			payload.transkripData as never,
+			undefined,
 			custom,
 			previewOpts
 		);

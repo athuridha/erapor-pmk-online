@@ -118,11 +118,12 @@
 					</div>
 					<p class="mt-1 text-xs text-slate-500 dark:text-zinc-400">
 						{#if info.isDekatRaport}
-							Tanggal pembagian rapor sudah dekat. Pastikan semua nilai mata pelajaran, kehadiran,
-							dan catatan wali kelas sudah terisi sebelum kunci nilai dan cetak rapor.
+							Tanggal pembagian rapor sudah dekat. Pastikan semua nilai mata pelajaran, nilai
+							kokurikuler, kehadiran, dan catatan wali kelas sudah terisi sebelum kunci nilai dan
+							cetak rapor.
 						{:else}
-							Pantau rekap nilai mata pelajaran, ketidakhadiran, dan catatan wali kelas secara
-							berkala agar nilai yang masih kosong bisa segera dilengkapi.
+							Pantau rekap nilai mata pelajaran, nilai kokurikuler, ketidakhadiran, dan catatan wali
+							kelas secara berkala agar nilai yang masih kosong bisa segera dilengkapi.
 						{/if}
 					</p>
 				</div>
@@ -144,6 +145,35 @@
 				</div>
 			</div>
 		</div>
+
+		{#if info.signatureMissing}
+			<div
+				class="rounded-xl border border-slate-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900/60"
+			>
+				<div class="flex items-start justify-between gap-3">
+					<div class="min-w-0">
+						<div
+							class="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-zinc-100"
+						>
+							<Icon name="pen" class="h-3.5 w-3.5 text-slate-600 dark:text-zinc-300" />
+							<span>3. Tanda Tangan Rapor (Opsional)</span>
+						</div>
+						<p class="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+							Jika ingin tanda tangan tampil otomatis di PDF rapor dan piagam, Anda dapat
+							mengunggahnya kapan saja tanpa menghambat pengisian nilai.
+						</p>
+					</div>
+					<a
+						href="/tanda-tangan"
+						class="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+						onclick={onNavigate}
+					>
+						Tanda Tangan
+						<Icon name="right" class="h-3.5 w-3.5" />
+					</a>
+				</div>
+			</div>
+		{/if}
 	</div>
 
 	<footer

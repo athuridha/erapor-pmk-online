@@ -5,7 +5,8 @@ import {
 	loadCustomCetak,
 	simpanCustomCetak
 } from '$lib/server/cetak/customization';
-import { invalidateLogoCache } from '$lib/server/pdf/preview-utils';
+import { invalidateLogoCache, saveSekolahLogoToBlob } from '$lib/server/pdf/preview-utils';
+import { isBlobEnabled } from '$lib/server/blob-storage';
 import { normalizeStatusKepalaValue, resolveJenjangInfo } from '$lib/statics';
 import { cookieNames, unflattenFormData } from '$lib/utils';
 import { ensureKepalaSekolahUser } from '$lib/server/kepala-sekolah.js';
@@ -104,7 +105,8 @@ export const actions = {
 				bytes[1] === 0x50 &&
 				bytes[2] === 0x4e &&
 				bytes[3] === 0x47;
-			const isJpg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+			const isJpg =
+				bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
 			const isWebp =
 				bytes.length >= 12 &&
 				bytes[0] === 0x52 &&
@@ -123,12 +125,7 @@ export const actions = {
 		}
 
 		const logoParsed = await validateRasterLogo(formData.get('logo'), 'Logo Sekolah');
-		const logoUpdate = logoParsed ? { logo: logoParsed.bytes, logoType: logoParsed.mime } : {};
-
 		const logoDinasParsed = await validateRasterLogo(formData.get('logoDinas'), 'Logo Dinas');
-		const logoDinasUpdate = logoDinasParsed
-			? { logoDinas: logoDinasParsed.bytes, logoDinasType: logoDinasParsed.mime }
-			: {};
 
 		const cukupNum = Number(formSekolah.raporKriteriaCukup);
 		const baikNum = Number(formSekolah.raporKriteriaBaik);
@@ -141,6 +138,31 @@ export const actions = {
 		});
 		if (!currentSekolah) {
 			error(404, 'Data sekolah tidak ditemukan');
+		}
+
+		let logoUpdate: { logo?: Uint8Array | null; logoType?: string } = {};
+		if (logoParsed) {
+			if (isBlobEnabled()) {
+				await saveSekolahLogoToBlob(sekolahId, 'logo', logoParsed.bytes, logoParsed.mime);
+				logoUpdate = { logo: null, logoType: logoParsed.mime };
+			} else {
+				logoUpdate = { logo: logoParsed.bytes, logoType: logoParsed.mime };
+			}
+		}
+
+		let logoDinasUpdate: { logoDinas?: Uint8Array | null; logoDinasType?: string } = {};
+		if (logoDinasParsed) {
+			if (isBlobEnabled()) {
+				await saveSekolahLogoToBlob(
+					sekolahId,
+					'logoDinas',
+					logoDinasParsed.bytes,
+					logoDinasParsed.mime
+				);
+				logoDinasUpdate = { logoDinas: null, logoDinasType: logoDinasParsed.mime };
+			} else {
+				logoDinasUpdate = { logoDinas: logoDinasParsed.bytes, logoDinasType: logoDinasParsed.mime };
+			}
 		}
 
 		const kpNama = (formSekolah.kepalaSekolah?.nama ?? '').trim();

@@ -1,13 +1,13 @@
 import { error, fail } from '@sveltejs/kit';
 import { and, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import {
 	tableKelas,
 	tableMurid,
 	tablePortalOrangtua,
 	tablePortalOrangtuaMurid,
-	tableSemester,
 	tableWaliMurid
 } from '$lib/server/db/schema';
 import { ensurePortalOrangtuaSchema } from '$lib/server/db/ensure-portal-orangtua';
@@ -43,11 +43,14 @@ export const load: PageServerLoad = async ({ locals }) => {
 	await Promise.all([ensurePortalOrangtuaSchema(), ensureJurusanSchema()]);
 	const sekolahId = activeContext(locals);
 
+	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const activeTa = academicContext.tahunAjaranList.find(
+		(ta) => ta.id === academicContext.activeTahunAjaranId
+	);
 	const semester =
-		(await db.query.tableSemester.findFirst({ where: eq(tableSemester.isAktif, true) })) ??
-		(await db.query.tableSemester.findFirst({ orderBy: (table, { desc }) => [desc(table.id)] }));
+		activeTa?.semester.find((s) => s.id === academicContext.activeSemesterId) ?? null;
 
-	const [classRows, studentRows, accountRows, semesterRows] = await Promise.all([
+	const [classRows, studentRows, accountRows] = await Promise.all([
 		semester
 			? db.query.tableKelas.findMany({
 					with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
@@ -64,8 +67,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		db.query.tablePortalOrangtua.findMany({
 			where: eq(tablePortalOrangtua.sekolahId, sekolahId),
 			orderBy: (table, { desc }) => [desc(table.id)]
-		}),
-		db.query.tableSemester.findMany()
+		})
 	]);
 
 	const waliIds = [
@@ -120,7 +122,14 @@ export const load: PageServerLoad = async ({ locals }) => {
 					})
 					.from(tablePortalOrangtuaMurid)
 					.innerJoin(tableMurid, eq(tablePortalOrangtuaMurid.muridId, tableMurid.id))
-					.where(inArray(tablePortalOrangtuaMurid.orangtuaId, ids))
+					.where(
+						semester
+							? and(
+									inArray(tablePortalOrangtuaMurid.orangtuaId, ids),
+									eq(tableMurid.semesterId, semester.id)
+								)
+							: inArray(tablePortalOrangtuaMurid.orangtuaId, ids)
+					)
 			)
 		: [];
 
@@ -196,7 +205,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			? {
 					id: semester.id,
 					nama: semester.nama,
-					tahunAjaran: semesterRows.find((row) => row.id === semester.tahunAjaranId)?.nama ?? ''
+					tahunAjaran: activeTa?.nama ?? ''
 				}
 			: null,
 		contactCount: uniqueValidPhones.size,
@@ -215,11 +224,12 @@ export const actions: Actions = {
 		try {
 			await ensurePortalOrangtuaSchema();
 
+			const academicContext = await resolveSekolahAcademicContext(sekolahId);
+			const activeTa = academicContext.tahunAjaranList.find(
+				(ta) => ta.id === academicContext.activeTahunAjaranId
+			);
 			const semester =
-				(await db.query.tableSemester.findFirst({ where: eq(tableSemester.isAktif, true) })) ??
-				(await db.query.tableSemester.findFirst({
-					orderBy: (table, { desc }) => [desc(table.id)]
-				}));
+				activeTa?.semester.find((s) => s.id === academicContext.activeSemesterId) ?? null;
 			if (!semester) return fail(400, { error: 'Semester aktif belum diatur.' });
 
 			const students = await db.query.tableMurid.findMany({
@@ -441,9 +451,17 @@ export const actions: Actions = {
 			});
 		}
 
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
 		const students = await queryInChunks(muridIds, (ids) =>
 			db.query.tableMurid.findMany({
-				where: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)),
+				where: activeSemesterId
+					? and(
+							eq(tableMurid.sekolahId, sekolahId),
+							eq(tableMurid.semesterId, activeSemesterId),
+							inArray(tableMurid.id, ids)
+						)
+					: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids)),
 				columns: { id: true }
 			})
 		);
@@ -508,16 +526,24 @@ export const actions: Actions = {
 	toggle: async ({ request, locals }) => {
 		authority('portal_orang_tua');
 		const sekolahId = activeContext(locals);
-		const id = Number((await request.formData()).get('id'));
+		const formData = await request.formData();
+		const id = Number(formData.get('id'));
 		const account = await db.query.tablePortalOrangtua.findFirst({
 			where: and(eq(tablePortalOrangtua.id, id), eq(tablePortalOrangtua.sekolahId, sekolahId))
 		});
 		if (!account) return fail(404, { error: 'Akun tidak ditemukan.' });
-		await db
-			.update(tablePortalOrangtua)
-			.set({ isActive: !account.isActive, updatedAt: new Date().toISOString() })
-			.where(eq(tablePortalOrangtua.id, id));
-		return { toggled: { nama: account.nama, active: !account.isActive } };
+		const statusRaw = String(formData.get('status') ?? '')
+			.trim()
+			.toLowerCase();
+		const nextActive =
+			statusRaw === 'aktif' ? true : statusRaw === 'nonaktif' ? false : !account.isActive;
+		if (nextActive !== account.isActive) {
+			await db
+				.update(tablePortalOrangtua)
+				.set({ isActive: nextActive, updatedAt: new Date().toISOString() })
+				.where(eq(tablePortalOrangtua.id, id));
+		}
+		return { toggled: { nama: account.nama, active: nextActive } };
 	},
 
 	delete: async ({ request, locals }) => {

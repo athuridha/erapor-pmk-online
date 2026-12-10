@@ -1,4 +1,5 @@
 ﻿import db from '$lib/server/db';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import {
 	tableMurid,
@@ -6,7 +7,8 @@ import {
 	tableAbsensi,
 	tableAuthUserMataPelajaran,
 	tableMataPelajaran,
-	tableJadwalPelajaran
+	tableJadwalPelajaran,
+	tableKelas
 } from '$lib/server/db/schema';
 import { asc, desc, eq, inArray, and, sql } from 'drizzle-orm';
 import { isTableMissingError } from './utils';
@@ -101,14 +103,37 @@ async function computePersentaseHarian(params: {
 		.filter((k) => !tambahanKode.has(k.toUpperCase()));
 
 	if (!uniqueKode.includes('UPB')) {
-		const upbAda = await db.query.tableJadwalPelajaran.findFirst({
-			columns: { id: true },
-			where: and(
-				eq(tableJadwalPelajaran.sekolahId, sekolahId),
-				eq(tableJadwalPelajaran.hari, todayHari),
-				eq(tableJadwalPelajaran.kodeKegiatan, 'UPB')
-			)
+		const kelasRow = await db.query.tableKelas.findFirst({
+			columns: { semesterId: true },
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 		});
+		const semesterId =
+			kelasRow?.semesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+		const upbAda = semesterId
+			? (
+					await db
+						.select({ id: tableJadwalPelajaran.id })
+						.from(tableJadwalPelajaran)
+						.innerJoin(tableKelas, eq(tableJadwalPelajaran.kelasId, tableKelas.id))
+						.where(
+							and(
+								eq(tableJadwalPelajaran.sekolahId, sekolahId),
+								eq(tableKelas.semesterId, semesterId),
+								eq(tableJadwalPelajaran.hari, todayHari),
+								eq(tableJadwalPelajaran.kodeKegiatan, 'UPB')
+							)
+						)
+						.limit(1)
+				)[0]
+			: await db.query.tableJadwalPelajaran.findFirst({
+					columns: { id: true },
+					where: and(
+						eq(tableJadwalPelajaran.sekolahId, sekolahId),
+						eq(tableJadwalPelajaran.kelasId, kelasId),
+						eq(tableJadwalPelajaran.hari, todayHari),
+						eq(tableJadwalPelajaran.kodeKegiatan, 'UPB')
+					)
+				});
 		if (upbAda) {
 			uniqueKode.unshift('UPB');
 		}
@@ -758,10 +783,40 @@ export async function loadHarian(params: {
 	}
 
 	if (user.type === 'user' && precomputedUserMpIds && precomputedUserMpIds.size > 0) {
-		const mp = await db.query.tableMataPelajaran.findFirst({
+		const directMp = await db.query.tableMataPelajaran.findFirst({
 			columns: { id: true, nama: true },
-			where: inArray(tableMataPelajaran.id, [...precomputedUserMpIds])
+			where: and(
+				eq(tableMataPelajaran.kelasId, kelasId),
+				inArray(tableMataPelajaran.id, [...precomputedUserMpIds])
+			)
 		});
+		let mp = directMp ?? null;
+		if (!mp) {
+			const userMps = await db.query.tableMataPelajaran.findMany({
+				columns: { id: true, nama: true, kode: true },
+				where: inArray(tableMataPelajaran.id, [...precomputedUserMpIds])
+			});
+			const kodes = [...new Set(userMps.map((m) => m.kode).filter((k): k is string => !!k))];
+			const names = [...new Set(userMps.map((m) => m.nama).filter(Boolean))];
+			if (kodes.length > 0 || names.length > 0) {
+				const kelasMps = await db.query.tableMataPelajaran.findMany({
+					columns: { id: true, nama: true, kode: true },
+					where: eq(tableMataPelajaran.kelasId, kelasId)
+				});
+				const kodeSet = new Set(kodes.map((k) => k.toUpperCase()));
+				const nameSet = new Set(names.map((n) => n.toLowerCase()));
+				mp =
+					kelasMps.find(
+						(m) =>
+							(m.kode && kodeSet.has(m.kode.toUpperCase())) ||
+							nameSet.has(m.nama.toLowerCase()) ||
+							(agamaNameSet.has(m.nama) && userMps.some((u) => agamaNameSet.has(u.nama)))
+					) ?? null;
+			}
+			if (!mp && userMps[0]) {
+				mp = userMps[0];
+			}
+		}
 		if (mp) {
 			const isAgama = agamaNameSet.has(mp.nama);
 			guruMapelSubject = {
