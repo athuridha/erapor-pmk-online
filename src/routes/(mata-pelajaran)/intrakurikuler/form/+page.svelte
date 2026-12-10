@@ -88,13 +88,11 @@
 					kkm: mapel.kkm ?? '',
 					jenis: mapel.jenis,
 					kelompok_rapor: mapel.kelompokRapor ?? '',
-					kode: mapel.kode ?? '',
-					urutan: mapel.urutan != null ? String(mapel.urutan) : ''
+					kode: mapel.kode ?? ''
 				}
 			: {
 					kkm: '75',
-					jenis: 'wajib',
-					urutan: ''
+					jenis: 'wajib'
 				}
 	);
 	let localKkm = $state<string>(
@@ -112,11 +110,6 @@
 		})
 	);
 	let localKelompokRapor = $state<string>(untrack(() => String(mapel?.kelompokRapor ?? '')));
-	let localUrutan = $state<string>(
-		untrack(() =>
-			data?.mode === 'edit' && data?.mapel?.urutan != null ? String(data.mapel.urutan) : ''
-		)
-	);
 	const kelompokPresetOptions = ['Umum', 'Kejuruan', 'Mata Pelajaran Pilihan', 'Muatan Lokal'];
 	const kkmQuickOptions = ['70', '75', '78', '80'];
 
@@ -566,25 +559,6 @@
 							<Icon name="down" class="h-3.5 w-3.5" />
 						</span>
 					</div>
-				</label>
-
-				<label class="flex flex-col gap-1.5">
-					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-						>Nomor Urut (Opsional)</span
-					>
-					<input
-						type="number"
-						name="urutan"
-						min="1"
-						step="1"
-						bind:value={localUrutan}
-						disabled={!adaKelasTujuan}
-						placeholder="Otomatis di urutan terakhir"
-						class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400 dark:disabled:bg-zinc-800"
-					/>
-					<span class="text-[11px] text-slate-600 dark:text-zinc-400">
-						Mengisi nomor urut akan menggeser posisi mapel lain tanpa menghapusnya.
-					</span>
 				</label>
 			</div>
 

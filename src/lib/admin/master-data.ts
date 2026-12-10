@@ -184,7 +184,7 @@ export const MASTER_DATA: MasterData[] = [
 	{
 		key: 'mata_pelajaran',
 		judul: 'Mata Pelajaran',
-		deskripsi: 'Mapel intrakurikuler, KKM, urutan, dan jenis.',
+		deskripsi: 'Mapel intrakurikuler, KKM, dan jenis.',
 		ikon: 'book',
 		tabel: 'mata_pelajaran',
 		fields: [

@@ -11,9 +11,26 @@
 				Lisensi
 			</h1>
 			<p class="mt-2.5 text-sm leading-relaxed text-slate-600 dark:text-zinc-400">
-				Perangkat lunak ini menggunakan lisensi khusus yang melindungi hak pengembang sekaligus
-				memberikan kebebasan untuk penggunaan nonkomersial.
+				Perangkat lunak ini bersifat tertutup (bukan open source) dan dilisensikan secara khusus
+				untuk penggunaan internal SMK Pratama Mulya Karawang.
 			</p>
+			<div
+				class="mt-4 inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs text-slate-700 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300"
+			>
+				<span>
+					Hak Cipta © 2026
+					<strong class="font-semibold text-slate-900 dark:text-zinc-100">Amara Thuridha</strong>
+				</span>
+				<span aria-hidden="true">·</span>
+				<a
+					href="https://athuridha.space"
+					target="_blank"
+					rel="noreferrer"
+					class="font-semibold text-blue-600 hover:underline dark:text-blue-400"
+				>
+					athuridha.space
+				</a>
+			</div>
 		</div>
 	</section>
 
@@ -21,11 +38,12 @@
 		<div
 			class="flex gap-3 rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
 		>
-			<Icon name="check" class="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+			<Icon name="school" class="mt-0.5 h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" />
 			<div>
-				<p class="text-sm font-bold text-slate-900 dark:text-zinc-100">Gratis &amp; Bebas</p>
+				<p class="text-sm font-bold text-slate-900 dark:text-zinc-100">Khusus SMK Pratama Mulya</p>
 				<p class="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
-					Boleh digunakan, disalin, dan dimodifikasi untuk keperluan nonkomersial.
+					Hak pakai diberikan secara eksklusif untuk operasional internal SMK Pratama Mulya
+					Karawang.
 				</p>
 			</div>
 		</div>
@@ -34,21 +52,24 @@
 		>
 			<Icon name="lock" class="mt-0.5 h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
 			<div>
-				<p class="text-sm font-bold text-slate-900 dark:text-zinc-100">Non-Komersial</p>
+				<p class="text-sm font-bold text-slate-900 dark:text-zinc-100">
+					Tertutup (Bukan Open Source)
+				</p>
 				<p class="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
-					Dilarang menjual, menyewakan, atau memonetisasi perangkat lunak ini atau hasil
-					modifikasinya.
+					Kode sumber dan aplikasi tidak bersifat terbuka. Dilarang menyalin, memodifikasi, atau
+					membagikan ulang.
 				</p>
 			</div>
 		</div>
 		<div
 			class="flex gap-3 rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
 		>
-			<Icon name="info" class="mt-0.5 h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" />
+			<Icon name="info" class="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
 			<div>
-				<p class="text-sm font-bold text-slate-900 dark:text-zinc-100">Atribusi</p>
+				<p class="text-sm font-bold text-slate-900 dark:text-zinc-100">Hak Cipta Dilindungi</p>
 				<p class="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
-					Sistem e-Rapor khusus SMK Pratama Mulya Karawang.
+					Seluruh hak cipta dimiliki oleh Amara Thuridha (athuridha.space). Penggunaan pihak lain
+					wajib izin tertulis.
 				</p>
 			</div>
 		</div>
@@ -57,42 +78,35 @@
 	<section
 		class="space-y-4 rounded-2xl border border-slate-200/75 bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
 	>
-		<h2 class="text-base font-bold text-slate-900 dark:text-zinc-100">Hak Penggunaan</h2>
+		<h2 class="text-base font-bold text-slate-900 dark:text-zinc-100">Hak Penggunaan Terbatas</h2>
 		<ul
 			class="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50/70 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-800/40"
 		>
 			<li class="flex flex-col gap-1 p-4">
 				<p class="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-					Pribadi, pendidikan &amp; penelitian
+					Operasional internal sekolah
 				</p>
 				<p class="text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
-					Perangkat lunak ini boleh digunakan untuk keperluan pribadi, pendidikan, pembelajaran, dan
-					penelitian.
+					Digunakan oleh kepala sekolah, operator, guru, wali kelas, pembina, dan orang tua/wali
+					murid SMK Pratama Mulya Karawang sesuai akun resmi.
 				</p>
 			</li>
 			<li class="flex flex-col gap-1 p-4">
 				<p class="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-					Pelajari &amp; modifikasi
+					Lingkungan resmi sekolah
 				</p>
 				<p class="text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
-					Boleh mempelajari cara kerja kode sumber dan memodifikasinya sesuai kebutuhan.
-				</p>
-			</li>
-			<li class="flex flex-col gap-1 p-4">
-				<p class="text-sm font-semibold text-slate-900 dark:text-zinc-100">Kontribusi</p>
-				<p class="text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
-					Boleh mengirimkan perbaikan bug, fitur baru, atau kontribusi lainnya ke repositori resmi
-					e-Rapor SMK Pratama Mulya.
+					Dijalankan pada infrastruktur dan domain resmi yang dikelola untuk SMK Pratama Mulya
+					Karawang.
 				</p>
 			</li>
 			<li class="flex flex-col gap-1 p-4">
 				<p class="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-					Penyalinan &amp; distribusi
+					Pemeliharaan terotorisasi
 				</p>
 				<p class="text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
-					Boleh menyalin dan mendistribusikan perangkat lunak ini (asli maupun dimodifikasi) dengan
-					syarat lisensi ini tetap disertakan, copyright notice dipertahankan, dan identitas
-					pengembang asli tidak dihilangkan.
+					Pembaruan, konfigurasi, dan pengembangan hanya dilakukan oleh pengembang atau pihak dengan
+					izin tertulis dari pemegang hak cipta.
 				</p>
 			</li>
 		</ul>
@@ -101,26 +115,31 @@
 	<section
 		class="space-y-4 rounded-2xl border border-slate-200/75 bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
 	>
-		<h2 class="text-base font-bold text-slate-900 dark:text-zinc-100">Larangan Komersial</h2>
+		<h2 class="text-base font-bold text-slate-900 dark:text-zinc-100">Larangan</h2>
 		<p class="text-sm text-slate-700 dark:text-zinc-300">
 			Perangkat lunak ini <strong class="text-red-700 dark:text-red-400">tidak boleh</strong> digunakan
-			untuk tujuan komersial dalam bentuk apa pun:
+			di luar ketentuan lisensi:
 		</p>
 		<ul
 			class="list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-slate-700 dark:text-zinc-300"
 		>
-			<li>Menjual perangkat lunak ini, versi modifikasinya, atau hasil turunannya.</li>
-			<li>Menjual atau menyewakan lisensi penggunaan.</li>
-			<li>Memberikan akses berbayar terhadap perangkat lunak ini.</li>
-			<li>Memungut biaya untuk mengunduh perangkat lunak ini.</li>
 			<li>
-				Menawarkan layanan instalasi, konfigurasi, atau dukungan dengan menjadikan perangkat lunak
-				ini sebagai produk utama yang diperjualbelikan.
+				Menggunakan perangkat lunak ini untuk sekolah, lembaga, instansi, atau pihak lain di luar
+				SMK Pratama Mulya Karawang.
 			</li>
 			<li>
-				Menggunakan perangkat lunak ini sebagai bagian dari produk atau layanan komersial tanpa izin
-				tertulis dari pemegang hak cipta.
+				Menyalin, menggandakan, memublikasikan, atau mendistribusikan ulang sebagian maupun seluruh
+				kode sumber atau aplikasi ini.
 			</li>
+			<li>
+				Memodifikasi, melakukan rekayasa balik (reverse engineering), atau membuat karya turunan
+				dari perangkat lunak ini.
+			</li>
+			<li>
+				Menjual, menyewakan, memindahtangankan lisensi, atau memonetisasi perangkat lunak ini dalam
+				bentuk apa pun.
+			</li>
+			<li>Menghapus atau mengubah pemberitahuan hak cipta dan identitas pemegang lisensi.</li>
 		</ul>
 		<div
 			role="alert"
@@ -128,8 +147,14 @@
 		>
 			<Icon name="alert" class="mt-0.5 h-4 w-4 shrink-0" />
 			<span>
-				Ingin menggunakan e-Rapor SMK Pratama Mulya untuk keperluan komersial? Hubungi tim
-				pengembang untuk memperoleh izin tertulis.
+				Membutuhkan izin resmi atau kerja sama lisensi untuk instansi lain? Hubungi Amara Thuridha
+				melalui
+				<a
+					href="https://athuridha.space"
+					target="_blank"
+					rel="noreferrer"
+					class="font-semibold underline hover:opacity-80">athuridha.space</a
+				>.
 			</span>
 		</div>
 	</section>
@@ -138,29 +163,32 @@
 		<div
 			class="space-y-3 rounded-2xl border border-slate-200/75 bg-white p-5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
 		>
-			<h2 class="text-base font-bold text-slate-900 dark:text-zinc-100">Atribusi</h2>
-			<p class="text-xs text-slate-700 dark:text-zinc-300">
-				Jika mendistribusikan perangkat lunak ini atau versi yang telah dimodifikasi, wajib:
-			</p>
+			<h2 class="text-base font-bold text-slate-900 dark:text-zinc-100">
+				Kepemilikan &amp; Lisensi
+			</h2>
 			<ul
 				class="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50/70 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-800/40"
 			>
 				<li class="flex flex-col gap-1 p-3.5">
-					<p class="text-xs font-bold text-slate-900 dark:text-zinc-100">Kredit pengembang</p>
+					<p class="text-xs font-bold text-slate-900 dark:text-zinc-100">Pemegang hak cipta</p>
 					<p class="text-xs text-slate-600 dark:text-zinc-400">
-						Cantumkan nama e-Rapor SMK Pratama Mulya sebagai pengembang asli.
+						Amara Thuridha (<a
+							href="https://athuridha.space"
+							target="_blank"
+							rel="noreferrer"
+							class="font-medium text-blue-600 hover:underline dark:text-blue-400"
+							>https://athuridha.space</a
+						>)
 					</p>
 				</li>
 				<li class="flex flex-col gap-1 p-3.5">
-					<p class="text-xs font-bold text-slate-900 dark:text-zinc-100">Tautan repositori</p>
-					<p class="text-xs text-slate-600 dark:text-zinc-400">
-						Sertakan tautan ke repositori resmi e-Rapor SMK Pratama Mulya.
-					</p>
+					<p class="text-xs font-bold text-slate-900 dark:text-zinc-100">Penerima hak pakai</p>
+					<p class="text-xs text-slate-600 dark:text-zinc-400">SMK Pratama Mulya Karawang</p>
 				</li>
 				<li class="flex flex-col gap-1 p-3.5">
-					<p class="text-xs font-bold text-slate-900 dark:text-zinc-100">Sebutkan modifikasi</p>
+					<p class="text-xs font-bold text-slate-900 dark:text-zinc-100">Status lisensi</p>
 					<p class="text-xs text-slate-600 dark:text-zinc-400">
-						Jelaskan bahwa perangkat lunak telah dimodifikasi jika ada perubahan.
+						Lisensi tertutup (Proprietary / All Rights Reserved), bukan open source.
 					</p>
 				</li>
 			</ul>
@@ -177,7 +205,7 @@
 				<li class="flex flex-col gap-1 p-3.5">
 					<p class="text-xs font-bold text-slate-900 dark:text-zinc-100">Seluruh kode sumber</p>
 					<p class="text-xs text-slate-600 dark:text-zinc-400">
-						Semua file kode dalam repositori ini.
+						Semua berkas kode dalam sistem e-Rapor ini.
 					</p>
 				</li>
 				<li class="flex flex-col gap-1 p-3.5">
@@ -216,4 +244,16 @@
 			</span>
 		</div>
 	</section>
+
+	<footer
+		class="flex flex-col gap-1 rounded-2xl border border-slate-200/75 bg-white px-5 py-4 text-xs shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800 dark:bg-zinc-900"
+	>
+		<p class="text-slate-600 dark:text-zinc-400">Pemegang hak cipta &amp; lisensi</p>
+		<a
+			class="font-semibold text-slate-900 hover:underline dark:text-zinc-100"
+			href="https://athuridha.space"
+			target="_blank"
+			rel="noreferrer">Amara Thuridha, athuridha.space</a
+		>
+	</footer>
 </div>

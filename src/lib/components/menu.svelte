@@ -192,6 +192,9 @@
 	const canAccessWaliKelas = $derived(
 		(page.data as { canAccessWaliKelas?: boolean } | null)?.canAccessWaliKelas ?? false
 	);
+	const isPembinaKokurikuler = $derived(
+		Boolean((page.data as { isPembinaKokurikuler?: boolean } | null)?.isPembinaKokurikuler)
+	);
 	const hasMultipleModules = $derived(canAccessAdmin || canAccessWaliKelas);
 
 	let currentModul = $derived(serverActiveModul);
@@ -253,15 +256,12 @@
 				'/p5',
 				'/prakerin',
 				'/kokurikuler',
-				'/asesmen-kokurikuler',
 				'/ekstrakurikuler',
 				'/nilai-ekstrakurikuler',
 				'/cetak/rapor',
 				'/cetak/cover',
 				'/cetak/biodata',
-				'/cetak/piagam',
-				'/cetak/buku-induk',
-				'/cetak/transkrip-nilai'
+				'/cetak/piagam'
 			]);
 			const isGuruFocusedOnly = isMatchPrefix([
 				'/asesmen-formatif',
@@ -312,6 +312,12 @@
 		}
 		if (path === '/tanda-tangan') {
 			return !kelasOperis && user?.type !== 'wali_kelas' && !canAccessWaliKelas;
+		}
+		if (
+			path === '/asesmen-kokurikuler' &&
+			(currentModul === 'guru' || currentModul === 'pembina_eskul')
+		) {
+			return !isPembinaKokurikuler;
 		}
 		if (user && !kelasOperis && kelasAktif?.id != null) {
 			const ownIds = user.ownKelasIds?.length

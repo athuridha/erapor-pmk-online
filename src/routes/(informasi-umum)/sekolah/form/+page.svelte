@@ -404,7 +404,9 @@
 					>
 				</label>
 				<label class="flex flex-col gap-1.5">
-					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Logo Pemda</span>
+					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+						>Logo Pemda (Opsional)</span
+					>
 					<input
 						type="file"
 						class="block w-full text-xs text-slate-600 file:mr-3 file:h-9 file:cursor-pointer file:rounded-xl file:border file:border-[#7e8b9b] file:bg-white file:px-3.5 file:text-xs file:font-semibold file:text-slate-800 hover:file:bg-slate-50 dark:text-zinc-400 dark:file:border-zinc-700 dark:file:bg-zinc-900 dark:file:text-zinc-100 dark:hover:file:bg-zinc-800"
@@ -412,7 +414,8 @@
 						name="logoDinas"
 					/>
 					<span class="text-xs text-slate-500 dark:text-zinc-400"
-						>Format png, tanpa latar belakang, maksimal 300KB</span
+						>Opsional: hanya tampil di dokumen cetak bila diaktifkan di Kustomisasi Cetak. Format
+						PNG, maks. 300KB.</span
 					>
 				</label>
 			</div>

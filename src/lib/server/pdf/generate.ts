@@ -10,6 +10,7 @@ import { renderPiagamHTML } from './templates/piagam';
 import { renderJurnalMengajarHTML } from './templates/jurnal-mengajar';
 import { renderBukuTamuHTML } from './templates/buku-tamu';
 import { renderBukuIndukHTML } from './templates/buku-induk';
+import { renderDaftarHadirRaporHTML } from './templates/daftar-hadir-rapor';
 import { renderTranskripNilaiHTML } from './templates/transkrip-nilai';
 import {
 	customCss,
@@ -23,6 +24,7 @@ import {
 export type DocumentType =
 	| 'cover'
 	| 'rapor'
+	| 'daftar-hadir-rapor'
 	| 'biodata'
 	| 'piagam'
 	| 'jurnal-mengajar'
@@ -50,6 +52,8 @@ export function renderHTML(
 			return renderBukuTamuHTML(data as never);
 		case 'buku-induk':
 			return renderBukuIndukHTML(data as never);
+		case 'daftar-hadir-rapor':
+			return renderDaftarHadirRaporHTML(data as never);
 		case 'transkrip-nilai':
 			return renderTranskripNilaiHTML(data as never);
 		default:

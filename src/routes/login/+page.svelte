@@ -222,9 +222,21 @@
 		</div>
 
 		<footer
-			class="mt-6 flex items-center justify-between gap-3 border-t border-slate-200/80 pt-4 text-[13px] text-slate-600 dark:border-zinc-800 dark:text-zinc-400"
+			class="mt-6 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-200/80 pt-4 text-[12px] text-slate-600 dark:border-zinc-800 dark:text-zinc-400"
 		>
-			<span>© {currentYear} SMK Pratama Mulya Karawang</span>
+			<span>
+				© {currentYear}
+				<a
+					href="https://athuridha.space"
+					target="_blank"
+					rel="noreferrer"
+					class="font-medium text-slate-700 hover:underline dark:text-zinc-300">Amara Thuridha</a
+				>
+				·
+				<a href="https://athuridha.space" target="_blank" rel="noreferrer" class="hover:underline"
+					>athuridha.space</a
+				>
+			</span>
 			<span class="shrink-0 font-mono tabular-nums">v{data.appVersion}</span>
 		</footer>
 	</main>

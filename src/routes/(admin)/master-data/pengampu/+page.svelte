@@ -904,11 +904,6 @@
 											<div class="font-semibold text-slate-900 dark:text-zinc-100">
 												{mapel.nama}
 											</div>
-											{#if mapel.urutan}
-												<span class="text-[11px] text-slate-500 dark:text-zinc-400"
-													>Urutan: #{mapel.urutan}</span
-												>
-											{/if}
 										</td>
 										<td class="px-3 py-2.5">
 											<span

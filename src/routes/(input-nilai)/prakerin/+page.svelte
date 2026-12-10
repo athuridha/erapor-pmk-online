@@ -307,7 +307,7 @@
 
 			<div class="flex flex-wrap items-center gap-2">
 				<a
-					href="/cetak/rapor-pkl"
+					href="/cetak?doc=rapor-pkl"
 					class="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 sm:min-h-9 sm:flex-initial dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
 				>
 					<span aria-hidden="true"><Icon name="print" class="h-3.5 w-3.5" /></span>

@@ -99,6 +99,10 @@ export interface CustomTeks {
 	tampilkanFoto: boolean;
 	/** Tampilkan logo di kop dokumen. */
 	tampilkanLogo: boolean;
+	/** Tampilkan logo Pemda di sisi kiri kop (opsional, default mati). */
+	tampilkanLogoPemda: boolean;
+	/** Tampilkan nama Pemda/Dinas di atas nama sekolah pada kop (opsional, default mati). */
+	tampilkanNamaPemda: boolean;
 	/** Tampilkan watermark. */
 	tampilkanWatermark: boolean;
 	/** Tampilkan tabel nilai PKL di rapor semester. */
@@ -179,6 +183,8 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 		},
 		tampilkanFoto: true,
 		tampilkanLogo: true,
+		tampilkanLogoPemda: false,
+		tampilkanNamaPemda: false,
 		tampilkanWatermark: true,
 		tampilkanPkl: true
 	},
@@ -316,6 +322,8 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 			catatan,
 			tampilkanFoto: bool(teksRaw.tampilkanFoto, true),
 			tampilkanLogo: bool(teksRaw.tampilkanLogo, true),
+			tampilkanLogoPemda: bool(teksRaw.tampilkanLogoPemda, false),
+			tampilkanNamaPemda: bool(teksRaw.tampilkanNamaPemda, false),
 			tampilkanWatermark: bool(teksRaw.tampilkanWatermark, true),
 			tampilkanPkl: bool(teksRaw.tampilkanPkl, true)
 		},
@@ -530,7 +538,9 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 		kopBaris1: custom.teks.kopBaris[docType]?.[0] ?? '',
 		kopBaris2: custom.teks.kopBaris[docType]?.[1] ?? '',
 		catatan: custom.teks.catatan[docType] || '',
-		tampilkanPkl: custom.teks.tampilkanPkl
+		tampilkanPkl: custom.teks.tampilkanPkl,
+		tampilkanLogoPemda: custom.teks.tampilkanLogoPemda,
+		tampilkanNamaPemda: custom.teks.tampilkanNamaPemda
 	};
 
 	return hasil as T;

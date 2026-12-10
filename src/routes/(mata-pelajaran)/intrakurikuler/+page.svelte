@@ -42,7 +42,6 @@
 	let hanyaTpKosong = $state(false);
 	let exportingMapel = $state(false);
 	let menerapkanUmum = $state(false);
-	let savingUrutanMapelId = $state<number | null>(null);
 
 	const pksMapelNameSet = new Set<string>(pksMapelNames);
 
@@ -249,34 +248,6 @@
 			toast({ message, type: 'warning', persist: true });
 		}
 	}
-
-	async function commitUrutanPos(
-		mapelId: number,
-		sectionKey: string,
-		rawValue: string,
-		currentNomor: number
-	) {
-		const targetPos = Math.round(Number(rawValue));
-		if (!Number.isInteger(targetPos) || targetPos < 1 || targetPos === currentNomor) return;
-		savingUrutanMapelId = mapelId;
-		try {
-			const formData = new FormData();
-			formData.set('mapelId', String(mapelId));
-			formData.set('targetPos', String(targetPos));
-			formData.set('sectionKey', sectionKey);
-			const resp = await fetch('?/pindah_urutan', { method: 'POST', body: formData });
-			if (!resp.ok) {
-				toast({ message: 'Gagal memperbarui nomor urut mata pelajaran.', type: 'error' });
-				return;
-			}
-			await Promise.all([invalidate('app:mapel'), invalidate('app:urutan-rapor')]);
-			toast({ message: 'Nomor urut mata pelajaran diperbarui.', type: 'success' });
-		} catch {
-			toast({ message: 'Gagal memperbarui nomor urut mata pelajaran.', type: 'error' });
-		} finally {
-			savingUrutanMapelId = null;
-		}
-	}
 </script>
 
 <div
@@ -384,17 +355,6 @@
 						<Icon name="export" class="h-3.5 w-3.5" />
 						{exportingMapel ? 'Mengekspor...' : 'Ekspor'}
 					</button>
-
-					{#if selectedKelas?.id}
-						<a
-							href={`/cetak/urutan-mapel?kelas_id=${selectedKelas.id}`}
-							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-							title="Atur urutan dan kelompok mapel rapor"
-						>
-							<Icon name="menu-drawer" class="h-3.5 w-3.5" />
-							Urutan Rapor
-						</a>
-					{/if}
 				</div>
 			{/if}
 		</div>
@@ -712,37 +672,9 @@
 						</tr>
 						{#each section.items as entry (entry.item.id)}
 							{@const mapel = entry.item}
-							{@const maxSectionNo = section.items.filter((x) => !x.isSubItem).length}
 							<tr class="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
 								<td class="px-3 py-2.5 text-slate-600 tabular-nums dark:text-zinc-400">
-									{#if canManageMapel && !entry.isSubItem && !hasFilterAktif}
-										<input
-											type="number"
-											min="1"
-											max={maxSectionNo}
-											step="1"
-											value={entry.nomor}
-											disabled={savingUrutanMapelId === mapel.id}
-											aria-label={`Nomor urut ${mapel.namaLokal || mapel.nama}`}
-											title="Ubah nomor urut lalu tekan Enter (menggeser mapel lain tanpa menghapus)"
-											class="h-7 w-12 rounded-lg border border-slate-300 bg-white px-1.5 text-center text-xs font-semibold text-slate-800 tabular-nums focus:border-blue-600 focus:outline-none disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:focus:border-blue-400"
-											onchange={(e) =>
-												void commitUrutanPos(
-													mapel.id,
-													section.key,
-													e.currentTarget.value,
-													Number(entry.nomor)
-												)}
-											onkeydown={(e) => {
-												if (e.key === 'Enter') {
-													e.preventDefault();
-													e.currentTarget.blur();
-												}
-											}}
-										/>
-									{:else}
-										{entry.nomor}
-									{/if}
+									{entry.nomor}
 								</td>
 								<td
 									class="px-3 py-2.5 font-semibold text-slate-900 dark:text-zinc-100 {entry.isSubItem

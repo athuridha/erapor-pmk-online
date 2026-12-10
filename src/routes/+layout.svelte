@@ -622,6 +622,42 @@
 				</div>
 			</main>
 
+			<footer
+				class="mt-auto border-t border-slate-200/70 px-3 py-3 text-xs text-slate-500 sm:px-6 lg:px-8 dark:border-zinc-800/80 dark:text-zinc-400"
+			>
+				<div
+					class="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1"
+				>
+					<span>
+						© {new Date().getFullYear()}
+						<a
+							href="https://athuridha.space"
+							target="_blank"
+							rel="noreferrer"
+							class="font-medium text-slate-700 hover:text-blue-600 hover:underline dark:text-zinc-300 dark:hover:text-blue-400"
+							>Amara Thuridha</a
+						>
+						·
+						<a
+							href="https://athuridha.space"
+							target="_blank"
+							rel="noreferrer"
+							class="hover:text-blue-600 hover:underline dark:hover:text-blue-400"
+							>athuridha.space</a
+						>
+					</span>
+					<div class="flex items-center gap-3">
+						<a href="/lisensi" class="hover:text-slate-800 hover:underline dark:hover:text-zinc-200"
+							>Lisensi</a
+						>
+						<a href="/tentang" class="hover:text-slate-800 hover:underline dark:hover:text-zinc-200"
+							>Tentang</a
+						>
+						<span class="font-mono tabular-nums">v{data.appVersion ?? '1.0.0'}</span>
+					</div>
+				</div>
+			</footer>
+
 			<ScrollToTop />
 		</div>
 	</div>

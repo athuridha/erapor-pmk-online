@@ -198,12 +198,12 @@
 	<footer
 		class="flex flex-col gap-1 rounded-2xl border border-slate-200/75 bg-white px-5 py-4 text-xs shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800 dark:bg-zinc-900"
 	>
-		<p class="text-slate-600 dark:text-zinc-400">Dikembangkan oleh</p>
+		<p class="text-slate-600 dark:text-zinc-400">Dikembangkan &amp; dilisensikan oleh</p>
 		<a
 			class="font-semibold text-slate-900 hover:underline dark:text-zinc-100"
-			href="https://athuridha.my.id"
+			href="https://athuridha.space"
 			target="_blank"
-			rel="noreferrer">Amara Thuridha, athuridha.my.id</a
+			rel="noreferrer">Amara Thuridha, athuridha.space</a
 		>
 	</footer>
 </div>

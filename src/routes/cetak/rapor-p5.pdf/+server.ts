@@ -6,6 +6,7 @@ import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ens
 import { type RequestHandler } from './$types';
 import { tableMurid, tableP5Nilai, tableP5Projek } from '$lib/server/db/schema';
 import { getKopSuratLines } from '$lib/statics';
+import { loadCustomCetak } from '$lib/server/cetak/customization';
 import { renderPDF } from '$lib/server/pdf/pagedpdf';
 import { composeAlamat, fallbackTempat, formatTanggal } from '$lib/server/pdf/preview-utils';
 import { personSignatureDataUrl } from '$lib/server/ttd';
@@ -122,12 +123,15 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 		pembinaTtd.set(pembinaId, await personSignatureDataUrl(pembinaId));
 	}
 
-	const kopLines = getKopSuratLines({
-		jenjangVariant: sekolah.jenjangVariant,
-		naungan: sekolah.naungan,
-		kabupaten: sekolah.alamat?.kabupaten ?? '',
-		provinsi: sekolah.alamat?.provinsi ?? null
-	});
+	const customCetak = await loadCustomCetak();
+	const kopLines = customCetak.teks.tampilkanNamaPemda
+		? getKopSuratLines({
+				jenjangVariant: sekolah.jenjangVariant,
+				naungan: sekolah.naungan,
+				kabupaten: sekolah.alamat?.kabupaten ?? '',
+				provinsi: sekolah.alamat?.provinsi ?? null
+			})
+		: [];
 
 	const printData: RaporP5PrintData[] = await Promise.all(
 		muridRows.map(async (murid) => {

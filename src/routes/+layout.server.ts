@@ -4,8 +4,10 @@ import { isVercel } from '$lib/server/vercel-env';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureSemesterRosterSynced } from '$lib/server/semester-roster';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
+import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
 import {
 	tableKelas,
+	tableKokurikuler,
 	tablePegawai,
 	tableAuthUserKelas,
 	tableAuthUserMataPelajaran,
@@ -77,6 +79,7 @@ const KELAS_PICKER_EXCLUDE_PREFIXES = ['/nilai-akhir/impor-nilai'];
 const KELAS_PICKER_SENDIRI_PREFIXES = [
 	'/asesmen-formatif',
 	'/asesmen-sumatif',
+	'/asesmen-kokurikuler',
 	'/kokurikuler',
 	'/intrakurikuler'
 ];
@@ -823,6 +826,26 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		signatureMissing: signatureReq.optionalMissing
 	});
 
+	let isPembinaKokurikuler = false;
+	if (user?.id && sekolah?.id) {
+		await ensureKokurikulerSchema();
+		const [assignedKokurikuler] = await db
+			.select({ id: tableKokurikuler.id })
+			.from(tableKokurikuler)
+			.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
+			.where(
+				academicContext?.activeSemesterId
+					? and(
+							eq(tableKokurikuler.pembinaUserId, user.id),
+							eq(tableKelas.sekolahId, sekolah.id),
+							eq(tableKelas.semesterId, academicContext.activeSemesterId)
+						)
+					: and(eq(tableKokurikuler.pembinaUserId, user.id), eq(tableKelas.sekolahId, sekolah.id))
+			)
+			.limit(1);
+		isPembinaKokurikuler = Boolean(assignedKokurikuler);
+	}
+
 	return {
 		sekolah,
 		meta,
@@ -834,6 +857,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		user: userForClient,
 		impersonator: locals.impersonator ?? null,
 		hasMataPelajaran,
+		isPembinaKokurikuler,
 		activeSemesterId: academicContext?.activeSemesterId ?? null,
 		activeTahunAjaranId: academicContext?.activeTahunAjaranId ?? null,
 		activeSemesterTipe: academicContext?.activeSemesterTipe ?? null,

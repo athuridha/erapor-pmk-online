@@ -123,10 +123,12 @@ Detail pola pengembangan memakai Svelte 5 Runes, Tailwind CSS v4, DaisyUI, dan D
 
 ## Lisensi
 
-Perangkat lunak ini dirilis dengan lisensi khusus pada file `LICENSE`. Anda boleh menggunakan, menyalin, dan memodifikasi kode untuk keperluan nonkomersial dengan mempertahankan atribusi pembuat asli, namun dilarang menjual atau memonetisasi aplikasi maupun hasil turunannya.
+Hak Cipta © 2026 [Amara Thuridha](https://athuridha.space). All Rights Reserved.
+
+Perangkat lunak ini bersifat **tertutup (bukan open source)** dan dilisensikan secara khusus hanya untuk operasional internal **SMK Pratama Mulya Karawang**. Dilarang menyalin, memodifikasi, mendistribusikan ulang, atau menggunakan perangkat lunak ini di luar SMK Pratama Mulya Karawang tanpa izin tertulis dari pemegang hak cipta. Ketentuan lengkap tersedia pada file `LICENSE`.
 
 Ikon pada folder `src/lib/icons` bersumber dari Feather Icons berlisensi MIT (catatan kredit tersedia di `docs/ICON-CREDITS.md`).
 
-## Kontribusi & bantuan
+## Pengembangan & bantuan
 
-Sebelum mengirim Pull Request, pastikan `pnpm lint` dan `pnpm check` selesai tanpa error serta seluruh teks antarmuka menggunakan bahasa Indonesia yang baku. Jika menemukan bug atau kendala penggunaan, silakan buat Issue di repositori GitHub.
+Pengembangan, perbaikan bug, serta permintaan izin lisensi ditujukan khusus untuk internal SMK Pratama Mulya Karawang melalui [Amara Thuridha](https://athuridha.space). Sebelum melakukan deployment pembaruan internal, pastikan `pnpm lint` dan `pnpm check` selesai tanpa error serta seluruh teks antarmuka menggunakan bahasa Indonesia yang baku.

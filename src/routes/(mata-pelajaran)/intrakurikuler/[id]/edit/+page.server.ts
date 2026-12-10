@@ -11,7 +11,6 @@ import {
 import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { opsiMapelDapodik } from '$lib/server/dapodik-mapel-options';
 import { isAdminUser } from '../../../../pengguna/permissions';
-import { parseOptionalUrutan, repositionMapelUrutanInKelas } from '$lib/server/mapel-urutan';
 import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import { tableDapodikPembelajaran, tableKelas, tableMataPelajaran } from '$lib/server/db/schema.js';
 import { pksMapelNames } from '$lib/statics';
@@ -95,7 +94,6 @@ export const actions = {
 			kelompok_rapor?: string;
 			kkm?: string;
 			kode?: string;
-			urutan?: string;
 			induk_pembelajaran_id?: string;
 		}>(rawFormData);
 		const groupKey = String(rawFormData.get('groupKey') ?? '').trim() || null;
@@ -140,7 +138,6 @@ export const actions = {
 		const now = new Date().toISOString();
 		const kkm = Math.max(0, Math.round(kkmValue));
 		const kelompokRapor = normalizeKelompokRaporInput(formMapel.kelompok_rapor);
-		const requestedUrutan = parseOptionalUrutan(formMapel.urutan);
 
 		// Logika konsisten dengan modal Tambah: nama tidak terdaftar sebagai
 		// pembelajaran Dapodik → Mata Pelajaran Induk wajib dipilih.
@@ -345,9 +342,6 @@ export const actions = {
 			}
 
 			await db.update(tableMataPelajaran).set(updates).where(eq(tableMataPelajaran.id, row.id));
-			if (requestedUrutan != null) {
-				await repositionMapelUrutanInKelas(db, row.kelasId, row.id, requestedUrutan);
-			}
 			updatedCount++;
 		}
 

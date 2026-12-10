@@ -9,6 +9,9 @@
 		| 'cover'
 		| 'biodata'
 		| 'rapor'
+		| 'daftar-hadir-rapor'
+		| 'rapor-pkl'
+		| 'rapor-p5'
 		| 'piagam'
 		| 'jurnal-mengajar'
 		| 'buku-tamu'
@@ -21,6 +24,8 @@
 		nama: string;
 		nis?: string | null;
 		nisn?: string | null;
+		pklKelompokId?: number;
+		p5ProjekIds?: number[];
 	};
 
 	type PiagamRankingOption = {
@@ -34,9 +39,16 @@
 		selectedDocument = $bindable(''),
 		selectedTemplate = $bindable<'1' | '2'>('1'),
 		selectedRaporPeriode = $bindable<RaporPeriode>('ras'),
+		daftarHadirPeriode = $bindable<'ras' | 'rts'>('ras'),
+		daftarHadirTanggal = $bindable(''),
+		daftarHadirIsiOrtu = $bindable<'0' | '1'>('0'),
 		selectedTranskripMode = $bindable<'ringkas' | 'rinci'>('ringkas'),
 		nomorTranskrip = $bindable(''),
 		tanggalTranskrip = $bindable(''),
+		pklKelompokOptions = [],
+		selectedPklKelompokId = $bindable(''),
+		p5ProjekOptions = [],
+		selectedP5ProjekId = $bindable(''),
 		searchTerm = $bindable(''),
 		daftarMurid = [],
 		piagamRankingOptions = [],
@@ -59,6 +71,7 @@
 		showTable = true,
 		// preview footer props
 		isRaporSelected = false,
+		isRaporPklSelected = false,
 		isBiodataSelected = false,
 		isBukuIndukSelected = false,
 		isTranskripSelected = false,
@@ -77,9 +90,16 @@
 		selectedDocument: DocumentType | '';
 		selectedTemplate: '1' | '2';
 		selectedRaporPeriode?: RaporPeriode | '';
+		daftarHadirPeriode?: 'ras' | 'rts';
+		daftarHadirTanggal?: string;
+		daftarHadirIsiOrtu?: '0' | '1';
 		selectedTranskripMode?: 'ringkas' | 'rinci';
 		nomorTranskrip?: string;
 		tanggalTranskrip?: string;
+		pklKelompokOptions?: Array<{ id: number; label: string }>;
+		selectedPklKelompokId?: string;
+		p5ProjekOptions?: Array<{ id: number; label: string }>;
+		selectedP5ProjekId?: string;
 		searchTerm: string;
 		daftarMurid: MuridData[];
 		piagamRankingOptions: PiagamRankingOption[];
@@ -96,6 +116,7 @@
 		showTable?: boolean;
 		muridCount?: number;
 		isRaporSelected?: boolean;
+		isRaporPklSelected?: boolean;
 		isBiodataSelected?: boolean;
 		isBukuIndukSelected?: boolean;
 		isTranskripSelected?: boolean;
@@ -115,11 +136,37 @@
 	const isPiagamSelected = $derived(selectedDocument === 'piagam');
 	const isJurnalMengajar = $derived(selectedDocument === 'jurnal-mengajar');
 	const isBukuTamu = $derived(selectedDocument === 'buku-tamu');
+	const isDaftarHadirRapor = $derived(selectedDocument === 'daftar-hadir-rapor');
 	const hasMurid = $derived(daftarMurid.length > 0);
 	const hasPiagamRankingOptions = $derived(piagamRankingOptions.length > 0);
 
 	function buildMuridPreviewHref(muridId: number): string {
 		const doc = selectedDocument || 'cover';
+		const entry = daftarMurid.find((m) => m.id === muridId);
+		if (doc === 'rapor-pkl') {
+			const params = new URLSearchParams();
+			const kelompokId =
+				entry?.pklKelompokId ?? (selectedPklKelompokId ? Number(selectedPklKelompokId) : null);
+			if (kelompokId) params.set('kelompok', String(kelompokId));
+			params.set('murid', String(muridId));
+			if (kelasId != null && String(kelasId).trim() !== '') {
+				params.set('kelas_id', String(kelasId));
+			}
+			params.set('bg_logo', showBgLogo ? '1' : '0');
+			return `/cetak/rapor-pkl.pdf?${params.toString()}`;
+		}
+		if (doc === 'rapor-p5') {
+			const params = new URLSearchParams();
+			const projekIds =
+				entry?.p5ProjekIds && entry.p5ProjekIds.length > 0
+					? entry.p5ProjekIds
+					: selectedP5ProjekId
+						? [Number(selectedP5ProjekId)]
+						: p5ProjekOptions.map((p) => p.id);
+			params.set('projek', projekIds.join(','));
+			params.set('murid', String(muridId));
+			return `/cetak/rapor-p5.pdf?${params.toString()}`;
+		}
 		const params = new URLSearchParams();
 		params.set('murid_id', String(muridId));
 		if (kelasId != null && String(kelasId).trim() !== '') {
@@ -156,6 +203,25 @@
 			? `/api/pdf/buku-tamu?${new URLSearchParams({ tanggal_mulai: bukuTamuTanggalMulai, tanggal_selesai: bukuTamuTanggalSelesai }).toString()}`
 			: null
 	);
+	const daftarHadirQuery = $derived.by(() => {
+		const params = new URLSearchParams();
+		if (kelasId != null && String(kelasId).trim() !== '') {
+			params.set('kelas_id', String(kelasId));
+		}
+		params.set('periode', daftarHadirPeriode || 'ras');
+		if (daftarHadirTanggal.trim()) params.set('tanggal', daftarHadirTanggal.trim());
+		params.set('isi_ortu', daftarHadirIsiOrtu || '0');
+		params.set('bg_logo', showBgLogo ? '1' : '0');
+		return params;
+	});
+	const daftarHadirPreviewHref = $derived(
+		`/cetak/daftar-hadir-rapor.pdf?${daftarHadirQuery.toString()}`
+	);
+	const daftarHadirDownloadHref = $derived.by(() => {
+		const params = new URLSearchParams(daftarHadirQuery);
+		params.set('download', '1');
+		return `/cetak/daftar-hadir-rapor.pdf?${params.toString()}`;
+	});
 
 	const filteredMurid = $derived.by(() => {
 		if (!searchTerm.trim()) return daftarMurid;
@@ -238,6 +304,7 @@
 	const showMuridTable = $derived(
 		!isJurnalMengajar &&
 			!isBukuTamu &&
+			!isDaftarHadirRapor &&
 			selectedDocument &&
 			((isPiagamSelected && hasPiagamRankingOptions) || (showTable && hasMurid))
 	);
@@ -330,6 +397,46 @@
 				bind:value={tanggalTranskrip}
 			/>
 		{/if}
+		{#if selectedDocument === 'rapor-pkl'}
+			<div class="relative flex min-w-0 flex-1 items-center">
+				<select
+					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					bind:value={selectedPklKelompokId}
+					title="Filter kelompok PKL"
+				>
+					<option value="">Semua Kelompok PKL ({pklKelompokOptions.length})</option>
+					{#each pklKelompokOptions as kel (kel.id)}
+						<option value={String(kel.id)}>{kel.label}</option>
+					{/each}
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+		{/if}
+		{#if selectedDocument === 'rapor-p5'}
+			<div class="relative flex min-w-0 flex-1 items-center">
+				<select
+					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					bind:value={selectedP5ProjekId}
+					title="Filter projek P5"
+				>
+					<option value="">Semua Projek P5 ({p5ProjekOptions.length})</option>
+					{#each p5ProjekOptions as proj (proj.id)}
+						<option value={String(proj.id)}>{proj.label}</option>
+					{/each}
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+		{/if}
 		{#if isJurnalMengajar}
 			<label class="flex min-w-0 flex-1 flex-col gap-1">
 				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tanggal mulai</span>
@@ -372,8 +479,88 @@
 				/>
 			</label>
 		{/if}
+		{#if isDaftarHadirRapor}
+			<div class="relative flex min-w-0 flex-1 items-center">
+				<select
+					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					bind:value={daftarHadirPeriode}
+					title="Pilih periode rapor"
+				>
+					<option value="ras">Rapor Akhir Semester</option>
+					<option value="rts">Rapor Tengah Semester</option>
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+			<input
+				type="date"
+				title="Tanggal pengambilan rapor"
+				class="h-9 min-w-[140px] rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+				bind:value={daftarHadirTanggal}
+			/>
+			<div class="relative flex min-w-0 flex-1 items-center">
+				<select
+					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					bind:value={daftarHadirIsiOrtu}
+					title="Pengisian nama orang tua atau wali"
+				>
+					<option value="0">Nama Ortu: Kosong (tulis tangan)</option>
+					<option value="1">Nama Ortu: Isi otomatis</option>
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+		{/if}
 
 		<div class="flex flex-row gap-2 max-sm:flex-col">
+			{#if selectedDocument === 'rapor-pkl'}
+				<div class="relative flex min-w-0 flex-1 items-center">
+					<select
+						class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+						bind:value={selectedPklKelompokId}
+						title="Filter kelompok PKL"
+					>
+						<option value="">Semua Kelompok PKL ({pklKelompokOptions.length})</option>
+						{#each pklKelompokOptions as kel (kel.id)}
+							<option value={String(kel.id)}>{kel.label}</option>
+						{/each}
+					</select>
+					<span
+						aria-hidden="true"
+						class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+					>
+						<Icon name="down" class="h-3.5 w-3.5" />
+					</span>
+				</div>
+			{/if}
+			{#if selectedDocument === 'rapor-p5'}
+				<div class="relative flex min-w-0 flex-1 items-center">
+					<select
+						class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+						bind:value={selectedP5ProjekId}
+						title="Filter projek P5"
+					>
+						<option value="">Semua Projek P5 ({p5ProjekOptions.length})</option>
+						{#each p5ProjekOptions as proj (proj.id)}
+							<option value={String(proj.id)}>{proj.label}</option>
+						{/each}
+					</select>
+					<span
+						aria-hidden="true"
+						class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+					>
+						<Icon name="down" class="h-3.5 w-3.5" />
+					</span>
+				</div>
+			{/if}
 			{#if isJurnalMengajar}
 				{#if jurnalPreviewHref && !downloadLoading}
 					<a
@@ -436,6 +623,47 @@
 						Preview
 					</button>
 				{/if}
+			{:else if isDaftarHadirRapor}
+				{#if hasMurid && !downloadLoading}
+					<a
+						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:w-full"
+						href={daftarHadirPreviewHref}
+						target="_blank"
+						rel="noopener noreferrer"
+						title="Buka preview Daftar Hadir Pengambilan Rapor di tab baru"
+					>
+						<Icon name="eye" class="h-4 w-4" />
+						Preview
+					</a>
+					<a
+						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 max-sm:w-full dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+						href={daftarHadirDownloadHref}
+						download
+						title="Unduh PDF Daftar Hadir Pengambilan Rapor"
+					>
+						<Icon name="download" class="h-4 w-4" />
+						Unduh PDF
+					</a>
+				{:else}
+					<button
+						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full"
+						type="button"
+						disabled
+						aria-disabled="true"
+					>
+						<Icon name="eye" class="h-4 w-4" />
+						Preview
+					</button>
+					<button
+						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+						type="button"
+						disabled
+						aria-disabled="true"
+					>
+						<Icon name="download" class="h-4 w-4" />
+						Unduh PDF
+					</button>
+				{/if}
 			{:else}
 				<button
 					class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
@@ -470,6 +698,7 @@
 		{kritBaik}
 		{kelasId}
 		{isBiodataSelected}
+		{isRaporPklSelected}
 		{isBukuIndukSelected}
 		{isTranskripSelected}
 		{showBgLogo}
@@ -478,6 +707,7 @@
 		{onToggleShowPkl}
 		{isJurnalMengajar}
 		{isBukuTamu}
+		{isDaftarHadirRapor}
 	/>
 
 	{#if showMuridTable}

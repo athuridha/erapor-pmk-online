@@ -548,6 +548,19 @@
 								</a>
 							</li>
 
+							<li>
+								<a
+									class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+									href="/lisensi"
+									onclick={() => (profileDropdownOpen = false)}
+								>
+									<span aria-hidden="true" class="text-slate-500 dark:text-zinc-400">
+										<Icon name="book" class="h-4 w-4" />
+									</span>
+									<span>Lisensi</span>
+								</a>
+							</li>
+
 							<li class="mt-1 border-t border-slate-200 pt-1 dark:border-zinc-800">
 								<button
 									class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-semibold text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/50"

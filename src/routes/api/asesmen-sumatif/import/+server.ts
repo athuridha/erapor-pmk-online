@@ -12,11 +12,11 @@ import {
 	tableSekolah
 } from '$lib/server/db/schema';
 import { eq, and, asc } from 'drizzle-orm';
-import { canAccessKelas } from '$lib/server/kelas-akses';
+import { canAccessKelas, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { bolehAksesMapel, needsMapelFilter } from '$lib/server/mapel-access';
 import { muridAgamaKey } from '$lib/server/mapel-picker';
 import { loadKunciNilai } from '$lib/server/nilai-kunci';
-import { isAuthorizedUser } from '../../../pengguna/permissions';
+import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 import {
 	bobotMapelEfektif,
 	hitungNilaiAkhirRts,
@@ -216,7 +216,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const kunciNilaiMap = kelasMapels.length
 		? await loadKunciNilai(kelasMapels.map((m) => m.id))
 		: new Map();
-	const filterByMapelAccess = needsMapelFilter(currentUser);
+	const isWaliKelasTarget =
+		!isAdminUser(currentUser) &&
+		(await managedWaliKelasIdSet(currentUser, sekolahId, activeSemesterId)).has(kelasId);
+	const filterByMapelAccess = needsMapelFilter(currentUser) && !isWaliKelasTarget;
 	const aksesCache = new Map<number, boolean>();
 
 	const pksBase =
@@ -297,7 +300,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			if (filterByMapelAccess) {
 				let allowed = aksesCache.get(targetMapelId);
 				if (allowed === undefined) {
-					allowed = await bolehAksesMapel(currentUser, targetMapelObj);
+					allowed = await bolehAksesMapel(currentUser, targetMapelObj, {
+						sekolahId,
+						semesterId: kelasRow.semesterId
+					});
 					aksesCache.set(targetMapelId, allowed);
 				}
 				if (!allowed) {

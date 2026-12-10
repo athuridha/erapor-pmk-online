@@ -1,32 +1,37 @@
 ﻿import {
-	daftarKelasImpor,
+	daftarKelasImporUntukUser,
 	parseBerkasNilai,
+	resolveAksesImporNilaiKelas,
 	simpanImporNilai,
 	type JenisImpor
 } from '$lib/admin/impor-nilai.server';
-import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { tableKelas } from '$lib/server/db/schema';
 import { fail } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
-import { isAdminUser } from '../../../pengguna/permissions';
+import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 
-export const load = async ({ locals, url }) => {
+export const load = async ({ locals, url, parent }) => {
 	const meta: PageMeta = { title: 'Impor Nilai dari Excel' };
 	const sekolahId = locals.sekolah?.id ?? null;
 	const user = locals.user;
 
-	if (!sekolahId) {
+	if (!sekolahId || !user) {
 		return { meta, daftarKelas: [], jenis: 'sumatif' as JenisImpor, preview: null };
 	}
-	if (!user || !isAdminUser(user)) {
+	const boleh =
+		isAdminUser(user) ||
+		(user.type !== 'pembina_eskul' &&
+			isAuthorizedUser(['input_nilai_asesmen_sumatif', 'administrasi_rekap_nilai'], user));
+	if (!boleh) {
 		return { meta, daftarKelas: [], jenis: 'sumatif' as JenisImpor, preview: null };
 	}
 
+	const { activeModul } = (await parent()) as {
+		activeModul?: 'admin' | 'wali_kelas' | 'guru' | 'pembina_eskul';
+	};
 	const jenis = (
 		url.searchParams.get('jenis') === 'formatif' ? 'formatif' : 'sumatif'
 	) as JenisImpor;
-	const daftarKelas = await daftarKelasImpor(sekolahId);
+	const daftarKelas = await daftarKelasImporUntukUser(user, sekolahId, activeModul);
 
 	return { meta, daftarKelas, jenis, preview: null };
 };
@@ -35,9 +40,6 @@ export const actions = {
 	async preview({ request, locals }) {
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) return fail(401, { fail: 'Sekolah tidak ditemukan.' });
-		if (!locals.user || !isAdminUser(locals.user)) {
-			return fail(403, { fail: 'Hanya admin/kepala sekolah yang bisa mengimpor nilai.' });
-		}
 		const formData = await request.formData();
 		const kelasId = Number(formData.get('kelasId') ?? 0);
 		const jenis =
@@ -46,22 +48,26 @@ export const actions = {
 		if (!kelasId) return fail(400, { fail: 'Pilih kelas terlebih dahulu.' });
 		const activeSemesterId =
 			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
-		const kelasOwned = await db.query.tableKelas.findFirst({
-			columns: { id: true },
-			where: and(
-				eq(tableKelas.id, kelasId),
-				eq(tableKelas.sekolahId, sekolahId),
-				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
-			)
-		});
-		if (!kelasOwned) return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
+		const akses = await resolveAksesImporNilaiKelas(
+			locals.user,
+			sekolahId,
+			kelasId,
+			activeSemesterId
+		);
+		if (!akses.ok) return fail(akses.status, { fail: akses.message });
 		if (!(berkas instanceof File) || berkas.size === 0) {
 			return fail(400, { fail: 'Pilih berkas .xlsx yang berisi nilai.' });
 		}
 
 		const buffer = Buffer.from(await berkas.arrayBuffer());
 		try {
-			const hasil = await parseBerkasNilai(sekolahId, kelasId, jenis, buffer);
+			const hasil = await parseBerkasNilai(
+				sekolahId,
+				kelasId,
+				jenis,
+				buffer,
+				akses.allowedMapelIds
+			);
 			return { preview: hasil, kelasId, jenis };
 		} catch (error) {
 			console.warn('[impor-nilai] parse gagal:', error);
@@ -73,9 +79,7 @@ export const actions = {
 		const sekolahId = locals.sekolah?.id;
 		if (!sekolahId) return fail(401, { fail: 'Sekolah tidak ditemukan.' });
 		const user = locals.user;
-		if (!user || !isAdminUser(user)) {
-			return fail(403, { fail: 'Hanya admin/kepala sekolah yang bisa mengimpor nilai.' });
-		}
+		if (!user) return fail(401, { fail: 'Silakan login terlebih dahulu.' });
 		const formData = await request.formData();
 		const kelasId = Number(formData.get('kelasId') ?? 0);
 		const jenis =
@@ -84,31 +88,31 @@ export const actions = {
 		if (!kelasId) return fail(400, { fail: 'Pilih kelas terlebih dahulu.' });
 		const activeSemesterId =
 			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
-		const kelasOwned = await db.query.tableKelas.findFirst({
-			columns: { id: true },
-			where: and(
-				eq(tableKelas.id, kelasId),
-				eq(tableKelas.sekolahId, sekolahId),
-				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
-			)
-		});
-		if (!kelasOwned) return fail(404, { fail: 'Kelas tidak ditemukan pada semester aktif.' });
+		const akses = await resolveAksesImporNilaiKelas(user, sekolahId, kelasId, activeSemesterId);
+		if (!akses.ok) return fail(akses.status, { fail: akses.message });
 		if (!(berkas instanceof File) || berkas.size === 0) {
 			return fail(400, { fail: 'Pilih berkas .xlsx yang berisi nilai.' });
 		}
 
 		const buffer = Buffer.from(await berkas.arrayBuffer());
-		const hasil = await parseBerkasNilai(sekolahId, kelasId, jenis, buffer);
+		const hasil = await parseBerkasNilai(sekolahId, kelasId, jenis, buffer, akses.allowedMapelIds);
 		if (!hasil.ok) {
 			return fail(400, {
 				fail: hasil.pesanUmum[0] ?? 'Berkas tidak valid. Periksa kembali isiannya.'
 			});
 		}
 
-		const { tersimpan, dilewati } = await simpanImporNilai(sekolahId, kelasId, jenis, hasil, {
-			userId: user.id,
-			nama: user.username
-		});
+		const { tersimpan, dilewati } = await simpanImporNilai(
+			sekolahId,
+			kelasId,
+			jenis,
+			hasil,
+			{
+				userId: user.id,
+				nama: user.username
+			},
+			akses.allowedMapelIds
+		);
 
 		return {
 			message: `Import selesai: ${tersimpan} nilai tersimpan${dilewati ? `, ${dilewati} dilewati` : ''}.`

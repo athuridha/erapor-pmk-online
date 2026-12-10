@@ -983,6 +983,7 @@ export const tableKokurikuler = sqliteTable(
 		kode: text().notNull(),
 		dimensi: text({ mode: 'json' }).$type<string[]>().notNull(),
 		tujuan: text().notNull(),
+		pembinaUserId: int().references(() => tableAuthUser.id, { onDelete: 'set null' }),
 		...audit
 	},
 	(table) => [uniqueIndex('kokurikuler_kelas_kode_unique').on(table.kelasId, table.kode)]
@@ -1060,6 +1061,10 @@ export const tableKokurikulerRelations = relations(tableKokurikuler, ({ one }) =
 	kelas: one(tableKelas, {
 		fields: [tableKokurikuler.kelasId],
 		references: [tableKelas.id]
+	}),
+	pembinaUser: one(tableAuthUser, {
+		fields: [tableKokurikuler.pembinaUserId],
+		references: [tableAuthUser.id]
 	})
 }));
 

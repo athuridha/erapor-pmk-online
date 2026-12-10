@@ -1,6 +1,35 @@
+import { and, asc, eq } from 'drizzle-orm';
+import db from '$lib/server/db';
 import { loadCustomCetak } from '$lib/server/cetak/customization';
 import { computeNilaiAkhirRekap } from '$lib/server/nilai-akhir';
+import { tableP5Projek, tablePklKelompok } from '$lib/server/db/schema';
 import { buildKelasContext, fetchMuridList } from '$lib/server/route-utils';
+
+export type PklKelompokCetakItem = {
+	id: number;
+	nama: string;
+	perusahaan: string | null;
+	kelasNama: string | null;
+	anggota: Array<{
+		muridId: number;
+		nama: string;
+		nis: string | null;
+		nisn: string | null;
+	}>;
+};
+
+export type P5ProjekCetakItem = {
+	id: number;
+	tema: string;
+	judul: string;
+	kelasNama: string | null;
+	anggota: Array<{
+		muridId: number;
+		nama: string;
+		nis: string | null;
+		nisn: string | null;
+	}>;
+};
 
 export async function load({ locals, url, depends, parent }) {
 	depends('app:cetak');
@@ -18,6 +47,9 @@ export async function load({ locals, url, depends, parent }) {
 			kelasId,
 			daftarMurid: [],
 			muridCount: 0,
+			piagamRankingOptions: [],
+			pklKelompokList: [] as PklKelompokCetakItem[],
+			p5ProjekList: [] as P5ProjekCetakItem[],
 			tanggalMasuk: '',
 			tanggalBagiRaport: '',
 			defaultShowPkl
@@ -25,6 +57,8 @@ export async function load({ locals, url, depends, parent }) {
 	}
 
 	const daftarMurid = await fetchMuridList(sekolahId, kelasId, kelasIds);
+	const muridById = new Map(daftarMurid.map((m) => [m.id, m]));
+	const targetKelasSet = new Set(kelasId ? [Number(kelasId)] : kelasIds);
 
 	let piagamRankingOptions: Array<{
 		muridId: number;
@@ -45,6 +79,83 @@ export async function load({ locals, url, depends, parent }) {
 				nama: row.nama,
 				nilaiRataRata: row.nilaiRataRata
 			}));
+	}
+
+	const activeSemesterId = academicContext?.activeSemesterId ?? null;
+
+	let pklKelompokList: PklKelompokCetakItem[];
+	try {
+		const pklRows = await db.query.tablePklKelompok.findMany({
+			columns: { id: true, kelasId: true, nama: true },
+			with: {
+				kelas: { columns: { id: true, nama: true, semesterId: true } },
+				perusahaan: { columns: { nama: true } },
+				anggota: {
+					columns: { muridId: true },
+					with: { murid: { columns: { nama: true, nis: true, nisn: true } } }
+				}
+			},
+			where: eq(tablePklKelompok.sekolahId, sekolahId),
+			orderBy: [asc(tablePklKelompok.kelasId), asc(tablePklKelompok.nama)]
+		});
+		pklKelompokList = pklRows
+			.filter((row) => {
+				if (activeSemesterId && row.kelas?.semesterId !== activeSemesterId) return false;
+				return targetKelasSet.has(row.kelasId);
+			})
+			.map((row) => ({
+				id: row.id,
+				nama: row.nama || `Kelompok ${row.id}`,
+				perusahaan: row.perusahaan?.nama ?? null,
+				kelasNama: row.kelas?.nama ?? null,
+				anggota: row.anggota
+					.map((a) => ({
+						muridId: a.muridId,
+						nama: a.murid?.nama ?? `Murid ${a.muridId}`,
+						nis: a.murid?.nis ?? null,
+						nisn: a.murid?.nisn ?? null
+					}))
+					.sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
+			}));
+	} catch {
+		pklKelompokList = [];
+	}
+
+	let p5ProjekList: P5ProjekCetakItem[];
+	try {
+		const p5Rows = await db.query.tableP5Projek.findMany({
+			columns: { id: true, kelasId: true, tema: true, judul: true },
+			with: {
+				kelas: { columns: { nama: true, semesterId: true } },
+				anggota: { columns: { muridId: true } }
+			},
+			where: and(eq(tableP5Projek.sekolahId, sekolahId)),
+			orderBy: [asc(tableP5Projek.kelasId), asc(tableP5Projek.id)]
+		});
+		p5ProjekList = p5Rows
+			.filter((row) => {
+				if (activeSemesterId && row.kelas?.semesterId !== activeSemesterId) return false;
+				return targetKelasSet.has(row.kelasId);
+			})
+			.map((row) => ({
+				id: row.id,
+				tema: row.tema || '',
+				judul: row.judul || `Projek ${row.id}`,
+				kelasNama: row.kelas?.nama ?? null,
+				anggota: row.anggota
+					.map((a) => {
+						const m = muridById.get(a.muridId);
+						return {
+							muridId: a.muridId,
+							nama: m?.nama ?? `Murid ${a.muridId}`,
+							nis: m?.nis ?? null,
+							nisn: m?.nisn ?? null
+						};
+					})
+					.sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
+			}));
+	} catch {
+		p5ProjekList = [];
 	}
 
 	// Default date range for jurnal mengajar from active academic context
@@ -69,6 +180,8 @@ export async function load({ locals, url, depends, parent }) {
 		daftarMurid,
 		muridCount: daftarMurid.length,
 		piagamRankingOptions,
+		pklKelompokList,
+		p5ProjekList,
 		tanggalMasuk,
 		tanggalBagiRaport,
 		defaultShowPkl

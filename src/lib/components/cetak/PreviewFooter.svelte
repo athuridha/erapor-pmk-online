@@ -20,6 +20,7 @@
 		onToggleFullTP = () => {},
 		kelasId = null,
 		isBiodataSelected = false,
+		isRaporPklSelected = false,
 		isBukuIndukSelected = false,
 		isTranskripSelected = false,
 		showBgLogo = false,
@@ -27,7 +28,8 @@
 		showPkl = true,
 		onToggleShowPkl = () => {},
 		isJurnalMengajar = false,
-		isBukuTamu = false
+		isBukuTamu = false,
+		isDaftarHadirRapor = false
 	}: {
 		hasMurid: boolean;
 		muridCount: number;
@@ -42,6 +44,7 @@
 		kritBaik: number;
 		kelasId: string | number | null;
 		isBiodataSelected?: boolean;
+		isRaporPklSelected?: boolean;
 		isBukuIndukSelected?: boolean;
 		isTranskripSelected?: boolean;
 		showBgLogo?: boolean;
@@ -50,6 +53,7 @@
 		onToggleShowPkl?: (value: boolean) => void;
 		isJurnalMengajar?: boolean;
 		isBukuTamu?: boolean;
+		isDaftarHadirRapor?: boolean;
 	} = $props();
 
 	async function handleDeleteBg() {
@@ -145,6 +149,22 @@
 		<p class="text-slate-600 dark:text-zinc-400">
 			Preview daftar buku tamu berdasarkan rentang tanggal yang dipilih.
 		</p>
+	{:else if isDaftarHadirRapor}
+		{#if hasMurid}
+			<p class="text-slate-600 dark:text-zinc-400">
+				Daftar hadir pengambilan rapor siap dicetak dalam format PDF A4 (<strong
+					class="font-semibold text-slate-900 dark:text-zinc-100">{muridCount}</strong
+				>
+				murid).
+				{#if !kelasId}
+					Semua kelas aktif dicetak masing-masing satu lembar.
+				{/if}
+			</p>
+		{:else}
+			<p class="font-medium text-amber-700 dark:text-amber-300">
+				Belum ada data murid untuk dicetak pada daftar hadir pengambilan rapor.
+			</p>
+		{/if}
 	{:else if hasMurid}
 		<p class="text-slate-600 dark:text-zinc-400">
 			Terdapat <strong class="font-semibold text-slate-900 dark:text-zinc-100">{muridCount}</strong> murid
@@ -292,7 +312,7 @@
 			</div>
 		{/if}
 
-		{#if isBiodataSelected || isBukuIndukSelected || isTranskripSelected}
+		{#if isBiodataSelected || isRaporPklSelected || isBukuIndukSelected || isTranskripSelected || isDaftarHadirRapor}
 			<button
 				type="button"
 				class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition-colors {showBgLogo

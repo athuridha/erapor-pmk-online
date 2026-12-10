@@ -1,4 +1,4 @@
-import { sharedStyles, formatUpper, formatValue, escHtml } from './shared';
+import { sharedStyles, formatUpper, formatValue, escHtml, customDoc } from './shared';
 import { getKopSuratLines } from '$lib/statics';
 
 export interface SppdPrintData {
@@ -56,6 +56,7 @@ export interface SppdPrintData {
 		nama: string;
 		nip: string;
 	};
+	custom?: Record<string, unknown>;
 }
 
 function getJenjangLabel(jenjang: string | null): string {
@@ -314,12 +315,16 @@ table.page3-table .sig-gap {
 }
 
 export function renderSppdHTML(data: SppdPrintData): string {
+	const custom = customDoc(data);
 	const sekolah = data.sekolah;
 	const surat = data.surat;
 	const ttd = data.ttd;
 
 	const logoDinas = sekolah.logoDinasUrl || null;
 	const logo = sekolah.logoUrl || null;
+	const showLogoPemda = custom.tampilkanLogoPemda && Boolean(logoDinas);
+	const leftLogo = showLogoPemda ? logoDinas : custom.tampilkanLogo ? logo : null;
+	const rightLogo = showLogoPemda && custom.tampilkanLogo ? logo : null;
 
 	const alamatParts = [
 		sekolah.alamat.jalan,
@@ -337,12 +342,14 @@ export function renderSppdHTML(data: SppdPrintData): string {
 
 	const schoolHeadingText = escHtml(schoolHeading(sekolah.jenjang, sekolah.nama));
 
-	const kopLines = getKopSuratLines({
-		jenjangVariant: sekolah.jenjangVariant,
-		naungan: sekolah.naungan,
-		kabupaten: sekolah.alamat.kabupaten,
-		provinsi: sekolah.alamat.provinsi
-	}).map((line) => escHtml(line));
+	const kopLines = custom.tampilkanNamaPemda
+		? getKopSuratLines({
+				jenjangVariant: sekolah.jenjangVariant,
+				naungan: sekolah.naungan,
+				kabupaten: sekolah.alamat.kabupaten,
+				provinsi: sekolah.alamat.provinsi
+			}).map((line) => escHtml(line))
+		: [];
 
 	const kepalaLabel = ttd.statusKepalaSekolah === 'plt' ? 'Plt. Kepala' : 'Kepala';
 	const kepalaLabelSekolah =
@@ -353,14 +360,14 @@ export function renderSppdHTML(data: SppdPrintData): string {
 
 	const kopHTML = `
 <div class="kop">
-	${logoDinas ? `<img src="${escHtml(logoDinas)}" alt="" class="kop-logo">` : '<div class="kop-logo"></div>'}
+	${leftLogo ? `<img src="${escHtml(leftLogo)}" alt="" class="kop-logo">` : '<div class="kop-logo"></div>'}
 	<div class="kop-center">
 		${kopLines.map((line) => `<div class="kop-text">${line}</div>`).join('')}
 		<div class="kop-sekolah">${schoolHeadingText}</div>
 		${alamatLine ? `<div class="kop-info">${alamatLine}</div>` : ''}
 		${contactLine ? `<div class="kop-contact">${contactLine}</div>` : ''}
 	</div>
-	${logo ? `<img src="${escHtml(logo)}" alt="" class="kop-logo">` : '<div class="kop-logo"></div>'}
+	${rightLogo ? `<img src="${escHtml(rightLogo)}" alt="" class="kop-logo">` : '<div class="kop-logo"></div>'}
 </div>
 <div class="double-line"></div>`;
 

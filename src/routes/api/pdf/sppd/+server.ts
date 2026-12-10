@@ -10,6 +10,7 @@ import {
 	tableSppdPengikut
 } from '$lib/server/db/schema';
 import { renderPDF } from '$lib/server/pdf/pagedpdf';
+import { loadCustomCetak } from '$lib/server/cetak/customization';
 import { renderSppdHTML, type SppdPrintData } from '$lib/server/pdf/templates/sppd';
 import {
 	fallbackTempat,
@@ -101,9 +102,10 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		throw error(404, 'Sekolah tidak ditemukan.');
 	}
 
-	const [logoSrc, logoDinasSrc] = await Promise.all([
+	const [logoSrc, logoDinasSrc, customCetak] = await Promise.all([
 		getLogoSrc(sekolah.id),
-		getLogoDinasSrc(sekolah.id)
+		getLogoDinasSrc(sekolah.id),
+		loadCustomCetak()
 	]);
 
 	const data: SppdPrintData = {
@@ -149,7 +151,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			statusKepalaSekolah: sekolah.statusKepalaSekolah ?? 'definitif',
 			nama: clean(sekolah.kepalaSekolah?.nama),
 			nip: clean(sekolah.kepalaSekolah?.nip)
-		}
+		},
+		custom: customCetak as unknown as Record<string, unknown>
 	};
 
 	let pdfBuffer: Uint8Array;

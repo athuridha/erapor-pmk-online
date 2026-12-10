@@ -1,8 +1,10 @@
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
 import { insertInChunks } from '$lib/server/db/chunk';
 import { kelasKontenSet } from '$lib/server/kelas-akses';
 import {
+	tableAuthUser,
 	tableKelas,
 	tableKokurikuler,
 	tableMataPelajaran,
@@ -10,7 +12,7 @@ import {
 } from '$lib/server/db/schema';
 import { profilPelajarPancasilaDimensions, type DimensiProfilLulusanKey } from '$lib/statics';
 import { fail } from '@sveltejs/kit';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 import { cookieNames } from '$lib/utils';
 import { isAdminUser } from '../../pengguna/permissions';
@@ -42,6 +44,7 @@ function isTableMissingError(error: unknown) {
 
 export async function load({ depends, parent, locals, url }) {
 	depends('app:kokurikuler');
+	await ensureKokurikulerSchema();
 	const { kelasAktif, daftarKelas, sekolah } = await parent();
 	const kelasId = kelasAktif?.id ?? null;
 	const activeSemesterId = locals.sekolah?.id
@@ -149,16 +152,62 @@ export async function load({ depends, parent, locals, url }) {
 		}
 	}
 
+	const schoolUserId = locals.sekolah?.id ?? null;
+	const pembinaOptions = schoolUserId
+		? (
+				await db
+					.select({
+						id: tableAuthUser.id,
+						username: tableAuthUser.username,
+						namaLengkap: tableAuthUser.namaLengkap,
+						type: tableAuthUser.type,
+						pegawaiNama: tablePegawai.nama
+					})
+					.from(tableAuthUser)
+					.leftJoin(tablePegawai, eq(tableAuthUser.pegawaiId, tablePegawai.id))
+					.where(
+						and(
+							inArray(tableAuthUser.type, [
+								'admin',
+								'kepala_sekolah',
+								'wali_kelas',
+								'user',
+								'pembina_eskul'
+							]),
+							or(eq(tableAuthUser.sekolahId, schoolUserId), sql`${tableAuthUser.sekolahId} IS NULL`)
+						)
+					)
+			)
+				.map((u) => {
+					const name = (u.namaLengkap || u.pegawaiNama || u.username).trim();
+					const tag =
+						u.type === 'admin'
+							? 'Admin'
+							: u.type === 'kepala_sekolah'
+								? 'Kepala Sekolah'
+								: u.type === 'wali_kelas'
+									? 'Wali Kelas'
+									: u.type === 'pembina_eskul'
+										? 'Pembina Eskul Eksternal'
+										: 'Guru';
+					return { id: u.id, label: `${name} (${tag})`, name };
+				})
+				.sort((a, b) => a.label.localeCompare(b.label, 'id'))
+		: [];
+	const pembinaNameById = new Map(pembinaOptions.map((p) => [p.id, p.name]));
+
 	return {
 		kelasId,
 		semuaKelas,
 		filterKelasIds: semuaKelas ? filterKelasIds : [],
 		bisaKelolaKelasIds,
 		kelasOptions: (daftarKelas ?? []).map(({ id, nama, fase }) => ({ id, nama, fase })),
+		pembinaOptions: pembinaOptions.map(({ id, label }) => ({ id, label })),
 		tableReady,
 		mapelKokurikuler,
 		kokurikuler: kokurikulerRaw.map((item) => ({
 			...item,
+			pembinaLabel: item.pembinaUserId ? (pembinaNameById.get(item.pembinaUserId) ?? null) : null,
 			dimensi: Array.isArray(item.dimensi)
 				? (item.dimensi as DimensiProfilLulusanKey[])
 				: sanitizeDimensions(
@@ -180,9 +229,12 @@ export async function load({ depends, parent, locals, url }) {
 
 export const actions = {
 	add: async ({ request, locals }) => {
+		await ensureKokurikulerSchema();
 		const formData = await request.formData();
 		const kode = formData.get('kode')?.toString().trim().toUpperCase() ?? '';
 		const tujuan = formData.get('kokurikuler')?.toString().trim() ?? '';
+		const pembinaRaw = formData.get('pembinaUserId')?.toString().trim() ?? '';
+		const pembinaUserId = pembinaRaw ? Number(pembinaRaw) : null;
 		const dimensi = sanitizeDimensions(
 			formData.getAll('dimensi').map((value) => value?.toString() ?? '')
 		);
@@ -241,6 +293,22 @@ export const actions = {
 			return fail(400, { fail: 'Kegiatan kokurikuler wajib diisi' });
 		}
 
+		if (pembinaUserId !== null) {
+			if (!Number.isInteger(pembinaUserId) || pembinaUserId <= 0) {
+				return fail(400, { fail: 'Pembina kokurikuler tidak valid.' });
+			}
+			const validPembina = await db.query.tableAuthUser.findFirst({
+				columns: { id: true },
+				where: and(
+					eq(tableAuthUser.id, pembinaUserId),
+					or(eq(tableAuthUser.sekolahId, sekolahId), sql`${tableAuthUser.sekolahId} IS NULL`)
+				)
+			});
+			if (!validPembina) {
+				return fail(400, { fail: 'Akun pembina kokurikuler tidak ditemukan.' });
+			}
+		}
+
 		try {
 			const existing = await db.query.tableKokurikuler.findMany({
 				columns: { kelasId: true, kode: true },
@@ -274,7 +342,7 @@ export const actions = {
 					urutan += 1;
 				}
 				existingCodes.add(kodeFinal.toLowerCase());
-				return { kelasId, kode: kodeFinal, dimensi, tujuan };
+				return { kelasId, kode: kodeFinal, dimensi, tujuan, pembinaUserId };
 			});
 
 			await db.insert(tableKokurikuler).values(rows);
@@ -358,11 +426,14 @@ export const actions = {
 		return { message: `${ids.length} kokurikuler berhasil dihapus` };
 	},
 	update: async ({ request, locals }) => {
+		await ensureKokurikulerSchema();
 		const formData = await request.formData();
 		const idRaw = formData.get('id');
 		const kelasIdRaw = formData.get('kelasId');
 		const kode = formData.get('kode')?.toString().trim().toUpperCase() ?? '';
 		const tujuan = formData.get('kokurikuler')?.toString().trim() ?? '';
+		const pembinaRaw = formData.get('pembinaUserId')?.toString().trim() ?? '';
+		const pembinaUserId = pembinaRaw ? Number(pembinaRaw) : null;
 		const dimensi = sanitizeDimensions(
 			formData.getAll('dimensi').map((value) => value?.toString() ?? '')
 		);
@@ -425,6 +496,22 @@ export const actions = {
 			return fail(400, { fail: 'Kegiatan kokurikuler wajib diisi' });
 		}
 
+		if (pembinaUserId !== null) {
+			if (!Number.isInteger(pembinaUserId) || pembinaUserId <= 0) {
+				return fail(400, { fail: 'Pembina kokurikuler tidak valid.' });
+			}
+			const validPembina = await db.query.tableAuthUser.findFirst({
+				columns: { id: true },
+				where: and(
+					eq(tableAuthUser.id, pembinaUserId),
+					or(eq(tableAuthUser.sekolahId, sekolahId), sql`${tableAuthUser.sekolahId} IS NULL`)
+				)
+			});
+			if (!validPembina) {
+				return fail(400, { fail: 'Akun pembina kokurikuler tidak ditemukan.' });
+			}
+		}
+
 		try {
 			const existing = await db.query.tableKokurikuler.findFirst({
 				columns: { id: true },
@@ -436,7 +523,7 @@ export const actions = {
 
 			const updated = await db
 				.update(tableKokurikuler)
-				.set({ kode, dimensi, tujuan, updatedAt: new Date().toISOString() })
+				.set({ kode, dimensi, tujuan, pembinaUserId, updatedAt: new Date().toISOString() })
 				.where(and(eq(tableKokurikuler.id, id), eq(tableKokurikuler.kelasId, kelasId)))
 				.returning({ id: tableKokurikuler.id });
 

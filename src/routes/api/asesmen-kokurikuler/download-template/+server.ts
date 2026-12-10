@@ -2,12 +2,11 @@ import { safeExcelFilename } from '$lib/server/excel-helpers';
 import { isHttpError } from '@sveltejs/kit';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
 import { tableKokurikuler, tableMurid, tableKelas } from '$lib/server/db/schema';
 import { and, asc, eq } from 'drizzle-orm';
-import { canAccessKelas } from '$lib/server/kelas-akses';
 import { sanitizeDimensionList } from '$lib/kokurikuler';
 import { profilPelajarPancasilaDimensionLabelByKey } from '$lib/statics';
-import { isAuthorizedUser } from '../../../pengguna/permissions';
 import ExcelJS from 'exceljs';
 
 function jsonError(message: string, status: number) {
@@ -19,11 +18,9 @@ function jsonError(message: string, status: number) {
 
 export async function POST({ request, locals }) {
 	try {
+		await ensureKokurikulerSchema();
 		if (!locals.user) {
 			return jsonError('Silakan login terlebih dahulu', 401);
-		}
-		if (!isAuthorizedUser(['input_nilai_asesmen_kokurikuler'], locals.user)) {
-			return jsonError('Anda tidak memiliki izin mengunduh template ini', 403);
 		}
 
 		const formData = await request.formData();
@@ -55,9 +52,6 @@ export async function POST({ request, locals }) {
 		if (!kelas) {
 			return jsonError('Kelas tidak ditemukan', 404);
 		}
-		if (!(await canAccessKelas(locals.user, locals.sekolah.id, kelasId))) {
-			return jsonError('Anda tidak memiliki akses ke kelas ini', 403);
-		}
 
 		const kokurikuler = await db.query.tableKokurikuler.findFirst({
 			where: eq(tableKokurikuler.id, kokurikulerId)
@@ -65,6 +59,16 @@ export async function POST({ request, locals }) {
 
 		if (!kokurikuler || kokurikuler.kelasId !== kelasId) {
 			return jsonError('Kokurikuler tidak ditemukan', 404);
+		}
+
+		if (!kokurikuler.pembinaUserId) {
+			return jsonError('Pembina kokurikuler belum ditentukan di menu Kokurikuler.', 403);
+		}
+		if (kokurikuler.pembinaUserId !== locals.user.id) {
+			return jsonError(
+				'Hanya pembina kokurikuler yang dipilih yang dapat mengunduh template kegiatan ini.',
+				403
+			);
 		}
 
 		const dimensiList = sanitizeDimensionList(kokurikuler.dimensi);

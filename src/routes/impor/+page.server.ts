@@ -2,6 +2,7 @@ import db from '$lib/server/db';
 import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
+import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import {
 	tableEkstrakurikuler,
@@ -17,8 +18,8 @@ import { jalankanImpor } from '$lib/server/import-data/apply';
 import { bacaWorkbook } from '$lib/server/import-data/parse';
 import { kePratinjau, susunRencana } from '$lib/server/import-data/plan';
 import { SHEETS, SHEET_ORDER } from '$lib/server/import-data/sheets';
-import { kelasKontenSet, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
-import { getAksesMapelUser, needsMapelFilter } from '$lib/server/mapel-access';
+import { kelasDiampuSet, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
+import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { fail } from '@sveltejs/kit';
 import { and, asc, count, eq, inArray, or } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../pengguna/permissions';
@@ -44,7 +45,7 @@ function daftarSheetPokok() {
 	});
 }
 
-export const load: PageServerLoad = async ({ locals, depends }) => {
+export const load: PageServerLoad = async ({ locals, depends, parent }) => {
 	depends('app:impor');
 	const meta: PageMeta = {
 		title: 'Pusat Impor',
@@ -57,10 +58,15 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 	if (!sekolahId || !user) {
 		return {
 			meta,
+			activeModul: 'guru' as 'admin' | 'wali_kelas' | 'guru' | 'pembina_eskul',
+			isPembinaEskul: false,
 			semester: null,
 			activeSemesterTipe: null as 'ganjil' | 'genap' | null,
 			hitung: null,
 			daftarKelas: [],
+			daftarKelasWali: [],
+			daftarKelasNilai: [],
+			kelasKokurikulerPilihan: [],
 			waliKelasIds: [],
 			daftarMapel: [],
 			daftarKokurikuler: [],
@@ -71,19 +77,37 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 		};
 	}
 
-	await Promise.all([ensureEkstrakurikulerSchema(), ensureMataPelajaranKategoriSchema()]);
+	await Promise.all([
+		ensureEkstrakurikulerSchema(),
+		ensureKokurikulerSchema(),
+		ensureMataPelajaranKategoriSchema()
+	]);
 
-	const ctx = await resolveSekolahAcademicContext(sekolahId);
+	const [{ activeModul: parentModul }, ctx] = await Promise.all([
+		parent() as Promise<{ activeModul?: 'admin' | 'wali_kelas' | 'guru' | 'pembina_eskul' }>,
+		resolveSekolahAcademicContext(sekolahId)
+	]);
 	const activeSemesterId = ctx.activeSemesterId;
 	const tahunAjaran = ctx.tahunAjaranList.find((t) => t.id === ctx.activeTahunAjaranId);
 	const semester = tahunAjaran?.semester.find((s) => s.id === activeSemesterId) ?? null;
 
 	const admin = isAdminUser(user);
-	const [allowedKelasIds, waliSet] = admin
-		? [null, new Set<number>()]
+	const activeModul = (parentModul ??
+		(admin
+			? 'admin'
+			: user.type === 'pembina_eskul'
+				? 'pembina_eskul'
+				: user.type === 'wali_kelas'
+					? 'wali_kelas'
+					: 'guru')) as 'admin' | 'wali_kelas' | 'guru' | 'pembina_eskul';
+	const isAdminModul = admin && activeModul === 'admin';
+	const isPembinaEskul = user.type === 'pembina_eskul' || activeModul === 'pembina_eskul';
+
+	const [waliSet, taughtKelasSet] = isPembinaEskul
+		? [new Set<number>(), new Set<number>()]
 		: await Promise.all([
-				kelasKontenSet(user, sekolahId, activeSemesterId),
-				managedWaliKelasIdSet(user, sekolahId, activeSemesterId)
+				managedWaliKelasIdSet(user, sekolahId, activeSemesterId),
+				kelasDiampuSet(user, sekolahId, activeSemesterId)
 			]);
 
 	const allKelasRows = await db
@@ -96,20 +120,43 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 		)
 		.orderBy(asc(tableKelas.nama));
 
-	const daftarKelas = admin ? allKelasRows : allKelasRows.filter((k) => allowedKelasIds?.has(k.id));
+	const daftarKelasWali = isAdminModul
+		? allKelasRows
+		: activeModul === 'wali_kelas'
+			? waliSet.size > 0
+				? allKelasRows.filter((k) => waliSet.has(k.id))
+				: admin
+					? allKelasRows
+					: []
+			: [];
 
-	const accessibleKelasIds = daftarKelas.map((k) => k.id);
+	const daftarKelasNilai = isAdminModul
+		? allKelasRows
+		: activeModul === 'wali_kelas'
+			? daftarKelasWali
+			: activeModul === 'guru'
+				? taughtKelasSet.size > 0
+					? allKelasRows.filter((k) => taughtKelasSet.has(k.id))
+					: admin
+						? allKelasRows
+						: []
+				: [];
+
+	const nilaiKelasIds = daftarKelasNilai.map((k) => k.id);
+	const waliKelasIds = daftarKelasWali.map((k) => k.id);
 	const allSemesterKelasIds = allKelasRows.map((k) => k.id);
 
 	const kelasNamaById = new Map(allKelasRows.map((k) => [k.id, k.nama]));
-	const filterMapel = needsMapelFilter(user);
-	const aksesMapel = filterMapel
+	const shouldFilterMapel = activeModul === 'guru' && !(admin && taughtKelasSet.size === 0);
+	const aksesMapel = shouldFilterMapel
 		? await getAksesMapelUser(user, null, { sekolahId, semesterId: activeSemesterId })
 		: null;
 
 	const canSeeMapel =
-		isAuthorizedUser(['input_nilai_asesmen_sumatif'], user) ||
-		isAuthorizedUser(['mata_pelajaran_intrakurikuler'], user);
+		isAdminModul ||
+		(!isPembinaEskul &&
+			(isAuthorizedUser(['input_nilai_asesmen_sumatif'], user) ||
+				isAuthorizedUser(['mata_pelajaran_intrakurikuler'], user)));
 
 	const [
 		muridCount,
@@ -120,7 +167,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 		p5RowsRaw,
 		pklRowsRaw
 	] = await Promise.all([
-		admin
+		isAdminModul
 			? db
 					.select({ jumlah: count() })
 					.from(tableMurid)
@@ -133,14 +180,14 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 							: eq(tableMurid.sekolahId, sekolahId)
 					)
 			: Promise.resolve([{ jumlah: 0 }]),
-		admin
+		isAdminModul
 			? db
 					.select({ jumlah: count() })
 					.from(tablePegawai)
 					.where(eq(tablePegawai.sekolahId, sekolahId))
 			: Promise.resolve([{ jumlah: 0 }]),
-		accessibleKelasIds.length > 0 && isAuthorizedUser(['input_nilai_asesmen_kokurikuler'], user)
-			? queryInChunks(accessibleKelasIds, (ids) =>
+		allSemesterKelasIds.length > 0
+			? queryInChunks(allSemesterKelasIds, (ids) =>
 					db
 						.select({
 							id: tableKokurikuler.id,
@@ -149,11 +196,20 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 							tujuan: tableKokurikuler.tujuan
 						})
 						.from(tableKokurikuler)
-						.where(inArray(tableKokurikuler.kelasId, ids))
+						.where(
+							and(
+								inArray(tableKokurikuler.kelasId, ids),
+								eq(tableKokurikuler.pembinaUserId, user.id)
+							)
+						)
 						.orderBy(asc(tableKokurikuler.kode))
 				)
 			: Promise.resolve([]),
-		allSemesterKelasIds.length > 0 && isAuthorizedUser(['input_nilai_nilai_ekstrakurikuler'], user)
+		allSemesterKelasIds.length > 0 &&
+		(isPembinaEskul ||
+			((isAdminModul || activeModul === 'wali_kelas') &&
+				isAuthorizedUser(['input_nilai_nilai_ekstrakurikuler'], user) &&
+				waliKelasIds.length > 0))
 			? queryInChunks(allSemesterKelasIds, (ids) =>
 					db
 						.select({
@@ -165,15 +221,13 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 						})
 						.from(tableEkstrakurikuler)
 						.where(
-							user.type === 'pembina_eskul'
+							isPembinaEskul
 								? and(
 										inArray(tableEkstrakurikuler.kelasId, ids),
 										eq(tableEkstrakurikuler.pembinaUserId, user.id)
 									)
 								: or(
-										accessibleKelasIds.length > 0
-											? inArray(tableEkstrakurikuler.kelasId, accessibleKelasIds)
-											: undefined,
+										inArray(tableEkstrakurikuler.kelasId, waliKelasIds),
 										and(
 											inArray(tableEkstrakurikuler.kelasId, ids),
 											eq(tableEkstrakurikuler.semuaKelas, 1)
@@ -183,8 +237,8 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 						.orderBy(asc(tableEkstrakurikuler.nama))
 				)
 			: Promise.resolve([]),
-		accessibleKelasIds.length > 0 && canSeeMapel
-			? queryInChunks(accessibleKelasIds, (ids) =>
+		nilaiKelasIds.length > 0 && canSeeMapel
+			? queryInChunks(nilaiKelasIds, (ids) =>
 					db
 						.select({
 							id: tableMataPelajaran.id,
@@ -201,7 +255,9 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 						.orderBy(asc(tableMataPelajaran.urutan), asc(tableMataPelajaran.nama))
 				)
 			: Promise.resolve([]),
-		allSemesterKelasIds.length > 0 && isAuthorizedUser(['input_nilai_p5'], user)
+		allSemesterKelasIds.length > 0 &&
+		!isPembinaEskul &&
+		(isAdminModul || isAuthorizedUser(['input_nilai_p5'], user))
 			? db
 					.select({
 						id: tableP5Projek.id,
@@ -215,8 +271,10 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 					.orderBy(asc(tableP5Projek.judul))
 					.catch(() => [])
 			: Promise.resolve([]),
-		accessibleKelasIds.length > 0 && isAuthorizedUser(['input_nilai_pkl'], user)
-			? queryInChunks(accessibleKelasIds, (ids) =>
+		(isAdminModul || activeModul === 'wali_kelas') &&
+		waliKelasIds.length > 0 &&
+		isAuthorizedUser(['input_nilai_pkl'], user)
+			? queryInChunks(waliKelasIds, (ids) =>
 					db
 						.select({
 							id: tablePklKelompok.id,
@@ -238,14 +296,23 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 			)
 		: mapelRowsRaw;
 
+	const kokuKelasIdSet = new Set(kokurikulerRows.map((k) => k.kelasId));
+	const kelasKokurikulerPilihan = allKelasRows.filter((k) => kokuKelasIdSet.has(k.id));
+
 	const allSemesterKelasSet = new Set(allSemesterKelasIds);
-	const accessibleKelasSet = new Set(accessibleKelasIds);
+	const waliKelasIdSet = new Set(waliKelasIds);
 	const daftarP5Projek = p5RowsRaw
 		.filter((p) => {
 			if (!p.kelasId || !allSemesterKelasSet.has(p.kelasId)) return false;
-			if (admin) return true;
-			if (p.pembinaPegawaiId && user.pegawaiId === p.pembinaPegawaiId) return true;
-			return accessibleKelasSet.has(p.kelasId);
+			if (isAdminModul) return true;
+			if (activeModul === 'wali_kelas') {
+				if (waliKelasIdSet.has(p.kelasId)) return true;
+				return Boolean(p.pembinaPegawaiId && user.pegawaiId === p.pembinaPegawaiId);
+			}
+			if (activeModul === 'guru') {
+				return Boolean(p.pembinaPegawaiId && user.pegawaiId === p.pembinaPegawaiId);
+			}
+			return false;
 		})
 		.map((p) => ({
 			id: p.id,
@@ -280,17 +347,22 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 
 	return {
 		meta,
+		activeModul,
+		isPembinaEskul,
 		semester:
 			semester && tahunAjaran ? { nama: semester.nama, tahunAjaran: tahunAjaran.nama } : null,
 		activeSemesterTipe: (ctx.activeSemesterTipe ?? null) as 'ganjil' | 'genap' | null,
-		hitung: admin
+		hitung: isAdminModul
 			? {
 					kelas: allKelasRows.length,
 					murid: muridCount[0]?.jumlah ?? 0,
 					pegawai: pegawaiCount[0]?.jumlah ?? 0
 				}
 			: null,
-		daftarKelas,
+		daftarKelas: daftarKelasNilai,
+		daftarKelasWali,
+		daftarKelasNilai,
+		kelasKokurikulerPilihan,
 		waliKelasIds: [...waliSet],
 		daftarMapel,
 		daftarKokurikuler: kokurikulerRows,

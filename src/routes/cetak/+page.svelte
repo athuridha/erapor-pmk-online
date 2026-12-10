@@ -9,6 +9,9 @@
 		| 'cover'
 		| 'biodata'
 		| 'rapor'
+		| 'daftar-hadir-rapor'
+		| 'rapor-pkl'
+		| 'rapor-p5'
 		| 'piagam'
 		| 'buku-induk'
 		| 'transkrip-nilai'
@@ -19,6 +22,8 @@
 		nama: string;
 		nis?: string | null;
 		nisn?: string | null;
+		pklKelompokId?: number;
+		p5ProjekIds?: number[];
 	};
 
 	let { data } = $props();
@@ -34,6 +39,9 @@
 			{ value: 'cover', label: 'Cover' },
 			{ value: 'biodata', label: 'Biodata' },
 			{ value: 'rapor', label: 'Rapor' },
+			{ value: 'daftar-hadir-rapor', label: 'Daftar Hadir Pengambilan Rapor' },
+			{ value: 'rapor-pkl', label: 'Rapor PKL' },
+			{ value: 'rapor-p5', label: 'Rapor P5' },
 			{ value: 'piagam', label: 'Piagam' },
 			{ value: 'buku-induk', label: 'Buku Induk' },
 			{ value: 'transkrip-nilai', label: 'Transkrip Nilai' },
@@ -57,9 +65,14 @@
 		}
 	});
 	let selectedRaporPeriode = $state<RaporPeriode | ''>('');
+	let daftarHadirPeriode = $state<'ras' | 'rts'>('ras');
+	let daftarHadirTanggal = $state('');
+	let daftarHadirIsiOrtu = $state<'0' | '1'>('0');
 	let selectedTranskripMode = $state<'ringkas' | 'rinci'>('ringkas');
 	let nomorTranskrip = $state('');
 	let tanggalTranskrip = $state('');
+	let selectedPklKelompokId = $state('');
+	let selectedP5ProjekId = $state('');
 	let selectedTemplate = $state<'1' | '2'>('1');
 	let searchTerm = $state('');
 	let showBgLogo = $state(true);
@@ -114,6 +127,7 @@
 		jurnalTanggalSelesai = data.tanggalBagiRaport || '';
 		bukuTamuTanggalMulai = data.tanggalMasuk || '';
 		bukuTamuTanggalSelesai = data.tanggalBagiRaport || '';
+		daftarHadirTanggal = data.tanggalBagiRaport || '';
 	});
 	const isJurnalMengajar = $derived(selectedDocument === 'jurnal-mengajar');
 	const isBukuTamu = $derived(selectedDocument === 'buku-tamu');
@@ -126,9 +140,83 @@
 		return kelasAktif.fase ? `${kelasAktif.nama} - ${kelasAktif.fase}` : kelasAktif.nama;
 	});
 
+	const pklKelompokList = $derived(data.pklKelompokList ?? []);
+	const pklKelompokOptions = $derived(
+		pklKelompokList.map((k) => ({
+			id: k.id,
+			label: `${k.nama}${k.perusahaan ? ` - ${k.perusahaan}` : ''}${!data.kelasId && k.kelasNama ? ` (${k.kelasNama})` : ''}`
+		}))
+	);
+	const p5ProjekList = $derived(data.p5ProjekList ?? []);
+	const p5ProjekOptions = $derived(
+		p5ProjekList.map((p) => ({
+			id: p.id,
+			label: `${p.judul}${p.tema ? ` (${p.tema})` : ''}${!data.kelasId && p.kelasNama ? ` - ${p.kelasNama}` : ''}`
+		}))
+	);
+
+	let appliedQueryKey = '';
+	$effect(() => {
+		const search = page.url.search;
+		if (search === appliedQueryKey) return;
+		appliedQueryKey = search;
+		const docParam = page.url.searchParams.get('doc') as DocumentType | null;
+		if (docParam && documentOptions.some((o) => o.value === docParam)) {
+			selectedDocument = docParam;
+		}
+		const kelompokParam = page.url.searchParams.get('kelompok');
+		if (kelompokParam && pklKelompokList.some((k) => String(k.id) === kelompokParam)) {
+			selectedPklKelompokId = kelompokParam;
+		}
+	});
+
 	const piagamRankingOptions = $derived(data.piagamRankingOptions ?? []);
 	const hasPiagamRankingOptions = $derived(piagamRankingOptions.length > 0);
-	const daftarMurid = $derived(data.daftarMurid ?? []);
+	const baseDaftarMurid = $derived(data.daftarMurid ?? []);
+	const daftarMurid = $derived.by<MuridData[]>(() => {
+		if (selectedDocument === 'rapor-pkl') {
+			const groups = selectedPklKelompokId
+				? pklKelompokList.filter((k) => String(k.id) === selectedPklKelompokId)
+				: pklKelompokList;
+			const rows: MuridData[] = [];
+			for (const g of groups) {
+				for (const a of g.anggota) {
+					rows.push({
+						id: a.muridId,
+						nama: a.nama,
+						nis: a.nis,
+						nisn: a.nisn,
+						pklKelompokId: g.id
+					});
+				}
+			}
+			return rows.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+		}
+		if (selectedDocument === 'rapor-p5') {
+			const projects = selectedP5ProjekId
+				? p5ProjekList.filter((p) => String(p.id) === selectedP5ProjekId)
+				: p5ProjekList;
+			const byMurid = new Map<number, MuridData & { p5ProjekIds: number[] }>();
+			for (const p of projects) {
+				for (const a of p.anggota) {
+					const existing = byMurid.get(a.muridId);
+					if (existing) {
+						if (!existing.p5ProjekIds.includes(p.id)) existing.p5ProjekIds.push(p.id);
+					} else {
+						byMurid.set(a.muridId, {
+							id: a.muridId,
+							nama: a.nama,
+							nis: a.nis,
+							nisn: a.nisn,
+							p5ProjekIds: [p.id]
+						});
+					}
+				}
+			}
+			return [...byMurid.values()].sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+		}
+		return baseDaftarMurid;
+	});
 	const muridCount = $derived(daftarMurid.length);
 	const hasMurid = $derived(muridCount > 0);
 
@@ -210,33 +298,55 @@
 
 		downloadLoading = true;
 		try {
-			const res = await fetch('/api/pdf/bulk', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					docType: documentType,
-					muridIds: muridList.map((m) => m.id),
-					kelasId: data.kelasId ? Number(data.kelasId) : undefined,
-					tpMode: fullTP === 'full-desc' ? 'full-desc' : undefined,
-					criteria: { kritCukup, kritBaik },
-					template: documentType === 'piagam' ? selectedTemplate : undefined,
-					docLabel: selectedDocumentEntry?.label ?? documentType,
-					kelasLabel: kelasAktifLabel ? kelasAktifLabel.replace(/\s+/g, '') : 'Semua-Kelas',
-					bgLogo: showBgLogo,
-					showPkl: documentType === 'rapor' ? showPkl : undefined,
-					raporPeriode:
-						documentType === 'rapor' && selectedRaporPeriode ? selectedRaporPeriode : undefined,
-					transkripMode: documentType === 'transkrip-nilai' ? selectedTranskripMode : undefined,
-					nomorTranskrip:
-						documentType === 'transkrip-nilai' && nomorTranskrip.trim()
-							? nomorTranskrip.trim()
-							: undefined,
-					tanggalTranskrip:
-						documentType === 'transkrip-nilai' && tanggalTranskrip.trim()
-							? tanggalTranskrip.trim()
-							: undefined
-				})
-			});
+			let res: Response;
+			if (documentType === 'rapor-pkl') {
+				const params = new URLSearchParams();
+				if (selectedPklKelompokId) params.set('kelompok', selectedPklKelompokId);
+				else params.set('semua', '1');
+				if (data.kelasId) params.set('kelas_id', String(data.kelasId));
+				params.set('bg_logo', showBgLogo ? '1' : '0');
+				res = await fetch(`/cetak/rapor-pkl.pdf?${params.toString()}`);
+			} else if (documentType === 'rapor-p5') {
+				const selectedP5Ids = (
+					selectedP5ProjekId
+						? p5ProjekList.filter((p) => String(p.id) === selectedP5ProjekId)
+						: p5ProjekList
+				).map((p) => p.id);
+				if (!selectedP5Ids.length) {
+					toast('Belum ada projek P5 untuk kelas ini.', 'warning');
+					downloadLoading = false;
+					return;
+				}
+				res = await fetch(`/cetak/rapor-p5.pdf?projek=${selectedP5Ids.join(',')}`);
+			} else {
+				res = await fetch('/api/pdf/bulk', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						docType: documentType,
+						muridIds: muridList.map((m) => m.id),
+						kelasId: data.kelasId ? Number(data.kelasId) : undefined,
+						tpMode: fullTP === 'full-desc' ? 'full-desc' : undefined,
+						criteria: { kritCukup, kritBaik },
+						template: documentType === 'piagam' ? selectedTemplate : undefined,
+						docLabel: selectedDocumentEntry?.label ?? documentType,
+						kelasLabel: kelasAktifLabel ? kelasAktifLabel.replace(/\s+/g, '') : 'Semua-Kelas',
+						bgLogo: showBgLogo,
+						showPkl: documentType === 'rapor' ? showPkl : undefined,
+						raporPeriode:
+							documentType === 'rapor' && selectedRaporPeriode ? selectedRaporPeriode : undefined,
+						transkripMode: documentType === 'transkrip-nilai' ? selectedTranskripMode : undefined,
+						nomorTranskrip:
+							documentType === 'transkrip-nilai' && nomorTranskrip.trim()
+								? nomorTranskrip.trim()
+								: undefined,
+						tanggalTranskrip:
+							documentType === 'transkrip-nilai' && tanggalTranskrip.trim()
+								? tanggalTranskrip.trim()
+								: undefined
+					})
+				});
+			}
 
 			if (!res.ok) {
 				const errBody = await res.json().catch(() => ({}));
@@ -272,9 +382,16 @@
 		bind:selectedDocument
 		bind:selectedTemplate
 		bind:selectedRaporPeriode
+		bind:daftarHadirPeriode
+		bind:daftarHadirTanggal
+		bind:daftarHadirIsiOrtu
 		bind:selectedTranskripMode
 		bind:nomorTranskrip
 		bind:tanggalTranskrip
+		{pklKelompokOptions}
+		bind:selectedPklKelompokId
+		{p5ProjekOptions}
+		bind:selectedP5ProjekId
 		bind:searchTerm
 		{daftarMurid}
 		{piagamRankingOptions}
@@ -288,6 +405,7 @@
 		bind:bukuTamuTanggalSelesai
 		muridCount={daftarMurid.length}
 		isRaporSelected={selectedDocument === 'rapor'}
+		isRaporPklSelected={selectedDocument === 'rapor-pkl'}
 		isBiodataSelected={selectedDocument === 'biodata'}
 		isBukuIndukSelected={selectedDocument === 'buku-induk'}
 		isTranskripSelected={selectedDocument === 'transkrip-nilai'}

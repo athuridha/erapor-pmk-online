@@ -26,6 +26,9 @@
 		onKodeChange,
 		tujuanInput,
 		onTujuanChange,
+		pembinaOptions = [],
+		pembinaUserId = '',
+		onPembinaChange = () => {},
 		onClose,
 		onSuccess
 	} = $props<{
@@ -45,6 +48,9 @@
 		onKodeChange: (value: string) => void;
 		tujuanInput: string;
 		onTujuanChange: (value: string) => void;
+		pembinaOptions?: Array<{ id: number; label: string }>;
+		pembinaUserId?: string;
+		onPembinaChange?: (value: string) => void;
 		onClose: () => void;
 		onSuccess: (payload: { form: HTMLFormElement }) => void;
 	}>();
@@ -167,6 +173,35 @@
 							disabled={!canManage}
 							maxlength={20}
 						/>
+					</label>
+
+					<label class="block space-y-1.5">
+						<span class="block text-xs font-medium text-slate-700 dark:text-zinc-300"
+							>Pembina Kokurikuler</span
+						>
+						<div class="relative flex items-center">
+							<select
+								name="pembinaUserId"
+								class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+								value={pembinaUserId}
+								onchange={(event) => onPembinaChange(event.currentTarget.value)}
+								disabled={!canManage}
+							>
+								<option value="">Belum ditentukan</option>
+								{#each pembinaOptions as opt (opt.id)}
+									<option value={String(opt.id)}>{opt.label}</option>
+								{/each}
+							</select>
+							<span
+								aria-hidden="true"
+								class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+							>
+								<Icon name="down" class="h-3.5 w-3.5" />
+							</span>
+						</div>
+						<p class="text-[11px] text-slate-500 dark:text-zinc-400">
+							Hanya pembina yang dipilih yang dapat menginput nilai kegiatan kokurikuler ini.
+						</p>
 					</label>
 
 					<label class="block space-y-1.5">

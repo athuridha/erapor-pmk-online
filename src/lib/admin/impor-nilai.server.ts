@@ -13,6 +13,14 @@ import { readBufferToAoA, writeAoaToBuffer } from '$lib/utils/excel.js';
 import { catatAudit } from '$lib/admin/audit.server';
 import { loadKunciNilai } from '$lib/server/nilai-kunci';
 import { markRekapKelasStale } from '$lib/server/rekap-nilai';
+import {
+	canAccessKelas,
+	kelasDiampuSet,
+	kelasKontenSet,
+	managedWaliKelasIdSet
+} from '$lib/server/kelas-akses';
+import { getAksesMapelUser } from '$lib/server/mapel-access';
+import { isAdminUser, isAuthorizedUser } from '../../routes/pengguna/permissions';
 
 export type JenisImpor = 'sumatif' | 'formatif';
 
@@ -109,12 +117,139 @@ async function ambilKelas(sekolahId: number, kelasId: number) {
 	});
 }
 
-async function ambilMapelKelas(kelasId: number) {
-	return db.query.tableMataPelajaran.findMany({
+async function ambilMapelKelas(kelasId: number, allowedMapelIds?: Set<number> | null) {
+	const rows = await db.query.tableMataPelajaran.findMany({
 		columns: { id: true, nama: true, urutan: true },
-		where: eq(tableMataPelajaran.kelasId, kelasId),
+		where: and(
+			eq(tableMataPelajaran.kelasId, kelasId),
+			eq(tableMataPelajaran.kategori, 'intrakurikuler')
+		),
 		orderBy: asc(tableMataPelajaran.urutan)
 	});
+	if (allowedMapelIds) {
+		return rows.filter((m) => allowedMapelIds.has(m.id));
+	}
+	return rows;
+}
+
+export type HasilAksesImporNilai =
+	| { ok: true; allowedMapelIds: Set<number> | null; scope: 'admin' | 'wali_kelas' | 'guru' }
+	| { ok: false; status: number; message: string };
+
+/** Resolusi akses impor rekap nilai mapel per kelas sesuai peran akun. */
+export async function resolveAksesImporNilaiKelas(
+	user: App.Locals['user'] | null | undefined,
+	sekolahId: number,
+	kelasId: number,
+	activeSemesterId?: number | null
+): Promise<HasilAksesImporNilai> {
+	if (!user) {
+		return { ok: false, status: 401, message: 'Silakan login terlebih dahulu.' };
+	}
+	if (user.type === 'pembina_eskul') {
+		return {
+			ok: false,
+			status: 403,
+			message: 'Pembina ekstrakurikuler tidak memiliki akses impor nilai mata pelajaran.'
+		};
+	}
+	if (
+		!isAdminUser(user) &&
+		!isAuthorizedUser(['input_nilai_asesmen_sumatif', 'administrasi_rekap_nilai'], user)
+	) {
+		return {
+			ok: false,
+			status: 403,
+			message: 'Anda tidak memiliki izin mengimpor nilai mata pelajaran.'
+		};
+	}
+
+	const effectiveSemesterId =
+		activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+	const kelasOwned = await db.query.tableKelas.findFirst({
+		columns: { id: true },
+		where: and(
+			eq(tableKelas.id, kelasId),
+			eq(tableKelas.sekolahId, sekolahId),
+			effectiveSemesterId ? eq(tableKelas.semesterId, effectiveSemesterId) : undefined
+		)
+	});
+	if (!kelasOwned) {
+		return { ok: false, status: 404, message: 'Kelas tidak ditemukan pada semester aktif.' };
+	}
+
+	if (isAdminUser(user)) {
+		return { ok: true, allowedMapelIds: null, scope: 'admin' };
+	}
+
+	const waliSet = await managedWaliKelasIdSet(user, sekolahId, effectiveSemesterId);
+	if (waliSet.has(kelasId)) {
+		return { ok: true, allowedMapelIds: null, scope: 'wali_kelas' };
+	}
+
+	if (!(await canAccessKelas(user, sekolahId, kelasId, { semesterId: effectiveSemesterId }))) {
+		return { ok: false, status: 403, message: 'Anda tidak memiliki akses ke kelas ini.' };
+	}
+
+	const [aksesMapel, semuaMapel] = await Promise.all([
+		getAksesMapelUser(user, kelasId, { sekolahId, semesterId: effectiveSemesterId }),
+		ambilMapelKelas(kelasId)
+	]);
+	const cocok = semuaMapel.filter(
+		(m) => aksesMapel.ids.has(m.id) || aksesMapel.names.has(norm(m.nama))
+	);
+	if (!cocok.length) {
+		return {
+			ok: false,
+			status: 403,
+			message: 'Anda tidak mengampu mata pelajaran pada kelas ini.'
+		};
+	}
+	return { ok: true, allowedMapelIds: new Set(cocok.map((m) => m.id)), scope: 'guru' };
+}
+
+/** Daftar kelas semester aktif yang dapat diimpor nilainya oleh user sesuai modul aktif. */
+export async function daftarKelasImporUntukUser(
+	user: App.Locals['user'] | null | undefined,
+	sekolahId: number,
+	activeModul?: 'admin' | 'wali_kelas' | 'guru' | 'pembina_eskul'
+): Promise<OpsiKelasImpor[]> {
+	if (!user || user.type === 'pembina_eskul' || activeModul === 'pembina_eskul') {
+		return [];
+	}
+	const [semua, academic] = await Promise.all([
+		daftarKelasImpor(sekolahId),
+		resolveSekolahAcademicContext(sekolahId)
+	]);
+	const activeSemesterId = academic.activeSemesterId;
+
+	if (isAdminUser(user)) {
+		if (activeModul === 'wali_kelas') {
+			const waliSet = await managedWaliKelasIdSet(user, sekolahId, activeSemesterId);
+			return waliSet.size > 0 ? semua.filter((k) => waliSet.has(k.id)) : semua;
+		}
+		if (activeModul === 'guru') {
+			const taughtSet = await kelasDiampuSet(user, sekolahId, activeSemesterId);
+			return taughtSet.size > 0 ? semua.filter((k) => taughtSet.has(k.id)) : semua;
+		}
+		return semua;
+	}
+
+	if (activeModul === 'wali_kelas') {
+		const waliSet = await managedWaliKelasIdSet(user, sekolahId, activeSemesterId);
+		return semua.filter((k) => waliSet.has(k.id));
+	}
+	if (activeModul === 'guru') {
+		const taughtSet = await kelasDiampuSet(user, sekolahId, activeSemesterId);
+		return semua.filter((k) => taughtSet.has(k.id));
+	}
+
+	const [kontenSet, waliSet] = await Promise.all([
+		kelasKontenSet(user, sekolahId, activeSemesterId),
+		managedWaliKelasIdSet(user, sekolahId, activeSemesterId)
+	]);
+	const gabungan = new Set([...kontenSet, ...waliSet]);
+	return semua.filter((k) => gabungan.has(k.id));
 }
 
 async function ambilMuridKelas(sekolahId: number, kelasId: number, semesterId?: number | null) {
@@ -129,15 +264,19 @@ async function ambilMuridKelas(sekolahId: number, kelasId: number, semesterId?: 
 	});
 }
 
-/** Template Excel: kolom NIS, NISN, Nama, lalu satu kolom per mata pelajaran. */
+/** Template Excel: kolom NIS, NISN, Nama, lalu satu kolom per mata pelajaran yang boleh diakses. */
 export async function buatTemplateNilai(
 	sekolahId: number,
 	kelasId: number,
-	jenis: JenisImpor
+	jenis: JenisImpor,
+	allowedMapelIds: Set<number> | null = null
 ): Promise<{ buffer: Buffer; namaFile: string }> {
 	const kelas = await ambilKelas(sekolahId, kelasId);
 	if (!kelas) throw new Error('Kelas tidak ditemukan pada semester aktif.');
-	const mapel = await ambilMapelKelas(kelasId);
+	const mapel = await ambilMapelKelas(kelasId, allowedMapelIds);
+	if (!mapel.length) {
+		throw new Error('Tidak ada mata pelajaran yang dapat Anda impor pada kelas ini.');
+	}
 	const murid = await ambilMuridKelas(sekolahId, kelasId, kelas.semesterId);
 
 	const header = ['NIS', 'NISN', 'Nama', ...mapel.map((m) => m.nama)];
@@ -173,10 +312,11 @@ export async function parseBerkasNilai(
 	sekolahId: number,
 	kelasId: number,
 	jenis: JenisImpor,
-	buffer: ArrayBuffer | Buffer
+	buffer: ArrayBuffer | Buffer,
+	allowedMapelIds: Set<number> | null = null
 ): Promise<HasilImpor> {
 	const kelas = await ambilKelas(sekolahId, kelasId);
-	const mapel = kelas ? await ambilMapelKelas(kelasId) : [];
+	const mapel = kelas ? await ambilMapelKelas(kelasId, allowedMapelIds) : [];
 	const murid = kelas ? await ambilMuridKelas(sekolahId, kelasId, kelas.semesterId) : [];
 	const pesanUmum: string[] = [];
 
@@ -248,7 +388,13 @@ export async function parseBerkasNilai(
 			!kolomMapel.some((k) => k.kolom === index)
 	);
 	for (const judul of kolomTakDikenali) {
-		if (judul) pesanUmum.push(`Kolom "${judul}" tidak dikenal sebagai mata pelajaran kelas ini.`);
+		if (judul) {
+			pesanUmum.push(
+				allowedMapelIds
+					? `Kolom "${judul}" bukan mata pelajaran yang Anda ampu di kelas ini.`
+					: `Kolom "${judul}" tidak dikenal sebagai mata pelajaran kelas ini.`
+			);
+		}
 	}
 	if (!kolomMapel.length && mapel.length) {
 		pesanUmum.push('Tidak ada kolom mata pelajaran yang cocok dengan kelas ini.');
@@ -363,7 +509,8 @@ export async function simpanImporNilai(
 	kelasId: number,
 	jenis: JenisImpor,
 	hasil: HasilImpor,
-	aktor: { userId?: number | null; nama?: string | null }
+	aktor: { userId?: number | null; nama?: string | null },
+	allowedMapelIds: Set<number> | null = null
 ): Promise<{ tersimpan: number; dilewati: number }> {
 	const kelas = await ambilKelas(sekolahId, kelasId);
 	if (!kelas) {
@@ -401,6 +548,10 @@ export async function simpanImporNilai(
 		if (jenis === 'sumatif') {
 			for (const [mapelId, nilai] of baris.nilai) {
 				if (typeof nilai !== 'number') continue;
+				if (allowedMapelIds && !allowedMapelIds.has(mapelId)) {
+					dilewati += 1;
+					continue;
+				}
 				if (kunciMapel.has(mapelId)) {
 					dilewati += 1;
 					continue;
@@ -463,6 +614,10 @@ export async function simpanImporNilai(
 		} else {
 			for (const [mapelId, nilai] of baris.nilai) {
 				if (typeof nilai !== 'boolean') continue;
+				if (allowedMapelIds && !allowedMapelIds.has(mapelId)) {
+					dilewati += 1;
+					continue;
+				}
 				if (kunciMapel.has(mapelId)) {
 					dilewati += 1;
 					continue;

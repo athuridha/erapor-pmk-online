@@ -1,12 +1,4 @@
-import {
-	sharedStyles,
-	escHtml,
-	formatValue,
-	formatUpper,
-	getTutwuriBwDataUri,
-	customDoc,
-	FALLBACK
-} from './shared';
+import { sharedStyles, escHtml, formatValue, formatUpper, customDoc, FALLBACK } from './shared';
 import type {
 	RiwayatMuridCetakData,
 	MapelLintasSemesterRow
@@ -91,9 +83,19 @@ function rowHeading(no: string, label: string): string {
 
 function renderKopSurat(data: BukuIndukPrintData, custom: ReturnType<typeof customDoc>): string {
 	const { sekolah } = data;
-	const lines = custom.kopBaris.length > 0 ? custom.kopBaris : sekolah.kopLines;
-	const leftLogo = custom.tampilkanLogo ? sekolah.logoDinasUrl || getTutwuriBwDataUri() : null;
-	const rightLogo = custom.tampilkanLogo ? sekolah.logoSrc : null;
+	const lines =
+		custom.kopBaris.length > 0
+			? custom.kopBaris
+			: custom.tampilkanNamaPemda
+				? sekolah.kopLines
+				: [];
+	const showLogoPemda = custom.tampilkanLogoPemda && Boolean(sekolah.logoDinasUrl);
+	const leftLogo = showLogoPemda
+		? sekolah.logoDinasUrl
+		: custom.tampilkanLogo
+			? sekolah.logoSrc
+			: null;
+	const rightLogo = showLogoPemda && custom.tampilkanLogo ? sekolah.logoSrc : null;
 	const alamatSekolah = formatAlamatFull(sekolah.alamat);
 	const kontakParts = [
 		sekolah.npsn ? `NPSN: ${sekolah.npsn}` : '',

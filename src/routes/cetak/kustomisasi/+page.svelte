@@ -39,6 +39,8 @@
 			catatan: Record<string, string>;
 			tampilkanFoto: boolean;
 			tampilkanLogo: boolean;
+			tampilkanLogoPemda: boolean;
+			tampilkanNamaPemda: boolean;
 			tampilkanWatermark: boolean;
 			tampilkanPkl: boolean;
 		};
@@ -939,6 +941,26 @@
 							/>
 							<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
 								>Tampilkan foto murid</span
+							>
+						</label>
+						<label class="flex cursor-pointer items-center gap-2">
+							<input
+								type="checkbox"
+								class="toggle toggle-primary toggle-sm"
+								bind:checked={form.teks.tampilkanLogoPemda}
+							/>
+							<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+								>Tampilkan logo Pemda (opsional)</span
+							>
+						</label>
+						<label class="flex cursor-pointer items-center gap-2">
+							<input
+								type="checkbox"
+								class="toggle toggle-primary toggle-sm"
+								bind:checked={form.teks.tampilkanNamaPemda}
+							/>
+							<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+								>Tampilkan nama Pemda di kop (opsional)</span
 							>
 						</label>
 					</div>

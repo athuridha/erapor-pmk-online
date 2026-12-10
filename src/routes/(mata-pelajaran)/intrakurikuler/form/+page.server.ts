@@ -8,7 +8,6 @@ import { loadActiveSchoolKelas, resolvePageKelompok } from '$lib/server/intrakur
 import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { opsiMapelDapodik } from '$lib/server/dapodik-mapel-options';
 import { propagateMapelToOtherSemesters } from '$lib/server/semester-roster';
-import { parseOptionalUrutan, repositionMapelUrutanInKelas } from '$lib/server/mapel-urutan';
 import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import { tableDapodikPembelajaran, tableKelas, tableMataPelajaran } from '$lib/server/db/schema';
 import { cookieNames, unflattenFormData } from '$lib/utils';
@@ -59,7 +58,6 @@ export const actions = {
 			kelompok_rapor?: string;
 			kkm?: string;
 			kode?: string;
-			urutan?: string;
 			induk_pembelajaran_id?: string;
 		}>(rawFormData);
 
@@ -155,7 +153,6 @@ export const actions = {
 		}
 
 		const kkm = Math.max(0, Math.round(kkmValue));
-		const requestedUrutan = parseOptionalUrutan(formMapel.urutan);
 
 		const [existingMapels, allMirrors, maxUrutanRows, fallbackRefMatpelId] = await Promise.all([
 			queryInChunks(targetKelasIds, (ids) =>
@@ -234,17 +231,6 @@ export const actions = {
 			await insertInChunks(toInsert, isD1Runtime() ? 14 : 3, (part) =>
 				db.insert(tableMataPelajaran).values(part).onConflictDoNothing()
 			);
-			if (requestedUrutan != null) {
-				const insertedRows = await queryInChunks(insertedKelasIds, (ids) =>
-					db
-						.select({ id: tableMataPelajaran.id, kelasId: tableMataPelajaran.kelasId })
-						.from(tableMataPelajaran)
-						.where(and(inArray(tableMataPelajaran.kelasId, ids), eq(tableMataPelajaran.nama, nama)))
-				);
-				for (const row of insertedRows) {
-					await repositionMapelUrutanInKelas(db, row.kelasId, row.id, requestedUrutan);
-				}
-			}
 		}
 
 		await propagateMapelToOtherSemesters(sekolahId, targetKelasIds, [

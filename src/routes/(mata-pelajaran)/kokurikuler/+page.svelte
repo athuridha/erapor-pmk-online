@@ -22,6 +22,7 @@
 			semuaKelas: boolean;
 			filterKelasIds: number[];
 			kelasOptions: Array<{ id: number; nama: string; fase: string | null }>;
+			pembinaOptions: Array<{ id: number; label: string }>;
 			bisaKelolaKelasIds: number[];
 			mapelKokurikuler: Array<{
 				id: number;
@@ -33,6 +34,7 @@
 			kokurikuler: Array<
 				Kokurikuler & {
 					dimensi: DimensiProfilLulusanKey[];
+					pembinaLabel?: string | null;
 					kelas?: { id: number; nama: string; fase: string | null } | null;
 				}
 			>;
@@ -61,6 +63,7 @@
 	>(null);
 	let kodeInput = $state('');
 	let tujuanInput = $state('');
+	let pembinaUserIdInput = $state('');
 	let aiModalOpen = $state(false);
 
 	const labelByKey = profilPelajarPancasilaDimensionLabelByKey;
@@ -129,6 +132,7 @@
 			if (selectedDimensions.length) selectedDimensions = [];
 			if (kodeInput) kodeInput = '';
 			if (tujuanInput) tujuanInput = '';
+			if (pembinaUserIdInput) pembinaUserIdInput = '';
 			if (modalState) modalState = null;
 			if (deleteDialogState) deleteDialogState = null;
 		}
@@ -149,6 +153,7 @@
 		if (selectedDimensions.length) selectedDimensions = [];
 		kodeInput = '';
 		tujuanInput = '';
+		pembinaUserIdInput = '';
 		modalState = { mode: 'add' };
 	}
 
@@ -157,6 +162,7 @@
 		selectedDimensions = [...item.dimensi];
 		kodeInput = item.kode;
 		tujuanInput = item.tujuan;
+		pembinaUserIdInput = item.pembinaUserId ? String(item.pembinaUserId) : '';
 		modalState = { mode: 'edit', item };
 	}
 
@@ -196,11 +202,19 @@
 	}
 
 	function closeModal() {
-		if (modalState === null && !selectedDimensions.length && !kodeInput && !tujuanInput) return;
+		if (
+			modalState === null &&
+			!selectedDimensions.length &&
+			!kodeInput &&
+			!tujuanInput &&
+			!pembinaUserIdInput
+		)
+			return;
 		modalState = null;
 		if (selectedDimensions.length) selectedDimensions = [];
 		if (kodeInput) kodeInput = '';
 		if (tujuanInput) tujuanInput = '';
+		if (pembinaUserIdInput) pembinaUserIdInput = '';
 	}
 
 	function closeDeleteModal() {
@@ -221,6 +235,10 @@
 	function handleTujuanChange(value: string) {
 		tujuanInput = value;
 	}
+
+	function handlePembinaChange(value: string) {
+		pembinaUserIdInput = value;
+	}
 </script>
 
 <KokurikulerFormModal
@@ -240,12 +258,16 @@
 	onKodeChange={handleKodeChange}
 	{tujuanInput}
 	onTujuanChange={handleTujuanChange}
+	pembinaOptions={data.pembinaOptions ?? []}
+	pembinaUserId={pembinaUserIdInput}
+	onPembinaChange={handlePembinaChange}
 	onClose={closeModal}
 	onSuccess={({ form }) => {
 		form.reset();
 		selectedDimensions = [];
 		kodeInput = '';
 		tujuanInput = '';
+		pembinaUserIdInput = '';
 		closeModal();
 		invalidate('app:kokurikuler');
 	}}
@@ -611,6 +633,7 @@
 					{/if}
 					<th class="px-3 py-2.5" style="min-width: 200px;">8 DPL</th>
 					<th class="w-full px-3 py-2.5" style="min-width: 260px;">Kegiatan Kokurikuler</th>
+					<th class="px-3 py-2.5" style="min-width: 170px;">Pembina</th>
 					<th class="px-3 py-2.5 text-right" style="width: 120px;">Aksi</th>
 				</tr>
 			</thead>
@@ -650,6 +673,18 @@
 							{/if}
 						</td>
 						<td class="px-3 py-2.5 align-top text-slate-900 dark:text-zinc-100">{item.tujuan}</td>
+						<td class="px-3 py-2.5 align-top text-slate-700 dark:text-zinc-300">
+							{#if item.pembinaLabel}
+								<span class="font-medium text-slate-800 dark:text-zinc-200"
+									>{item.pembinaLabel}</span
+								>
+							{:else}
+								<span
+									class="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500 dark:bg-zinc-800 dark:text-zinc-400"
+									>Belum ditentukan</span
+								>
+							{/if}
+						</td>
 						<td class="px-3 py-2.5">
 							<div class="flex items-center justify-end">
 								<button
@@ -683,7 +718,7 @@
 					<tr>
 						<td
 							class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400"
-							colspan={data.semuaKelas ? 7 : 6}
+							colspan={data.semuaKelas ? 8 : 7}
 						>
 							Belum ada data kokurikuler
 						</td>

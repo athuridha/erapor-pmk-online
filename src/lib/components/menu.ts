@@ -288,22 +288,21 @@ export const appMenuItems: MenuItem[] = [
 			{
 				title: 'Cetak Dokumen',
 				path: '/cetak',
-				tags: ['cetak', 'pdf', 'rapor', 'piagam', 'biodata', 'cover', 'jurnal']
-			},
-			{
-				title: 'Cetak Rapor PKL',
-				path: '/cetak/rapor-pkl',
-				tags: ['pkl', 'prakerin', 'rapor pkl', 'cetak', 'pdf', 'praktik kerja lapangan']
-			},
-			{
-				title: 'Buku Induk Peserta Didik',
-				path: '/cetak/buku-induk',
-				tags: ['buku induk', 'riwayat murid', 'induk', 'arsip', 'cetak', 'pdf']
-			},
-			{
-				title: 'Transkrip Nilai',
-				path: '/cetak/transkrip-nilai',
-				tags: ['transkrip', 'transkrip nilai', 'nilai akhir', 'lulus', 'cetak', 'pdf']
+				tags: [
+					'cetak',
+					'pdf',
+					'rapor',
+					'rapor pkl',
+					'rapor p5',
+					'piagam',
+					'biodata',
+					'cover',
+					'buku induk',
+					'transkrip nilai',
+					'daftar hadir',
+					'pengambilan rapor',
+					'jurnal'
+				]
 			},
 			{
 				title: 'Urutan Mapel Rapor',
@@ -330,7 +329,7 @@ export const menuModulGuru: MenuItem[] = [
 		title: 'Pusat Impor',
 		icon: 'import',
 		path: '/impor',
-		tags: ['import', 'impor', 'excel', 'template', 'mapel', 'rpm']
+		tags: ['import', 'impor', 'excel', 'template', 'mapel', 'nilai', 'rpm']
 	},
 	{
 		title: 'Perencanaan & Mapel',
@@ -366,6 +365,11 @@ export const menuModulGuru: MenuItem[] = [
 				title: 'Nilai Akhir Mapel',
 				path: '/nilai-akhir',
 				tags: ['nilai akhir', 'deskripsi', 'rapor', 'rekap']
+			},
+			{
+				title: 'Input Nilai Kokurikuler',
+				path: '/asesmen-kokurikuler',
+				tags: ['kokurikuler', 'pembina', 'input nilai']
 			}
 		]
 	},
@@ -414,7 +418,16 @@ export const menuModulWaliKelas: MenuItem[] = [
 		title: 'Pusat Impor',
 		icon: 'import',
 		path: '/impor',
-		tags: ['import', 'impor', 'excel', 'template', 'kokurikuler', 'ekstrakurikuler', 'presensi']
+		tags: [
+			'import',
+			'impor',
+			'excel',
+			'template',
+			'kokurikuler',
+			'ekstrakurikuler',
+			'nilai',
+			'presensi'
+		]
 	},
 	{
 		title: 'Manajemen Kelas',
@@ -511,19 +524,22 @@ export const menuModulWaliKelas: MenuItem[] = [
 		icon: 'print',
 		subMenu: [
 			{
-				title: 'Daftar & Cetak Rapor',
+				title: 'Daftar & Cetak Dokumen',
 				path: '/cetak',
-				tags: ['cetak', 'rapor', 'pdf', 'piagam', 'biodata', 'cover']
-			},
-			{
-				title: 'Buku Induk Peserta Didik',
-				path: '/cetak/buku-induk',
-				tags: ['buku induk', 'riwayat murid', 'induk', 'arsip', 'cetak', 'pdf']
-			},
-			{
-				title: 'Transkrip Nilai',
-				path: '/cetak/transkrip-nilai',
-				tags: ['transkrip', 'transkrip nilai', 'nilai akhir', 'lulus', 'cetak', 'pdf']
+				tags: [
+					'cetak',
+					'rapor',
+					'rapor pkl',
+					'rapor p5',
+					'pdf',
+					'piagam',
+					'biodata',
+					'cover',
+					'buku induk',
+					'transkrip nilai',
+					'daftar hadir',
+					'pengambilan rapor'
+				]
 			},
 			{
 				title: 'Tanda Tangan',
@@ -553,6 +569,12 @@ export const menuModulPembinaEskul: MenuItem[] = [
 		tags: ['dashboard', 'home', 'beranda']
 	},
 	{
+		title: 'Pusat Impor',
+		icon: 'import',
+		path: '/impor',
+		tags: ['import', 'impor', 'excel', 'template', 'ekstrakurikuler', 'kokurikuler', 'nilai']
+	},
+	{
 		title: 'Pembinaan Ekstrakurikuler',
 		icon: 'layers',
 		subMenu: [
@@ -565,6 +587,11 @@ export const menuModulPembinaEskul: MenuItem[] = [
 				title: 'Input Nilai Ekstrakurikuler',
 				path: '/nilai-ekstrakurikuler',
 				tags: ['nilai', 'ekstrakurikuler', 'eskul', 'asesmen']
+			},
+			{
+				title: 'Input Nilai Kokurikuler',
+				path: '/asesmen-kokurikuler',
+				tags: ['kokurikuler', 'pembina', 'input nilai']
 			}
 		]
 	}

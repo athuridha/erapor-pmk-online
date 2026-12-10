@@ -12,6 +12,7 @@
 	import type { PageData } from './$types';
 
 	type JenisImpor = 'siswa' | 'data_pokok' | 'nilai_mapel' | JenisImporLainnya;
+	type ModulImpor = 'admin' | 'wali_kelas' | 'guru' | 'pembina_eskul';
 
 	type ItemImpor = {
 		key: JenisImpor;
@@ -23,9 +24,33 @@
 		halamanTujuan: string;
 		labelTujuan: string;
 		adminOnly?: boolean;
+		modules?: ModulImpor[];
 		pathIzin?: string;
 		excludePembinaEskul?: boolean;
 		perluWaliAtauAdmin?: boolean;
+	};
+
+	const ROLE_BADGE: Record<ModulImpor, { label: string; className: string }> = {
+		admin: {
+			label: 'Mode Admin / Operator',
+			className:
+				'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/70 dark:bg-blue-950/50 dark:text-blue-200'
+		},
+		wali_kelas: {
+			label: 'Modul Wali Kelas',
+			className:
+				'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-200'
+		},
+		guru: {
+			label: 'Modul Guru Pengampu',
+			className:
+				'border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-900/70 dark:bg-indigo-950/50 dark:text-indigo-200'
+		},
+		pembina_eskul: {
+			label: 'Modul Pembina Ekstrakurikuler',
+			className:
+				'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-200'
+		}
 	};
 
 	const DAFTAR_IMPOR: ItemImpor[] = [
@@ -39,7 +64,8 @@
 			icon: 'users',
 			halamanTujuan: '/master-data/murid',
 			labelTujuan: 'Buka Data Murid',
-			adminOnly: true
+			adminOnly: true,
+			modules: ['admin']
 		},
 		{
 			key: 'data_pokok',
@@ -51,7 +77,8 @@
 			icon: 'database',
 			halamanTujuan: '/import-data',
 			labelTujuan: 'Halaman Penuh',
-			adminOnly: true
+			adminOnly: true,
+			modules: ['admin']
 		},
 		{
 			key: 'guru',
@@ -63,7 +90,8 @@
 			icon: 'user',
 			halamanTujuan: '/master-data/pengguna/guru',
 			labelTujuan: 'Buka Akun Guru',
-			adminOnly: true
+			adminOnly: true,
+			modules: ['admin']
 		},
 		{
 			key: 'foto_murid',
@@ -75,7 +103,8 @@
 			icon: 'image',
 			halamanTujuan: '/master-data/murid/photos',
 			labelTujuan: 'Galeri Foto',
-			adminOnly: true
+			adminOnly: true,
+			modules: ['admin']
 		},
 		{
 			key: 'mapel',
@@ -87,7 +116,9 @@
 			icon: 'book',
 			halamanTujuan: '/intrakurikuler',
 			labelTujuan: 'Buka Intrakurikuler',
-			pathIzin: '/intrakurikuler'
+			modules: ['admin', 'wali_kelas'],
+			pathIzin: '/intrakurikuler',
+			perluWaliAtauAdmin: true
 		},
 		{
 			key: 'tp_rl',
@@ -99,6 +130,7 @@
 			icon: 'book-open',
 			halamanTujuan: '/intrakurikuler',
 			labelTujuan: 'Buka Intrakurikuler',
+			modules: ['admin', 'wali_kelas', 'guru'],
 			pathIzin: '/intrakurikuler'
 		},
 		{
@@ -110,7 +142,9 @@
 			icon: 'layers',
 			halamanTujuan: '/kokurikuler',
 			labelTujuan: 'Buka Kokurikuler',
-			pathIzin: '/kokurikuler'
+			modules: ['admin', 'wali_kelas'],
+			pathIzin: '/kokurikuler',
+			perluWaliAtauAdmin: true
 		},
 		{
 			key: 'ekstrakurikuler',
@@ -122,8 +156,10 @@
 			icon: 'activity',
 			halamanTujuan: '/ekstrakurikuler',
 			labelTujuan: 'Buka Ekstrakurikuler',
+			modules: ['admin', 'wali_kelas'],
 			pathIzin: '/ekstrakurikuler',
-			excludePembinaEskul: true
+			excludePembinaEskul: true,
+			perluWaliAtauAdmin: true
 		},
 		{
 			key: 'nilai_asesmen',
@@ -135,40 +171,42 @@
 			icon: 'edit',
 			halamanTujuan: '/asesmen-sumatif',
 			labelTujuan: 'Buka Penilaian Mapel',
+			modules: ['admin', 'wali_kelas', 'guru'],
 			pathIzin: '/asesmen-sumatif'
 		},
 		{
 			key: 'nilai_mapel',
 			kategori: 'Nilai & Kehadiran',
-			judul: 'Rekap Nilai Mapel (Semua Mapel)',
+			judul: 'Rekap Nilai Mapel',
 			ringkas:
-				'Unduh template dan impor nilai sumatif maupun formatif seluruh mapel per kelas sekaligus.',
+				'Unduh template dan impor rekap nilai sumatif maupun formatif per kelas sesuai mata pelajaran yang Anda akses.',
 			format: '.xlsx',
 			icon: 'chart',
 			halamanTujuan: '/nilai-akhir/impor-nilai',
 			labelTujuan: 'Halaman Penuh',
-			adminOnly: true
+			modules: ['admin', 'wali_kelas', 'guru']
 		},
 		{
 			key: 'nilai_kokurikuler',
 			kategori: 'Nilai & Kehadiran',
 			judul: 'Nilai Kokurikuler',
-			ringkas: 'Unduh template dan impor capaian penilaian kegiatan kokurikuler per kelas.',
+			ringkas: 'Unduh template dan impor capaian penilaian kegiatan kokurikuler yang Anda bina.',
 			format: '.xlsx',
 			icon: 'pen',
 			halamanTujuan: '/asesmen-kokurikuler',
 			labelTujuan: 'Buka Nilai Kokurikuler',
-			pathIzin: '/asesmen-kokurikuler'
+			modules: ['admin', 'wali_kelas', 'guru', 'pembina_eskul']
 		},
 		{
 			key: 'nilai_ekstrakurikuler',
 			kategori: 'Nilai & Kehadiran',
 			judul: 'Nilai Ekstrakurikuler',
-			ringkas: 'Unduh template dan impor nilai serta deskripsi peserta ekstrakurikuler per kelas.',
+			ringkas: 'Unduh template dan impor nilai serta deskripsi peserta ekstrakurikuler.',
 			format: '.xlsx',
 			icon: 'check-square',
 			halamanTujuan: '/nilai-ekstrakurikuler',
 			labelTujuan: 'Buka Nilai Ekskul',
+			modules: ['admin', 'wali_kelas', 'pembina_eskul'],
 			pathIzin: '/nilai-ekstrakurikuler'
 		},
 		{
@@ -180,6 +218,7 @@
 			icon: 'calendar',
 			halamanTujuan: '/presensi-murid?mode=rapor',
 			labelTujuan: 'Buka Presensi Rapor',
+			modules: ['admin', 'wali_kelas'],
 			pathIzin: '/presensi-murid',
 			perluWaliAtauAdmin: true
 		},
@@ -193,6 +232,7 @@
 			icon: 'pen',
 			halamanTujuan: '/catatan-wali-kelas',
 			labelTujuan: 'Buka Catatan Wali',
+			modules: ['admin', 'wali_kelas'],
 			pathIzin: '/catatan-wali-kelas',
 			perluWaliAtauAdmin: true
 		},
@@ -206,6 +246,7 @@
 			icon: 'check',
 			halamanTujuan: '/keputusan',
 			labelTujuan: 'Buka Keputusan',
+			modules: ['admin', 'wali_kelas'],
 			pathIzin: '/keputusan',
 			perluWaliAtauAdmin: true
 		},
@@ -218,6 +259,7 @@
 			icon: 'star',
 			halamanTujuan: '/p5',
 			labelTujuan: 'Buka P5',
+			modules: ['admin', 'wali_kelas', 'guru'],
 			pathIzin: '/p5'
 		},
 		{
@@ -230,7 +272,9 @@
 			icon: 'briefcase',
 			halamanTujuan: '/prakerin',
 			labelTujuan: 'Buka PKL',
-			pathIzin: '/prakerin'
+			modules: ['admin', 'wali_kelas'],
+			pathIzin: '/prakerin',
+			perluWaliAtauAdmin: true
 		},
 		{
 			key: 'rpm',
@@ -241,6 +285,7 @@
 			icon: 'folder',
 			halamanTujuan: '/rpm',
 			labelTujuan: 'Buka RPM',
+			modules: ['admin', 'guru'],
 			pathIzin: '/rpm'
 		}
 	];
@@ -256,16 +301,52 @@
 
 	const user = $derived(page.data.user ?? null);
 	const admin = $derived(isAdminUser(user ?? undefined));
-	const waliSet = $derived(new Set<number>(data.waliKelasIds ?? []));
-	const kelasAbsenPilihan = $derived(
-		admin ? data.daftarKelas : data.daftarKelas.filter((k) => waliSet.has(k.id))
+	const activeModul = $derived<ModulImpor>(
+		(data.activeModul ??
+			(admin
+				? 'admin'
+				: user?.type === 'pembina_eskul'
+					? 'pembina_eskul'
+					: user?.type === 'wali_kelas'
+						? 'wali_kelas'
+						: 'guru')) as ModulImpor
 	);
+	const isPembinaEskul = $derived(
+		Boolean(
+			data.isPembinaEskul || user?.type === 'pembina_eskul' || activeModul === 'pembina_eskul'
+		)
+	);
+	const roleBadge = $derived(ROLE_BADGE[activeModul]);
+	const kelasWaliPilihan = $derived(data.daftarKelasWali ?? []);
+	const kelasAbsenPilihan = $derived(kelasWaliPilihan);
+	const scopeNoteNilai = $derived.by(() => {
+		if (activeModul === 'guru') {
+			return 'Mode Guru Pengampu: template dan impor dibatasi hanya untuk kelas dan mata pelajaran yang Anda ampu.';
+		}
+		if (activeModul === 'wali_kelas') {
+			return 'Mode Wali Kelas: Anda dapat mengunduh template dan mengimpor nilai seluruh mata pelajaran pada kelas perwalian.';
+		}
+		if (activeModul === 'admin') {
+			return 'Mode Admin: Anda dapat mengunduh template dan mengimpor nilai seluruh mata pelajaran di semua kelas aktif.';
+		}
+		return '';
+	});
 
 	function bolehAkses(item: ItemImpor): boolean {
 		if (!user) return false;
-		if (item.adminOnly && !admin) return false;
-		if (item.excludePembinaEskul && user.type === 'pembina_eskul') return false;
-		if (item.perluWaliAtauAdmin && !admin && waliSet.size === 0) return false;
+		if (item.modules && !item.modules.includes(activeModul)) return false;
+		if (item.adminOnly && !(admin && activeModul === 'admin')) return false;
+		if (item.excludePembinaEskul && isPembinaEskul) return false;
+		if (item.key === 'nilai_kokurikuler') return data.daftarKokurikuler.length > 0;
+		if (item.key === 'nilai_mapel') {
+			return (
+				admin || isAuthorizedUser(['input_nilai_asesmen_sumatif', 'administrasi_rekap_nilai'], user)
+			);
+		}
+		if (item.key === 'nilai_p5' && activeModul === 'guru' && data.daftarP5Projek.length === 0) {
+			return false;
+		}
+		if (item.perluWaliAtauAdmin && kelasWaliPilihan.length === 0) return false;
 		if (admin) return true;
 		if (!item.pathIzin) return true;
 		const izin = resolveRoutePermission(item.pathIzin);
@@ -310,9 +391,16 @@
 	>
 		<div class="flex flex-wrap items-start justify-between gap-3">
 			<div>
-				<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-					Pusat Impor Data
-				</h1>
+				<div class="flex flex-wrap items-center gap-2">
+					<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+						Pusat Impor Data
+					</h1>
+					<span
+						class="inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-semibold {roleBadge.className}"
+					>
+						{roleBadge.label}
+					</span>
+				</div>
 				<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
 					{#if data.semester}
 						Semua impor data, kurikulum, nilai, dan kehadiran dalam satu tempat. Semester aktif:
@@ -478,14 +566,17 @@
 					{:else if activeItem.key === 'data_pokok'}
 						<ImporPokokPanel sheets={data.sheetsPokok} />
 					{:else if activeItem.key === 'nilai_mapel'}
-						<ImporNilaiPanel kelasPilihan={data.daftarKelas} />
+						<ImporNilaiPanel kelasPilihan={data.daftarKelasNilai} scopeNote={scopeNoteNilai} />
 					{:else}
 						<ImporLainnyaPanel
 							jenis={activeItem.key}
-							isAdmin={admin}
+							isAdmin={admin && activeModul === 'admin'}
+							{isPembinaEskul}
 							activeSemesterTipe={data.activeSemesterTipe}
-							kelasPilihan={data.daftarKelas}
+							kelasPilihan={data.daftarKelasNilai}
+							{kelasWaliPilihan}
 							{kelasAbsenPilihan}
+							kelasKokurikulerPilihan={data.kelasKokurikulerPilihan}
 							daftarMapel={data.daftarMapel}
 							daftarKokurikuler={data.daftarKokurikuler}
 							daftarEkstrakurikuler={data.daftarEkstrakurikuler}

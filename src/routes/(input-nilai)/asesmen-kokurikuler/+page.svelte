@@ -22,6 +22,11 @@
 		id: number;
 		kode: string;
 		tujuan: string;
+		kelasId: number;
+		kelasNama: string;
+		pembinaUserId: number | null;
+		pembinaNama: string | null;
+		canInput: boolean;
 		dimensi: DimensiDetail[];
 	};
 
@@ -45,6 +50,8 @@
 		kokurikulerList: KokurikulerDetail[];
 		selectedKokurikulerId: number | null;
 		selectedKokurikuler: KokurikulerDetail | null;
+		canInputSelected: boolean;
+		hasMultiKelas: boolean;
 		kategoriOptions: Array<{ value: NilaiKategori; label: string }>;
 		daftarMurid: MuridRow[];
 		search: string | null;
@@ -69,7 +76,7 @@
 		if (!kelasAktif) return null;
 		return kelasAktif.fase ? `${kelasAktif.nama} - ${kelasAktif.fase}` : kelasAktif.nama;
 	});
-	const canEdit = $derived(Boolean(page.data.user));
+	const canEdit = $derived(Boolean(data.canInputSelected));
 	const currentPage = $derived.by(() => data.page?.currentPage ?? 1);
 	const totalPages = $derived.by(() => Math.max(1, data.page?.totalPages ?? 1));
 	const pages = $derived.by(() => Array.from({ length: totalPages }, (_, index) => index + 1));
@@ -184,14 +191,15 @@
 	}
 
 	async function handleDownloadTemplate() {
-		if (!selectedKokurikulerValue || !selectedKokurikulerHasDimensi || !kelasAktif?.id) {
+		const targetKelasId = selectedKokurikuler?.kelasId ?? kelasAktif?.id;
+		if (!selectedKokurikulerValue || !selectedKokurikulerHasDimensi || !targetKelasId) {
 			toast('Pilih kokurikuler terlebih dahulu', 'error');
 			return;
 		}
 
 		isDownloadingTemplate = true;
 		try {
-			const success = await downloadTemplate(selectedKokurikulerValue, kelasAktif.id);
+			const success = await downloadTemplate(selectedKokurikulerValue, targetKelasId);
 			if (success) {
 				toast('Template berhasil diunduh', 'success');
 			} else {
@@ -206,7 +214,8 @@
 	}
 
 	function openImportModal() {
-		if (!selectedKokurikulerValue || !selectedKokurikulerHasDimensi || !kelasAktif?.id) {
+		const targetKelasId = selectedKokurikuler?.kelasId ?? kelasAktif?.id;
+		if (!selectedKokurikulerValue || !selectedKokurikulerHasDimensi || !targetKelasId) {
 			toast('Pilih kokurikuler terlebih dahulu', 'error');
 			return;
 		}
@@ -232,7 +241,7 @@
 					isImportingFile = true;
 
 					try {
-						const result = await importNilai(file, selectedKokurikulerValue, kelasAktif?.id ?? 0);
+						const result = await importNilai(file, selectedKokurikulerValue, targetKelasId);
 
 						if (result.success) {
 							toast(result.message || 'Nilai berhasil diimport', 'success');
@@ -298,7 +307,18 @@
 				{/if}
 			</h1>
 
-			{#if kelasAktifLabel}
+			{#if selectedKokurikuler}
+				<p class="mt-0.5 block text-xs text-slate-600 dark:text-zinc-400">
+					{selectedKokurikuler.kelasNama} &middot;
+					{#if selectedKokurikuler.pembinaNama}
+						Pembina: <strong class="text-slate-800 dark:text-zinc-200"
+							>{selectedKokurikuler.pembinaNama}</strong
+						>
+					{:else}
+						<span>Pembina belum ditentukan</span>
+					{/if}
+				</p>
+			{:else if kelasAktifLabel}
 				<p class="mt-0.5 block text-xs text-slate-600 dark:text-zinc-400">{kelasAktifLabel}</p>
 			{/if}
 		</div>
@@ -318,14 +338,12 @@
 			<div class="relative flex items-center">
 				<select
 					class="h-11 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					title={!canEdit
-						? 'Anda tidak memiliki izin untuk mengubah'
-						: (selectedKokurikulerLabel ?? 'Pilih kokurikuler')}
+					title={selectedKokurikulerLabel ?? 'Pilih kokurikuler'}
 					bind:value={selectedKokurikulerValue}
 					onchange={(event) =>
 						handleKokurikulerChange((event.currentTarget as HTMLSelectElement).value)}
-					aria-disabled={!hasKokurikuler || !canEdit}
-					disabled={!hasKokurikuler || !canEdit}
+					aria-disabled={!hasKokurikuler}
+					disabled={!hasKokurikuler}
 				>
 					{#if !hasKokurikuler}
 						<option value="">Belum ada kokurikuler</option>
@@ -334,7 +352,11 @@
 							Pilih Kokurikuler
 						</option>
 						{#each data.kokurikulerList as item (item.id)}
-							<option value={String(item.id)}>{capitalizeSentence(item.tujuan)}</option>
+							<option value={String(item.id)}>
+								{data.hasMultiKelas
+									? `[${item.kelasNama}] ${capitalizeSentence(item.tujuan)}`
+									: capitalizeSentence(item.tujuan)}
+							</option>
 						{/each}
 					{/if}
 				</select>
@@ -372,13 +394,33 @@
 		</form>
 	</div>
 
+	{#if selectedKokurikuler && !canEdit}
+		<div
+			class="mt-4 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
+		>
+			<Icon name="lock" class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+			<span>
+				{#if !selectedKokurikuler.pembinaUserId}
+					Pembina kegiatan ini belum ditentukan. Pilih pembina di menu
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+					<a class="font-semibold underline" href="/kokurikuler">Kokurikuler</a>
+					agar nilai dapat diinput.
+				{:else}
+					Mode baca saja. Input nilai kegiatan ini hanya dapat dilakukan oleh pembina terpilih:
+					<strong>{selectedKokurikuler.pembinaNama ?? 'Pembina terpilih'}</strong>.
+				{/if}
+			</span>
+		</div>
+	{/if}
+
 	{#if !hasKokurikuler}
 		<div
 			class="mt-5 flex items-center gap-2.5 rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 text-xs text-sky-950 dark:border-sky-900/60 dark:bg-sky-950/35 dark:text-sky-200"
 		>
 			<Icon name="info" class="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
 			<span>
-				Belum ada data kokurikuler untuk kelas ini. Tambahkan terlebih dahulu di menu
+				Belum ada data kokurikuler yang menjadi binaan Anda atau tersedia untuk kelas ini. Tambahkan
+				atau tetapkan pembina di menu
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
 				<a
 					class="font-semibold text-blue-600 underline hover:text-blue-700 dark:text-blue-400"

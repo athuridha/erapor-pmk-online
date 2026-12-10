@@ -24,9 +24,10 @@
 
 	interface Props {
 		kelasPilihan?: KelasItem[];
+		scopeNote?: string;
 	}
 
-	let { kelasPilihan = [] }: Props = $props();
+	let { kelasPilihan = [], scopeNote = '' }: Props = $props();
 
 	let kelasId = $state('');
 	let jenis = $state<'sumatif' | 'formatif'>('sumatif');
@@ -38,6 +39,13 @@
 	let preview = $state<PreviewNilai | null>(null);
 
 	const isBusy = $derived(loading !== 'idle');
+
+	$effect(() => {
+		if (kelasId && !kelasPilihan.some((k) => String(k.id) === kelasId)) {
+			kelasId = '';
+			preview = null;
+		}
+	});
 
 	async function unduhTemplate() {
 		if (!kelasId || isBusy) return;
@@ -122,8 +130,8 @@
 				Impor Rekap Nilai Mapel per Kelas
 			</p>
 			<p class="text-[11px] leading-relaxed text-slate-600 dark:text-zinc-400">
-				Pilih kelas dan jenis penilaian dulu untuk mengunduh template berisi daftar murid dan mapel
-				kelas tersebut.
+				{scopeNote ||
+					'Pilih kelas dan jenis penilaian dulu untuk mengunduh template berisi daftar murid dan mapel kelas tersebut.'}
 			</p>
 		</div>
 		<button

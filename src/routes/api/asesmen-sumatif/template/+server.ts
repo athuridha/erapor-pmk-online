@@ -12,14 +12,14 @@ import {
 } from '$lib/server/db/schema';
 import { excelResponse } from '$lib/server/excel-helpers';
 import { muatWorkbook } from '$lib/server/import-data/excel';
-import { canAccessKelas } from '$lib/server/kelas-akses';
+import { canAccessKelas, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { bolehAksesMapel, needsMapelFilter } from '$lib/server/mapel-access';
 import { muridAgamaKey } from '$lib/server/mapel-picker';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { pksMapelOptions } from '$lib/statics';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, isNull, or } from 'drizzle-orm';
-import { isAuthorizedUser } from '../../../pengguna/permissions';
+import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ locals, url }) => {
@@ -61,7 +61,14 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	});
 	if (!mapel) throw error(404, 'Mata pelajaran tidak ditemukan di kelas ini.');
 
-	if (needsMapelFilter(user) && !(await bolehAksesMapel(user, mapel))) {
+	const isWaliKelasTarget =
+		!isAdminUser(user) &&
+		(await managedWaliKelasIdSet(user, sekolahId, activeSemesterId)).has(kelasId);
+	if (
+		needsMapelFilter(user) &&
+		!isWaliKelasTarget &&
+		!(await bolehAksesMapel(user, mapel, { sekolahId, semesterId: activeSemesterId }))
+	) {
 		throw error(403, 'Anda tidak memiliki akses ke mata pelajaran ini.');
 	}
 

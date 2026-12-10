@@ -389,16 +389,21 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 
 	const schoolHeadingText = escHtml(schoolHeading(data.sekolah.jenjang, data.sekolah.nama));
 
-	const kopBawaan = getKopSuratLines({
-		jenjangVariant: data.sekolah.jenjangVariant,
-		naungan: data.sekolah.naungan,
-		kabupaten: data.sekolah.alamat.kabupaten,
-		provinsi: data.sekolah.alamat.provinsi
-	});
+	const kopBawaan = custom.tampilkanNamaPemda
+		? getKopSuratLines({
+				jenjangVariant: data.sekolah.jenjangVariant,
+				naungan: data.sekolah.naungan,
+				kabupaten: data.sekolah.alamat.kabupaten,
+				provinsi: data.sekolah.alamat.provinsi
+			})
+		: [];
 	// Baris kop bisa dioverride lewat halaman Kustomisasi Cetak.
 	const kopLines = (custom.kopBaris.length ? custom.kopBaris : kopBawaan).map((line) =>
 		escHtml(line)
 	);
+	const showLogoPemda = custom.tampilkanLogoPemda && Boolean(logoDinasUrl);
+	const leftHeaderLogo = showLogoPemda ? logoDinasUrl : custom.tampilkanLogo ? logoUrl : null;
+	const rightHeaderLogo = showLogoPemda && custom.tampilkanLogo ? logoUrl : null;
 
 	const penghargaan = data.penghargaan;
 	const periode = data.periode;
@@ -450,14 +455,14 @@ ${piagamStyles(!bgCert)}
 ${bgCert ? `<div class="piagam-bg" style="background-image: url('${bgCert}')"></div>` : ''}
 <div class="piagam-page">
 	<div class="header">
-		${logoDinasUrl ? `<img src="${logoDinasUrl}" alt="" class="header-logo">` : '<div class="header-logo"></div>'}
+		${leftHeaderLogo ? `<img src="${leftHeaderLogo}" alt="" class="header-logo">` : '<div class="header-logo"></div>'}
 		<div class="header-center">
 			${kopLines.map((line) => `<div class="header-text">${line}</div>`).join('')}
 			<div class="header-text-14">${schoolHeadingText}</div>
 			${alamatLine ? `<div class="header-info">${alamatLine}</div>` : ''}
 			${contactLine ? `<div class="header-contact">${contactLine}</div>` : ''}
 		</div>
-		${custom.tampilkanLogo && logoUrl ? `<img src="${logoUrl}" alt="" class="header-logo">` : '<div class="header-logo"></div>'}
+		${rightHeaderLogo ? `<img src="${rightHeaderLogo}" alt="" class="header-logo">` : '<div class="header-logo"></div>'}
 	</div>
 
 	<div class="double-line"></div>
@@ -495,9 +500,9 @@ ${piagamStyles(!bgCert2)}
 ${bgCert2 ? `<div class="piagam-bg" style="background-image: url('${bgCert2}')"></div>` : ''}
 <div class="piagam-page">
 	<div class="t2-header-row">
-		${logoDinasUrl ? `<img src="${logoDinasUrl}" alt="" class="t2-header-logo">` : ''}
+		${showLogoPemda ? `<img src="${logoDinasUrl}" alt="" class="t2-header-logo">` : ''}
 		${kumerLogo ? `<img src="${kumerLogo}" alt="" class="t2-header-logo">` : ''}
-		${logoUrl ? `<img src="${logoUrl}" alt="" class="t2-header-logo">` : ''}
+		${custom.tampilkanLogo && logoUrl ? `<img src="${logoUrl}" alt="" class="t2-header-logo">` : ''}
 	</div>
 
 	<div class="t2-school-name">${formatUpper(data.sekolah.nama)}</div>

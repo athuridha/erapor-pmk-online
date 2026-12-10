@@ -74,6 +74,8 @@ export interface CustomCetakDoc {
 	catatan: string;
 	tampilkanFoto: boolean;
 	tampilkanLogo: boolean;
+	tampilkanLogoPemda: boolean;
+	tampilkanNamaPemda: boolean;
 	tampilkanWatermark: boolean;
 	tampilkanPkl: boolean;
 	labelMengetahui: string;
@@ -85,7 +87,15 @@ export interface CustomCetakDoc {
  */
 export function customDoc(data: unknown): CustomCetakDoc {
 	const raw = (data as { custom?: Record<string, unknown> } | null)?.custom ?? {};
-	const teks = (raw.teks ?? {}) as { labelMengetahui?: string; tampilkanPkl?: boolean };
+	const teks = (raw.teks ?? {}) as {
+		labelMengetahui?: string;
+		tampilkanFoto?: boolean;
+		tampilkanLogo?: boolean;
+		tampilkanLogoPemda?: boolean;
+		tampilkanNamaPemda?: boolean;
+		tampilkanWatermark?: boolean;
+		tampilkanPkl?: boolean;
+	};
 	const legacy1 = typeof raw.kopBaris1 === 'string' ? raw.kopBaris1 : '';
 	const legacy2 = typeof raw.kopBaris2 === 'string' ? raw.kopBaris2 : '';
 	const lines = Array.isArray(raw.kopBaris)
@@ -101,9 +111,22 @@ export function customDoc(data: unknown): CustomCetakDoc {
 		kopBaris1: lines[0] ?? '',
 		kopBaris2: lines[1] ?? '',
 		catatan: typeof raw.catatan === 'string' ? raw.catatan : '',
-		tampilkanFoto: raw.tampilkanFoto !== false,
-		tampilkanLogo: raw.tampilkanLogo !== false,
-		tampilkanWatermark: raw.tampilkanWatermark !== false,
+		tampilkanFoto:
+			typeof raw.tampilkanFoto === 'boolean' ? raw.tampilkanFoto : teks.tampilkanFoto !== false,
+		tampilkanLogo:
+			typeof raw.tampilkanLogo === 'boolean' ? raw.tampilkanLogo : teks.tampilkanLogo !== false,
+		tampilkanLogoPemda:
+			typeof raw.tampilkanLogoPemda === 'boolean'
+				? raw.tampilkanLogoPemda
+				: teks.tampilkanLogoPemda === true,
+		tampilkanNamaPemda:
+			typeof raw.tampilkanNamaPemda === 'boolean'
+				? raw.tampilkanNamaPemda
+				: teks.tampilkanNamaPemda === true,
+		tampilkanWatermark:
+			typeof raw.tampilkanWatermark === 'boolean'
+				? raw.tampilkanWatermark
+				: teks.tampilkanWatermark !== false,
 		tampilkanPkl:
 			typeof raw.tampilkanPkl === 'boolean' ? raw.tampilkanPkl : teks.tampilkanPkl !== false,
 		labelMengetahui: teks.labelMengetahui || 'Mengetahui'

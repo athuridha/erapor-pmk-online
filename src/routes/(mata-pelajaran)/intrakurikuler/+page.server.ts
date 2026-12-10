@@ -13,7 +13,6 @@ import {
 } from '$lib/server/intrakurikuler-kelompok';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { getAksesMapelUser, needsMapelFilter } from '$lib/server/mapel-access';
-import { parseOptionalUrutan, repositionMapelUrutanInKelas } from '$lib/server/mapel-urutan';
 import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import {
 	tableMataPelajaran,
@@ -863,58 +862,6 @@ export const actions = {
 		});
 
 		return { success: 'Urutan mata pelajaran berhasil disimpan.' };
-	},
-
-	async pindah_urutan({ request, locals }) {
-		if (!locals.user) {
-			return fail(401, { fail: 'Silakan login terlebih dahulu.' });
-		}
-		const sekolahId = locals.sekolah?.id;
-		if (!sekolahId) {
-			return fail(400, { fail: 'Pilih sekolah aktif terlebih dahulu.' });
-		}
-
-		const formData = await request.formData();
-		const mapelId = Number(formData.get('mapelId') ?? '');
-		const targetPos = parseOptionalUrutan(formData.get('targetPos'));
-		const sectionKey = String(formData.get('sectionKey') ?? '').trim() || null;
-
-		if (!Number.isInteger(mapelId) || mapelId <= 0 || targetPos == null) {
-			return fail(400, { fail: 'Nomor urut tidak valid.' });
-		}
-
-		const [academic, mapel] = await Promise.all([
-			resolveSekolahAcademicContext(sekolahId),
-			db.query.tableMataPelajaran.findFirst({
-				columns: { id: true, kelasId: true },
-				where: eq(tableMataPelajaran.id, mapelId),
-				with: { kelas: { columns: { sekolahId: true, semesterId: true } } }
-			})
-		]);
-
-		if (
-			!mapel ||
-			mapel.kelas.sekolahId !== sekolahId ||
-			(academic.activeSemesterId && mapel.kelas.semesterId !== academic.activeSemesterId)
-		) {
-			return fail(404, { fail: 'Mata pelajaran tidak ditemukan pada semester aktif.' });
-		}
-
-		if (!(await canManageKelasMapel(locals.user, mapel.kelasId, academic.activeSemesterId))) {
-			return fail(403, { fail: 'Anda tidak memiliki izin mengubah urutan mata pelajaran.' });
-		}
-
-		const isSmk = isSmkJenjang(locals.sekolah?.jenjangVariant, locals.sekolah?.jenjangPendidikan);
-		await repositionMapelUrutanInKelas(db, mapel.kelasId, mapelId, targetPos, {
-			scopeGroupKey: sectionKey,
-			isSmk
-		});
-		if (mapel.kelas.semesterId) {
-			await markRekapKelasStale(mapel.kelasId, mapel.kelas.semesterId);
-		}
-		invalidateAcademicCache(sekolahId);
-
-		return { success: 'Nomor urut mata pelajaran berhasil diperbarui.' };
 	},
 
 	async tambah_pks({ request, cookies, locals }) {

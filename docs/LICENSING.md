@@ -1,7 +1,10 @@
 # Lisensi & Pengecualian — e-Rapor SMK Pratama Mulya
 
-Proyek ini menggunakan lisensi khas (custom license) yang mengizinkan penggunaan, modifikasi, dan
-distribusi untuk keperluan nonkomersial. Beberapa aset statis memiliki lisensi terpisah.
+Proyek ini merupakan perangkat lunak tertutup (proprietary, **bukan open source**) dengan hak cipta penuh oleh Amara Thuridha. Hak penggunaan diberikan secara eksklusif hanya untuk operasional internal **SMK Pratama Mulya Karawang**. Dilarang menyalin, memodifikasi, mendistribusikan ulang, atau menggunakan sistem ini untuk pihak lain tanpa izin tertulis. Beberapa aset statis memiliki lisensi terpisah.
+
+## Pemegang Hak Cipta
+
+Hak Cipta © 2026 Amara Thuridha (https://athuridha.space). All Rights Reserved. Seluruh ketentuan diatur pada file `LICENSE`.
 
 ## File lisensi utama
 

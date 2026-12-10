@@ -1,11 +1,14 @@
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
 import { ensureAsesmenKokurikulerSchema } from '$lib/server/db/ensure-asesmen-kokurikuler';
 import {
 	tableAsesmenKokurikuler,
+	tableAuthUser,
 	tableKelas,
 	tableKokurikuler,
-	tableMurid
+	tableMurid,
+	tablePegawai
 } from '$lib/server/db/schema';
 import {
 	buildKokurikulerDeskripsi,
@@ -21,11 +24,11 @@ import {
 	type DimensiProfilLulusanKey
 } from '$lib/statics';
 import { unflattenFormData } from '$lib/utils';
-import { canAccessKelas } from '$lib/server/kelas-akses';
+import { ownedKelasIdSet } from '$lib/server/kelas-akses';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
-import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
+import { isAdminUser } from '../../pengguna/permissions';
 import { fail, redirect } from '@sveltejs/kit';
-import { asc, and, eq } from 'drizzle-orm';
+import { asc, and, eq, inArray, or } from 'drizzle-orm';
 
 const PER_PAGE = 20;
 
@@ -33,6 +36,11 @@ type KokurikulerOption = {
 	id: number;
 	kode: string;
 	tujuan: string;
+	kelasId: number;
+	kelasNama: string;
+	pembinaUserId: number | null;
+	pembinaNama: string | null;
+	canInput: boolean;
 	dimensi: Array<{
 		key: DimensiProfilLulusanKey;
 		label: string;
@@ -69,14 +77,53 @@ function mapNilaiRecords(
 	return nilaiByMurid;
 }
 
+function emptyPayload(meta: PageMeta) {
+	return {
+		meta,
+		kokurikulerList: [] satisfies KokurikulerOption[],
+		selectedKokurikulerId: null,
+		selectedKokurikuler: null,
+		canInputSelected: false,
+		hasMultiKelas: false,
+		daftarMurid: [] as Array<{
+			id: number;
+			nama: string;
+			no: number;
+			deskripsi: string | null;
+			nilaiByDimensi: Record<DimensiProfilLulusanKey, NilaiKategori | null>;
+			hasNilai: boolean;
+			lastUpdated: string | null;
+		}>,
+		summary: null,
+		totalMurid: 0,
+		muridCount: 0,
+		kategoriOptions: nilaiKategoriOptions,
+		search: null,
+		page: {
+			currentPage: 1,
+			totalPages: 1,
+			totalItems: 0,
+			perPage: PER_PAGE,
+			search: null
+		}
+	};
+}
+
 export async function load({ parent, url, depends, locals }) {
 	depends('app:asesmen-kokurikuler');
+	await ensureKokurikulerSchema();
+
 	const { kelasAktif } = await parent();
 	const meta: PageMeta = { title: 'Input Nilai Kokurikuler' };
+	const user = locals.user;
 	const sekolahId = locals.sekolah?.id ?? null;
 	const activeSemesterId = sekolahId
 		? (locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId)
 		: null;
+
+	if (!user || !sekolahId) {
+		return emptyPayload(meta);
+	}
 
 	const requestedPageRaw = url.searchParams.get('page');
 	let requestedPage = requestedPageRaw ? Number(requestedPageRaw) : 1;
@@ -84,55 +131,104 @@ export async function load({ parent, url, depends, locals }) {
 		requestedPage = 1;
 	}
 
-	if (!kelasAktif?.id) {
-		return {
-			meta,
-			kokurikulerList: [] satisfies KokurikulerOption[],
-			selectedKokurikulerId: null,
-			selectedKokurikuler: null,
-			daftarMurid: [] as Array<{
-				id: number;
-				nama: string;
-				no: number;
-				deskripsi: string | null;
-				nilaiByDimensi: Record<DimensiProfilLulusanKey, NilaiKategori | null>;
-				hasNilai: boolean;
-				lastUpdated: string | null;
-			}>,
-			summary: null,
-			totalMurid: 0,
-			muridCount: 0,
-			kategoriOptions: nilaiKategoriOptions,
-			search: null,
-			page: {
-				currentPage: 1,
-				totalPages: 1,
-				totalItems: 0,
-				perPage: PER_PAGE,
-				search: null
-			}
-		};
+	const schoolKelasRows = await db
+		.select({ id: tableKelas.id, nama: tableKelas.nama })
+		.from(tableKelas)
+		.where(
+			activeSemesterId
+				? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
+				: eq(tableKelas.sekolahId, sekolahId)
+		)
+		.orderBy(asc(tableKelas.nama));
+
+	if (schoolKelasRows.length === 0) {
+		return emptyPayload(meta);
 	}
 
-	const kelasId = kelasAktif.id;
+	const schoolKelasIds = schoolKelasRows.map((k) => k.id);
+	const kelasNamaById = new Map(schoolKelasRows.map((k) => [k.id, k.nama]));
+	const isAdmin = isAdminUser(user);
+	const ownKelasIds = isAdmin
+		? new Set<number>()
+		: await ownedKelasIdSet(user, sekolahId, activeSemesterId);
+
+	const activeKelasId = kelasAktif?.id && kelasNamaById.has(kelasAktif.id) ? kelasAktif.id : null;
+
+	let whereCondition;
+	if (isAdmin) {
+		whereCondition = activeKelasId
+			? and(
+					inArray(tableKokurikuler.kelasId, schoolKelasIds),
+					or(
+						eq(tableKokurikuler.kelasId, activeKelasId),
+						eq(tableKokurikuler.pembinaUserId, user.id)
+					)
+				)
+			: inArray(tableKokurikuler.kelasId, schoolKelasIds);
+	} else if (activeKelasId && ownKelasIds.has(activeKelasId)) {
+		whereCondition = and(
+			inArray(tableKokurikuler.kelasId, schoolKelasIds),
+			or(eq(tableKokurikuler.kelasId, activeKelasId), eq(tableKokurikuler.pembinaUserId, user.id))
+		);
+	} else {
+		whereCondition = and(
+			inArray(tableKokurikuler.kelasId, schoolKelasIds),
+			eq(tableKokurikuler.pembinaUserId, user.id)
+		);
+	}
 
 	const kokurikulerRaw = await db.query.tableKokurikuler.findMany({
-		where: eq(tableKokurikuler.kelasId, kelasId),
-		orderBy: asc(tableKokurikuler.createdAt)
+		where: whereCondition,
+		orderBy: [
+			asc(tableKokurikuler.kelasId),
+			asc(tableKokurikuler.createdAt),
+			asc(tableKokurikuler.id)
+		]
 	});
 
-	const kokurikulerList: KokurikulerOption[] = kokurikulerRaw.map((item) => {
-		const dimensi = sanitizeDimensionList(item.dimensi);
-		return {
-			id: item.id,
-			kode: item.kode,
-			tujuan: item.tujuan,
-			dimensi: dimensi.map((key) => ({
-				key,
-				label: profilPelajarPancasilaDimensionLabelByKey[key] ?? key
-			}))
-		};
-	});
+	const pembinaUserIds = [
+		...new Set(kokurikulerRaw.map((k) => k.pembinaUserId).filter((v): v is number => v != null))
+	];
+	const pembinaUsers = pembinaUserIds.length
+		? await db
+				.select({
+					id: tableAuthUser.id,
+					username: tableAuthUser.username,
+					namaLengkap: tableAuthUser.namaLengkap,
+					pegawaiNama: tablePegawai.nama
+				})
+				.from(tableAuthUser)
+				.leftJoin(tablePegawai, eq(tableAuthUser.pegawaiId, tablePegawai.id))
+				.where(inArray(tableAuthUser.id, pembinaUserIds))
+		: [];
+	const pembinaNamaById = new Map(
+		pembinaUsers.map((u) => [u.id, (u.namaLengkap || u.pegawaiNama || u.username).trim()])
+	);
+
+	const kokurikulerList: KokurikulerOption[] = kokurikulerRaw
+		.map((item) => {
+			const dimensi = sanitizeDimensionList(item.dimensi);
+			const kelasNama = kelasNamaById.get(item.kelasId) ?? '-';
+			return {
+				id: item.id,
+				kode: item.kode,
+				tujuan: item.tujuan,
+				kelasId: item.kelasId,
+				kelasNama,
+				pembinaUserId: item.pembinaUserId ?? null,
+				pembinaNama: item.pembinaUserId ? (pembinaNamaById.get(item.pembinaUserId) ?? null) : null,
+				canInput: item.pembinaUserId != null && item.pembinaUserId === user.id,
+				dimensi: dimensi.map((key) => ({
+					key,
+					label: profilPelajarPancasilaDimensionLabelByKey[key] ?? key
+				}))
+			};
+		})
+		.sort(
+			(a, b) => a.kelasNama.localeCompare(b.kelasNama, 'id') || a.kode.localeCompare(b.kode, 'id')
+		);
+
+	const hasMultiKelas = new Set(kokurikulerList.map((k) => k.kelasId)).size > 1;
 
 	const requestedIdRaw = url.searchParams.get('kokurikuler_id');
 	let requestedId = requestedIdRaw ? Number(requestedIdRaw) : null;
@@ -150,15 +246,17 @@ export async function load({ parent, url, depends, locals }) {
 		? (kokurikulerList.find((item) => item.id === selectedKokurikulerId) ?? null)
 		: null;
 
-	const muridRaw = await db.query.tableMurid.findMany({
-		columns: { id: true, nama: true },
-		where: and(
-			eq(tableMurid.kelasId, kelasId),
-			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
-			muridAktifDiKelas()
-		),
-		orderBy: asc(tableMurid.nama)
-	});
+	const muridRaw = selectedKokurikuler
+		? await db.query.tableMurid.findMany({
+				columns: { id: true, nama: true },
+				where: and(
+					eq(tableMurid.kelasId, selectedKokurikuler.kelasId),
+					activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+					muridAktifDiKelas()
+				),
+				orderBy: asc(tableMurid.nama)
+			})
+		: [];
 
 	const rawSearch = url.searchParams.get('q')?.trim() ?? '';
 	const searchTerm = rawSearch ? rawSearch : null;
@@ -249,6 +347,8 @@ export async function load({ parent, url, depends, locals }) {
 		kokurikulerList,
 		selectedKokurikulerId,
 		selectedKokurikuler,
+		canInputSelected: Boolean(selectedKokurikuler?.canInput),
+		hasMultiKelas,
 		kategoriOptions: nilaiKategoriOptions,
 		daftarMurid,
 		search: searchTerm,
@@ -272,15 +372,10 @@ export async function load({ parent, url, depends, locals }) {
 
 export const actions = {
 	nilai: async ({ request, locals }) => {
+		await ensureKokurikulerSchema();
 		const sekolahId = locals.sekolah?.id;
 		if (!locals.user || !sekolahId) {
 			return fail(401, { fail: 'Sesi atau sekolah aktif tidak ditemukan' });
-		}
-		if (
-			!isAdminUser(locals.user) &&
-			!isAuthorizedUser(['input_nilai_asesmen_kokurikuler'], locals.user)
-		) {
-			return fail(403, { fail: 'Anda tidak memiliki izin mengisi asesmen kokurikuler.' });
 		}
 
 		const formData = await request.formData();
@@ -303,6 +398,42 @@ export const actions = {
 		const activeSemesterId =
 			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
+		const [kokurikulerRow] = await db
+			.select({
+				id: tableKokurikuler.id,
+				kelasId: tableKokurikuler.kelasId,
+				dimensi: tableKokurikuler.dimensi,
+				pembinaUserId: tableKokurikuler.pembinaUserId,
+				sekolahId: tableKelas.sekolahId,
+				semesterId: tableKelas.semesterId
+			})
+			.from(tableKokurikuler)
+			.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
+			.where(
+				and(
+					eq(tableKokurikuler.id, kokurikulerId),
+					eq(tableKelas.sekolahId, sekolahId),
+					activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
+				)
+			)
+			.limit(1);
+
+		if (!kokurikulerRow) {
+			return fail(404, { fail: 'Data kokurikuler tidak ditemukan pada semester aktif' });
+		}
+
+		if (!kokurikulerRow.pembinaUserId) {
+			return fail(403, {
+				fail: 'Pembina kokurikuler belum ditentukan. Tetapkan pembina di menu Kokurikuler terlebih dahulu.'
+			});
+		}
+
+		if (kokurikulerRow.pembinaUserId !== locals.user.id) {
+			return fail(403, {
+				fail: 'Hanya pembina kokurikuler yang dipilih yang dapat menginput nilai kegiatan ini.'
+			});
+		}
+
 		const muridRecord = await db.query.tableMurid.findFirst({
 			columns: { id: true, kelasId: true },
 			where: and(
@@ -314,37 +445,12 @@ export const actions = {
 		if (!muridRecord) {
 			return fail(404, { fail: 'Data murid tidak ditemukan' });
 		}
-		const kelasRecord = await db.query.tableKelas.findFirst({
-			columns: { id: true },
-			where: and(
-				eq(tableKelas.id, muridRecord.kelasId),
-				eq(tableKelas.sekolahId, sekolahId),
-				activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
-			)
-		});
-		if (!kelasRecord) {
-			return fail(404, { fail: 'Kelas murid tidak ditemukan pada semester aktif' });
-		}
-		if (
-			!isAdminUser(locals.user) &&
-			!(await canAccessKelas(locals.user, sekolahId, muridRecord.kelasId))
-		) {
-			return fail(403, { fail: 'Anda tidak berwenang menilai murid pada kelas ini' });
-		}
 
-		const kokurikulerRecord = await db.query.tableKokurikuler.findFirst({
-			columns: { id: true, kelasId: true, dimensi: true },
-			where: eq(tableKokurikuler.id, kokurikulerId)
-		});
-		if (!kokurikulerRecord) {
-			return fail(404, { fail: 'Data kokurikuler tidak ditemukan' });
-		}
-
-		if (muridRecord.kelasId !== kokurikulerRecord.kelasId) {
+		if (muridRecord.kelasId !== kokurikulerRow.kelasId) {
 			return fail(400, { fail: 'Murid dan kokurikuler tidak berada pada kelas yang sama' });
 		}
 
-		const dimensiList = sanitizeDimensionList(kokurikulerRecord.dimensi);
+		const dimensiList = sanitizeDimensionList(kokurikulerRow.dimensi);
 		const dimensiSet = new Set(dimensiList);
 
 		const payload = unflattenFormData<{ nilai?: Record<string, FormDataEntryValue> }>(

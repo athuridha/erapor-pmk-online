@@ -8,7 +8,7 @@ import {
 	resolveSekolahAcademicContext,
 	runWithAcademicRequestContext
 } from '$lib/server/db/academic';
-import { tableKelas, tableSekolah } from '$lib/server/db/schema';
+import { tableKelas, tableKokurikuler, tableSekolah } from '$lib/server/db/schema';
 import { isSecureRequest, resolveRequestProtocol } from '$lib/server/http';
 import { cookieNames } from '$lib/utils';
 import { error, redirect, type Handle } from '@sveltejs/kit';
@@ -19,6 +19,7 @@ import {
 	normalizeOrigin as normalizeFileOrigin
 } from '$lib/server/csrf-origins';
 import { runStartupEnsures } from '$lib/server/db/ensure-bootstrap';
+import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
 import {
 	isAuthorizedUser,
 	isFullAdmin,
@@ -369,7 +370,18 @@ const authGuard: Handle = async ({ event, resolve }) => {
 		if (!isPermissionExempt) {
 			const required = resolveRoutePermission(pathname);
 			if (required && !isAuthorizedUser([required], event.locals.user)) {
-				throw redirect(303, `/forbidden?required=${required}`);
+				let allowPembinaKokurikuler = false;
+				if (required === 'input_nilai_asesmen_kokurikuler' && event.locals.user.id) {
+					await ensureKokurikulerSchema();
+					const assigned = await db.query.tableKokurikuler.findFirst({
+						columns: { id: true },
+						where: eq(tableKokurikuler.pembinaUserId, event.locals.user.id)
+					});
+					allowPembinaKokurikuler = Boolean(assigned);
+				}
+				if (!allowPembinaKokurikuler) {
+					throw redirect(303, `/forbidden?required=${required}`);
+				}
 			}
 		}
 	}

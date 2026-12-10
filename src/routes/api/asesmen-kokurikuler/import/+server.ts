@@ -1,27 +1,24 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
 import {
 	tableAsesmenKokurikuler,
 	tableKelas,
 	tableKokurikuler,
 	tableMurid
 } from '$lib/server/db/schema';
-import { canAccessKelas } from '$lib/server/kelas-akses';
 import { type NilaiKategori, sanitizeDimensionList } from '$lib/kokurikuler';
 import { profilPelajarPancasilaDimensionLabelByKey } from '$lib/statics';
 import { and, eq } from 'drizzle-orm';
 import { json } from '@sveltejs/kit';
-import { isAuthorizedUser } from '../../../pengguna/permissions';
 import { excelCellText, loadExcelWorkbook, normalizeNameKey } from '$lib/server/excel-helpers';
 
 export const POST: RequestHandler = async ({ request, locals }) => {
 	try {
+		await ensureKokurikulerSchema();
 		if (!locals.user) {
 			return json({ success: false, message: 'Silakan login terlebih dahulu' }, { status: 401 });
-		}
-		if (!isAuthorizedUser(['input_nilai_asesmen_kokurikuler'], locals.user)) {
-			return json({ success: false, message: 'Anda tidak memiliki izin' }, { status: 403 });
 		}
 
 		const formData = await request.formData();
@@ -54,12 +51,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		if (!kelas) {
 			return json({ success: false, message: 'Kelas tidak ditemukan' }, { status: 404 });
 		}
-		if (!(await canAccessKelas(locals.user, locals.sekolah.id, kelasId))) {
-			return json(
-				{ success: false, message: 'Anda tidak memiliki akses ke kelas ini' },
-				{ status: 403 }
-			);
-		}
 
 		const kokurikuler = await db.query.tableKokurikuler.findFirst({
 			where: eq(tableKokurikuler.id, kokurikulerId)
@@ -67,6 +58,25 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 		if (!kokurikuler || kokurikuler.kelasId !== kelasId) {
 			return json({ success: false, message: 'Kokurikuler tidak ditemukan' }, { status: 404 });
+		}
+
+		if (!kokurikuler.pembinaUserId) {
+			return json(
+				{
+					success: false,
+					message: 'Pembina kokurikuler belum ditentukan di menu Kokurikuler.'
+				},
+				{ status: 403 }
+			);
+		}
+		if (kokurikuler.pembinaUserId !== locals.user.id) {
+			return json(
+				{
+					success: false,
+					message: 'Hanya pembina kokurikuler yang dipilih yang dapat mengimpor nilai kegiatan ini.'
+				},
+				{ status: 403 }
+			);
 		}
 
 		const dimensiKeys = sanitizeDimensionList(kokurikuler.dimensi);

@@ -6,6 +6,7 @@ import { ensureAsesmenEkstrakurikulerSchema } from './ensure-asesmen-ekstrakurik
 import { ensureKunciNilaiSchema } from './ensure-kunci-nilai';
 import { ensureEkstrakurikulerSchema } from './ensure-ekstrakurikuler';
 import { ensureAsesmenFormatifSchema } from './ensure-asesmen-formatif';
+import { ensureKokurikulerSchema } from './ensure-kokurikuler';
 import { ensureAsesmenKokurikulerSchema } from './ensure-asesmen-kokurikuler';
 import { ensureAsesmenSumatifSchema } from './ensure-asesmen-sumatif';
 import { ensureBukuTamuSchema } from './ensure-buku-tamu';
@@ -82,6 +83,7 @@ async function runStartupEnsuresInternal() {
 	// sini agar DB segar/reset selalu punya skema lengkap tanpa perlu `pnpm db:push`.
 	await ensureAbsensiSchema();
 	await ensureAsesmenFormatifSchema();
+	await ensureKokurikulerSchema();
 	await ensureAsesmenKokurikulerSchema();
 	await ensureAsesmenSumatifSchema();
 	await ensureAsesmenEkstrakurikulerSchema();

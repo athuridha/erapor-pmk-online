@@ -17,12 +17,7 @@ import {
 	formatTanggal,
 	invalidateLogoCache
 } from '$lib/server/pdf/preview-utils';
-import {
-	getKopSuratLines,
-	resolveJenjangInfo,
-	resolveJenjangLabel,
-	resolveNaunganHeaderLines
-} from '$lib/statics';
+import { resolveJenjangInfo, resolveJenjangLabel, resolveNaunganHeaderLines } from '$lib/statics';
 import { isAdminUser } from '../../pengguna/permissions';
 
 const MAKS_UPLOAD_GAMBAR = 1_500_000; // 1,5 MB (data URL disimpan di app_meta)
@@ -38,19 +33,13 @@ function pastikanAdmin(loci: App.Locals) {
 function kopSekarang(loci: App.Locals) {
 	const sekolah = loci.sekolah;
 	const [cover1, cover2] = resolveNaunganHeaderLines(sekolah?.naungan);
-	const piagam = getKopSuratLines({
-		jenjangVariant: sekolah?.jenjangVariant ?? null,
-		naungan: sekolah?.naungan ?? null,
-		kabupaten: sekolah?.alamat?.kabupaten ?? '',
-		provinsi: sekolah?.alamat?.provinsi ?? null
-	});
 	return {
 		cover: [cover1 ?? '', cover2 ?? ''],
 		biodata: ['', ''],
 		rapor: ['', ''],
-		piagam: [piagam[0] ?? '', piagam[1] ?? ''],
-		'buku-induk': [piagam[0] ?? '', piagam[1] ?? ''],
-		'transkrip-nilai': [piagam[0] ?? '', piagam[1] ?? '']
+		piagam: ['', ''],
+		'buku-induk': ['', ''],
+		'transkrip-nilai': ['', '']
 	} as Record<
 		'cover' | 'biodata' | 'rapor' | 'piagam' | 'buku-induk' | 'transkrip-nilai',
 		[string, string]

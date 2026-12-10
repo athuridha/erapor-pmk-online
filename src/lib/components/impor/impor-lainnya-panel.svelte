@@ -39,9 +39,12 @@
 	interface Props {
 		jenis: JenisImporLainnya;
 		isAdmin?: boolean;
+		isPembinaEskul?: boolean;
 		activeSemesterTipe?: 'ganjil' | 'genap' | null;
 		kelasPilihan?: KelasItem[];
+		kelasWaliPilihan?: KelasItem[];
 		kelasAbsenPilihan?: KelasItem[];
+		kelasKokurikulerPilihan?: KelasItem[];
 		daftarMapel?: MapelItem[];
 		daftarKokurikuler?: KokurikulerItem[];
 		daftarEkstrakurikuler?: EkstraItem[];
@@ -52,9 +55,12 @@
 	let {
 		jenis,
 		isAdmin = false,
+		isPembinaEskul = false,
 		activeSemesterTipe = null,
 		kelasPilihan = [],
+		kelasWaliPilihan = [],
 		kelasAbsenPilihan = [],
+		kelasKokurikulerPilihan = [],
 		daftarMapel = [],
 		daftarKokurikuler = [],
 		daftarEkstrakurikuler = [],
@@ -102,6 +108,7 @@
 	});
 
 	const ekstraTampil = $derived.by(() => {
+		if (isPembinaEskul) return daftarEkstrakurikuler;
 		const kId = Number(selectedKelasId);
 		if (!kId) return [];
 		return daftarEkstrakurikuler.filter((e) => e.semuaKelas || e.kelasId === kId);
@@ -285,12 +292,14 @@
 			return;
 		}
 		if (jenis === 'nilai_ekstrakurikuler') {
-			if (!selectedKelasId || !selectedItemId) {
-				errorMessage = 'Pilih kelas dan ekstrakurikuler dulu.';
+			if ((!isPembinaEskul && !selectedKelasId) || !selectedItemId) {
+				errorMessage = isPembinaEskul
+					? 'Pilih ekstrakurikuler dulu.'
+					: 'Pilih kelas dan ekstrakurikuler dulu.';
 				return;
 			}
 			const fd = new FormData();
-			fd.append('kelasId', selectedKelasId);
+			if (!isPembinaEskul && selectedKelasId) fd.append('kelasId', selectedKelasId);
 			fd.append('ekstrakurikulerId', selectedItemId);
 			await unduhBlobPost(
 				'/api/nilai-ekstrakurikuler/download-template',
@@ -453,12 +462,14 @@
 			}
 
 			if (jenis === 'nilai_ekstrakurikuler') {
-				if (!selectedKelasId || !selectedItemId) {
-					errorMessage = 'Pilih kelas dan ekstrakurikuler terlebih dahulu.';
+				if ((!isPembinaEskul && !selectedKelasId) || !selectedItemId) {
+					errorMessage = isPembinaEskul
+						? 'Pilih ekstrakurikuler terlebih dahulu.'
+						: 'Pilih kelas dan ekstrakurikuler terlebih dahulu.';
 					return;
 				}
 				const fd = new FormData();
-				fd.append('kelasId', selectedKelasId);
+				if (!isPembinaEskul && selectedKelasId) fd.append('kelasId', selectedKelasId);
 				fd.append('ekstrakurikulerId', selectedItemId);
 				fd.append('file', selectedFile);
 				await kirimJsonApi('/api/nilai-ekstrakurikuler/import', fd);
@@ -544,13 +555,11 @@
 		if (jenis === 'keputusan') {
 			return activeSemesterTipe === 'genap' && Boolean(selectedKelasId);
 		}
-		if (
-			jenis === 'tp_rl' ||
-			jenis === 'nilai_asesmen' ||
-			jenis === 'nilai_kokurikuler' ||
-			jenis === 'nilai_ekstrakurikuler'
-		) {
+		if (jenis === 'tp_rl' || jenis === 'nilai_asesmen' || jenis === 'nilai_kokurikuler') {
 			return Boolean(selectedKelasId && selectedItemId);
+		}
+		if (jenis === 'nilai_ekstrakurikuler') {
+			return Boolean((isPembinaEskul || selectedKelasId) && selectedItemId);
 		}
 		if (jenis === 'nilai_p5' || jenis === 'nilai_pkl') {
 			return Boolean(selectedItemId);
@@ -637,7 +646,7 @@
 					jenis === 'keputusan' ||
 					jenis === 'nilai_asesmen' ||
 					jenis === 'nilai_kokurikuler' ||
-					jenis === 'nilai_ekstrakurikuler') &&
+					(jenis === 'nilai_ekstrakurikuler' && !isPembinaEskul)) &&
 					!selectedKelasId) ||
 				((jenis === 'nilai_asesmen' ||
 					jenis === 'nilai_kokurikuler' ||
@@ -671,7 +680,9 @@
 						{:else if jenis === 'nilai_kokurikuler'}
 							Pilih kelas dan kegiatan kokurikuler lalu unduh template penilaiannya.
 						{:else}
-							Pilih kelas dan ekstrakurikuler lalu unduh template penilaian pesertanya.
+							{isPembinaEskul
+								? 'Pilih ekstrakurikuler binaan Anda lalu unduh template penilaian pesertanya.'
+								: 'Pilih kelas dan ekstrakurikuler lalu unduh template penilaian pesertanya.'}
 						{/if}
 					</p>
 				</div>
@@ -845,52 +856,66 @@
 		<form class="space-y-3.5" onsubmit={submitForm}>
 			<!-- Selector Kelas & Sub-item sesuai jenis -->
 			{#if jenis === 'mapel' || jenis === 'tp_rl' || jenis === 'kokurikuler' || jenis === 'ekstrakurikuler' || jenis === 'nilai_asesmen' || jenis === 'ketidakhadiran' || jenis === 'catatan_wali' || jenis === 'keputusan' || jenis === 'nilai_kokurikuler' || jenis === 'nilai_ekstrakurikuler'}
+				{@const sembunyikanKelasEkstra = jenis === 'nilai_ekstrakurikuler' && isPembinaEskul}
 				{@const daftarKls =
-					jenis === 'ketidakhadiran' || jenis === 'catatan_wali' || jenis === 'keputusan'
-						? kelasAbsenPilihan
-						: kelasPilihan}
+					jenis === 'nilai_kokurikuler'
+						? kelasKokurikulerPilihan
+						: jenis === 'mapel' ||
+							  jenis === 'kokurikuler' ||
+							  jenis === 'ekstrakurikuler' ||
+							  jenis === 'ketidakhadiran' ||
+							  jenis === 'catatan_wali' ||
+							  jenis === 'keputusan' ||
+							  jenis === 'nilai_ekstrakurikuler'
+							? kelasWaliPilihan.length > 0
+								? kelasWaliPilihan
+								: kelasAbsenPilihan
+							: kelasPilihan}
 				<div
-					class="grid grid-cols-1 gap-3 {jenis === 'tp_rl' ||
-					jenis === 'nilai_asesmen' ||
-					jenis === 'nilai_kokurikuler' ||
-					jenis === 'nilai_ekstrakurikuler'
+					class="grid grid-cols-1 gap-3 {!sembunyikanKelasEkstra &&
+					(jenis === 'tp_rl' ||
+						jenis === 'nilai_asesmen' ||
+						jenis === 'nilai_kokurikuler' ||
+						jenis === 'nilai_ekstrakurikuler')
 						? 'sm:grid-cols-2'
 						: ''}"
 				>
-					<div>
-						<label
-							for="impor-lainnya-kelas"
-							class="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-						>
-							{jenis === 'ekstrakurikuler' ? 'Cakupan Kelas' : 'Kelas Tujuan'}
-						</label>
-						<div class="relative flex items-center">
-							<select
-								id="impor-lainnya-kelas"
-								bind:value={selectedKelasId}
-								onchange={() => {
-									selectedItemId = '';
-									errorMessage = '';
-								}}
-								disabled={isBusy}
-								class="min-h-[44px] w-full cursor-pointer appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none sm:h-9 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+					{#if !sembunyikanKelasEkstra}
+						<div>
+							<label
+								for="impor-lainnya-kelas"
+								class="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
 							>
-								<option value="">Pilih kelas...</option>
-								{#if jenis === 'ekstrakurikuler' && isAdmin}
-									<option value="semua">Umum (Berlaku untuk Semua Kelas)</option>
-								{/if}
-								{#each daftarKls as k (k.id)}
-									<option value={String(k.id)}>{k.nama}{k.fase ? ` (${k.fase})` : ''}</option>
-								{/each}
-							</select>
-							<span
-								aria-hidden="true"
-								class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-							>
-								<Icon name="down" class="h-3.5 w-3.5" />
-							</span>
+								{jenis === 'ekstrakurikuler' ? 'Cakupan Kelas' : 'Kelas Tujuan'}
+							</label>
+							<div class="relative flex items-center">
+								<select
+									id="impor-lainnya-kelas"
+									bind:value={selectedKelasId}
+									onchange={() => {
+										selectedItemId = '';
+										errorMessage = '';
+									}}
+									disabled={isBusy}
+									class="min-h-[44px] w-full cursor-pointer appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none sm:h-9 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+								>
+									<option value="">Pilih kelas...</option>
+									{#if jenis === 'ekstrakurikuler' && isAdmin}
+										<option value="semua">Umum (Berlaku untuk Semua Kelas)</option>
+									{/if}
+									{#each daftarKls as k (k.id)}
+										<option value={String(k.id)}>{k.nama}{k.fase ? ` (${k.fase})` : ''}</option>
+									{/each}
+								</select>
+								<span
+									aria-hidden="true"
+									class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+								>
+									<Icon name="down" class="h-3.5 w-3.5" />
+								</span>
+							</div>
 						</div>
-					</div>
+					{/if}
 
 					{#if jenis === 'tp_rl' || jenis === 'nilai_asesmen'}
 						<div>
@@ -972,15 +997,19 @@
 								<select
 									id="impor-lainnya-ekstra"
 									bind:value={selectedItemId}
-									disabled={isBusy || !selectedKelasId}
+									disabled={isBusy || (!isPembinaEskul && !selectedKelasId)}
 									class="min-h-[44px] w-full cursor-pointer appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:h-9 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
 								>
 									<option value="">
-										{!selectedKelasId
+										{!isPembinaEskul && !selectedKelasId
 											? 'Pilih kelas dulu...'
 											: ekstraTampil.length
-												? 'Pilih ekstrakurikuler...'
-												: 'Belum ada ekstrakurikuler di kelas ini'}
+												? isPembinaEskul
+													? 'Pilih ekstrakurikuler binaan...'
+													: 'Pilih ekstrakurikuler...'
+												: isPembinaEskul
+													? 'Belum ada ekstrakurikuler yang Anda bina'
+													: 'Belum ada ekstrakurikuler di kelas ini'}
 									</option>
 									{#each ekstraTampil as item (item.id)}
 										<option value={String(item.id)}>
