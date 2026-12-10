@@ -66,7 +66,7 @@ const KELAS_PICKER_PREFIXES = [
 ];
 
 /** Sub-path yang sudah punya pemilih/filter kelas sendiri → jangan gandakan. */
-const KELAS_PICKER_EXCLUDE_PREFIXES = ['/nilai-akhir/impor-nilai'];
+const KELAS_PICKER_EXCLUDE_PREFIXES = ['/nilai-akhir/impor-nilai', '/cetak/kustomisasi'];
 
 /** Halaman yang sudah menyediakan pemilih/filter kelasnya sendiri di konten. */
 const KELAS_PICKER_SENDIRI_PREFIXES = [

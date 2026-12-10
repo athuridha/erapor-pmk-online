@@ -139,7 +139,6 @@ export const actions = {
 			return fail(400, { fail: 'Data kustomisasi tidak valid.' });
 		}
 
-		const sekarang = await ambilSekolahSekarang(locals);
 		const kop = kopSekarang(locals);
 		const sama = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -211,7 +210,6 @@ export const actions = {
 		}
 
 		custom = clearSchoolSyncCustomFields(custom, { keepSingleLineAlamat });
-		if (sama(custom.teks.tanggal, sekarang.tanggal)) custom.teks.tanggal = '';
 		for (const doc of ['cover', 'biodata', 'rapor', 'piagam'] as const) {
 			const lines = custom.teks.kopBaris[doc] ?? [];
 			const bawaan = kop[doc] ?? [];

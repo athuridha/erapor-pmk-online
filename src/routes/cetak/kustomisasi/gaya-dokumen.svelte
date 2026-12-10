@@ -1,0 +1,179 @@
+<script lang="ts">
+	import type { CustomDocumentStyle, DokumenCetak } from '$lib/server/cetak/customization';
+
+	let {
+		settings = $bindable(),
+		defaults,
+		doc,
+		baseMargin
+	}: {
+		settings: CustomDocumentStyle;
+		defaults: CustomDocumentStyle;
+		doc: DokumenCetak;
+		baseMargin: string;
+	} = $props();
+
+	const margins = [
+		{ key: 'marginTop', label: 'Atas' },
+		{ key: 'marginRight', label: 'Kanan' },
+		{ key: 'marginBottom', label: 'Bawah' },
+		{ key: 'marginLeft', label: 'Kiri' }
+	] as const;
+	const colors = [
+		{ key: 'tableHeaderColor', label: 'Latar kepala tabel', fallback: '#e2e8f0' },
+		{ key: 'tableHeaderText', label: 'Teks kepala tabel', fallback: '#0f172a' }
+	] as const;
+	const hasTables = $derived(['rapor', 'buku-induk', 'transkrip-nilai'].includes(doc));
+	const isCustom = $derived(
+		Object.keys(defaults).some((key) => {
+			const field = key as keyof CustomDocumentStyle;
+			return (settings[field] ?? null) !== defaults[field];
+		})
+	);
+	const controlClass =
+		'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 placeholder:text-slate-500 sm:text-sm dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100';
+</script>
+
+{#snippet colorField(
+	key: 'titleColor' | 'tableHeaderColor' | 'tableHeaderText',
+	label: string,
+	fallback: string
+)}
+	<div class="flex min-w-0 flex-col gap-1.5">
+		<label class="text-sm font-medium" for={`print-${key}`}>{label}</label>
+		<div class="flex gap-1.5">
+			<input
+				type="color"
+				class="min-h-11 w-11 shrink-0 cursor-pointer rounded-lg border border-slate-300 bg-white p-1 dark:border-zinc-600 dark:bg-zinc-900"
+				value={settings[key] || fallback}
+				aria-label={`Pilih ${label.toLowerCase()}`}
+				oninput={(event) => (settings[key] = event.currentTarget.value)}
+			/>
+			<input
+				type="text"
+				id={`print-${key}`}
+				maxlength="7"
+				pattern={'#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})'}
+				spellcheck="false"
+				placeholder="Bawaan"
+				class={controlClass}
+				bind:value={settings[key]}
+			/>
+		</div>
+	</div>
+{/snippet}
+
+<div class="space-y-4">
+	<div class="flex flex-wrap items-start justify-between gap-2">
+		<div>
+			<h2 class="text-base font-semibold">Tata letak dokumen</h2>
+			<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
+				Kolom kosong mengikuti pengaturan umum atau template.
+			</p>
+		</div>
+		<button
+			type="button"
+			disabled={!isCustom}
+			onclick={() => (settings = { ...defaults })}
+			class="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800"
+		>
+			Reset dokumen
+		</button>
+	</div>
+
+	{#if doc !== 'piagam'}
+		<fieldset class="rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
+			<legend class="px-1.5 text-sm font-semibold">Margin halaman (mm)</legend>
+			<div class="grid grid-cols-2 gap-2.5 min-[1500px]:grid-cols-4">
+				{#each margins as field (field.key)}
+					<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+						{field.label}
+						<input
+							type="number"
+							min="5"
+							max="35"
+							placeholder={baseMargin}
+							class={controlClass}
+							bind:value={settings[field.key]}
+						/>
+					</label>
+				{/each}
+			</div>
+		</fieldset>
+	{/if}
+
+	<fieldset class="rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
+		<legend class="px-1.5 text-sm font-semibold">Huruf dan judul</legend>
+		<div class="grid gap-3 sm:grid-cols-2">
+			<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+				Jenis huruf
+				<select class={controlClass} bind:value={settings.fontFamily}>
+					<option value="">Bawaan template</option>
+					<option value="sans">Sans serif</option>
+					<option value="serif">EB Garamond</option>
+				</select>
+			</label>
+			<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+				Ukuran judul (pt)
+				<input
+					type="number"
+					min="10"
+					max="34"
+					class={controlClass}
+					placeholder="Bawaan"
+					bind:value={settings.titleSize}
+				/>
+			</label>
+			{@render colorField('titleColor', 'Warna judul', '#0f172a')}
+		</div>
+	</fieldset>
+
+	{#if hasTables}
+		<fieldset class="rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
+			<legend class="px-1.5 text-sm font-semibold">Tabel nilai</legend>
+			<div class="grid gap-3 sm:grid-cols-2">
+				{#each colors as color (color.key)}
+					{@render colorField(color.key, color.label, color.fallback)}
+				{/each}
+			</div>
+			<label class="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+				<input
+					type="checkbox"
+					class="toggle toggle-primary toggle-sm"
+					bind:checked={settings.stripeRows}
+				/>
+				Warnai baris selang-seling
+			</label>
+		</fieldset>
+	{/if}
+
+	{#if doc !== 'piagam'}
+		<fieldset class="rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
+			<legend class="px-1.5 text-sm font-semibold">Posisi watermark (%)</legend>
+			<div class="grid grid-cols-2 gap-3">
+				<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+					Kiri ke kanan
+					<input
+						type="number"
+						min="20"
+						max="80"
+						placeholder="50 (tengah)"
+						class={controlClass}
+						bind:value={settings.watermarkX}
+					/>
+				</label>
+				<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+					Atas ke bawah
+					<input
+						type="number"
+						min="20"
+						max="80"
+						placeholder="50 (tengah)"
+						class={controlClass}
+						bind:value={settings.watermarkY}
+					/>
+				</label>
+			</div>
+		</fieldset>
+	{/if}
+</div>

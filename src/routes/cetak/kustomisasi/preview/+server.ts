@@ -1,17 +1,13 @@
-import { error, json } from '@sveltejs/kit';
-import { and, asc, eq } from 'drizzle-orm';
+import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import db from '$lib/server/db';
-import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { tableMurid } from '$lib/server/db/schema';
-import { canAccessKelas } from '$lib/server/kelas-akses';
-import { renderHTMLWithCustom } from '$lib/server/pdf/generate';
-import { renderPaginatedHTML } from '$lib/server/pdf/pagedpdf';
 import {
+	DOKUMEN_CETAK,
 	loadCustomCetak,
 	normalisasiCustomCetak,
-	type CustomCetak
+	type DokumenCetak
 } from '$lib/server/cetak/customization';
+import { generatePDF } from '$lib/server/pdf/generate';
+import { assertCanPreviewMuridPdf } from '$lib/server/route-utils';
 import { getBiodataPreviewPayload } from '../../biodata/preview-data';
 import { getCoverPreviewPayload } from '../../cover/preview-data';
 import { getPiagamPreviewPayload } from '../../piagam/preview-data';
@@ -20,146 +16,64 @@ import { getBukuIndukPreviewPayload } from '../../buku-induk/preview-data';
 import { getTranskripNilaiPreviewPayload } from '../../transkrip-nilai/preview-data';
 import { isAdminUser } from '../../../pengguna/permissions';
 
-type Dokumen = 'cover' | 'biodata' | 'rapor' | 'piagam' | 'buku-induk' | 'transkrip-nilai';
+type PreviewContext = { locals: App.Locals; url: URL };
 
-function pastikanAdmin(loci: App.Locals) {
-	const user = loci.user as { type?: string } | null;
-	if (!user || !isAdminUser(user)) {
-		throw error(403, 'Kustomisasi cetak hanya bisa diubah admin dan kepala sekolah.');
-	}
-}
+const loadDocument = {
+	cover: async (context: PreviewContext) => (await getCoverPreviewPayload(context)).coverData,
+	biodata: async (context: PreviewContext) => (await getBiodataPreviewPayload(context)).biodataData,
+	rapor: async (context: PreviewContext) => (await getRaporPreviewPayload(context)).raporData,
+	piagam: async (context: PreviewContext) => (await getPiagamPreviewPayload(context)).piagamData,
+	'buku-induk': async (context: PreviewContext) =>
+		(await getBukuIndukPreviewPayload(context)).bukuIndukData,
+	'transkrip-nilai': async (context: PreviewContext) =>
+		(await getTranskripNilaiPreviewPayload(context)).transkripData
+};
 
-/**
- * Preview langsung (HTML) dari dokumen cetak dengan pengaturan kustom yang
- * belum disimpan. Dipakai halaman Kustomisasi untuk live preview.
- */
-export const POST = (async ({ request, locals, url }) => {
-	pastikanAdmin(locals);
+export const POST: RequestHandler = async ({ request, locals, url }) => {
+	if (!isAdminUser(locals.user))
+		error(403, 'Kustomisasi cetak hanya tersedia untuk admin dan kepala sekolah.');
 
-	const sekolahId = locals.sekolah?.id;
-	if (!sekolahId) {
-		throw error(404, 'Sekolah tidak ditemukan.');
-	}
-
-	const body = (await request.json().catch(() => ({}))) as {
-		doc?: string;
+	const body = (await request.json().catch(() => null)) as {
+		doc?: DokumenCetak;
 		muridId?: number;
 		template?: '1' | '2';
-		custom?: CustomCetak;
-	};
-
-	const doc = (body.doc ?? 'rapor') as Dokumen;
-	if (!['cover', 'biodata', 'rapor', 'piagam', 'buku-induk', 'transkrip-nilai'].includes(doc)) {
-		throw error(400, 'Dokumen tidak dikenal.');
+		raporPeriode?: 'ras' | 'rts';
+		watermark?: boolean;
+		custom?: Record<string, unknown>;
+	} | null;
+	const doc = body?.doc;
+	if (!doc || !DOKUMEN_CETAK.includes(doc)) error(400, 'Pilih dokumen untuk pratinjau.');
+	const muridId = body?.muridId;
+	if (typeof muridId !== 'number' || !Number.isInteger(muridId) || muridId <= 0) {
+		error(400, 'Pilih murid untuk pratinjau.');
 	}
 
-	const [academicContext, storedCustom] = await Promise.all([
-		resolveSekolahAcademicContext(sekolahId),
-		loadCustomCetak()
-	]);
-	const activeSemesterId = locals.activeSemesterId ?? academicContext.activeSemesterId;
-
-	let muridId: number;
-	if (body.muridId == null) {
-		const sampleMurid = await db.query.tableMurid.findFirst({
-			columns: { id: true },
-			where: activeSemesterId
-				? and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.semesterId, activeSemesterId))
-				: eq(tableMurid.sekolahId, sekolahId),
-			orderBy: asc(tableMurid.nama)
-		});
-		if (!sampleMurid) {
-			throw error(400, 'Pilih satu murid untuk preview.');
-		}
-		muridId = sampleMurid.id;
-	} else {
-		muridId = Number(body.muridId);
-		if (!Number.isInteger(muridId) || muridId <= 0) {
-			throw error(400, 'Pilih satu murid untuk preview.');
-		}
-	}
-
-	const murid = await db.query.tableMurid.findFirst({
-		columns: { id: true, kelasId: true, semesterId: true },
-		where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
-	});
-	if (!murid) {
-		throw error(404, 'Data murid tidak ditemukan.');
-	}
-	if (activeSemesterId && murid.semesterId !== activeSemesterId) {
-		throw error(403, 'Murid tidak berada pada semester aktif.');
-	}
-	if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, murid.kelasId))) {
-		throw error(403, 'Anda tidak berwenang mengakses preview murid ini.');
-	}
-
-	const custom = normalisasiCustomCetak({
-		...(body.custom ?? {}),
-		gambar: storedCustom.gambar
-	});
 	const previewUrl = new URL(url.origin);
 	previewUrl.searchParams.set('murid_id', String(muridId));
-	previewUrl.searchParams.set('bg_logo', '1');
+	previewUrl.searchParams.set('bg_logo', body?.watermark === false ? '0' : '1');
+	previewUrl.searchParams.set('rapor_periode', body?.raporPeriode === 'rts' ? 'rts' : 'ras');
+	await assertCanPreviewMuridPdf(locals, previewUrl);
 
-	let html: string;
-	const previewOpts = { explicitDraft: true };
-	if (doc === 'cover') {
-		const payload = await getCoverPreviewPayload({ locals, url: previewUrl });
-		html = renderHTMLWithCustom(
-			'cover',
-			payload.coverData as never,
-			undefined,
-			custom,
-			previewOpts
-		);
-	} else if (doc === 'biodata') {
-		const payload = await getBiodataPreviewPayload({ locals, url: previewUrl });
-		html = renderHTMLWithCustom(
-			'biodata',
-			payload.biodataData as never,
-			undefined,
-			custom,
-			previewOpts
-		);
-	} else if (doc === 'piagam') {
-		const payload = await getPiagamPreviewPayload({ locals, url: previewUrl });
-		html = renderHTMLWithCustom(
-			'piagam',
-			payload.piagamData as never,
-			body.template ?? '1',
-			custom,
-			previewOpts
-		);
-	} else if (doc === 'buku-induk') {
-		const payload = await getBukuIndukPreviewPayload({ locals, url: previewUrl });
-		html = renderHTMLWithCustom(
-			'buku-induk',
-			payload.bukuIndukData as never,
-			undefined,
-			custom,
-			previewOpts
-		);
-	} else if (doc === 'transkrip-nilai') {
-		const payload = await getTranskripNilaiPreviewPayload({ locals, url: previewUrl });
-		html = renderHTMLWithCustom(
-			'transkrip-nilai',
-			payload.transkripData as never,
-			undefined,
-			custom,
-			previewOpts
-		);
-	} else {
-		const payload = await getRaporPreviewPayload({ locals, url: previewUrl });
-		html = renderHTMLWithCustom(
-			'rapor',
-			payload.raporData as never,
-			undefined,
-			custom,
-			previewOpts
-		);
-	}
+	const [data, saved] = await Promise.all([
+		loadDocument[doc]({ locals, url: previewUrl }),
+		loadCustomCetak()
+	]);
+	const draft = body?.custom
+		? normalisasiCustomCetak({ ...body.custom, gambar: saved.gambar })
+		: saved;
+	const template = body?.template === '2' ? '2' : '1';
+	const bytes = await generatePDF(
+		doc,
+		data as unknown as Record<string, unknown>,
+		template,
+		body?.custom ? draft : undefined
+	);
 
-	// Pakai pipeline yang sama dengan PDF (PagedJS + print media) agar preview
-	// benar-benar sama dengan hasil cetak, bukan perkiraan.
-	return json({ html: await renderPaginatedHTML(html) });
-}) satisfies RequestHandler;
+	return new Response(new Blob([bytes as BlobPart]).stream(), {
+		headers: {
+			'Content-Type': 'application/pdf',
+			'Content-Disposition': 'inline',
+			'Cache-Control': 'private, no-store'
+		}
+	});
+};

@@ -122,10 +122,11 @@ export function renderHTMLWithCustom(
 export async function generatePDF(
 	docType: DocumentType,
 	data: Record<string, unknown>,
-	template?: '1' | '2'
+	template?: '1' | '2',
+	draft?: CustomCetak
 ): Promise<Uint8Array> {
-	const custom = await loadCustomCetak();
-	return renderPDF(renderHTMLWithCustom(docType, data, template, custom));
+	const custom = draft ?? (await loadCustomCetak());
+	return renderPDF(renderHTMLWithCustom(docType, data, template, custom, { explicitDraft: !!draft }));
 }
 
 type BulkItem = {

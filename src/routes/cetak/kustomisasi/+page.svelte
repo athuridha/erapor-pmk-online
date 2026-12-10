@@ -1,80 +1,19 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { invalidate, invalidateAll } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 
-	interface CustomCetak {
-		layout: {
-			margin: string;
-			fontSize: string;
-			lineHeight: string;
-			logoWidth: string;
-			coverLogoWidth: string;
-			watermarkWidth: string;
-			watermarkOpacity: number;
-			cellPadding: string;
-			coverSectionGap: string;
-			piagamPaddingTop: string;
-			piagamPaddingBottom: string;
-			piagamPaddingX: string;
-			piagamLogoSize: string;
-			piagamTitleSize: string;
-			piagamNameSize: string;
-			piagamRankSize: string;
-			piagamTtdGap: string;
-			piagamFooterPaddingX: string;
-			piagamBgOpacity: number;
-			piagamTextColor: string;
-		};
-		teks: {
-			namaSekolah: string;
-			npsn: string;
-			jenjang: string;
-			alamat: string;
-			alamatJalan: string;
-			kodePos: string;
-			desa: string;
-			kecamatan: string;
-			kabupaten: string;
-			provinsi: string;
-			website: string;
-			email: string;
-			kota: string;
-			labelMengetahui: string;
-			tanggal: string;
-			judul: Record<string, string>;
-			subjudul: Record<string, string>;
-			kopBaris: Record<string, string[]>;
-			catatan: Record<string, string>;
-			tampilkanFoto: boolean;
-			tampilkanLogo: boolean;
-			tampilkanLogoPemda: boolean;
-			tampilkanNamaPemda: boolean;
-			tampilkanWatermark: boolean;
-			tampilkanPkl: boolean;
-			piagamLabelSebagai: string;
-			piagamTeksCapaian: string;
-			piagamMotivasi: string;
-			piagamLabelWali: string;
-			piagamTampilkanKop: boolean;
-			piagamTampilkanAlamat: boolean;
-			piagamTampilkanRataRata: boolean;
-			piagamTampilkanBg: boolean;
-		};
-		gambar: {
-			logo: string | null;
-			watermark: string | null;
-		};
-	}
+	import type { CustomCetak, DokumenCetak } from '$lib/server/cetak/customization';
+	import GayaDokumen from './gaya-dokumen.svelte';
+	import PratinjauPdf from './pratinjau-pdf.svelte';
 
 	let { data } = $props();
 
-	type Tab = 'teks' | 'gambar' | 'jarak';
-	type Dokumen = 'cover' | 'biodata' | 'rapor' | 'piagam' | 'buku-induk' | 'transkrip-nilai';
+	type Tab = 'teks' | 'gambar' | 'gaya' | 'jarak';
 
-	const DOKUMEN: Array<{ value: Dokumen; label: string }> = [
+	const DOKUMEN: Array<{ value: DokumenCetak; label: string }> = [
 		{ value: 'cover', label: 'Cover' },
 		{ value: 'biodata', label: 'Biodata' },
 		{ value: 'rapor', label: 'Rapor' },
@@ -83,8 +22,18 @@
 		{ value: 'transkrip-nilai', label: 'Transkrip Nilai' }
 	];
 
-	let tab = $state<Tab>('teks');
-	let dokumen = $state<Dokumen>('cover');
+	const tabs: Array<{ key: Tab; label: string }> = [
+		{ key: 'gaya', label: 'Per dokumen' },
+		{ key: 'teks', label: 'Teks' },
+		{ key: 'gambar', label: 'Gambar' },
+		{ key: 'jarak', label: 'Umum' }
+	];
+	let tab = $state<Tab>('gaya');
+	let dokumen = $state<DokumenCetak>('cover');
+	let mobilePanel = $state<'settings' | 'preview'>('settings');
+	let savingDraft = $state(false);
+	const documentLabel = $derived(DOKUMEN.find((item) => item.value === dokumen)?.label ?? '');
+	const fieldClass = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 sm:text-sm dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100';
 	const sekolahSekarang = $derived(
 		data.sekolahSekarang ?? {
 			namaSekolah: '',
@@ -124,7 +73,7 @@
 				website: teksBase.website || sek.website,
 				email: teksBase.email || sek.email,
 				kota: teksBase.kota || sek.kota,
-				tanggal: teksBase.tanggal || sek.tanggal,
+				tanggal: teksBase.tanggal,
 				kopBaris: barisKop()
 			}
 		};
@@ -148,10 +97,10 @@
 	}
 
 	// Baris kop bawaan tiap dokumen (kementerian, republik, dinas, dst).
-	function barisKop(): Record<string, string[]> {
+	function barisKop(): CustomCetak['teks']['kopBaris'] {
 		const custom = data.custom.teks.kopBaris ?? {};
 		const bawaan = data.kopSekarang ?? {};
-		const hasil: Record<string, string[]> = {};
+		const hasil = {} as CustomCetak['teks']['kopBaris'];
 		for (const item of DOKUMEN) {
 			const tersimpan = Array.isArray(custom[item.value]) ? custom[item.value] : [];
 			hasil[item.value] = tersimpan.length ? [...tersimpan] : [...(bawaan[item.value] ?? [])];
@@ -197,11 +146,12 @@
 		const clamped = Math.min(260, Math.max(40, Math.round(value)));
 		form.layout.coverLogoWidth = `${clamped}px`;
 	}
-	let previewHtml = $state('');
+	let previewPdf = $state.raw<Blob | null>(null);
 	let previewLoading = $state(false);
 	let previewError = $state('');
-	let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	let previewAbort: AbortController | null = null;
+	let previewVersion = 0;
+	let queuedPreview: { body: string; version: number } | null = null;
 	let piagamBgNonce = $state(0);
 	let piagamBgUploading = $state<'1' | '2' | null>(null);
 	let piagamBgDeleting = $state<'1' | '2' | null>(null);
@@ -225,13 +175,23 @@
 
 	const formTanpaGambar = $derived({
 		layout: form.layout,
-		teks: form.teks
+		teks: form.teks,
+		perDokumen: form.perDokumen
 	});
 
 	const daftarMurid = $derived(data.daftarMurid ?? []);
 	// svelte-ignore state_referenced_locally
 	let muridId = $state<number>(data.daftarMurid?.[0]?.id ?? 0);
 	let templatePiagam = $state<'1' | '2'>('1');
+	let raporPeriode = $state<'ras' | 'rts'>('ras');
+	let previewWatermark = $state(true);
+	let previewRetry = $state(0);
+	const previewBody = $derived(
+		muridId
+			? JSON.stringify({ doc: dokumen, muridId, template: templatePiagam, raporPeriode,
+					watermark: previewWatermark, custom: formTanpaGambar })
+			: ''
+	);
 
 	// Sinkronkan gambar dari server setiap kali unggahan/hapus selesai.
 	$effect(() => {
@@ -243,57 +203,66 @@
 		}
 	});
 
-	function jadwalRefresh() {
-		if (refreshTimer) clearTimeout(refreshTimer);
-		refreshTimer = setTimeout(() => void refreshPreview(), 350);
-	}
-
-	async function refreshPreview() {
-		if (!muridId) return;
-		previewAbort?.abort();
+	async function processPreview() {
+		if (previewAbort || !queuedPreview) return;
+		const { body, version } = queuedPreview;
+		queuedPreview = null;
 		const controller = new AbortController();
 		previewAbort = controller;
-		previewLoading = true;
-		previewError = '';
 		try {
 			const res = await fetch('/cetak/kustomisasi/preview', {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					doc: dokumen,
-					muridId,
-					template: templatePiagam,
-					custom: formTanpaGambar
-				}),
+				headers: { 'Content-Type': 'application/json', Accept: 'application/pdf, application/json' },
+				body,
 				signal: controller.signal
 			});
-			if (controller.signal.aborted) return;
-			if (!res.ok) {
-				previewError = 'Preview gagal dimuat.';
-				return;
+			if (!res.ok || !res.headers.get('content-type')?.startsWith('application/pdf')) {
+				const detail = await res.json().catch(() => null);
+				throw new Error(
+					typeof detail?.message === 'string'
+						? detail.message
+						: 'Pratinjau gagal dibuat. Coba muat ulang PDF.'
+				);
 			}
-			const payload = await res.json();
-			if (controller.signal.aborted) return;
-			previewHtml = payload.html ?? '';
+			const pdf = await res.blob();
+			if (version === previewVersion) previewPdf = pdf;
 		} catch (error) {
-			if (controller.signal.aborted) return;
-			console.error('Preview kustomisasi gagal', error);
-			previewError = 'Preview gagal dimuat.';
+			if (version === previewVersion && !controller.signal.aborted) {
+				previewPdf = null;
+				previewError = error instanceof Error ? error.message : 'Pratinjau gagal dibuat.';
+			}
 		} finally {
-			if (previewAbort === controller) previewLoading = false;
+			previewAbort = null;
+			if (version === previewVersion) previewLoading = false;
+			if (queuedPreview) void processPreview();
 		}
 	}
 
 	$effect(() => {
-		// dependensi: dokumen, muridId, template, gambar, background piagam, serta isi form
-		void JSON.stringify(formTanpaGambar);
+		const body = previewBody;
 		void form.gambar.logo;
 		void form.gambar.watermark;
 		void piagamBgNonce;
-		void dokumen;
-		void muridId;
-		void templatePiagam;
-		jadwalRefresh();
+		void previewRetry;
+		const version = ++previewVersion;
+		queuedPreview = null;
+		previewLoading = Boolean(body);
+		previewError = '';
+		if (!body) {
+			previewPdf = null;
+			return;
+		}
+
+		const timer = setTimeout(() => {
+			queuedPreview = { body, version };
+			void processPreview();
+		}, 650);
+		return () => clearTimeout(timer);
+	});
+
+	onDestroy(() => {
+		queuedPreview = null;
+		previewAbort?.abort();
 	});
 
 	async function handleSimpan({ data: hasil }: { data?: Record<string, unknown> }) {
@@ -328,7 +297,6 @@
 			piagamBgFiles[tpl] = null;
 			piagamBgNonce += 1;
 			await invalidateAll();
-			void refreshPreview();
 			toast({ message: `Background piagam Template ${tpl} diperbarui.`, type: 'success' });
 		} catch (error) {
 			toast({
@@ -349,7 +317,6 @@
 			}
 			piagamBgNonce += 1;
 			await invalidateAll();
-			void refreshPreview();
 			toast({
 				message: `Background piagam Template ${tpl} dikembalikan ke bawaan.`,
 				type: 'success'
@@ -390,38 +357,63 @@
 	}
 </script>
 
-<div class="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-	<div
-		class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
-	>
-		<div class="mb-4 border-b border-slate-200 pb-3 dark:border-zinc-800">
-			<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-				Kustomisasi Cetak
-			</h1>
-			<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
-				Ubah teks, gambar, dan jarak/layout dokumen cetak. Perubahan langsung terlihat di preview
-				sebelah kanan.
-			</p>
-		</div>
-
-		<div
-			role="tablist"
-			class="mb-4 inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-zinc-800 dark:bg-zinc-800/60"
-		>
-			{#each [{ key: 'teks', label: 'Teks' }, { key: 'gambar', label: 'Gambar' }, { key: 'jarak', label: 'Jarak & Layout' }] as item (item.key)}
-				<button
-					type="button"
-					role="tab"
-					class="inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-colors {tab ===
-					item.key
-						? 'bg-blue-600 text-white shadow-sm'
-						: 'text-slate-700 hover:bg-white dark:text-zinc-300 dark:hover:bg-zinc-800'}"
-					onclick={() => (tab = item.key as typeof tab)}
-				>
-					{item.label}
+<div class="mx-auto max-w-[1650px] space-y-4">
+	<header class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-zinc-800 dark:bg-zinc-900">
+		<div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+			<div class="min-w-0 sm:self-center">
+				<h1 class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-zinc-100">Kustomisasi Cetak</h1>
+				<p class="mt-1 max-w-xl text-sm text-slate-600 dark:text-zinc-400">
+					Atur tampilan dokumen dan periksa PDF sebelum menyimpan.
+				</p>
+			</div>
+			<div class="grid items-end gap-2 min-[375px]:grid-cols-[minmax(0,1fr)_auto] sm:shrink-0 sm:grid-cols-[minmax(10rem,1fr)_auto]">
+				<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+					Dokumen
+					<select class={fieldClass} bind:value={dokumen}>
+						{#each DOKUMEN as item (item.value)}
+							<option value={item.value}>{item.label}</option>
+						{/each}
+					</select>
+				</label>
+				<button type="submit" form="print-customization" disabled={savingDraft}
+					class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+					{#if savingDraft}
+						<span class="loading loading-spinner loading-xs"></span>
+					{:else}
+						<Icon name="save" class="h-4 w-4" />
+					{/if}
+					{savingDraft ? 'Menyimpan…' : 'Simpan pengaturan'}
 				</button>
-			{/each}
+			</div>
 		</div>
+	</header>
+
+	<div class="sticky top-14 z-20 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-1 xl:hidden dark:border-zinc-800 dark:bg-zinc-900" role="group" aria-label="Tampilan kustomisasi">
+		{#each [{ key: 'settings', label: 'Pengaturan' }, { key: 'preview', label: 'Pratinjau PDF' }] as panel (panel.key)}
+			<button type="button" aria-pressed={mobilePanel === panel.key}
+				class="min-h-11 rounded-lg px-2 text-sm font-semibold {mobilePanel === panel.key
+					? 'bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200'
+					: 'text-slate-600 hover:bg-slate-50 dark:text-zinc-400 dark:hover:bg-zinc-800'}"
+				onclick={() => (mobilePanel = panel.key as typeof mobilePanel)}>
+				{panel.label}
+			</button>
+		{/each}
+	</div>
+
+	<div class="grid items-start gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+		<div class="print-editor min-w-0 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 xl:block dark:border-zinc-800 dark:bg-zinc-900" class:hidden={mobilePanel !== 'settings'}>
+			<div role="group" aria-label="Bagian pengaturan cetak"
+				class="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 sm:grid-cols-4 dark:border-zinc-700 dark:bg-zinc-800/60">
+				{#each tabs as item (item.key)}
+					<button type="button" aria-pressed={tab === item.key}
+						class="min-h-11 rounded-lg px-2 text-sm font-semibold transition-colors {tab === item.key
+							? 'bg-white text-blue-800 shadow-2xs dark:bg-zinc-950 dark:text-blue-200'
+							: 'text-slate-700 hover:bg-white dark:text-zinc-300 dark:hover:bg-zinc-900'}"
+						onclick={() => (tab = item.key)}>
+						{item.label}
+					</button>
+				{/each}
+			</div>
 
 		{#if tab === 'gambar'}
 			<div class="mb-4 space-y-4">
@@ -592,11 +584,16 @@
 			</div>
 		{/if}
 
-		<FormEnhance action="?/simpan" showToast={false} onsuccess={handleSimpan}>
-			{#snippet children({ submitting })}
+		<FormEnhance id="print-customization" action="?/simpan" showToast={false} onsuccess={handleSimpan}
+			submitStateChange={(submitting) => (savingDraft = submitting)}
+			onfailure={() => toast({ message: 'Pengaturan gagal disimpan. Coba simpan lagi.', type: 'error' })}>
 				<input type="hidden" name="custom" value={JSON.stringify(formTanpaGambar)} />
 
-				{#if tab === 'teks'}
+				{#if tab === 'gaya'}
+					<GayaDokumen bind:settings={form.perDokumen[dokumen]} defaults={data.defaults.perDokumen[dokumen]}
+						doc={dokumen} baseMargin={form.layout.margin} />
+				{:else if tab === 'teks'}
+					{#if dokumen === 'rapor'}
 					<div
 						class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-800/50"
 					>
@@ -624,11 +621,19 @@
 						</button>
 					</div>
 
+					{/if}
+
+					<details class="group mb-4 rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
+						<summary class="flex min-h-9 cursor-pointer items-center justify-between gap-2 font-semibold">
+							Identitas sekolah
+							<span aria-hidden="true" class="group-open:rotate-180"><Icon name="down" class="h-4 w-4" /></span>
+						</summary>
+
 					<div class="mb-2 flex items-center justify-between gap-2">
 						<span
-							class="text-xs font-bold tracking-wide text-slate-700 uppercase dark:text-zinc-300"
+							class="text-xs text-slate-600 dark:text-zinc-400"
 						>
-							Biodata Sekolah &amp; Cover Rapor (Sinkron Data Sekolah)
+							Perubahan identitas berlaku juga di data sekolah.
 						</span>
 						<a
 							href="/sekolah/form?sekolahId=1"
@@ -941,6 +946,7 @@
 								<input
 									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
 									value={form.teks.tanggal}
+									placeholder={sekolahSekarang.tanggal || "Tanggal dokumen"}
 									oninput={(event) => (form.teks.tanggal = event.currentTarget.value)}
 								/>
 								<button
@@ -955,26 +961,8 @@
 						</label>
 					</div>
 
-					<div class="my-4 border-t border-slate-200 dark:border-zinc-800"></div>
-
-					<div class="mb-3 flex flex-wrap items-center gap-2">
-						<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Teks dokumen</span
-						>
-						<div class="flex flex-wrap gap-1">
-							{#each DOKUMEN as item (item.value)}
-								<button
-									type="button"
-									class="inline-flex h-8 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {dokumen ===
-									item.value
-										? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-										: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
-									onclick={() => (dokumen = item.value)}
-								>
-									{item.label}
-								</button>
-							{/each}
-						</div>
-					</div>
+					</details>
+					<h2 class="mb-3 text-base font-semibold">Teks {documentLabel}</h2>
 
 					<div class="grid gap-3 sm:grid-cols-2">
 						<label class="flex flex-col gap-1">
@@ -1623,109 +1611,76 @@
 					</div>
 				{/if}
 
-				<div class="mt-5 flex justify-end border-t border-slate-200 pt-4 dark:border-zinc-800">
-					<button
-						type="submit"
-						class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-						disabled={submitting}
-					>
-						{#if submitting}
-							<span class="loading loading-spinner loading-sm"></span>
-						{:else}
-							<Icon name="save" class="h-4 w-4" />
-						{/if}
-						Simpan Kustomisasi
-					</button>
-				</div>
-			{/snippet}
 		</FormEnhance>
-	</div>
+		</div>
 
-	<div
-		class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
-	>
-		<div
-			class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-zinc-800"
-		>
-			<div>
-				<h2 class="text-base font-bold text-slate-900 dark:text-zinc-100">Live Preview</h2>
-				<p class="text-xs text-slate-600 dark:text-zinc-400">
-					Perubahan langsung terlihat di bawah.
-				</p>
-			</div>
-			<div class="flex flex-wrap items-center gap-2">
-				<div class="flex flex-wrap gap-1">
-					{#each DOKUMEN as item (item.value)}
-						<button
-							type="button"
-							class="inline-flex h-8 items-center rounded-lg border px-2.5 text-xs font-semibold transition-colors {dokumen ===
-							item.value
-								? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-								: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
-							onclick={() => (dokumen = item.value)}
-						>
-							{item.label}
-						</button>
-					{/each}
-				</div>
-				{#if dokumen === 'piagam'}
-					<div class="flex gap-1">
-						{#each [{ v: '1', l: 'Template 1' }, { v: '2', l: 'Template 2' }] as tpl (tpl.v)}
-							<button
-								type="button"
-								class="inline-flex h-8 items-center rounded-lg border px-2 text-xs font-semibold transition-colors {templatePiagam ===
-								tpl.v
-									? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-									: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'}"
-								onclick={() => (templatePiagam = tpl.v as '1' | '2')}
-							>
-								{tpl.l}
-							</button>
-						{/each}
-					</div>
-				{/if}
-				<div class="relative flex items-center">
-					<select
-						class="h-8 max-w-56 appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-7 pl-2.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-						bind:value={muridId}
-					>
+		<aside aria-label="Pratinjau cetak" class="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-5 xl:sticky xl:top-17 xl:block dark:border-zinc-800 dark:bg-zinc-900" class:hidden={mobilePanel !== 'preview'}>
+			<h2 class="text-base font-semibold text-slate-900 dark:text-zinc-100">Pratinjau PDF</h2>
+			<div class="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+				<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
+					Murid
+					<select class={fieldClass} bind:value={muridId} disabled={!daftarMurid.length}>
+						{#if !daftarMurid.length}
+							<option value={0}>Belum ada murid</option>
+						{/if}
 						{#each daftarMurid as murid (murid.id)}
 							<option value={murid.id}>{murid.nama}</option>
 						{/each}
 					</select>
-					<span
-						aria-hidden="true"
-						class="pointer-events-none absolute right-2 flex items-center text-slate-500 dark:text-zinc-400"
-					>
-						<Icon name="down" class="h-3 w-3" />
-					</span>
-				</div>
+				</label>
+				{#if dokumen === 'piagam'}
+					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
+						Template Piagam
+						<select class={fieldClass} bind:value={templatePiagam}>
+							<option value="1">Template 1</option>
+							<option value="2">Template 2</option>
+						</select>
+					</label>
+				{:else if dokumen === 'rapor'}
+					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
+						Periode
+						<select class={fieldClass} bind:value={raporPeriode}>
+							<option value="ras">Akhir semester</option>
+							<option value="rts">Tengah semester</option>
+						</select>
+					</label>
+				{/if}
 			</div>
-		</div>
+			{#if dokumen !== 'cover' && dokumen !== 'piagam'}
+				<label class="mt-2 flex min-h-10 items-center gap-2 text-sm">
+					<input type="checkbox" class="checkbox checkbox-primary checkbox-sm" bind:checked={previewWatermark} />
+					Sertakan watermark di pratinjau
+				</label>
+			{/if}
 
-		{#if previewError}
-			<div
-				class="mb-3 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
-			>
-				<Icon name="warning" class="h-4 w-4 shrink-0" />
-				<span>{previewError}</span>
-			</div>
-		{/if}
-
-		<div
-			class="relative h-[70vh] overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950"
-		>
-			{#if previewLoading}
-				<div class="absolute inset-0 flex items-center justify-center">
-					<span class="loading loading-spinner loading-lg text-blue-600 dark:text-blue-400"></span>
+			{#if previewError}
+				<div class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200" role="alert">
+					<span>{previewError}</span>
+					<button type="button" class="min-h-11 px-1 font-semibold underline" onclick={() => (previewRetry += 1)}>
+						Coba lagi
+					</button>
 				</div>
 			{/if}
-			<iframe
-				title="Preview dokumen cetak"
-				class="h-full w-full bg-white"
-				sandbox=""
-				srcdoc={previewHtml}
-			></iframe>
-		</div>
+
+			<div class="mt-3">
+				{#if daftarMurid.length}
+					<PratinjauPdf file={previewPdf} busy={previewLoading} filename={`Pratinjau-${dokumen}.pdf`}
+						documentKey={`${dokumen}:${muridId}:${dokumen === 'piagam' ? templatePiagam : raporPeriode}`} />
+				{:else}
+					<p class="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-600 dark:border-zinc-700 dark:text-zinc-400">Tambahkan murid pada semester aktif untuk melihat PDF.</p>
+				{/if}
+			</div>
+		</aside>
 	</div>
 </div>
+
+<style>
+	@media (max-width: 639px) {
+		.print-editor :global(input:not([type='hidden'], [type='checkbox'], [type='range'], [type='color'])),
+		.print-editor :global(textarea),
+		.print-editor :global(select) {
+			font-size: 1rem;
+			min-height: 2.75rem;
+		}
+	}
+</style>

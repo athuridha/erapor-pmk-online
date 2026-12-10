@@ -7,6 +7,7 @@
 
 import { eq, sql } from 'drizzle-orm';
 import { deleteBlobFile } from '$lib/server/blob-storage';
+import { piagamFontDataUris } from '$lib/server/bundled-assets';
 import db from '$lib/server/db';
 import { tableAppMeta } from '$lib/server/db/schema';
 
@@ -148,7 +149,23 @@ export interface CustomTeks {
 	piagamTampilkanBg: boolean;
 }
 
+export interface CustomDocumentStyle {
+	marginTop: number | null;
+	marginRight: number | null;
+	marginBottom: number | null;
+	marginLeft: number | null;
+	fontFamily: '' | 'sans' | 'serif';
+	titleSize: number | null;
+	titleColor: string;
+	tableHeaderColor: string;
+	tableHeaderText: string;
+	stripeRows: boolean;
+	watermarkX: number | null;
+	watermarkY: number | null;
+}
+
 export interface CustomCetak {
+	perDokumen: Record<DokumenCetak, CustomDocumentStyle>;
 	layout: CustomLayout;
 	teks: CustomTeks;
 	gambar: CustomGambar;
@@ -174,7 +191,54 @@ export const DEFAULT_SUBJUDUL: Record<DokumenCetak, string> = {
 	'transkrip-nilai': ''
 };
 
+const DEFAULT_DOCUMENT_STYLE: CustomDocumentStyle = {
+	marginTop: null,
+	marginRight: null,
+	marginBottom: null,
+	marginLeft: null,
+	fontFamily: '',
+	titleSize: null,
+	titleColor: '',
+	tableHeaderColor: '',
+	tableHeaderText: '',
+	stripeRows: false,
+	watermarkX: null,
+	watermarkY: null
+};
+
+function documentStyles(input?: Partial<CustomCetak['perDokumen']>): CustomCetak['perDokumen'] {
+	return Object.fromEntries(
+		DOKUMEN_CETAK.map((doc) => {
+			const value = input?.[doc];
+			if (!value) return [doc, { ...DEFAULT_DOCUMENT_STYLE }];
+			return [
+				doc,
+				{
+					marginTop: optionalNumber(value.marginTop, 5, 35),
+					marginRight: optionalNumber(value.marginRight, 5, 35),
+					marginBottom: optionalNumber(value.marginBottom, 5, 35),
+					marginLeft: optionalNumber(value.marginLeft, 5, 35),
+					fontFamily: value.fontFamily === 'sans' || value.fontFamily === 'serif' ? value.fontFamily : '',
+					titleSize: optionalNumber(value.titleSize, 10, 34),
+					titleColor: safeHexColor(value.titleColor, ''),
+					tableHeaderColor: safeHexColor(value.tableHeaderColor, ''),
+					tableHeaderText: safeHexColor(value.tableHeaderText, ''),
+					stripeRows: value.stripeRows === true,
+					watermarkX: optionalNumber(value.watermarkX, 20, 80),
+					watermarkY: optionalNumber(value.watermarkY, 20, 80)
+				} satisfies CustomDocumentStyle
+			];
+		})
+	) as CustomCetak['perDokumen'];
+}
+
+function optionalNumber(value: unknown, min: number, max: number): number | null {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+	return Math.min(max, Math.max(min, Math.round(value)));
+}
+
 export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
+	perDokumen: documentStyles(),
 	layout: {
 		margin: '20mm',
 		fontSize: '11pt',
@@ -356,6 +420,7 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 	}
 
 	return {
+		perDokumen: documentStyles(raw.perDokumen),
 		layout: {
 			margin: cssLen(layout.margin, DEFAULT_CUSTOM_CETAK.layout.margin),
 			fontSize: cssLen(layout.fontSize, DEFAULT_CUSTOM_CETAK.layout.fontSize),
@@ -480,8 +545,8 @@ export async function loadCustomCetak(): Promise<CustomCetak> {
 
 /** Simpan pengaturan kustomisasi cetak ke `app_meta`. */
 export async function simpanCustomCetak(custom: CustomCetak): Promise<void> {
-	const { layout, teks } = normalisasiCustomCetak(custom);
-	const value = JSON.stringify({ layout, teks });
+	const { layout, teks, perDokumen } = normalisasiCustomCetak(custom);
+	const value = JSON.stringify({ layout, teks, perDokumen });
 	const timestamp = new Date().toISOString();
 	await db
 		.insert(tableAppMeta)
@@ -528,6 +593,58 @@ export async function simpanGambarCetak(jenis: keyof CustomGambar, source: strin
 	if (existing?.url && existing.url !== source && isCustomCetakBlobUrl(existing.url)) {
 		await deleteBlobFile(existing.url);
 	}
+}
+
+function documentStyleCss(style: CustomDocumentStyle, doc: DokumenCetak): string {
+	const rules: string[] = [];
+	if (doc !== 'piagam') {
+		const margins = [
+			['top', style.marginTop],
+			['right', style.marginRight],
+			['bottom', style.marginBottom],
+			['left', style.marginLeft]
+		] as const;
+		const declarations = margins
+			.filter(([, value]) => value != null)
+			.map(([side, value]) => `margin-${side}: ${value}mm;`)
+			.join(' ');
+		if (declarations) rules.push(`@page { ${declarations} }`);
+	}
+	if (style.fontFamily) {
+		const serif = style.fontFamily === 'serif';
+		const font = serif ? '"EB Garamond", serif' : 'Arial, "Open Sans", sans-serif';
+		if (serif && doc !== 'piagam') {
+			rules.push(`@font-face {
+	font-family: "EB Garamond";
+	src: url("${piagamFontDataUris['EBGaramond.woff2']}") format("woff2");
+	font-weight: 400 700;
+}`);
+		}
+		rules.push(`body, .piagam-page * { font-family: ${font} !important; }`);
+	}
+	if (style.titleSize != null || style.titleColor) {
+		rules.push(`
+.cover-title, .biodata-title, .header-title, .doc-title, .title-main, .t2-title {
+	${style.titleSize == null ? '' : `font-size: ${style.titleSize}pt !important;`}
+	${style.titleColor ? `color: ${style.titleColor} !important;` : ''}
+}`);
+	}
+	if (style.tableHeaderColor || style.tableHeaderText) {
+		rules.push(`table thead th, table thead td {
+	${style.tableHeaderColor ? `background-color: ${style.tableHeaderColor} !important;` : ''}
+	${style.tableHeaderText ? `color: ${style.tableHeaderText} !important;` : ''}
+}`);
+	}
+	if (style.stripeRows) {
+		rules.push('table:has(thead) tbody tr:nth-child(even):not(.group-header) td { background-color: #f1f5f9; }');
+	}
+	if (style.watermarkX != null || style.watermarkY != null) {
+		rules.push(`img.watermark, img.watermark-cover {
+	${style.watermarkX == null ? '' : `left: ${style.watermarkX}% !important;`}
+	${style.watermarkY == null ? '' : `top: ${style.watermarkY}% !important;`}
+}`);
+	}
+	return rules.join('\n');
 }
 
 /** CSS tambahan untuk mengatur jarak/layout seluruh dokumen cetak. */
@@ -627,6 +744,9 @@ img.kop-logo {
 }
 ${coverGap ? `.cover-page { gap: ${coverGap}; }` : ''}
 ${padding ? `table td, table th { padding: ${padding} !important; }` : ''}
+${docType && Object.hasOwn(custom.perDokumen, docType)
+	? documentStyleCss(custom.perDokumen[docType as DokumenCetak], docType as DokumenCetak)
+	: ''}
 `;
 }
 
