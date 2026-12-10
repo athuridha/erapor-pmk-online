@@ -1,3 +1,4 @@
+import { catatAudit } from '$lib/admin/audit.server';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
@@ -974,6 +975,7 @@ export const actions = {
 
 		const nowIso = new Date().toISOString();
 		const touchedKelasIds = new Set<number>();
+		let tersimpan = 0;
 
 		for (const row of rows) {
 			const muridId = Number(row.muridId);
@@ -1098,6 +1100,19 @@ export const actions = {
 						updatedAt: nowIso
 					}
 				});
+			tersimpan += 1;
+		}
+
+		if (tersimpan > 0) {
+			await catatAudit({
+				sekolahId: auth.sekolahId,
+				userId: locals.user?.id,
+				aktor: locals.user?.username,
+				aksi: 'update_nilai',
+				entitas: 'asesmen_sumatif',
+				ringkasan: 'Simpan nilai dari tabel Asesmen Sumatif',
+				detail: { tersimpan }
+			});
 		}
 
 		for (const kId of touchedKelasIds) {
@@ -1109,7 +1124,7 @@ export const actions = {
 
 		return {
 			success: true,
-			message: `Berhasil menyimpan nilai untuk ${rows.length} murid.`
+			message: `Berhasil menyimpan ${tersimpan} nilai.`
 		};
 	},
 
@@ -1826,6 +1841,16 @@ export const actions = {
 					}
 				});
 		}
+
+		await catatAudit({
+			sekolahId: auth.sekolahId,
+			userId: locals.user?.id,
+			aktor: locals.user?.username,
+			aksi: 'update_nilai',
+			entitas: 'asesmen_sumatif',
+			ringkasan: `Isi sekaligus ${BULK_KOMPONEN_LABEL[komponen]}`,
+			detail: { tersimpan: values.length, nilai }
+		});
 
 		const touchedKelasIds = new Set<number>();
 		for (const mId of uniqueMapelIds) {

@@ -1,4 +1,5 @@
 import type { RequestHandler } from '@sveltejs/kit';
+import { catatAudit } from '$lib/admin/audit.server';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { markRekapKelasStale } from '$lib/server/rekap-nilai';
@@ -535,6 +536,16 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	});
 
 	if (results.imported > 0) {
+		await catatAudit({
+			sekolahId,
+			userId: currentUser.id,
+			aktor: currentUser.username,
+			aksi: 'import_nilai',
+			entitas: 'asesmen_sumatif',
+			entitasId: kelasId,
+			ringkasan: 'Impor Excel dari Asesmen Sumatif',
+			detail: { tersimpan: results.imported, dilewati: results.skipped }
+		});
 		await markRekapKelasStale(kelasId, kelasRow.semesterId);
 	}
 

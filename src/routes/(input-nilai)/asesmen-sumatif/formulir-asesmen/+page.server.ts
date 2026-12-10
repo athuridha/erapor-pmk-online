@@ -784,9 +784,10 @@ export const actions = {
 
 		await markRekapKelasStale(murid.kelasId, kelasRow.semesterId);
 
-		if (nilaiSebelum && nilaiSebelum.nilaiAkhir !== nilaiAkhir) {
+		const nilaiLama = nilaiSebelum?.nilaiAkhir ?? null;
+		if (nilaiLama !== nilaiAkhir) {
 			await catatAudit({
-				sekolahId: locals.sekolah?.id ?? 0,
+				sekolahId,
 				userId: locals.user?.id ?? null,
 				aktor: locals.user?.username ?? null,
 				aksi: 'update_nilai',
@@ -795,7 +796,7 @@ export const actions = {
 				ringkasan: `Nilai akhir ${mapel.nama} - ${murid.nama}`,
 				detail: {
 					muridId: murid.id,
-					nilaiLama: nilaiSebelum.nilaiAkhir,
+					nilaiLama,
 					nilaiBaru: nilaiAkhir
 				}
 			});

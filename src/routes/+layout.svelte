@@ -13,6 +13,7 @@
 	import TambahKegiatanModal from '$lib/components/jadwal-bell/tambah-kegiatan-modal.svelte';
 	import Toast, { toast } from '$lib/components/toast.svelte';
 	import { jadwalIsEditing } from '$lib/stores/jadwal-edit';
+	import { tick } from 'svelte';
 	import { get } from 'svelte/store';
 
 	import NavIndicator from '$lib/components/nav-indicator.svelte';
@@ -27,6 +28,8 @@
 	let loggingOut = $state(false);
 	let isStoppingImpersonation = $state(false);
 	let mobileMenuOpen = $state(false);
+	let mobileMenuCloseButton = $state<HTMLButtonElement>();
+	let mobileMenuTrigger: HTMLButtonElement;
 	let sidebarCollapsed = $state(false);
 	let sidebarPreferenceLoaded = false;
 
@@ -75,15 +78,37 @@
 		};
 	});
 
+	function openMobileMenu(trigger: HTMLButtonElement) {
+		mobileMenuTrigger = trigger;
+		mobileMenuOpen = true;
+	}
+
+	async function closeMobileMenu() {
+		mobileMenuOpen = false;
+		await tick();
+		mobileMenuTrigger.focus({ preventScroll: true });
+	}
+
 	$effect(() => {
 		if (!mobileMenuOpen) return;
-		const onKeydown = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') {
-				mobileMenuOpen = false;
-			}
+		const desktop = window.matchMedia('(min-width: 1024px)');
+		const previousOverflow = document.body.style.overflow;
+		document.body.style.overflow = 'hidden';
+		mobileMenuCloseButton?.focus({ preventScroll: true });
+
+		const onKeydown = (event: KeyboardEvent) => {
+			if (event.key === 'Escape') void closeMobileMenu();
+		};
+		const onResize = (event: MediaQueryListEvent) => {
+			if (event.matches) mobileMenuOpen = false;
 		};
 		window.addEventListener('keydown', onKeydown);
-		return () => window.removeEventListener('keydown', onKeydown);
+		desktop.addEventListener('change', onResize);
+		return () => {
+			document.body.style.overflow = previousOverflow;
+			window.removeEventListener('keydown', onKeydown);
+			desktop.removeEventListener('change', onResize);
+		};
 	});
 
 	onNavigate(() => {
@@ -393,16 +418,19 @@
 		{#if mobileMenuOpen}
 			<button
 				type="button"
-				aria-label="Tutup menu navigasi"
-				onclick={() => (mobileMenuOpen = false)}
+				aria-hidden="true"
+				tabindex={-1}
+				onclick={closeMobileMenu}
 				class="app-sidebar-backdrop fixed inset-0 z-40 bg-slate-950/45"
 			></button>
 		{/if}
 
-		<aside
+		<div
 			id="app-sidebar"
+			role={mobileMenuOpen ? 'dialog' : 'complementary'}
+			aria-modal={mobileMenuOpen ? true : undefined}
 			aria-label="Navigasi samping"
-			class="app-sidebar-panel fixed inset-y-0 left-0 z-50 flex h-dvh w-64 shrink-0 flex-col overflow-hidden border-r border-slate-200/80 bg-white px-3.5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] transition-transform duration-200 ease-out lg:visible lg:sticky lg:top-0 lg:z-20 lg:translate-x-0 lg:shadow-none lg:transition-[width,padding] lg:duration-300 dark:border-zinc-800 dark:bg-zinc-900 {mobileMenuOpen
+			class="app-sidebar-panel fixed inset-y-0 left-0 z-50 flex h-dvh w-64 shrink-0 max-[1023px]:w-[min(20rem,calc(100vw-2.5rem))] flex-col overflow-hidden border-r border-slate-200/80 bg-white px-3.5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] overscroll-contain transition-transform duration-200 ease-out lg:visible lg:sticky lg:top-0 lg:z-20 lg:translate-x-0 lg:shadow-none lg:transition-[width,padding] lg:duration-300 dark:border-zinc-800 dark:bg-zinc-900 {mobileMenuOpen
 				? 'visible translate-x-0 shadow-xl'
 				: 'invisible -translate-x-full'} {sidebarCollapsed
 				? 'lg:w-18 lg:overflow-visible lg:px-2'
@@ -444,9 +472,10 @@
 
 				<button
 					type="button"
-					onclick={() => (mobileMenuOpen = false)}
+					bind:this={mobileMenuCloseButton}
+					onclick={closeMobileMenu}
 					aria-label="Tutup menu navigasi"
-					class="app-mobile-menu-trigger absolute -top-1 -right-1 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+					class="app-mobile-menu-trigger absolute -top-1 -right-1 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 				>
 					<span aria-hidden="true"><Icon name="close" class="h-4 w-4" /></span>
 				</button>
@@ -462,7 +491,7 @@
 					title={sidebarCollapsed ? undefined : 'Pengaturan'}
 					aria-label="Pengaturan"
 					aria-current={isPengaturanActive ? 'page' : undefined}
-					class="group/rail relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] transition-colors {sidebarCollapsed
+					class="group/rail relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] max-lg:min-h-11 transition-colors {sidebarCollapsed
 						? 'lg:mx-auto lg:h-9 lg:w-9 lg:justify-center lg:px-0 lg:py-0'
 						: ''} {isPengaturanActive
 						? 'bg-[#ebf3fe] font-semibold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
@@ -487,9 +516,9 @@
 					{/if}
 				</a>
 			</div>
-		</aside>
+		</div>
 
-		<div class="flex min-w-0 flex-1 flex-col">
+		<div class="flex min-w-0 flex-1 flex-col" inert={mobileMenuOpen}>
 			<a
 				href="#main-content"
 				class="sr-only rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
@@ -500,7 +529,8 @@
 			<Navbar
 				{logout}
 				{loggingOut}
-				onOpenMobileMenu={() => (mobileMenuOpen = true)}
+				onOpenMobileMenu={openMobileMenu}
+				{mobileMenuOpen}
 				{sidebarCollapsed}
 				onToggleSidebar={toggleSidebar}
 			/>

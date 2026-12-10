@@ -16,7 +16,8 @@
 	type NavbarProps = {
 		logout?: () => void;
 		loggingOut?: boolean;
-		onOpenMobileMenu?: () => void;
+		onOpenMobileMenu?: (trigger: HTMLButtonElement) => void;
+		mobileMenuOpen?: boolean;
 		sidebarCollapsed?: boolean;
 		onToggleSidebar?: () => void;
 	};
@@ -37,6 +38,7 @@
 		logout = () => {},
 		loggingOut = false,
 		onOpenMobileMenu = () => {},
+		mobileMenuOpen = false,
 		sidebarCollapsed = false,
 		onToggleSidebar = () => {}
 	}: NavbarProps = $props();
@@ -238,14 +240,16 @@
 </script>
 
 <header
-	class="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/85"
+	class="sticky top-0 z-30 border-b border-slate-200/70 bg-white sm:bg-white/80 sm:backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900 sm:dark:bg-zinc-900/85"
 >
-	<div class="flex h-13 items-center gap-1.5 px-2 min-[375px]:gap-2 min-[375px]:px-3 sm:px-6">
+	<div class="flex h-14 items-center gap-1.5 px-2 min-[375px]:gap-2 min-[375px]:px-3 sm:h-13 sm:px-6">
 		<button
 			type="button"
-			onclick={onOpenMobileMenu}
+			onclick={(event) => onOpenMobileMenu(event.currentTarget)}
 			aria-label="Buka menu navigasi"
-			class="app-mobile-menu-trigger inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-0 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 sm:h-9 sm:w-auto sm:gap-1.5 sm:px-2.5 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+			aria-controls="app-sidebar"
+			aria-expanded={mobileMenuOpen}
+			class="app-mobile-menu-trigger inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-0 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 sm:h-9 sm:w-auto sm:gap-1.5 sm:px-2.5 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
 		>
 			<span aria-hidden="true"><Icon name="menu-drawer" class="h-4 w-4" /></span>
 			<span class="hidden sm:inline">Menu</span>
@@ -292,10 +296,10 @@
 
 		<div class="flex shrink-0 items-center gap-0.5 min-[375px]:gap-1 sm:gap-1.5">
 			<!-- Menu Favorit Popover -->
-			<div class="navbar-favorites-dropdown relative">
+			<div class="navbar-favorites-dropdown sm:relative">
 				<button
 					type="button"
-					class="inline-flex h-10 items-center gap-1.5 rounded-xl px-2 text-slate-500 transition-colors hover:bg-slate-100/80 hover:text-slate-900 max-sm:w-10 max-sm:justify-center max-sm:px-0 sm:h-8.5 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+					class="inline-flex h-11 items-center gap-1.5 rounded-xl px-2 text-slate-500 transition-colors hover:bg-slate-100/80 hover:text-slate-900 max-sm:w-11 max-sm:justify-center max-sm:px-0 sm:h-8.5 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 					title="Menu Favorit"
 					aria-label="Menu Favorit"
 					aria-expanded={favoritesOpen}
@@ -325,7 +329,7 @@
 
 				{#if favoritesOpen}
 					<div
-						class="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-200 bg-white shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
+						class="absolute inset-x-3 top-full z-50 mt-2 max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain sm:inset-x-auto sm:right-0 sm:w-72 rounded-2xl border border-slate-200 bg-white shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
 						role="region"
 						aria-label="Daftar menu favorit"
 					>
@@ -338,7 +342,7 @@
 							{#if favoritesStore.items.length > 0}
 								<button
 									type="button"
-									class="rounded-md px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+									class="min-h-11 rounded-md px-2 py-1 text-xs font-medium sm:min-h-0 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 									onclick={() => (editingFavorites = !editingFavorites)}
 								>
 									{editingFavorites ? 'Selesai' : 'Ubah'}
@@ -346,12 +350,27 @@
 							{/if}
 						</div>
 
+						{#if currentTitle && page.url.pathname !== '/'}
+							<button
+								type="button"
+								class="flex min-h-11 w-full items-center gap-2 border-b border-slate-200 px-3.5 text-left text-sm font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50 sm:hidden dark:border-zinc-800 dark:text-blue-300 dark:hover:bg-blue-950/50"
+								onclick={toggleFavorite}
+								disabled={loadingFav}
+								aria-pressed={isFavorited}
+							>
+								<span aria-hidden="true">
+									<Icon name="star" class="h-4 w-4 {isFavorited ? 'fill-current' : ''}" />
+								</span>
+								{isFavorited ? 'Hapus halaman dari favorit' : 'Simpan halaman ke favorit'}
+							</button>
+						{/if}
+
 						{#if favoritesStore.items.length === 0}
 							<div class="p-4 text-center">
 								<p class="text-xs font-semibold text-slate-900 dark:text-zinc-100">
 									Belum ada menu favorit
 								</p>
-								<p class="mt-1 text-xs leading-relaxed text-slate-600 dark:text-zinc-400">
+								<p class="mt-1 hidden text-xs leading-relaxed text-slate-600 sm:block dark:text-zinc-400">
 									Klik ikon bintang di sebelah judul halaman untuk menyematkan jalan pintas ke sini.
 								</p>
 							</div>
@@ -368,18 +387,18 @@
 										</span>
 										<a
 											href={fav.path}
-											class="min-w-0 flex-1 truncate text-xs font-medium text-slate-800 hover:text-blue-700 dark:text-zinc-200 dark:hover:text-blue-400"
+											class="flex min-h-11 min-w-0 flex-1 items-center text-sm font-medium text-slate-800 sm:min-h-0 sm:text-xs hover:text-blue-700 dark:text-zinc-200 dark:hover:text-blue-400"
 											onclick={() => {
 												favoritesOpen = false;
 												editingFavorites = false;
 											}}
 										>
-											{fav.title}
+											<span class="truncate">{fav.title}</span>
 										</a>
 										{#if editingFavorites}
 											<button
 												type="button"
-												class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-700 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
+												class="inline-flex h-11 w-11 shrink-0 items-center sm:h-6 sm:w-6 justify-center rounded text-red-700 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
 												title={`Hapus ${fav.title} dari favorit`}
 												aria-label={`Hapus ${fav.title} dari favorit`}
 												onclick={() => removeFavorite(fav.id)}
@@ -398,7 +417,7 @@
 			<!-- Daftar Tugas Slide-over Drawer Trigger -->
 			<button
 				type="button"
-				class="inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-slate-500 transition-colors hover:bg-slate-100/80 hover:text-slate-900 max-sm:w-10 max-sm:justify-center max-sm:px-0 sm:h-8.5 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+				class="inline-flex h-11 items-center gap-1.5 rounded-xl px-2.5 text-slate-500 transition-colors hover:bg-slate-100/80 hover:text-slate-900 max-sm:w-11 max-sm:justify-center max-sm:px-0 sm:h-8.5 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 				aria-label="Buka panel daftar tugas"
 				title="Daftar Tugas"
 				onclick={() => tasksModalRef?.open()}
@@ -422,13 +441,13 @@
 			<DarkMode />
 
 			<!-- Profil & Akun Pengguna -->
-			<div class="navbar-profile-dropdown relative ml-0.5">
+			<div class="navbar-profile-dropdown ml-0.5 sm:relative">
 				<button
 					type="button"
 					title="Profil dan akun pengguna"
 					aria-label="Menu akun pengguna"
 					aria-expanded={profileDropdownOpen}
-					class="inline-flex h-10 items-center gap-2 rounded-full border border-slate-200/80 bg-white pr-2.5 pl-1 shadow-2xs transition-colors hover:bg-slate-50 max-sm:px-1.5 sm:h-8.5 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700/70"
+					class="inline-flex h-11 items-center gap-2 rounded-full border border-slate-200/80 bg-white pr-2.5 pl-1 shadow-2xs transition-colors hover:bg-slate-50 max-sm:w-11 max-sm:justify-center max-sm:px-0 sm:h-8.5 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700/70"
 					onclick={(e) => {
 						e.stopPropagation();
 						favoritesOpen = false;
@@ -452,7 +471,7 @@
 
 				{#if profileDropdownOpen}
 					<div
-						class="absolute right-0 z-50 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
+						class="absolute inset-x-3 top-full z-50 mt-2 max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain sm:inset-x-auto sm:right-0 sm:w-72 rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
 						role="region"
 						aria-label="Menu akun"
 					>
@@ -482,7 +501,7 @@
 								<li>
 									<button
 										type="button"
-										class="flex w-full items-center gap-2.5 rounded-lg bg-amber-50 px-2.5 py-2 text-left font-semibold text-amber-900 transition-colors hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-950"
+										class="flex w-full items-center gap-2.5 min-h-11 rounded-lg bg-amber-50 px-2.5 py-2 text-left sm:min-h-0 font-semibold text-amber-900 transition-colors hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-950"
 										onclick={stopImpersonation}
 									>
 										<span aria-hidden="true"><Icon name="repeat" class="h-4 w-4" /></span>
@@ -493,7 +512,7 @@
 
 							<li>
 								<a
-									class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+									class="flex items-center gap-2.5 min-h-11 rounded-lg px-2.5 py-2 font-medium sm:min-h-0 text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 									href="/pengaturan/profil"
 									onclick={() => (profileDropdownOpen = false)}
 								>
@@ -508,7 +527,7 @@
 								<li>
 									<button
 										type="button"
-										class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+										class="flex w-full items-center gap-2.5 min-h-11 rounded-lg px-2.5 py-2 text-left sm:min-h-0 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 										onclick={() => {
 											profileDropdownOpen = false;
 											showSwitchModal = true;
@@ -525,7 +544,7 @@
 							<li class="sm:hidden">
 								<button
 									type="button"
-									class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+									class="flex w-full items-center gap-2.5 min-h-11 rounded-lg px-2.5 py-2 text-left sm:min-h-0 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 									onclick={showHelp}
 								>
 									<span aria-hidden="true" class="text-slate-500 dark:text-zinc-400">
@@ -537,7 +556,7 @@
 
 							<li>
 								<a
-									class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+									class="flex items-center gap-2.5 min-h-11 rounded-lg px-2.5 py-2 font-medium sm:min-h-0 text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 									href="/tentang"
 									onclick={() => (profileDropdownOpen = false)}
 								>
@@ -550,7 +569,7 @@
 
 							<li>
 								<a
-									class="flex items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+									class="flex items-center gap-2.5 min-h-11 rounded-lg px-2.5 py-2 font-medium sm:min-h-0 text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 									href="/lisensi"
 									onclick={() => (profileDropdownOpen = false)}
 								>
@@ -563,7 +582,7 @@
 
 							<li class="mt-1 border-t border-slate-200 pt-1 dark:border-zinc-800">
 								<button
-									class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-semibold text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/50"
+									class="flex w-full items-center gap-2.5 min-h-11 rounded-lg px-2.5 py-2 text-left sm:min-h-0 font-semibold text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/50"
 									type="button"
 									onclick={() => {
 										profileDropdownOpen = false;

@@ -10,7 +10,9 @@
 
 	const labelAksi: Record<string, string> = {
 		import_nilai: 'Impor Nilai',
-		update_nilai: 'Ubah Nilai'
+		update_nilai: 'Ubah Nilai',
+		kunci_nilai: 'Kunci Nilai',
+		buka_kunci_nilai: 'Buka Kunci Nilai'
 	};
 
 	async function setFilter(nilai: string) {
@@ -38,6 +40,7 @@
 			return `${parsed.nilaiLama ?? '-'} → ${parsed.nilaiBaru ?? '-'}`;
 		}
 		if (parsed.tersimpan != null) return `${parsed.tersimpan} nilai tersimpan`;
+		if (typeof parsed.alasan === 'string') return parsed.alasan;
 		return '-';
 	}
 </script>
@@ -53,7 +56,7 @@
 				Jejak Audit
 			</h1>
 			<p class="mt-0.5 block text-xs text-slate-600 dark:text-zinc-400">
-				Riwayat perubahan nilai (impor Excel maupun ubah manual) beserta pelaku dan waktunya.
+				Riwayat pengisian, impor, dan penguncian nilai beserta pengguna dan waktunya.
 			</p>
 		</div>
 		<div class="flex items-center gap-2 max-sm:w-full max-sm:flex-col">
@@ -123,7 +126,7 @@
 				{:else}
 					<tr>
 						<td class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400" colspan="5">
-							Belum ada jejak audit.
+							{aksi ? 'Belum ada catatan untuk jenis ini.' : 'Belum ada aktivitas nilai yang tercatat.'}
 						</td>
 					</tr>
 				{/each}

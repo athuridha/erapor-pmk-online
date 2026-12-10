@@ -268,13 +268,21 @@
 		return Math.round(total / valid.length);
 	});
 
-	const hasAttentionItems = $derived(
-		adminDashboard.kelasTanpaWali > 0 ||
-			adminDashboard.mapelTanpaPengampu > 0 ||
-			adminDashboard.akun.belumGantiSandi > 0 ||
-			ringkasan.kelasPerluPerhatian > 0 ||
+	const attentionCount = $derived(
+		[
+			adminDashboard.kelasTanpaWali > 0,
+			adminDashboard.mapelTanpaPengampu > 0,
+			adminDashboard.akun.belumGantiSandi > 0,
+			ringkasan.kelasPerluPerhatian > 0,
 			!tanggalBagiRaport
+		].filter(Boolean).length
 	);
+	const mobileStats = $derived([
+		{ label: 'Rombel', value: rombel.total, detail: `${adminDashboard.jumlahJurusan} jurusan`, href: '/master-data/kelas' },
+		{ label: 'Murid aktif', value: ringkasan.totalMurid, detail: `${ringkasan.totalLakiLaki} L · ${ringkasan.totalPerempuan} P`, href: '/master-data/murid' },
+		{ label: 'Pegawai aktif', value: totalPegawaiAktif, detail: `${ringkasan.totalGuru} pengampu`, href: '/master-data/pengampu' },
+		{ label: 'Akun pengguna', value: adminDashboard.akun.total, detail: akunPeranRingkas, href: '/master-data/pengguna' }
+	]);
 
 	function focusKelasPerhatian() {
 		ringkasanStatusFilter = 'perhatian';
@@ -390,7 +398,56 @@
 	}
 </script>
 
-<div class="space-y-6">
+{#snippet attentionActions()}
+		{#if adminDashboard.kelasTanpaWali > 0}
+			<a
+				href="/wali-kelas"
+				class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60 dark:focus-visible:outline-blue-400"
+			>
+				<span aria-hidden="true"><Icon name="warning" class="h-3.5 w-3.5" /></span>
+				<span>{adminDashboard.kelasTanpaWali} kelas belum ada wali kelas</span>
+			</a>
+		{/if}
+		{#if adminDashboard.mapelTanpaPengampu > 0}
+			<a
+				href="/master-data/pengampu"
+				class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60 dark:focus-visible:outline-blue-400"
+			>
+				<span aria-hidden="true"><Icon name="warning" class="h-3.5 w-3.5" /></span>
+				<span>{adminDashboard.mapelTanpaPengampu} mapel tanpa guru pengampu</span>
+			</a>
+		{/if}
+		{#if adminDashboard.akun.belumGantiSandi > 0}
+			<a
+				href="/master-data/pengguna"
+				class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60 dark:focus-visible:outline-blue-400"
+			>
+				<span aria-hidden="true"><Icon name="key" class="h-3.5 w-3.5" /></span>
+				<span>{adminDashboard.akun.belumGantiSandi} akun masih pakai sandi bawaan</span>
+			</a>
+		{/if}
+		{#if ringkasan.kelasPerluPerhatian > 0}
+			<button
+				type="button"
+				onclick={focusKelasPerhatian}
+				class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-rose-800/80 dark:bg-rose-950/60 dark:text-rose-200 dark:hover:bg-rose-900/60 dark:focus-visible:outline-blue-400"
+			>
+				<span aria-hidden="true"><Icon name="error" class="h-3.5 w-3.5" /></span>
+				<span>{ringkasan.kelasPerluPerhatian} kelas nilai sumatif &lt; 50%</span>
+			</button>
+		{/if}
+		{#if !tanggalBagiRaport}
+			<a
+				href="/master-data/semester"
+				class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:focus-visible:outline-blue-400"
+			>
+				<span aria-hidden="true"><Icon name="calendar" class="h-3.5 w-3.5" /></span>
+				<span>Atur tanggal pembagian rapor</span>
+			</a>
+		{/if}
+{/snippet}
+
+<div class="space-y-4 sm:space-y-6">
 	<!-- Zone 1: Command Masthead + School Readiness Visual Anchor -->
 	<section
 		aria-label="Ringkasan kendali administrator"
@@ -398,10 +455,19 @@
 	>
 		<div class="grid grid-cols-1 lg:grid-cols-12">
 			<div
-				class="flex min-w-0 flex-col justify-between gap-5 p-5 sm:p-6 lg:col-span-7 xl:col-span-8"
+				class="flex min-w-0 flex-col justify-between gap-4 p-4 sm:gap-5 sm:p-6 lg:col-span-7 xl:col-span-8"
 			>
 				<div>
-					<p class="text-xs font-medium text-slate-600 dark:text-zinc-400">
+					<div class="flex items-center gap-3 sm:hidden">
+						<img src={sekolahLogo} alt="" width="36" height="36" class="h-9 w-9 shrink-0 object-contain" />
+						<div class="min-w-0">
+							<p class="text-sm leading-snug font-semibold text-slate-900 dark:text-zinc-100">{sekolahNama}</p>
+							{#if activeSemesterNama}
+								<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">{activeSemesterNama}</p>
+							{/if}
+						</div>
+					</div>
+					<p class="hidden text-xs font-medium text-slate-600 sm:block dark:text-zinc-400">
 						<span>{sekolahNama}</span>
 						<span aria-hidden="true" class="mx-1.5 text-slate-400 dark:text-zinc-600">&bull;</span>
 						<span>NPSN {sekolahNpsn}</span>
@@ -420,35 +486,36 @@
 					</p>
 
 					<h1
-						class="mt-2 text-2xl leading-tight font-bold tracking-tight text-slate-900 sm:text-[28px] dark:text-zinc-50"
+						class="mt-3 text-2xl leading-tight font-bold tracking-tight wrap-break-word text-slate-900 sm:mt-2 sm:text-[28px] dark:text-zinc-50"
 					>
 						{greeting}, {shortDisplayName}
 					</h1>
 
-					<p class="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-zinc-300">
+					<p class="mt-2 hidden max-w-2xl text-sm leading-relaxed text-slate-600 sm:block dark:text-zinc-300">
 						{operationalSummary}
 					</p>
 				</div>
 
 				<div class="space-y-3">
-					<div class="flex flex-wrap items-center gap-2.5">
+					<div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
 						<a
 							href="/master-data/kelas"
-							class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1d4ed8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-10 sm:text-sm dark:focus-visible:outline-blue-400"
+							class="col-span-2 inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#2563eb] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#1d4ed8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-10 dark:focus-visible:outline-blue-400"
 						>
 							<span aria-hidden="true"><Icon name="grid" class="h-4 w-4" /></span>
 							<span>Kelola Rombel</span>
 						</a>
 						<a
 							href="/impor"
-							class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#7e8b9b] bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-10 sm:text-sm dark:border-zinc-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 dark:focus-visible:outline-blue-400"
+							class="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-2 py-2 text-center text-[13px] font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-10 sm:gap-2 sm:px-4 sm:text-sm dark:border-zinc-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 dark:focus-visible:outline-blue-400"
 						>
 							<span aria-hidden="true"><Icon name="import" class="h-4 w-4" /></span>
-							<span>Pusat Impor Excel</span>
+							<span class="sm:hidden">Impor Excel</span>
+							<span class="hidden sm:inline">Pusat Impor Excel</span>
 						</a>
 						<a
 							href="/cetak"
-							class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#7e8b9b] bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-10 sm:text-sm dark:border-zinc-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 dark:focus-visible:outline-blue-400"
+							class="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-2 py-2 text-center text-[13px] font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-10 sm:gap-2 sm:px-4 sm:text-sm dark:border-zinc-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 dark:focus-visible:outline-blue-400"
 						>
 							<span aria-hidden="true"><Icon name="print" class="h-4 w-4" /></span>
 							<span>Cetak Rapor</span>
@@ -564,30 +631,24 @@
 		</div>
 
 		<!-- Mobile / Tablet Readiness Banner (below lg) -->
-		<div
-			class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-900 px-5 py-3 text-white lg:hidden"
-		>
+		<div class="grid grid-cols-2 divide-x divide-blue-100 border-t border-blue-100 bg-blue-50/75 lg:hidden dark:divide-blue-900/60 dark:border-blue-900/60 dark:bg-blue-950/35">
 			<div>
-				<p class="text-[11px] font-medium text-blue-200">Kelengkapan Nilai Sumatif</p>
-				<p class="text-lg font-bold tracking-tight tabular-nums">
+				<p class="px-4 pt-3 text-xs font-medium text-slate-600 dark:text-zinc-300">Nilai sumatif</p>
+				<p class="px-4 pb-3 text-lg leading-tight font-bold tracking-tight text-blue-800 tabular-nums dark:text-blue-200">
 					{ringkasan.persenNilai}%
-					<span class="text-xs font-normal text-slate-200">
-						({progressStats.akademik.completed}/{progressStats.akademik.total})
-					</span>
 				</p>
 			</div>
-			<div class="text-right">
+			<div class="min-w-0 px-4 py-3">
 				{#if raporCountdown && raporCountdown.daysLeft >= 0}
-					<p class="text-[11px] font-medium text-blue-200">Pembagian Rapor</p>
-					<p class="text-xs font-bold tabular-nums">
+					<p class="text-xs font-medium text-slate-600 dark:text-zinc-300">Pembagian rapor</p>
+					<p class="text-base font-bold text-slate-900 tabular-nums dark:text-zinc-100" title={raporCountdown.formatted}>
 						{raporCountdown.daysLeft === 0 ? 'Hari ini' : `${raporCountdown.daysLeft} hari lagi`}
-						({raporCountdown.formatted})
 					</p>
 				{:else if raporCountdown}
-					<p class="text-[11px] font-medium text-emerald-200">Tanggal Rapor</p>
-					<p class="text-xs font-semibold">{raporCountdown.formatted}</p>
+					<p class="text-xs font-medium text-slate-600 dark:text-zinc-300">Tanggal rapor</p>
+					<p class="text-sm font-semibold">{raporCountdown.formatted}</p>
 				{:else}
-					<a href="/master-data/semester" class="text-xs font-semibold text-blue-200 underline">
+					<a href="/master-data/semester" class="inline-flex min-h-11 items-center text-xs font-semibold text-blue-800 underline dark:text-blue-200">
 						Atur tanggal bagi rapor
 					</a>
 				{/if}
@@ -600,8 +661,29 @@
 		aria-label="Statistik utama sekolah dan daftar perhatian"
 		class="overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] dark:border-zinc-800 dark:bg-zinc-900"
 	>
+		<div class="grid grid-cols-2 gap-px bg-slate-200/80 sm:hidden dark:bg-zinc-800">
+			{#each mobileStats as item (item.href)}
+				<a
+					href={item.href}
+					class="group min-w-0 bg-white p-3.5 active:bg-blue-50 focus-visible:outline-offset-[-2px] dark:bg-zinc-900 dark:active:bg-blue-950/40"
+				>
+					<div class="flex items-start justify-between gap-1.5">
+						<span class="text-xs leading-snug font-medium text-slate-600 dark:text-zinc-400">{item.label}</span>
+						<span aria-hidden="true" class="shrink-0 text-slate-500 group-hover:text-blue-700 dark:text-zinc-400">
+							<Icon name="right" class="h-3.5 w-3.5" />
+						</span>
+					</div>
+					<span class="mt-1.5 block text-2xl leading-tight font-bold text-slate-900 tabular-nums dark:text-zinc-100">
+						{item.value}
+					</span>
+					{#if item.detail}
+						<span class="mt-0.5 block text-xs leading-snug text-slate-600 dark:text-zinc-400">{item.detail}</span>
+					{/if}
+				</a>
+			{/each}
+		</div>
 		<div
-			class="grid grid-cols-1 gap-px bg-slate-200/80 sm:grid-cols-2 xl:grid-cols-4 dark:bg-zinc-800"
+			class="hidden gap-px bg-slate-200/80 sm:grid sm:grid-cols-2 xl:grid-cols-4 dark:bg-zinc-800"
 		>
 			<!-- KPI 1: Rombel & Jurusan -->
 			<div class="flex flex-col justify-between bg-white p-4 sm:p-5 dark:bg-zinc-900">
@@ -740,58 +822,13 @@
 
 		<!-- Integrated Attention Strip -->
 		<div
-			class="flex flex-wrap items-center gap-2 border-t border-slate-200/80 bg-slate-50/70 px-4 py-3 sm:px-5 dark:border-zinc-800 dark:bg-zinc-950/50"
+			class="hidden flex-wrap items-center gap-2 border-t border-slate-200/80 bg-slate-50/70 px-5 py-3 sm:flex dark:border-zinc-800 dark:bg-zinc-950/50"
 		>
-			{#if hasAttentionItems}
+			{#if attentionCount > 0}
 				<span class="mr-1 text-xs font-semibold text-slate-700 dark:text-zinc-300">
 					Perlu ditindaklanjuti:
 				</span>
-				{#if adminDashboard.kelasTanpaWali > 0}
-					<a
-						href="/wali-kelas"
-						class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60 dark:focus-visible:outline-blue-400"
-					>
-						<span aria-hidden="true"><Icon name="warning" class="h-3.5 w-3.5" /></span>
-						<span>{adminDashboard.kelasTanpaWali} kelas belum ada wali kelas</span>
-					</a>
-				{/if}
-				{#if adminDashboard.mapelTanpaPengampu > 0}
-					<a
-						href="/master-data/pengampu"
-						class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60 dark:focus-visible:outline-blue-400"
-					>
-						<span aria-hidden="true"><Icon name="warning" class="h-3.5 w-3.5" /></span>
-						<span>{adminDashboard.mapelTanpaPengampu} mapel tanpa guru pengampu</span>
-					</a>
-				{/if}
-				{#if adminDashboard.akun.belumGantiSandi > 0}
-					<a
-						href="/master-data/pengguna"
-						class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60 dark:focus-visible:outline-blue-400"
-					>
-						<span aria-hidden="true"><Icon name="key" class="h-3.5 w-3.5" /></span>
-						<span>{adminDashboard.akun.belumGantiSandi} akun masih pakai sandi bawaan</span>
-					</a>
-				{/if}
-				{#if ringkasan.kelasPerluPerhatian > 0}
-					<button
-						type="button"
-						onclick={focusKelasPerhatian}
-						class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-rose-800/80 dark:bg-rose-950/60 dark:text-rose-200 dark:hover:bg-rose-900/60 dark:focus-visible:outline-blue-400"
-					>
-						<span aria-hidden="true"><Icon name="error" class="h-3.5 w-3.5" /></span>
-						<span>{ringkasan.kelasPerluPerhatian} kelas nilai sumatif &lt; 50%</span>
-					</button>
-				{/if}
-				{#if !tanggalBagiRaport}
-					<a
-						href="/master-data/semester"
-						class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563eb] sm:min-h-8 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:focus-visible:outline-blue-400"
-					>
-						<span aria-hidden="true"><Icon name="calendar" class="h-3.5 w-3.5" /></span>
-						<span>Atur tanggal pembagian rapor</span>
-					</a>
-				{/if}
+				{@render attentionActions()}
 			{:else if rombel.total > 0}
 				<span
 					class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
@@ -805,6 +842,19 @@
 				</span>
 			{/if}
 		</div>
+		{#if attentionCount > 0}
+			<details class="group border-t border-slate-200/80 bg-slate-50/70 sm:hidden dark:border-zinc-800 dark:bg-zinc-950/50">
+				<summary class="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-3.5 text-sm font-semibold text-slate-800 dark:text-zinc-100 [&::-webkit-details-marker]:hidden">
+					<span>Perlu ditindaklanjuti <span class="ml-1 text-blue-800 tabular-nums dark:text-blue-300">{attentionCount}</span></span>
+					<span aria-hidden="true" class="shrink-0 text-slate-500 transition-transform group-open:rotate-180 dark:text-zinc-400">
+						<Icon name="down" class="h-4 w-4" />
+					</span>
+				</summary>
+				<div class="flex flex-wrap gap-2 px-3.5 pb-3.5">
+					{@render attentionActions()}
+				</div>
+			</details>
+		{/if}
 	</section>
 
 	<!-- Zone 3: Asymmetric 8 : 4 Monitoring + Shortcuts & Readiness + System -->

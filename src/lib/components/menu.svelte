@@ -548,7 +548,7 @@
 				}}
 			>
 				<summary
-					class="flex list-none items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium lg:py-2 lg:text-[13px] text-slate-600 transition-colors select-none hover:bg-slate-100/80 hover:text-slate-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 [&::-webkit-details-marker]:hidden"
+					class="flex list-none items-center justify-between gap-2 min-h-11 rounded-xl px-3 py-2.5 text-sm lg:min-h-0 font-medium lg:py-2 lg:text-[13px] text-slate-600 transition-colors select-none hover:bg-slate-100/80 hover:text-slate-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 [&::-webkit-details-marker]:hidden"
 				>
 					<span class="flex min-w-0 items-center gap-2.5">
 						{#if item.icon}
@@ -583,7 +583,7 @@
 			<a
 				href={item.path}
 				aria-current={active ? 'page' : undefined}
-				class="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-colors lg:py-2 lg:text-[13px] {active
+				class="flex items-center gap-2.5 min-h-11 rounded-xl px-3 py-2.5 text-sm lg:min-h-0 transition-colors lg:py-2 lg:text-[13px] {active
 					? 'bg-[#ebf3fe] font-semibold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
 					: 'font-medium text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'}"
 			>
@@ -727,7 +727,7 @@
 
 		<div class="mb-2.5 flex shrink-0 items-center gap-1.5">
 			<div
-				class="flex h-10 grow items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-2.5 lg:h-8.5 transition-colors focus-within:border-blue-600 focus-within:bg-white dark:border-zinc-700 dark:bg-zinc-800 dark:focus-within:border-blue-400 dark:focus-within:bg-zinc-900"
+				class="flex h-11 grow items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-2.5 lg:h-8.5 transition-colors focus-within:border-blue-600 focus-within:bg-white dark:border-zinc-700 dark:bg-zinc-800 dark:focus-within:border-blue-400 dark:focus-within:bg-zinc-900"
 			>
 				<label for="sidebar-menu-search" class="sr-only">Cari menu</label>
 				<span
@@ -739,7 +739,7 @@
 				<input
 					id="sidebar-menu-search"
 					type="search"
-					class="min-w-0 grow bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
+					class="min-w-0 grow bg-transparent text-base text-slate-900 lg:text-xs placeholder:text-slate-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
 					bind:value={search}
 					placeholder="Cari menu..."
 				/>
@@ -750,7 +750,7 @@
 				aria-pressed={semuaTerbuka}
 				title={semuaTerbuka ? 'Tutup semua kelompok menu' : 'Buka semua kelompok menu'}
 				aria-label={semuaTerbuka ? 'Tutup semua kelompok menu' : 'Buka semua kelompok menu'}
-				class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white lg:h-8.5 lg:w-8.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+				class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white lg:h-8.5 lg:w-8.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 			>
 				<span aria-hidden="true">
 					<Icon name={semuaTerbuka ? 'collapse-all' : 'expand-all'} class="h-4 w-4" />
@@ -758,7 +758,7 @@
 			</button>
 		</div>
 
-		<nav aria-label="Menu utama" class="sidebar-menu-scroll min-h-0 flex-1 overflow-y-auto pr-0.5">
+		<nav aria-label="Menu utama" class="sidebar-menu-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
 			<ul class="w-full space-y-0.5">
 				{#each menuItems as menu (menu.path ?? menu.title)}
 					{@render menu_item(menu)}
@@ -923,7 +923,7 @@
 						bind:value={railSearch}
 						onkeydown={handleRailSearchKeydown}
 						placeholder="Cari menu..."
-						class="min-w-0 grow bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
+						class="min-w-0 grow bg-transparent text-base text-slate-900 lg:text-xs placeholder:text-slate-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
 					/>
 					{#if railSearch}
 						<button
