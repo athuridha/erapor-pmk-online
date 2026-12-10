@@ -4,6 +4,8 @@ import db from '$lib/server/db';
 import { ensureJadwalBellSchema } from '$lib/server/db/ensure-jadwal-bell';
 import { tableBellSounds } from '$lib/server/db/schema';
 import { soundsDir } from '$lib/server/data-dirs';
+import { deleteBlobFile, readBlobFile, uploadBlobFile } from '$lib/server/blob-storage';
+import { isVercel } from '$lib/server/vercel-env';
 import { error } from '@sveltejs/kit';
 import { eq, and } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
@@ -30,6 +32,10 @@ function filePath(dir: string, sekolahId: number, tipe: string) {
 	return path.join(dir, `${sekolahId}_${tipe}.mp3`);
 }
 
+function blobPath(sekolahId: number, tipe: string, updatedAt: string) {
+	return `bell-sound/${sekolahId}_${tipe}_${Date.parse(updatedAt)}.mp3`;
+}
+
 export const GET: RequestHandler = async ({ params, locals }) => {
 	const sekolahId = locals.sekolah?.id;
 	if (!locals.user || !sekolahId) error(401, 'Sekolah tidak ditemukan');
@@ -50,11 +56,15 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 	const safeName = (sound.fileName || `${tipe}.mp3`).replace(/[^\w.\- ]+/g, '_');
 
 	try {
-		const data = await fs.readFile(fPath);
+		const stored = sound.updatedAt
+			? await readBlobFile(blobPath(sekolahId, tipe, sound.updatedAt), 'private')
+			: null;
+		const data = stored?.data ?? (await fs.readFile(fPath));
 		return new Response(new Uint8Array(data), {
 			headers: {
 				'Content-Type': 'audio/mpeg',
 				'Content-Disposition': `inline; filename="${safeName}"`,
+				'Cache-Control': 'private, no-cache',
 				'X-Content-Type-Options': 'nosniff'
 			}
 		});
@@ -91,12 +101,26 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	}
 
 	const safeName = file.name.replace(/[^\w.\- ]+/g, '_') || `${tipe}.mp3`;
-	const dir = soundsDir();
-	await fs.mkdir(dir, { recursive: true });
-
-	await fs.writeFile(filePath(dir, sekolahId, tipe), buffer, { mode: 0o644 });
-
 	await ensureJadwalBellSchema();
+	const timestamp = new Date().toISOString();
+	const existing = await db.query.tableBellSounds.findFirst({
+		columns: { updatedAt: true },
+		where: and(eq(tableBellSounds.sekolahId, sekolahId), eq(tableBellSounds.tipe, tipe))
+	});
+	let blobUrl: string | undefined;
+	if (isVercel()) {
+		blobUrl = (
+			await uploadBlobFile(blobPath(sekolahId, tipe, timestamp), buffer, 'audio/mpeg', {
+				access: 'private',
+				addRandomSuffix: false,
+				allowOverwrite: false
+			})
+		).url;
+	} else {
+		const dir = soundsDir();
+		await fs.mkdir(dir, { recursive: true });
+		await fs.writeFile(filePath(dir, sekolahId, tipe), buffer, { mode: 0o644 });
+	}
 
 	await db
 		.insert(tableBellSounds)
@@ -105,16 +129,23 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 			tipe,
 			fileName: safeName,
 			mimeType: 'audio/mpeg',
-			updatedAt: new Date().toISOString()
+			updatedAt: timestamp
 		})
 		.onConflictDoUpdate({
 			target: [tableBellSounds.sekolahId, tableBellSounds.tipe],
 			set: {
 				fileName: safeName,
 				mimeType: 'audio/mpeg',
-				updatedAt: new Date().toISOString()
+				updatedAt: timestamp
 			}
+		})
+		.catch(async (cause) => {
+			await deleteBlobFile(blobUrl);
+			throw cause;
 		});
+	if (existing?.updatedAt && existing.updatedAt !== timestamp) {
+		await deleteBlobFile(blobPath(sekolahId, tipe, existing.updatedAt), 'private');
+	}
 
 	return new Response(JSON.stringify({ message: 'Sound berhasil diupload' }), {
 		headers: { 'Content-Type': 'application/json' }
@@ -143,6 +174,7 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
 	await db
 		.delete(tableBellSounds)
 		.where(and(eq(tableBellSounds.sekolahId, sekolahId), eq(tableBellSounds.tipe, tipe)));
+	if (sound.updatedAt) await deleteBlobFile(blobPath(sekolahId, tipe, sound.updatedAt), 'private');
 
 	const dir = soundsDir();
 	const fPath = filePath(dir, sekolahId, tipe);

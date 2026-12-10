@@ -2,10 +2,11 @@
  * Kustomisasi cetak: teks, gambar, dan jarak/layout untuk dokumen PDF.
  *
  * Pengaturan disimpan sebagai satu JSON di `app_meta` (key `cetak.custom`)
- * supaya tidak perlu tabel baru dan ikut terbawa saat backup database.
+ * dengan referensi URL untuk gambar yang disimpan di Blob.
  */
 
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { deleteBlobFile } from '$lib/server/blob-storage';
 import db from '$lib/server/db';
 import { tableAppMeta } from '$lib/server/db/schema';
 
@@ -74,7 +75,7 @@ export interface CustomLayout {
 export interface CustomGambar {
 	/** Logo kop (data URL). */
 	logo: string | null;
-	/** Gambar watermark (data URL). */
+	/** Gambar watermark (Blob URL atau data URL lama). */
 	watermark: string | null;
 }
 
@@ -283,10 +284,16 @@ function cssLineHeight(value: unknown, fallback: string): string {
 	return SAFE_CSS_LINE_RE.test(trimmed) ? trimmed : fallback;
 }
 
-function safeRasterDataUri(value: unknown): string | null {
+export function isCustomCetakBlobUrl(value: string): boolean {
+	return /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/cetak-custom\/(logo|watermark)-[a-z0-9-]+\.(png|jpg|webp)$/i.test(
+		value
+	);
+}
+
+function safeRasterSource(value: unknown): string | null {
 	if (typeof value !== 'string') return null;
 	const trimmed = value.trim();
-	return SAFE_RASTER_DATA_URI_RE.test(trimmed) ? trimmed : null;
+	return SAFE_RASTER_DATA_URI_RE.test(trimmed) || isCustomCetakBlobUrl(trimmed) ? trimmed : null;
 }
 
 function safeHexColor(value: unknown, fallback: string): string {
@@ -453,8 +460,8 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 			)
 		},
 		gambar: {
-			logo: safeRasterDataUri(gambar.logo),
-			watermark: safeRasterDataUri(gambar.watermark)
+			logo: safeRasterSource(gambar.logo),
+			watermark: safeRasterSource(gambar.watermark)
 		}
 	};
 }
@@ -473,12 +480,54 @@ export async function loadCustomCetak(): Promise<CustomCetak> {
 
 /** Simpan pengaturan kustomisasi cetak ke `app_meta`. */
 export async function simpanCustomCetak(custom: CustomCetak): Promise<void> {
-	const value = JSON.stringify(normalisasiCustomCetak(custom));
+	const { layout, teks } = normalisasiCustomCetak(custom);
+	const value = JSON.stringify({ layout, teks });
 	const timestamp = new Date().toISOString();
 	await db
 		.insert(tableAppMeta)
 		.values({ key: META_KEY, value, createdAt: timestamp, updatedAt: timestamp })
-		.onConflictDoUpdate({ target: tableAppMeta.key, set: { value, updatedAt: timestamp } });
+		.onConflictDoUpdate({
+			target: tableAppMeta.key,
+			set: {
+				value: sql`json_set(${value}, '$.gambar', json(CASE WHEN json_valid(${tableAppMeta.value})
+					THEN coalesce(json_extract(${tableAppMeta.value}, '$.gambar'), '{}') ELSE '{}' END))`,
+				updatedAt: timestamp
+			}
+		});
+}
+
+export async function simpanGambarCetak(jenis: keyof CustomGambar, source: string | null) {
+	const field = `$.gambar.${jenis}`;
+	const existing = await db
+		.select({
+			url: sql<string | null>`CASE WHEN json_valid(${tableAppMeta.value}) THEN
+				CASE WHEN substr(json_extract(${tableAppMeta.value}, ${field}), 1, 8) = 'https://'
+					THEN json_extract(${tableAppMeta.value}, ${field}) END
+				END`
+		})
+		.from(tableAppMeta)
+		.where(eq(tableAppMeta.key, META_KEY))
+		.get();
+	const timestamp = new Date().toISOString();
+	await db
+		.insert(tableAppMeta)
+		.values({
+			key: META_KEY,
+			value: JSON.stringify({ gambar: { [jenis]: source } }),
+			createdAt: timestamp,
+			updatedAt: timestamp
+		})
+		.onConflictDoUpdate({
+			target: tableAppMeta.key,
+			set: {
+				value: sql`json_set(CASE WHEN json_valid(${tableAppMeta.value})
+					THEN ${tableAppMeta.value} ELSE '{}' END, ${field}, ${source})`,
+				updatedAt: timestamp
+			}
+		});
+	if (existing?.url && existing.url !== source && isCustomCetakBlobUrl(existing.url)) {
+		await deleteBlobFile(existing.url);
+	}
 }
 
 /** CSS tambahan untuk mengatur jarak/layout seluruh dokumen cetak. */

@@ -4,7 +4,12 @@ import { Readable } from 'stream';
 import db from '$lib/server/db/index.js';
 import { tableMurid } from '$lib/server/db/schema.js';
 import { uploadsDir } from '$lib/server/data-dirs';
-import { deleteBlobFile, isBlobEnabled, isBlobUrl, uploadBlobFile } from '$lib/server/blob-storage';
+import {
+	deleteBlobFile,
+	shouldStoreInBlob,
+	isBlobUrl,
+	uploadBlobFile
+} from '$lib/server/blob-storage';
 import { json } from '@sveltejs/kit';
 import { eq, inArray } from 'drizzle-orm';
 import { isAdminUser } from '../../pengguna/permissions';
@@ -196,7 +201,7 @@ export async function POST({
 			);
 		}
 
-		const useBlob = isBlobEnabled();
+		const useBlob = shouldStoreInBlob('private');
 		const uploadsPath = uploadsDir();
 		if (!useBlob) {
 			await fs.mkdir(uploadsPath, { recursive: true });
@@ -227,12 +232,17 @@ export async function POST({
 
 				if (useBlob) {
 					const uploaded = await uploadBlobFile(`murid-photo/${filename}`, photo.buffer, mime, {
+						access: 'private',
 						addRandomSuffix: true
 					});
 					await db
 						.update(tableMurid)
 						.set({ foto: uploaded.url })
-						.where(eq(tableMurid.id, murid.id));
+						.where(eq(tableMurid.id, murid.id))
+						.catch(async (cause) => {
+							await deleteBlobFile(uploaded.url);
+							throw cause;
+						});
 					if (murid.foto && murid.foto !== uploaded.url) {
 						if (isBlobUrl(murid.foto)) {
 							await deleteBlobFile(murid.foto);

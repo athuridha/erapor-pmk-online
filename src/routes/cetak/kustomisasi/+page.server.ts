@@ -1,4 +1,5 @@
 import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
+import { deleteBlobFile, shouldStoreInBlob, uploadBlobFile } from '$lib/server/blob-storage';
 import { fail, error } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -10,6 +11,7 @@ import {
 	loadCustomCetak,
 	normalisasiCustomCetak,
 	simpanCustomCetak,
+	simpanGambarCetak,
 	type CustomCetak
 } from '$lib/server/cetak/customization';
 import {
@@ -22,7 +24,7 @@ import { resolveJenjangInfo, resolveJenjangLabel, resolveNaunganHeaderLines } fr
 import { hasCustomPiagamBg } from '$lib/components/piagam-bg.server';
 import { isAdminUser } from '../../pengguna/permissions';
 
-const MAKS_UPLOAD_GAMBAR = 1_500_000; // 1,5 MB (data URL disimpan di app_meta)
+const MAKS_UPLOAD_GAMBAR = 1_500_000;
 
 function pastikanAdmin(loci: App.Locals) {
 	const user = loci.user as { type?: string } | null;
@@ -218,8 +220,6 @@ export const actions = {
 			if (samaSemua) custom.teks.kopBaris[doc] = [];
 		}
 
-		const existingCustom = await loadCustomCetak();
-		custom.gambar = existingCustom.gambar;
 		await simpanCustomCetak(custom);
 		return { message: 'Kustomisasi cetak & biodata sekolah disimpan.' };
 	},
@@ -261,11 +261,23 @@ export const actions = {
 			return fail(400, { fail: 'Isi gambar tidak valid (harus PNG, JPG, atau WEBP).' });
 		}
 		const safeMime = isPng ? 'image/png' : isJpg ? 'image/jpeg' : 'image/webp';
-		const dataUrl = `data:${safeMime};base64,${buffer.toString('base64')}`;
-
-		const custom = await loadCustomCetak();
-		custom.gambar[jenis] = dataUrl;
-		await simpanCustomCetak(custom);
+		let uploadedUrl: string | undefined;
+		try {
+			if (shouldStoreInBlob()) {
+				const ext = isPng ? 'png' : isJpg ? 'jpg' : 'webp';
+				uploadedUrl = (
+					await uploadBlobFile(`cetak-custom/${jenis}-gambar.${ext}`, buffer, safeMime)
+				).url;
+			}
+			await simpanGambarCetak(
+				jenis,
+				uploadedUrl ?? `data:${safeMime};base64,${buffer.toString('base64')}`
+			);
+		} catch (cause) {
+			await deleteBlobFile(uploadedUrl);
+			console.error('[cetak-custom] image upload failed', cause);
+			return fail(502, { fail: 'Gambar gagal disimpan. Coba unggah lagi.' });
+		}
 
 		return { message: 'Gambar berhasil diunggah.' };
 	},
@@ -279,9 +291,7 @@ export const actions = {
 			return fail(400, { fail: 'Jenis gambar tidak valid.' });
 		}
 
-		const custom = await loadCustomCetak();
-		custom.gambar[jenis] = null;
-		await simpanCustomCetak(custom);
+		await simpanGambarCetak(jenis, null);
 
 		return { message: 'Gambar dihapus.' };
 	}

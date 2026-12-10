@@ -7,6 +7,7 @@ import {
 	deleteBlobFile,
 	isBlobEnabled,
 	readBlobFile,
+	shouldStoreInBlob,
 	uploadBlobFile
 } from '$lib/server/blob-storage';
 import { tableAuthUser, tablePegawai } from '$lib/server/db/schema';
@@ -40,8 +41,9 @@ export async function saveUndanganFile(filename: string, buffer: Buffer): Promis
 		throw new Error('File undangan kosong.');
 	}
 	const relPath = `${REL_PREFIX}${filename}`;
-	if (isBlobEnabled()) {
+	if (shouldStoreInBlob('private')) {
 		await uploadBlobFile(`dinas-luar/${relPath}`, buffer, 'application/pdf', {
+			access: 'private',
 			addRandomSuffix: false,
 			allowOverwrite: true
 		});
@@ -58,6 +60,10 @@ export async function readUndanganFile(relPath: string): Promise<Buffer | null> 
 	if (!relPath.startsWith(REL_PREFIX)) return null;
 	const filename = relPath.slice(REL_PREFIX.length);
 	if (!SAFE_NAME.test(filename)) return null;
+	if (isBlobEnabled('private')) {
+		const blob = await readBlobFile(`dinas-luar/${relPath}`, 'private');
+		if (blob?.data.length) return blob.data;
+	}
 	if (isBlobEnabled()) {
 		const blob = await readBlobFile(`dinas-luar/${relPath}`);
 		if (blob?.data.length) return blob.data;
@@ -74,6 +80,9 @@ export async function deleteUndanganFile(relPath: string | null): Promise<void> 
 	if (!relPath.startsWith(REL_PREFIX)) return;
 	const filename = relPath.slice(REL_PREFIX.length);
 	if (!SAFE_NAME.test(filename)) return;
+	if (isBlobEnabled('private')) {
+		await deleteBlobFile(`dinas-luar/${relPath}`, 'private');
+	}
 	if (isBlobEnabled()) {
 		await deleteBlobFile(`dinas-luar/${relPath}`);
 	}
@@ -110,8 +119,9 @@ export async function saveSppdFile(
 		throw new Error('File bukti kosong.');
 	}
 	const relPath = `sppd/${sppdId}/${filename}`;
-	if (isBlobEnabled()) {
+	if (shouldStoreInBlob('private')) {
 		await uploadBlobFile(`dinas-luar/${relPath}`, buffer, 'application/pdf', {
+			access: 'private',
 			addRandomSuffix: false,
 			allowOverwrite: true
 		});
@@ -141,8 +151,9 @@ export async function saveGambarFile(
 	}
 	const account = sanitizeAccountName(namaAkun);
 	const relPath = `${account}/${sppdId}/${filename}`;
-	if (isBlobEnabled()) {
+	if (shouldStoreInBlob('private')) {
 		await uploadBlobFile(`dinas-luar/${relPath}`, buffer, contentTypeFromFilename(filename), {
+			access: 'private',
 			addRandomSuffix: false,
 			allowOverwrite: true
 		});
@@ -175,6 +186,10 @@ function resolveBuktiPath(relPath: string): string | null {
 export async function readBuktiFile(relPath: string): Promise<Buffer | null> {
 	const abs = resolveBuktiPath(relPath);
 	if (!abs) return null;
+	if (isBlobEnabled('private')) {
+		const blob = await readBlobFile(`dinas-luar/${relPath}`, 'private');
+		if (blob?.data.length) return blob.data;
+	}
 	if (isBlobEnabled()) {
 		const blob = await readBlobFile(`dinas-luar/${relPath}`);
 		if (blob?.data.length) return blob.data;
@@ -190,6 +205,9 @@ export async function deleteBuktiFile(relPath: string | null): Promise<void> {
 	if (!relPath) return;
 	const abs = resolveBuktiPath(relPath);
 	if (!abs) return;
+	if (isBlobEnabled('private')) {
+		await deleteBlobFile(`dinas-luar/${relPath}`, 'private');
+	}
 	if (isBlobEnabled()) {
 		await deleteBlobFile(`dinas-luar/${relPath}`);
 	}

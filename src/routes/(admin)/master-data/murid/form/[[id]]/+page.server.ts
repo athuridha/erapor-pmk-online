@@ -8,7 +8,12 @@ import {
 } from '$lib/server/semester-roster';
 import { tableAlamat, tableKelas, tableMurid, tableWaliMurid } from '$lib/server/db/schema.js';
 import { uploadsDir } from '$lib/server/data-dirs';
-import { deleteBlobFile, isBlobEnabled, isBlobUrl, uploadBlobFile } from '$lib/server/blob-storage';
+import {
+	deleteBlobFile,
+	shouldStoreInBlob,
+	isBlobUrl,
+	uploadBlobFile
+} from '$lib/server/blob-storage';
 import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { unflattenFormData } from '$lib/utils.js';
@@ -503,18 +508,22 @@ export const actions = {
 			const ext = uploadedFile.type === 'image/png' ? '.png' : '.jpg';
 			const base = slugifyName(formMurid.nama || `murid-${formMurid.id}`);
 
-			if (isBlobEnabled()) {
+			if (shouldStoreInBlob('private')) {
 				try {
 					const uploaded = await uploadBlobFile(
 						`murid-photo/${base}-${formMurid.id}${ext}`,
 						buffer,
 						uploadedFile.type,
-						{ addRandomSuffix: true }
+						{ access: 'private', addRandomSuffix: true }
 					);
 					await db
 						.update(tableMurid)
 						.set({ foto: uploaded.url })
-						.where(eq(tableMurid.id, formMurid.id));
+						.where(eq(tableMurid.id, formMurid.id))
+						.catch(async (cause) => {
+							await deleteBlobFile(uploaded.url);
+							throw cause;
+						});
 					formMurid.foto = uploaded.url;
 					if (formMurid.nis || formMurid.nisn) {
 						await syncStudentProfileAcrossSemesters(
@@ -539,6 +548,7 @@ export const actions = {
 					}
 				} catch (err) {
 					console.error('Gagal mengunggah foto murid ke Vercel Blob', err);
+					return fail(502, { fail: 'Data murid tersimpan. Foto gagal diunggah.' });
 				}
 			} else {
 				const dir = uploadsDir();

@@ -2,6 +2,8 @@ import puppeteer, { type Page } from 'puppeteer-core';
 import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isVercel } from '$lib/server/vercel-env';
+import { readBlobFile } from '$lib/server/blob-storage';
+import { isCustomCetakBlobUrl } from '$lib/server/cetak/customization';
 // Polyfill PagedJS di-inline sebagai teks lewat virtual module (dibaca Vite
 // saat build) — bebas filesystem dan resolusi package saat runtime,
 // aman untuk serverless Vercel (node_modules pnpm tidak hoisted).
@@ -179,6 +181,14 @@ async function hardenPage(page: Page): Promise<void> {
 		const reqUrl = req.url();
 		if (reqUrl.startsWith('data:') || reqUrl.startsWith('about:')) {
 			void req.continue();
+		} else if (req.resourceType() === 'image' && isCustomCetakBlobUrl(reqUrl)) {
+			void readBlobFile(reqUrl)
+				.then((file) =>
+					file && /^image\/(?:png|jpeg|webp)(?:;|$)/i.test(file.contentType)
+						? req.respond({ body: file.data, contentType: file.contentType })
+						: req.abort()
+				)
+				.catch(() => {});
 		} else {
 			void req.abort();
 		}

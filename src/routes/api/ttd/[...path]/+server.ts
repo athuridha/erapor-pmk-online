@@ -56,7 +56,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 						'Content-Type': 'image/png',
 						// Nama berkas tetap, jadi jangan di-cache selamanya: tanda
 						// tangan bisa diganti kapan saja dari halaman /tanda-tangan.
-						'Cache-Control': 'no-cache',
+						'Cache-Control': 'private, no-cache',
 						'X-Content-Type-Options': 'nosniff'
 					}
 				});
@@ -70,7 +70,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 	return new Response(new Uint8Array(buf), {
 		headers: {
 			'Content-Type': 'image/png',
-			'Cache-Control': 'public, max-age=31536000, immutable',
+			'Cache-Control': 'private, max-age=31536000, immutable',
 			'X-Content-Type-Options': 'nosniff'
 		}
 	});

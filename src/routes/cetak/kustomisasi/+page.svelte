@@ -307,12 +307,6 @@
 		});
 	}
 
-	async function handleGambarSelesai() {
-		await invalidateAll();
-		void refreshPreview();
-		toast({ message: 'Gambar kustomisasi diperbarui.', type: 'success' });
-	}
-
 	async function uploadPiagamBg(tpl: '1' | '2') {
 		const file = piagamBgFiles[tpl];
 		if (!file) {
@@ -447,12 +441,7 @@
 								</span>
 							{/if}
 						</div>
-						<FormEnhance
-							action="?/uploadGambar"
-							enctype="multipart/form-data"
-							showToast={false}
-							onsuccess={handleGambarSelesai}
-						>
+						<FormEnhance action="?/uploadGambar" enctype="multipart/form-data">
 							{#snippet children({ submitting })}
 								<input type="hidden" name="jenis" value="logo" />
 								<input
@@ -473,7 +462,7 @@
 							{/snippet}
 						</FormEnhance>
 						{#if form.gambar.logo}
-							<FormEnhance action="?/hapusGambar" showToast={false} onsuccess={handleGambarSelesai}>
+							<FormEnhance action="?/hapusGambar">
 								{#snippet children({ submitting })}
 									<input type="hidden" name="jenis" value="logo" />
 									<button
@@ -506,12 +495,7 @@
 								</span>
 							{/if}
 						</div>
-						<FormEnhance
-							action="?/uploadGambar"
-							enctype="multipart/form-data"
-							showToast={false}
-							onsuccess={handleGambarSelesai}
-						>
+						<FormEnhance action="?/uploadGambar" enctype="multipart/form-data">
 							{#snippet children({ submitting })}
 								<input type="hidden" name="jenis" value="watermark" />
 								<input
@@ -532,7 +516,7 @@
 							{/snippet}
 						</FormEnhance>
 						{#if form.gambar.watermark}
-							<FormEnhance action="?/hapusGambar" showToast={false} onsuccess={handleGambarSelesai}>
+							<FormEnhance action="?/hapusGambar">
 								{#snippet children({ submitting })}
 									<input type="hidden" name="jenis" value="watermark" />
 									<button

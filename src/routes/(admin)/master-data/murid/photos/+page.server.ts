@@ -2,6 +2,7 @@ import db from '$lib/server/db/index.js';
 import { tableMurid, tableKelas } from '$lib/server/db/schema.js';
 import { redirect } from '@sveltejs/kit';
 import { asc, eq } from 'drizzle-orm';
+import { muridPhotoSrc } from '$lib/server/murid-photo';
 
 export async function load({ locals, parent }) {
 	const parentData = await parent();
@@ -46,6 +47,9 @@ export async function load({ locals, parent }) {
 
 	return {
 		kelas,
-		daftarMurid
+		daftarMurid: daftarMurid.map((murid) => ({
+			...murid,
+			foto: muridPhotoSrc(murid.id, murid.foto)
+		}))
 	};
 }

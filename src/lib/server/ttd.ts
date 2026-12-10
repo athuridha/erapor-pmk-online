@@ -8,6 +8,7 @@ import {
 	isBlobEnabled,
 	isBlobUrl,
 	readBlobFile,
+	shouldStoreInBlob,
 	uploadBlobFile
 } from '$lib/server/blob-storage';
 import { tableBukuTamu, tablePegawai } from '$lib/server/db/schema';
@@ -52,8 +53,9 @@ export async function saveSignatureFile(
 		throw new Error('Tanda tangan kosong.');
 	}
 	const relPath = `${kategori}/${filename}`;
-	if (isBlobEnabled()) {
+	if (shouldStoreInBlob('private')) {
 		await uploadBlobFile(`ttd/${relPath}`, buf, 'image/png', {
+			access: 'private',
 			addRandomSuffix: false,
 			allowOverwrite: true
 		});
@@ -72,6 +74,10 @@ export async function readSignatureFile(relPath: string): Promise<Buffer | null>
 	}
 	const safe = safeRelPath(relPath);
 	if (!safe) return null;
+	if (isBlobEnabled('private')) {
+		const blob = await readBlobFile(`ttd/${safe}`, 'private');
+		if (blob?.data.length) return blob.data;
+	}
 	if (isBlobEnabled()) {
 		const blob = await readBlobFile(`ttd/${safe}`);
 		if (blob?.data.length) return blob.data;
@@ -90,6 +96,9 @@ export async function deleteSignatureFile(relPath: string): Promise<void> {
 	}
 	const safe = safeRelPath(relPath);
 	if (!safe) return;
+	if (isBlobEnabled('private')) {
+		await deleteBlobFile(`ttd/${safe}`, 'private');
+	}
 	if (isBlobEnabled()) {
 		await deleteBlobFile(`ttd/${safe}`);
 	}
@@ -121,15 +130,30 @@ export async function savePersonSignature(pegawaiId: number, dataUrl: string): P
 	if (!dataUrl.startsWith(DATA_URL_PREFIX)) {
 		throw new Error('Format tanda tangan tidak valid.');
 	}
-	if (!Buffer.from(dataUrl.slice(DATA_URL_PREFIX.length), 'base64').length) {
+	const buffer = Buffer.from(dataUrl.slice(DATA_URL_PREFIX.length), 'base64');
+	if (!buffer.length) {
 		throw new Error('Tanda tangan kosong.');
 	}
 
-	await db
-		.update(tablePegawai)
-		.set({ tandaTangan: dataUrl, updatedAt: new Date().toISOString() })
-		.where(eq(tablePegawai.id, pegawaiId));
+	const previous = await readPersonSignature(pegawaiId);
+	const source = shouldStoreInBlob('private')
+		? (
+				await uploadBlobFile(`ttd/pegawai/${pegawaiId}.png`, buffer, 'image/png', {
+					access: 'private'
+				})
+			).url
+		: dataUrl;
+	try {
+		await db
+			.update(tablePegawai)
+			.set({ tandaTangan: source, updatedAt: new Date().toISOString() })
+			.where(eq(tablePegawai.id, pegawaiId));
+	} catch (cause) {
+		if (isBlobUrl(source)) await deleteBlobFile(source);
+		throw cause;
+	}
 
+	if (isBlobUrl(previous) && previous !== source) await deleteBlobFile(previous);
 	// Berkas lama (kalau ada) tidak dipakai lagi supaya tidak ada dua sumber.
 	await deleteSignatureFile(personSignatureRelPath(pegawaiId));
 
@@ -138,10 +162,12 @@ export async function savePersonSignature(pegawaiId: number, dataUrl: string): P
 
 /** Hapus tanda tangan pegawai (dipakai saat admin/wali mengosongkan ulang). */
 export async function deletePersonSignature(pegawaiId: number): Promise<void> {
+	const previous = await readPersonSignature(pegawaiId);
 	await db
 		.update(tablePegawai)
 		.set({ tandaTangan: null, updatedAt: new Date().toISOString() })
 		.where(eq(tablePegawai.id, pegawaiId));
+	if (isBlobUrl(previous)) await deleteBlobFile(previous);
 	await deleteSignatureFile(personSignatureRelPath(pegawaiId));
 }
 

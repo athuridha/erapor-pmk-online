@@ -6,7 +6,7 @@ import { tableAppMeta } from '$lib/server/db/schema';
 import { uploadsDir } from '$lib/server/data-dirs';
 import {
 	deleteBlobFile,
-	isBlobEnabled,
+	shouldStoreInBlob,
 	readBlobDataUri,
 	readBlobFile,
 	uploadBlobFile
@@ -213,7 +213,7 @@ export async function handlePost({
 		return new Response('Isi gambar tidak valid (harus PNG, JPG, atau WEBP).', { status: 400 });
 	}
 
-	if (isBlobEnabled()) {
+	if (shouldStoreInBlob()) {
 		const previousUrl = await readPiagamBlobUrl(sekolahId, resolved);
 		const uploaded = await uploadBlobFile(
 			`piagam-bg/${filenameFor(sekolahId, resolved)}`,

@@ -1,4 +1,11 @@
 import { invalidatePegawaiMasterCache } from '$lib/server/cache';
+import {
+	deleteBlobFile,
+	isBlobUrl,
+	readBlobDataUri,
+	shouldStoreInBlob,
+	uploadBlobFile
+} from '$lib/server/blob-storage';
 import { error, fail } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -122,7 +129,9 @@ export async function load({ params, locals }) {
 			nip: pegawai.nip,
 			nik: pegawai.nik,
 			nuptk: pegawai.nuptk,
-			fotoProfil: pegawai.fotoProfil,
+			fotoProfil: isBlobUrl(pegawai.fotoProfil)
+				? await readBlobDataUri(pegawai.fotoProfil)
+				: pegawai.fotoProfil,
 			jenisKelamin: pegawai.jenisKelamin,
 			tempatLahir: pegawai.tempatLahir,
 			tanggalLahir: pegawai.tanggalLahir,
@@ -178,7 +187,7 @@ export const actions = {
 		if (!Number.isInteger(id) || id <= 0) return fail(400, { message: 'ID guru tidak valid' });
 
 		const existing = await db.query.tablePegawai.findFirst({
-			columns: { id: true, sekolahId: true },
+			columns: { id: true, sekolahId: true, fotoProfil: true },
 			where: and(eq(tablePegawai.id, id), eq(tablePegawai.sekolahId, activeSekolahId))
 		});
 		if (!existing) return fail(404, { message: 'Data guru tidak ditemukan di sekolah aktif' });
@@ -266,7 +275,21 @@ export const actions = {
 				return fail(400, { message: 'Isi file foto tidak valid (harus PNG, JPG, atau WEBP).' });
 			}
 			const safeMime = isPng ? 'image/png' : isJpg ? 'image/jpeg' : 'image/webp';
-			fotoProfil = `data:${safeMime};base64,${buffer.toString('base64')}`;
+			if (shouldStoreInBlob('private')) {
+				const ext = isPng ? 'png' : isJpg ? 'jpg' : 'webp';
+				try {
+					fotoProfil = (
+						await uploadBlobFile(`pegawai-photo/${id}.${ext}`, buffer, safeMime, {
+							access: 'private'
+						})
+					).url;
+				} catch (cause) {
+					console.error('[pegawai] profile photo upload failed', cause);
+					return fail(502, { message: 'Foto gagal disimpan. Coba unggah lagi.' });
+				}
+			} else {
+				fotoProfil = `data:${safeMime};base64,${buffer.toString('base64')}`;
+			}
 		} else if (teks(form, 'hapusFoto') === '1') {
 			fotoProfil = null;
 		}
@@ -294,7 +317,19 @@ export const actions = {
 				programStudi: nullable(teks(form, 'programStudi')),
 				updatedAt: new Date().toISOString()
 			})
-			.where(and(eq(tablePegawai.id, id), eq(tablePegawai.sekolahId, activeSekolahId)));
+			.where(and(eq(tablePegawai.id, id), eq(tablePegawai.sekolahId, activeSekolahId)))
+			.catch(async (cause) => {
+				if (isBlobUrl(fotoProfil)) await deleteBlobFile(fotoProfil);
+				throw cause;
+			});
+
+		if (
+			fotoProfil !== undefined &&
+			fotoProfil !== existing.fotoProfil &&
+			isBlobUrl(existing.fotoProfil)
+		) {
+			await deleteBlobFile(existing.fotoProfil);
+		}
 
 		invalidatePegawaiMasterCache();
 		return { success: true, message: 'Profil guru diperbarui' };

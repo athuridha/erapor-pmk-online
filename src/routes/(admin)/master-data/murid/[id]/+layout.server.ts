@@ -6,6 +6,7 @@ import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../../../pengguna/permissions';
 import { loadMuridProgressionSummaries } from '$lib/server/murid-riwayat';
+import { muridPhotoSrc } from '$lib/server/murid-photo';
 
 export async function load({ params, locals }) {
 	if (!locals.user) error(401, 'Silakan login terlebih dahulu');
@@ -67,7 +68,7 @@ export async function load({ params, locals }) {
 		realActiveSemesterId
 	);
 	return {
-		murid,
+		murid: { ...murid, foto: muridPhotoSrc(murid.id, murid.foto) },
 		canEditMurid,
 		progres: progresMap.get(murid.id) ?? null,
 		meta: { title: 'Detail Murid' }

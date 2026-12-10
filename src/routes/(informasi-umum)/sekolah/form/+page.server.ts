@@ -8,7 +8,7 @@ import {
 	simpanCustomCetak
 } from '$lib/server/cetak/customization';
 import { invalidateLogoCache, saveSekolahLogoToBlob } from '$lib/server/pdf/preview-utils';
-import { isBlobEnabled } from '$lib/server/blob-storage';
+import { shouldStoreInBlob } from '$lib/server/blob-storage';
 import { normalizeStatusKepalaValue, resolveJenjangInfo } from '$lib/statics';
 import { cookieNames, unflattenFormData } from '$lib/utils';
 import { ensureKepalaSekolahUser } from '$lib/server/kepala-sekolah.js';
@@ -136,7 +136,7 @@ export const actions = {
 
 		let logoUpdate: { logo?: Uint8Array | null; logoType?: string } = {};
 		if (logoParsed) {
-			if (isBlobEnabled()) {
+			if (shouldStoreInBlob()) {
 				await saveSekolahLogoToBlob(sekolahId, 'logo', logoParsed.bytes, logoParsed.mime);
 				logoUpdate = { logo: null, logoType: logoParsed.mime };
 			} else {
@@ -146,7 +146,7 @@ export const actions = {
 
 		let logoDinasUpdate: { logoDinas?: Uint8Array | null; logoDinasType?: string } = {};
 		if (logoDinasParsed) {
-			if (isBlobEnabled()) {
+			if (shouldStoreInBlob()) {
 				await saveSekolahLogoToBlob(
 					sekolahId,
 					'logoDinas',

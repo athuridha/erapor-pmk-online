@@ -8,7 +8,7 @@ import { tableMurid, tableMuridLampiran } from '$lib/server/db/schema';
 import { arsipDir } from '$lib/server/data-dirs';
 import {
 	deleteBlobFile,
-	isBlobEnabled,
+	shouldStoreInBlob,
 	isBlobUrl,
 	readBlobFile,
 	uploadBlobFile
@@ -228,8 +228,9 @@ export async function POST({
 
 	let storedPath = relPath;
 	let localFullPath: string | null = null;
-	if (isBlobEnabled()) {
+	if (shouldStoreInBlob('private')) {
 		const uploaded = await uploadBlobFile(`murid-arsip/${relPath}`, buffer, detected.mime, {
+			access: 'private',
 			addRandomSuffix: true
 		});
 		storedPath = uploaded.url;

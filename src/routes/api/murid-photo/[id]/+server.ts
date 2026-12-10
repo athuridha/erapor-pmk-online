@@ -1,3 +1,4 @@
+import { muridPhotoSrc } from '$lib/server/murid-photo';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { error } from '@sveltejs/kit';
@@ -6,7 +7,7 @@ import { tableMurid } from '$lib/server/db/schema.js';
 import { uploadsDir } from '$lib/server/data-dirs';
 import {
 	deleteBlobFile,
-	isBlobEnabled,
+	shouldStoreInBlob,
 	isBlobUrl,
 	readBlobFile,
 	uploadBlobFile
@@ -90,7 +91,7 @@ export async function GET({
 		return new Response(new Uint8Array(blob.data), {
 			headers: {
 				'Content-Type': blob.contentType || contentTypeFor(murid.foto),
-				'Cache-Control': 'public, max-age=31536000, immutable',
+				'Cache-Control': 'private, no-cache',
 				'X-Content-Type-Options': 'nosniff'
 			}
 		});
@@ -218,14 +219,21 @@ export async function POST({
 		const ext = uploadedFile.type === 'image/png' ? '.png' : '.jpg';
 		const base = slugifyName(murid.nama || `murid-${murid.id}`);
 
-		if (isBlobEnabled()) {
+		if (shouldStoreInBlob('private')) {
 			const uploaded = await uploadBlobFile(
 				`murid-photo/${base}-${murid.id}${ext}`,
 				buffer,
 				uploadedFile.type,
-				{ addRandomSuffix: true }
+				{ access: 'private', addRandomSuffix: true }
 			);
-			await db.update(tableMurid).set({ foto: uploaded.url }).where(eq(tableMurid.id, id));
+			await db
+				.update(tableMurid)
+				.set({ foto: uploaded.url })
+				.where(eq(tableMurid.id, id))
+				.catch(async (cause) => {
+					await deleteBlobFile(uploaded.url);
+					throw cause;
+				});
 			if (murid.foto && murid.foto !== uploaded.url) {
 				if (isBlobUrl(murid.foto)) {
 					await deleteBlobFile(murid.foto);
@@ -242,7 +250,10 @@ export async function POST({
 				}
 			}
 			return new Response(
-				JSON.stringify({ foto: uploaded.url, message: 'Foto berhasil diperbarui' }),
+				JSON.stringify({
+					foto: muridPhotoSrc(id, uploaded.url),
+					message: 'Foto berhasil diperbarui'
+				}),
 				{
 					headers: { 'Content-Type': 'application/json' }
 				}
