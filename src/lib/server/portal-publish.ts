@@ -1,9 +1,9 @@
 import { createClient, type InValue } from '@libsql/client';
 import { env } from '$env/dynamic/private';
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import db, { dbDriver } from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { queryInChunks } from '$lib/server/db/chunk';
+import { chunk, queryInChunks } from '$lib/server/db/chunk';
 import {
 	tableAsesmenSumatif,
 	tableCatatanWaliKelas,
@@ -300,10 +300,11 @@ async function insertRows(
 	query: PortalQuery,
 	table: string,
 	columns: string[],
-	rows: Row[]
+	rows: Row[],
+	maxBindings = 100
 ): Promise<void> {
 	if (rows.length === 0) return;
-	const chunkSize = Math.max(1, Math.floor(100 / columns.length));
+	const chunkSize = Math.max(1, Math.floor(maxBindings / columns.length));
 	for (let start = 0; start < rows.length; start += chunkSize) {
 		const chunk = rows.slice(start, start + chunkSize);
 		const placeholders = chunk.map(() => `(${columns.map(() => '?').join(', ')})`).join(', ');
@@ -370,10 +371,14 @@ async function signatureFor(pegawaiId: number | null | undefined): Promise<strin
 	}
 }
 
-export async function publishPortal(sekolahId: number): Promise<PortalPublishResult> {
+export async function publishPortal(
+	sekolahId: number,
+	{ historyOnly = false }: { historyOnly?: boolean } = {}
+): Promise<PortalPublishResult> {
 	const mode = getPortalTargetMode();
 	if (mode === 'unconfigured') throw new Error('Database portal belum dikonfigurasi.');
 	const shared = mode === 'libsql';
+	if (historyOnly && !shared) throw new Error('Sinkronisasi riwayat membutuhkan database bersama.');
 	const school =
 		(await db.query.tableSekolah.findFirst({ where: eq(tableSekolah.id, sekolahId) })) ??
 		(await db.query.tableSekolah.findFirst());
@@ -387,65 +392,84 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 		activeTahunAjaran?.semester.find((s) => s.id === academicContext.activeSemesterId) ?? null;
 	if (!activeSemester) throw new Error('Semester aktif belum diatur.');
 
-	const [tahunAjaranRows, addressRows, classRows, waliRows, allPegawai] = await Promise.all([
+	const [tahunAjaranRows, addressRows, schoolClasses, waliRows, allPegawai] = await Promise.all([
 		db.query.tableTahunAjaran.findMany({ where: eq(tableTahunAjaran.sekolahId, school.id) }),
 		db.query.tableAlamat.findMany(),
 		db.query.tableKelas.findMany({
-			where: and(eq(tableKelas.sekolahId, school.id), eq(tableKelas.semesterId, activeSemester.id))
+			where: eq(tableKelas.sekolahId, school.id)
 		}),
 		db.query.tableWaliMurid.findMany(),
 		db.query.tablePegawai.findMany()
 	]);
 
-	const tahunAjaran = tahunAjaranRows.find((row) => row.id === activeSemester.tahunAjaranId);
+	const tahunById = new Map(tahunAjaranRows.map((row) => [row.id, row]));
+	const semesterRows = await queryInChunks(
+		tahunAjaranRows.map((row) => row.id),
+		(ids) => db.query.tableSemester.findMany({ where: inArray(tableSemester.tahunAjaranId, ids) })
+	);
+	const yearStart = (id: number) => Number(tahunById.get(id)?.nama.match(/^\s*(\d{4})/)?.[1]);
+	const activeYear = yearStart(activeSemester.tahunAjaranId);
+	const publishedSemesterIds = new Set(
+		semesterRows
+			.filter((row) => !historyOnly || row.id !== activeSemester.id)
+			.filter((row) => {
+				if (row.tahunAjaranId === activeSemester.tahunAjaranId) {
+					return row.tipe === 'ganjil' || activeSemester.tipe === 'genap';
+				}
+				return yearStart(row.tahunAjaranId) < activeYear;
+			})
+			.map((row) => row.id)
+	);
+	const classRows = schoolClasses.filter((row) => publishedSemesterIds.has(row.semesterId));
+	const classById = new Map(classRows.map((row) => [row.id, row]));
 	const addressMap = new Map(addressRows.map((row) => [row.id, row]));
 	const pegawaiMap = new Map(allPegawai.map((row) => [row.id, row]));
 	const waliMap = new Map(waliRows.map((row) => [row.id, row]));
 	const classIds = classRows.map((row) => row.id);
 
 	const [studentRows, subjectRows, accountRows] = await Promise.all([
-		classIds.length
-			? db.query.tableMurid.findMany({
-					where: and(
-						eq(tableMurid.sekolahId, school.id),
-						eq(tableMurid.semesterId, activeSemester.id),
-						inArray(tableMurid.kelasId, classIds),
-						eq(tableMurid.belumAdaKelas, false)
-					)
-				})
-			: Promise.resolve([]),
-		classIds.length
-			? db.query.tableMataPelajaran.findMany({
-					where: inArray(tableMataPelajaran.kelasId, classIds)
-				})
-			: Promise.resolve([]),
+		queryInChunks(classIds, (ids) =>
+			db.query.tableMurid.findMany({
+				where: and(
+					eq(tableMurid.sekolahId, school.id),
+					inArray(tableMurid.kelasId, ids),
+					eq(tableMurid.belumAdaKelas, false)
+				)
+			})
+		),
+		queryInChunks(classIds, (ids) =>
+			db.query.tableMataPelajaran.findMany({
+				where: inArray(tableMataPelajaran.kelasId, ids)
+			})
+		),
 		db.query.tablePortalOrangtua.findMany({ where: eq(tablePortalOrangtua.sekolahId, school.id) })
 	]);
 
-	const studentIds = studentRows.map((row) => row.id);
-	const subjectIds = subjectRows.map((row) => row.id);
+	const enrolledStudents = studentRows.filter(
+		(row) => classById.get(row.kelasId)?.semesterId === row.semesterId
+	);
+	const studentById = new Map(enrolledStudents.map((row) => [row.id, row]));
+	const studentIds = [...studentById.keys()];
 	const accountIds = accountRows.map((row) => row.id);
-	const subjectIdSet = new Set(subjectIds);
 
 	const [gradeRows, attendanceRows, noteRows, scheduleRows, linkRows] = await Promise.all([
-		studentIds.length && subjectIds.length
-			? (
-					await queryInChunks(studentIds, (ids) =>
-						db.query.tableAsesmenSumatif.findMany({
-							where: and(
-								inArray(tableAsesmenSumatif.muridId, ids),
-								isNotNull(tableAsesmenSumatif.nilaiAkhir)
+		subjectRows.length
+			? queryInChunks(studentIds, (ids) =>
+					db.query.tableAsesmenSumatif.findMany({
+						where: and(
+							inArray(tableAsesmenSumatif.muridId, ids),
+							or(
+								isNotNull(tableAsesmenSumatif.nilaiAkhir),
+								isNotNull(tableAsesmenSumatif.nilaiAkhirRts),
+								isNotNull(tableAsesmenSumatif.nilaiRevisi)
 							)
-						})
-					)
-				).filter((row) => subjectIdSet.has(row.mataPelajaranId))
+						)
+					})
+				)
 			: Promise.resolve([]),
 		queryInChunks(studentIds, (ids) =>
 			db.query.tableKetidakhadiranRapor.findMany({
-				where: and(
-					eq(tableKetidakhadiranRapor.semesterId, activeSemester.id),
-					inArray(tableKetidakhadiranRapor.muridId, ids)
-				)
+				where: inArray(tableKetidakhadiranRapor.muridId, ids)
 			})
 		),
 		queryInChunks(studentIds, (ids) =>
@@ -453,11 +477,11 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 				where: inArray(tableCatatanWaliKelas.muridId, ids)
 			})
 		),
-		classIds.length
-			? db.query.tableJadwalPelajaran.findMany({
-					where: inArray(tableJadwalPelajaran.kelasId, classIds)
-				})
-			: Promise.resolve([]),
+		queryInChunks(classIds, (ids) =>
+			db.query.tableJadwalPelajaran.findMany({
+				where: inArray(tableJadwalPelajaran.kelasId, ids)
+			})
+		),
 		queryInChunks(accountIds, (ids) =>
 			db.query.tablePortalOrangtuaMurid.findMany({
 				where: inArray(tablePortalOrangtuaMurid.orangtuaId, ids)
@@ -467,27 +491,19 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 
 	const schoolAddress = addressMap.get(school.alamatId);
 	const head = pegawaiMap.get(school.kepalaSekolahId);
-	const semesterRows = await db.query.tableSemester.findMany({
-		where: inArray(
-			tableSemester.tahunAjaranId,
-			tahunAjaranRows.map((row) => row.id)
-		)
-	});
 
 	const waliKelasIds = [
-		...new Set(classRows.map((row) => row.waliKelasId).filter(Boolean))
+		...new Set(
+			classRows
+				.filter((row) => row.semesterId === activeSemester.id)
+				.map((row) => row.waliKelasId)
+				.filter(Boolean)
+		)
 	] as number[];
 	const waliSignatureEntries = await Promise.all(
 		waliKelasIds.map(async (id) => [id, await signatureFor(id)] as const)
 	);
 	const waliSignatureMap = new Map(waliSignatureEntries);
-
-	const subjectByClass = new Map<number, typeof subjectRows>();
-	for (const subject of subjectRows) {
-		const list = subjectByClass.get(subject.kelasId) ?? [];
-		list.push(subject);
-		subjectByClass.set(subject.kelasId, list);
-	}
 
 	const mapelNameById = new Map(
 		subjectRows.map((row) => [String(row.id), row.namaLokal || row.nama])
@@ -501,63 +517,77 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 				return [];
 			}
 		: (sql, params) => d1(config, sql, params);
+	const addRows = (table: string, columns: string[], rows: Row[]) =>
+		insertRows(query, table, columns, rows, shared ? 800 : 100);
 	for (const ddl of PORTAL_SCHEMA_DDL) await query(ddl);
 
 	if (!shared) {
 		await query('delete from portal_orangtua_murid');
 		await query('update portal_orangtua set is_active = 0');
 	}
-	for (const table of [
-		'portal_nilai',
-		'portal_presensi',
-		'portal_catatan',
-		'portal_jadwal',
-		'portal_mapel',
-		'portal_murid',
-		'portal_kelas',
-		'portal_semester',
-		'portal_sekolah'
-	]) {
-		await query(`delete from ${table}`);
+	const snapshotTables = [
+		['portal_nilai', 'semester_id'],
+		['portal_presensi', 'semester_id'],
+		['portal_catatan', 'semester_id'],
+		['portal_jadwal', 'kelas_id'],
+		['portal_mapel', 'kelas_id'],
+		['portal_murid', 'semester_id'],
+		['portal_kelas', 'semester_id'],
+		['portal_semester', 'id']
+	];
+	for (const [table, scopeColumn] of snapshotTables) {
+		if (!historyOnly) {
+			await query(`delete from ${table}`);
+			continue;
+		}
+		for (const ids of chunk([...publishedSemesterIds])) {
+			const params = ids.map(() => '?').join(', ');
+			const targets =
+				scopeColumn === 'kelas_id'
+					? `select id from portal_kelas where semester_id in (${params})`
+					: params;
+			await query(`delete from ${table} where ${scopeColumn} in (${targets})`, ids);
+		}
 	}
 
-	await insertRows(
-		query,
-		'portal_sekolah',
-		[
-			'id',
-			'nama',
-			'npsn',
-			'alamat',
-			'telepon',
-			'email',
-			'website',
-			'kepala_sekolah',
-			'kepala_sekolah_nip',
-			'kepala_sekolah_ttd',
-			'logo_data_url',
-			'updated_at'
-		],
-		[
-			{
-				id: school.id,
-				nama: school.nama,
-				npsn: school.npsn,
-				alamat: composeAddress(schoolAddress),
-				telepon: null,
-				email: school.email,
-				website: school.website,
-				kepala_sekolah: head?.nama ?? null,
-				kepala_sekolah_nip: head?.nip || null,
-				kepala_sekolah_ttd: await signatureFor(school.kepalaSekolahId),
-				logo_data_url: asDataUrl(school.logo, school.logoType),
-				updated_at: new Date().toISOString()
-			}
-		]
-	);
+	if (!historyOnly) {
+		await query('delete from portal_sekolah');
+		await addRows(
+			'portal_sekolah',
+			[
+				'id',
+				'nama',
+				'npsn',
+				'alamat',
+				'telepon',
+				'email',
+				'website',
+				'kepala_sekolah',
+				'kepala_sekolah_nip',
+				'kepala_sekolah_ttd',
+				'logo_data_url',
+				'updated_at'
+			],
+			[
+				{
+					id: school.id,
+					nama: school.nama,
+					npsn: school.npsn,
+					alamat: composeAddress(schoolAddress),
+					telepon: null,
+					email: school.email,
+					website: school.website,
+					kepala_sekolah: head?.nama ?? null,
+					kepala_sekolah_nip: head?.nip || null,
+					kepala_sekolah_ttd: await signatureFor(school.kepalaSekolahId),
+					logo_data_url: asDataUrl(school.logo, school.logoType),
+					updated_at: new Date().toISOString()
+				}
+			]
+		);
+	}
 
-	await insertRows(
-		query,
+	await addRows(
 		'portal_semester',
 		[
 			'id',
@@ -569,20 +599,21 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 			'tanggal_bagi_rapor',
 			'is_aktif'
 		],
-		semesterRows.map((row) => ({
-			id: row.id,
-			nama: row.nama,
-			tipe: row.tipe || 'Ganjil',
-			tahun_ajaran: tahunAjaranRows.find((t) => t.id === row.tahunAjaranId)?.nama || '-',
-			tanggal_mulai: row.tanggalMulai,
-			tanggal_selesai: row.tanggalSelesai,
-			tanggal_bagi_rapor: row.tanggalBagiRaport,
-			is_aktif: row.id === activeSemester.id ? 1 : 0
-		}))
+		semesterRows
+			.filter((row) => publishedSemesterIds.has(row.id))
+			.map((row) => ({
+				id: row.id,
+				nama: row.nama,
+				tipe: row.tipe || 'Ganjil',
+				tahun_ajaran: tahunById.get(row.tahunAjaranId)?.nama || '-',
+				tanggal_mulai: row.tanggalMulai,
+				tanggal_selesai: row.tanggalSelesai,
+				tanggal_bagi_rapor: row.tanggalBagiRaport,
+				is_aktif: row.id === activeSemester.id ? 1 : 0
+			}))
 	);
 
-	await insertRows(
-		query,
+	await addRows(
 		'portal_kelas',
 		[
 			'id',
@@ -602,17 +633,19 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 				nama: row.nama,
 				fase: row.fase,
 				semester_id: row.semesterId,
-				tahun_ajaran: tahunAjaran?.nama ?? '',
+				tahun_ajaran: tahunById.get(row.tahunAjaranId)?.nama ?? '',
 				wali_kelas: wali?.nama ?? null,
 				wali_kelas_nip: wali?.nip || null,
-				wali_kelas_ttd: row.waliKelasId ? (waliSignatureMap.get(row.waliKelasId) ?? null) : null,
+				wali_kelas_ttd:
+					row.semesterId === activeSemester.id && row.waliKelasId
+						? (waliSignatureMap.get(row.waliKelasId) ?? null)
+						: null,
 				urutan: index
 			};
 		})
 	);
 
-	await insertRows(
-		query,
+	await addRows(
 		'portal_murid',
 		[
 			'id',
@@ -631,7 +664,7 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 			'ibu_nama',
 			'wali_nama'
 		],
-		studentRows.map((row) => ({
+		enrolledStudents.map((row) => ({
 			id: row.id,
 			nis: row.nis,
 			nisn: row.nisn,
@@ -650,8 +683,7 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 		}))
 	);
 
-	await insertRows(
-		query,
+	await addRows(
 		'portal_mapel',
 		['id', 'kelas_id', 'nama', 'nama_lokal', 'kode', 'kkm', 'urutan', 'jenis'],
 		subjectRows.map((row) => ({
@@ -669,57 +701,56 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 	const konfigurasiSekolah = konfigurasiNilaiDariSekolah(school);
 	const subjectById = new Map(subjectRows.map((row) => [row.id, row]));
 
-	const gradePayload = gradeRows.map((row) => {
-		const efektif = nilaiSumatifEfektif(
-			row,
-			subjectById.get(row.mataPelajaranId),
-			konfigurasiSekolah
-		);
-		return {
-			murid_id: row.muridId,
-			mapel_id: row.mataPelajaranId,
-			semester_id: activeSemester.id,
-			nilai: efektif.nilaiAkhir,
-			nilai_rts: efektif.nilaiAkhirRts,
-			deskripsi: null
-		};
+	const gradePayload = gradeRows.flatMap((row) => {
+		const student = studentById.get(row.muridId);
+		const subject = subjectById.get(row.mataPelajaranId);
+		if (!student || subject?.kelasId !== student.kelasId) return [];
+		const efektif = nilaiSumatifEfektif(row, subject, konfigurasiSekolah);
+		return [
+			{
+				murid_id: row.muridId,
+				mapel_id: row.mataPelajaranId,
+				semester_id: student.semesterId,
+				nilai: efektif.nilaiAkhir,
+				nilai_rts: efektif.nilaiAkhirRts,
+				deskripsi: null
+			}
+		];
 	});
-	await insertRows(
-		query,
+	await addRows(
 		'portal_nilai',
 		['murid_id', 'mapel_id', 'semester_id', 'nilai', 'nilai_rts', 'deskripsi'],
 		gradePayload
 	);
 
-	await insertRows(
-		query,
+	await addRows(
 		'portal_presensi',
 		['murid_id', 'semester_id', 'sakit', 'izin', 'alfa', 'hari_efektif'],
-		attendanceRows.map((row) => ({
-			murid_id: row.muridId,
-			semester_id: row.semesterId,
-			sakit: row.sakit ?? 0,
-			izin: row.izin ?? 0,
-			alfa: row.alfa ?? 0,
-			hari_efektif: null
-		}))
+		attendanceRows
+			.filter((row) => studentById.get(row.muridId)?.semesterId === row.semesterId)
+			.map((row) => ({
+				murid_id: row.muridId,
+				semester_id: row.semesterId,
+				sakit: row.sakit ?? 0,
+				izin: row.izin ?? 0,
+				alfa: row.alfa ?? 0,
+				hari_efektif: null
+			}))
 	);
 
-	await insertRows(
-		query,
+	await addRows(
 		'portal_catatan',
 		['murid_id', 'semester_id', 'catatan'],
 		noteRows
 			.filter((row) => row.catatan?.trim())
 			.map((row) => ({
 				murid_id: row.muridId,
-				semester_id: activeSemester.id,
+				semester_id: studentById.get(row.muridId)?.semesterId,
 				catatan: row.catatan?.trim() ?? ''
 			}))
 	);
 
-	await insertRows(
-		query,
+	await addRows(
 		'portal_jadwal',
 		['id', 'kelas_id', 'hari', 'jam_ke', 'kode', 'nama', 'jenis'],
 		scheduleRows.map((row) => {
@@ -739,7 +770,9 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 	const activeAccounts = accountRows.filter((row) => row.isActive);
 	let publishedLinks: number;
 	if (shared) {
-		const studentSet = new Set(studentIds);
+		const studentSet = new Set(
+			enrolledStudents.filter((row) => row.semesterId === activeSemester.id).map((row) => row.id)
+		);
 		const accountSet = new Set(activeAccounts.map((row) => row.id));
 		publishedLinks = linkRows.filter(
 			(row) => accountSet.has(row.orangtuaId) && studentSet.has(row.muridId)
@@ -778,7 +811,9 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 		await upsertAccounts(query, accountColumns, preserveAccounts.map(accountRow), false);
 
 		// Pertahankan akun berbasis NIS/NISN yang sudah otomatis aktif saat orang tua masuk pertama kali di portal.
-		const allPortalAccountsResult = await query('select id, telepon, is_active from portal_orangtua');
+		const allPortalAccountsResult = await query(
+			'select id, telepon, is_active from portal_orangtua'
+		);
 		const allPortalAccounts = allPortalAccountsResult[0]?.results ?? [];
 		const portalAccountByKey = new Map(
 			allPortalAccounts.map((row) => [
@@ -803,7 +838,8 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 		}
 
 		const reactivateIds: number[] = [];
-		for (const student of studentRows) {
+		for (const student of enrolledStudents) {
+			if (student.semesterId !== activeSemester.id) continue;
 			if (linkedMuridIds.has(student.id)) continue;
 			const matched =
 				(student.nis ? portalAccountByKey.get(student.nis.trim()) : undefined) ??
@@ -836,12 +872,15 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 	}
 
 	const now = new Date().toISOString();
-	for (const [key, value] of [
-		['last_sync_at', now],
-		['last_publish_at', now],
-		['source', 'e-Rapor'],
-		['sekolah_id', String(sekolahId)]
-	]) {
+	const metadata = historyOnly
+		? [['last_sync_at', now]]
+		: [
+				['last_sync_at', now],
+				['last_publish_at', now],
+				['source', 'e-Rapor'],
+				['sekolah_id', String(sekolahId)]
+			];
+	for (const [key, value] of metadata) {
 		await query(
 			`insert into portal_meta (key, value) values (?, ?)
 			 on conflict(key) do update set value = excluded.value`,
@@ -850,10 +889,12 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 	}
 
 	if (shared) {
-		await query('update portal_orangtua set last_published_at = ? where sekolah_id = ?', [
-			now,
-			sekolahId
-		]);
+		if (!historyOnly) {
+			await query('update portal_orangtua set last_published_at = ? where sekolah_id = ?', [
+				now,
+				sekolahId
+			]);
+		}
 		await db.$client.batch(statements, 'write');
 	} else {
 		await db
@@ -863,7 +904,7 @@ export async function publishPortal(sekolahId: number): Promise<PortalPublishRes
 	}
 
 	return {
-		students: studentRows.length,
+		students: enrolledStudents.filter((row) => row.semesterId === activeSemester.id).length,
 		parents: activeAccounts.length,
 		links: publishedLinks,
 		grades: gradePayload.length,
