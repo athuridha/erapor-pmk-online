@@ -107,7 +107,12 @@ export const load: PageServerLoad = async ({ url, locals, depends }) => {
 				tahunAjaran: tahunAjaran.nama
 			}))
 		)
-		.sort((a, b) => b.id - a.id);
+		.sort((a, b) => {
+			const cmpTahun = b.tahunAjaran.localeCompare(a.tahunAjaran);
+			if (cmpTahun !== 0) return cmpTahun;
+			const urutanTipe = (t: string | null) => (t === 'ganjil' ? 0 : t === 'genap' ? 1 : 2);
+			return urutanTipe(a.tipe) - urutanTipe(b.tipe);
+		});
 
 	const requested = Number(url.searchParams.get('semester'));
 	const semesterTerpilih =

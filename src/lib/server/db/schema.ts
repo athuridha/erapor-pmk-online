@@ -2182,3 +2182,158 @@ export const tableRekapKelasRelations = relations(tableRekapKelas, ({ one }) => 
 		references: [tableSemester.id]
 	})
 }));
+
+/* ==================== Program Unggulan (Rapor Terpisah) ==================== */
+
+export const tableProgramUnggulan = sqliteTable(
+	'program_unggulan',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		semesterId: int()
+			.references(() => tableSemester.id, { onDelete: 'cascade' })
+			.notNull(),
+		nama: text().notNull(),
+		judul: text().notNull(),
+		standarKompetensi: text().notNull(),
+		labelKolomMateri: text().notNull().default('Materi Pokok'),
+		namaYayasan: text(),
+		telepon: text(),
+		guruPegawaiId: int().references(() => tablePegawai.id, { onDelete: 'set null' }),
+		guruUserId: int().references(() => tableAuthUser.id, { onDelete: 'set null' }),
+		labelJabatanGuru: text(),
+		batasA: int().notNull().default(85),
+		batasB: int().notNull().default(75),
+		...audit
+	},
+	(table) => [index('program_unggulan_sekolah_semester_idx').on(table.sekolahId, table.semesterId)]
+);
+
+export const tableProgramUnggulanRelations = relations(tableProgramUnggulan, ({ one, many }) => ({
+	sekolah: one(tableSekolah, {
+		fields: [tableProgramUnggulan.sekolahId],
+		references: [tableSekolah.id]
+	}),
+	semester: one(tableSemester, {
+		fields: [tableProgramUnggulan.semesterId],
+		references: [tableSemester.id]
+	}),
+	guru: one(tablePegawai, {
+		fields: [tableProgramUnggulan.guruPegawaiId],
+		references: [tablePegawai.id]
+	}),
+	guruUser: one(tableAuthUser, {
+		fields: [tableProgramUnggulan.guruUserId],
+		references: [tableAuthUser.id]
+	}),
+	materi: many(tableProgramUnggulanMateri),
+	peserta: many(tableProgramUnggulanPeserta),
+	nilais: many(tableProgramUnggulanNilai)
+}));
+
+export const tableProgramUnggulanMateri = sqliteTable(
+	'program_unggulan_materi',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		programId: int()
+			.references(() => tableProgramUnggulan.id, { onDelete: 'cascade' })
+			.notNull(),
+		urutan: int().notNull().default(1),
+		judul: text().notNull(),
+		subMateri: text().notNull().default(''),
+		...audit
+	},
+	(table) => [index('program_unggulan_materi_program_idx').on(table.programId)]
+);
+
+export const tableProgramUnggulanMateriRelations = relations(
+	tableProgramUnggulanMateri,
+	({ one, many }) => ({
+		program: one(tableProgramUnggulan, {
+			fields: [tableProgramUnggulanMateri.programId],
+			references: [tableProgramUnggulan.id]
+		}),
+		nilais: many(tableProgramUnggulanNilai)
+	})
+);
+
+export const tableProgramUnggulanPeserta = sqliteTable(
+	'program_unggulan_peserta',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		programId: int()
+			.references(() => tableProgramUnggulan.id, { onDelete: 'cascade' })
+			.notNull(),
+		muridId: int()
+			.references(() => tableMurid.id, { onDelete: 'cascade' })
+			.notNull(),
+		deskripsi: text(),
+		...audit
+	},
+	(table) => [
+		unique().on(table.programId, table.muridId),
+		index('program_unggulan_peserta_murid_idx').on(table.muridId)
+	]
+);
+
+export const tableProgramUnggulanPesertaRelations = relations(
+	tableProgramUnggulanPeserta,
+	({ one }) => ({
+		program: one(tableProgramUnggulan, {
+			fields: [tableProgramUnggulanPeserta.programId],
+			references: [tableProgramUnggulan.id]
+		}),
+		murid: one(tableMurid, {
+			fields: [tableProgramUnggulanPeserta.muridId],
+			references: [tableMurid.id]
+		})
+	})
+);
+
+export const tableProgramUnggulanNilai = sqliteTable(
+	'program_unggulan_nilai',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		programId: int()
+			.references(() => tableProgramUnggulan.id, { onDelete: 'cascade' })
+			.notNull(),
+		muridId: int()
+			.references(() => tableMurid.id, { onDelete: 'cascade' })
+			.notNull(),
+		materiId: int()
+			.references(() => tableProgramUnggulanMateri.id, { onDelete: 'cascade' })
+			.notNull(),
+		nilai: real().notNull(),
+		...audit
+	},
+	(table) => [
+		unique().on(table.programId, table.muridId, table.materiId),
+		index('program_unggulan_nilai_murid_idx').on(table.muridId)
+	]
+);
+
+export const tableProgramUnggulanNilaiRelations = relations(
+	tableProgramUnggulanNilai,
+	({ one }) => ({
+		program: one(tableProgramUnggulan, {
+			fields: [tableProgramUnggulanNilai.programId],
+			references: [tableProgramUnggulan.id]
+		}),
+		murid: one(tableMurid, {
+			fields: [tableProgramUnggulanNilai.muridId],
+			references: [tableMurid.id]
+		}),
+		materi: one(tableProgramUnggulanMateri, {
+			fields: [tableProgramUnggulanNilai.materiId],
+			references: [tableProgramUnggulanMateri.id]
+		})
+	})
+);

@@ -980,7 +980,6 @@
 
 			<AdminSystemPanel
 				cloudBackup={adminDashboard.cloudBackup}
-				kunciNilai={adminDashboard.kunciNilai}
 				{aiConfigured}
 				{appVersion}
 				{isCloudD1}

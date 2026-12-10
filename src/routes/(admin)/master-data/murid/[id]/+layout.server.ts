@@ -5,6 +5,7 @@ import { canAccessKelas, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../../../pengguna/permissions';
+import { loadMuridProgressionSummaries } from '$lib/server/murid-riwayat';
 
 export async function load({ params, locals }) {
 	if (!locals.user) error(401, 'Silakan login terlebih dahulu');
@@ -24,10 +25,20 @@ export async function load({ params, locals }) {
 		})
 	]);
 	if (!murid) error(404, `Data murid tidak ditemukan`);
-	if (academic.activeSemesterId && murid.semesterId !== academic.activeSemesterId) {
+	const adminMode = isAdminUser(locals.user);
+	const isCrossSemesterAlumni = Boolean(
+		adminMode &&
+		murid.status === 'lulus' &&
+		academic.activeSemesterId &&
+		murid.semesterId !== academic.activeSemesterId
+	);
+	if (
+		academic.activeSemesterId &&
+		murid.semesterId !== academic.activeSemesterId &&
+		!isCrossSemesterAlumni
+	) {
 		error(404, `Data murid tidak ditemukan pada semester aktif`);
 	}
-	const adminMode = isAdminUser(locals.user);
 	if (!adminMode && !murid.belumAdaKelas && murid.kelasId) {
 		const allowed = await canAccessKelas(locals.user, sekolahId, murid.kelasId);
 		if (!allowed) error(403, 'Anda tidak berwenang mengakses murid dari kelas ini');
@@ -37,5 +48,28 @@ export async function load({ params, locals }) {
 		: new Set<number>();
 	const canEditMurid =
 		adminMode || Boolean(!murid.belumAdaKelas && murid.kelasId && waliSet.has(murid.kelasId));
-	return { murid, canEditMurid, meta: { title: 'Detail Murid' } };
+	const realActiveSemesterId =
+		academic.tahunAjaranList.flatMap((ta) => ta.semester).find((sem) => sem.isAktif)?.id ??
+		academic.activeSemesterId ??
+		null;
+	const progresMap = await loadMuridProgressionSummaries(
+		sekolahId,
+		[
+			{
+				id: murid.id,
+				nis: murid.nis,
+				nisn: murid.nisn,
+				kelasNama: murid.belumAdaKelas ? null : (murid.kelas?.nama ?? null),
+				status: murid.status
+			}
+		],
+		murid.semesterId,
+		realActiveSemesterId
+	);
+	return {
+		murid,
+		canEditMurid,
+		progres: progresMap.get(murid.id) ?? null,
+		meta: { title: 'Detail Murid' }
+	};
 }

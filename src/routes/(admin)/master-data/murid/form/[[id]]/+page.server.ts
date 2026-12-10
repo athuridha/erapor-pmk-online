@@ -61,13 +61,34 @@ export async function load({ params, locals, url }) {
 		with: { alamat: true, ibu: true, ayah: true, wali: true }
 	});
 	if (!murid) error(404, `Data murid tidak ditemukan`);
-	if (activeSemesterId && murid.semesterId !== activeSemesterId) {
+	const isCrossSemesterAlumni = Boolean(
+		adminMode &&
+		murid.status === 'lulus' &&
+		activeSemesterId &&
+		murid.semesterId !== activeSemesterId
+	);
+	if (activeSemesterId && murid.semesterId !== activeSemesterId && !isCrossSemesterAlumni) {
 		error(404, `Data murid tidak ditemukan pada semester aktif`);
 	}
 	if (!adminMode && (murid.belumAdaKelas || !murid.kelasId || !waliSet.has(murid.kelasId))) {
 		error(403, 'Anda hanya dapat mengubah data murid pada kelas perwalian Anda');
 	}
-	return { murid, meta, daftarKelas, canChangeKelas: adminMode };
+	const daftarKelasMurid = isCrossSemesterAlumni
+		? await db.query.tableKelas.findMany({
+				columns: { id: true, nama: true, fase: true },
+				where: and(
+					eq(tableKelas.sekolahId, sekolahId),
+					eq(tableKelas.semesterId, murid.semesterId)
+				),
+				orderBy: asc(tableKelas.nama)
+			})
+		: daftarKelas;
+	return {
+		murid,
+		meta,
+		daftarKelas: daftarKelasMurid,
+		canChangeKelas: adminMode && !isCrossSemesterAlumni
+	};
 }
 
 export const actions = {
@@ -208,6 +229,26 @@ export const actions = {
 		const rawKelasId = formData.get('kelasId')?.toString().trim() ?? '';
 		const chosenKelasId = rawKelasId ? Number(rawKelasId) : 0;
 
+		const existingAlumniForAdmin =
+			adminMode && params.id && Number.isInteger(Number(params.id)) && Number(params.id) > 0
+				? await db.query.tableMurid.findFirst({
+						columns: {
+							id: true,
+							kelasId: true,
+							semesterId: true,
+							belumAdaKelas: true,
+							status: true
+						},
+						where: and(eq(tableMurid.id, Number(params.id)), eq(tableMurid.sekolahId, sekolahId))
+					})
+				: null;
+		const isCrossSemesterAlumniSave = Boolean(
+			existingAlumniForAdmin &&
+			existingAlumniForAdmin.status === 'lulus' &&
+			activeSemesterId &&
+			existingAlumniForAdmin.semesterId !== activeSemesterId
+		);
+
 		if (!adminMode && existingForWali) {
 			// Wali kelas hanya boleh mempertahankan kelas perwalian (tidak bisa memindah ke kelas lain atau mengosongkan kelas).
 			const allowedTargetKelasId =
@@ -217,6 +258,10 @@ export const actions = {
 			formMurid.kelasId = allowedTargetKelasId;
 			formMurid.semesterId = existingForWali.semesterId;
 			formMurid.belumAdaKelas = false;
+		} else if (isCrossSemesterAlumniSave && existingAlumniForAdmin) {
+			formMurid.kelasId = existingAlumniForAdmin.kelasId;
+			formMurid.semesterId = existingAlumniForAdmin.semesterId;
+			formMurid.belumAdaKelas = Boolean(existingAlumniForAdmin.belumAdaKelas);
 		} else if (Number.isInteger(chosenKelasId) && chosenKelasId > 0) {
 			const kelas = await db.query.tableKelas.findFirst({
 				where: activeSemesterId
@@ -293,6 +338,7 @@ export const actions = {
 		// outside the DB transaction so the SQLite write lock isn't held).
 		let oldFoto: string | null = null;
 		let oldNisForProfileSync: string | null = null;
+		let oldNisnForProfileSync: string | null = null;
 		let previousPlacement: { kelasId: number; semesterId: number; belumAdaKelas: boolean } | null =
 			null;
 
@@ -305,10 +351,17 @@ export const actions = {
 					where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, locals.sekolah!.id))
 				});
 				if (!murid) error(404, `Data murid tidak ditemukan`);
-				if (activeSemesterId && murid.semesterId !== activeSemesterId) {
+				const isCrossSemesterAlumniTx = Boolean(
+					adminMode &&
+					murid.status === 'lulus' &&
+					activeSemesterId &&
+					murid.semesterId !== activeSemesterId
+				);
+				if (activeSemesterId && murid.semesterId !== activeSemesterId && !isCrossSemesterAlumniTx) {
 					error(404, `Data murid tidak ditemukan pada semester aktif`);
 				}
 				oldNisForProfileSync = murid.nis;
+				oldNisnForProfileSync = murid.nisn;
 				previousPlacement = {
 					kelasId: murid.kelasId,
 					semesterId: murid.semesterId,
@@ -419,20 +472,25 @@ export const actions = {
 			await markRekapKelasStale(kId, sId);
 		}
 
-		if (params.id && oldNisForProfileSync) {
-			await syncStudentProfileAcrossSemesters(locals.sekolah!.id, oldNisForProfileSync, {
-				nama: formMurid.nama,
-				nis: formMurid.nis,
-				nisn: formMurid.nisn,
-				tempatLahir: formMurid.tempatLahir,
-				tanggalLahir: formMurid.tanggalLahir,
-				jenisKelamin: formMurid.jenisKelamin,
-				agama: formMurid.agama,
-				pendidikanSebelumnya: formMurid.pendidikanSebelumnya,
-				tanggalMasuk: formMurid.tanggalMasuk,
-				nik: formMurid.nik,
-				anakKe: formMurid.anakKe
-			});
+		if (params.id && (oldNisForProfileSync || oldNisnForProfileSync)) {
+			await syncStudentProfileAcrossSemesters(
+				locals.sekolah!.id,
+				oldNisForProfileSync ?? '',
+				{
+					nama: formMurid.nama,
+					nis: formMurid.nis,
+					nisn: formMurid.nisn,
+					tempatLahir: formMurid.tempatLahir,
+					tanggalLahir: formMurid.tanggalLahir,
+					jenisKelamin: formMurid.jenisKelamin,
+					agama: formMurid.agama,
+					pendidikanSebelumnya: formMurid.pendidikanSebelumnya,
+					tanggalMasuk: formMurid.tanggalMasuk,
+					nik: formMurid.nik,
+					anakKe: formMurid.anakKe
+				},
+				oldNisnForProfileSync
+			);
 		} else if (!params.id && formMurid.id && formMurid.semesterId) {
 			await propagateNewStudentsToOtherSemesters(locals.sekolah!.id, formMurid.semesterId, [
 				formMurid.id
@@ -458,10 +516,15 @@ export const actions = {
 						.set({ foto: uploaded.url })
 						.where(eq(tableMurid.id, formMurid.id));
 					formMurid.foto = uploaded.url;
-					if (formMurid.nis) {
-						await syncStudentProfileAcrossSemesters(locals.sekolah!.id, formMurid.nis, {
-							foto: uploaded.url
-						});
+					if (formMurid.nis || formMurid.nisn) {
+						await syncStudentProfileAcrossSemesters(
+							locals.sekolah!.id,
+							formMurid.nis ?? '',
+							{
+								foto: uploaded.url
+							},
+							formMurid.nisn
+						);
 					}
 					if (oldFoto && oldFoto !== uploaded.url) {
 						if (isBlobUrl(oldFoto)) {
@@ -489,10 +552,15 @@ export const actions = {
 						.set({ foto: filename })
 						.where(eq(tableMurid.id, formMurid.id));
 					formMurid.foto = filename;
-					if (formMurid.nis) {
-						await syncStudentProfileAcrossSemesters(locals.sekolah!.id, formMurid.nis, {
-							foto: filename
-						});
+					if (formMurid.nis || formMurid.nisn) {
+						await syncStudentProfileAcrossSemesters(
+							locals.sekolah!.id,
+							formMurid.nis ?? '',
+							{
+								foto: filename
+							},
+							formMurid.nisn
+						);
 					}
 					// remove old file only after the new file is in place
 					if (oldFoto && oldFoto !== filename) {

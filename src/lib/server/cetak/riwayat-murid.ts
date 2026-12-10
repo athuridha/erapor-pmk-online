@@ -311,7 +311,11 @@ export async function loadRiwayatMuridForCetak({
 	if (!anchorMurid) {
 		throw error(404, 'Data murid tidak ditemukan.');
 	}
-	if (activeSemesterId && anchorMurid.semesterId !== activeSemesterId) {
+	if (
+		activeSemesterId &&
+		anchorMurid.semesterId !== activeSemesterId &&
+		!(isAdminUser(locals.user) && anchorMurid.status === 'lulus')
+	) {
 		throw error(403, 'Murid tidak berada pada semester aktif.');
 	}
 	if (kelasId && anchorMurid.kelasId !== kelasId) {

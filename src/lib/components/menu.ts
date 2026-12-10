@@ -162,6 +162,11 @@ export const appMenuItems: MenuItem[] = [
 				tags: ['pkl', 'prakerin', 'magang', 'perusahaan', 'kelompok', 'pembimbing', 'rapor']
 			},
 			{
+				title: 'Program Unggulan',
+				path: '/program-unggulan',
+				tags: ['program unggulan', 'penguatan kompetensi', 'desain grafis', 'nilai', 'rapor']
+			},
+			{
 				title: 'Kunci Nilai',
 				path: '/kunci-nilai',
 				tags: ['nilai', 'kunci', 'terkunci', 'operator']
@@ -294,6 +299,8 @@ export const appMenuItems: MenuItem[] = [
 					'rapor',
 					'rapor pkl',
 					'rapor p5',
+					'rapor program unggulan',
+					'program unggulan',
 					'piagam',
 					'biodata',
 					'cover',
@@ -370,6 +377,11 @@ export const menuModulGuru: MenuItem[] = [
 				title: 'Input Nilai Kokurikuler',
 				path: '/asesmen-kokurikuler',
 				tags: ['kokurikuler', 'pembina', 'input nilai']
+			},
+			{
+				title: 'Program Unggulan',
+				path: '/program-unggulan',
+				tags: ['program unggulan', 'penguatan kompetensi', 'nilai', 'rapor']
 			}
 		]
 	},
@@ -383,9 +395,9 @@ export const menuModulGuru: MenuItem[] = [
 				tags: ['jurnal', 'materi', 'pertemuan']
 			},
 			{
-				title: 'Cetak Jurnal Mengajar',
+				title: 'Cetak Dokumen',
 				path: '/cetak',
-				tags: ['cetak', 'jurnal mengajar', 'pdf']
+				tags: ['cetak', 'jurnal mengajar', 'program unggulan', 'rapor program unggulan', 'pdf']
 			},
 			{
 				title: 'Poin Siswa',
@@ -516,6 +528,11 @@ export const menuModulWaliKelas: MenuItem[] = [
 				title: 'Nilai Ekstrakurikuler',
 				path: '/nilai-ekstrakurikuler',
 				tags: ['ekstrakurikuler', 'ekskul', 'nilai']
+			},
+			{
+				title: 'Program Unggulan',
+				path: '/program-unggulan',
+				tags: ['program unggulan', 'penguatan kompetensi', 'nilai', 'rapor']
 			}
 		]
 	},
@@ -531,6 +548,8 @@ export const menuModulWaliKelas: MenuItem[] = [
 					'rapor',
 					'rapor pkl',
 					'rapor p5',
+					'rapor program unggulan',
+					'program unggulan',
 					'pdf',
 					'piagam',
 					'biodata',

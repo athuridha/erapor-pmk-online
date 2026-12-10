@@ -142,10 +142,11 @@ export async function assertCanPreviewMuridPdf(
 			const activeSemesterId = locals.activeSemesterId ?? academic.activeSemesterId;
 			if (activeSemesterId) {
 				const student = await db.query.tableMurid.findFirst({
-					columns: { id: true, semesterId: true },
+					columns: { id: true, semesterId: true, status: true },
 					where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 				});
-				if (!student || student.semesterId !== activeSemesterId) {
+				const allowAlumni = Boolean(isAdminUser(locals.user) && student?.status === 'lulus');
+				if (!student || (student.semesterId !== activeSemesterId && !allowAlumni)) {
 					throw redirect(303, '/forbidden?required=kelas_id');
 				}
 			}

@@ -12,6 +12,7 @@
 		| 'daftar-hadir-rapor'
 		| 'rapor-pkl'
 		| 'rapor-p5'
+		| 'rapor-program-unggulan'
 		| 'piagam'
 		| 'buku-induk'
 		| 'transkrip-nilai'
@@ -24,6 +25,7 @@
 		nisn?: string | null;
 		pklKelompokId?: number;
 		p5ProjekIds?: number[];
+		programUnggulanIds?: number[];
 	};
 
 	let { data } = $props();
@@ -42,6 +44,7 @@
 			{ value: 'daftar-hadir-rapor', label: 'Daftar Hadir Pengambilan Rapor' },
 			{ value: 'rapor-pkl', label: 'Rapor PKL' },
 			{ value: 'rapor-p5', label: 'Rapor P5' },
+			{ value: 'rapor-program-unggulan', label: 'Rapor Program Unggulan' },
 			{ value: 'piagam', label: 'Piagam' },
 			{ value: 'buku-induk', label: 'Buku Induk' },
 			{ value: 'transkrip-nilai', label: 'Transkrip Nilai' },
@@ -49,7 +52,10 @@
 			{ value: 'buku-tamu', label: 'Buku Tamu' }
 		];
 		if (activeModul === 'guru' || (userType === 'user' && activeModul !== 'wali_kelas')) {
-			return all.filter((o) => o.value === 'jurnal-mengajar');
+			const hasPu = (data.programUnggulanList ?? []).length > 0;
+			return all.filter(
+				(o) => o.value === 'jurnal-mengajar' || (hasPu && o.value === 'rapor-program-unggulan')
+			);
 		}
 		if (activeModul === 'wali_kelas' || (userType !== 'admin' && userType !== 'kepala_sekolah')) {
 			return all.filter((o) => o.value !== 'buku-tamu');
@@ -73,6 +79,7 @@
 	let tanggalTranskrip = $state('');
 	let selectedPklKelompokId = $state('');
 	let selectedP5ProjekId = $state('');
+	let selectedProgramUnggulanId = $state('');
 	let selectedTemplate = $state<'1' | '2'>('1');
 	let searchTerm = $state('');
 	let showBgLogo = $state(true);
@@ -163,6 +170,13 @@
 			label: `${p.judul}${p.tema ? ` (${p.tema})` : ''}${!data.kelasId && p.kelasNama ? ` - ${p.kelasNama}` : ''}`
 		}))
 	);
+	const programUnggulanList = $derived(data.programUnggulanList ?? []);
+	const programUnggulanOptions = $derived(
+		programUnggulanList.map((p) => ({
+			id: p.id,
+			label: `${p.nama}${p.guruNama ? ` (${p.guruNama})` : ''}`
+		}))
+	);
 
 	let appliedQueryKey = '';
 	$effect(() => {
@@ -176,6 +190,10 @@
 		const kelompokParam = page.url.searchParams.get('kelompok');
 		if (kelompokParam && pklKelompokList.some((k) => String(k.id) === kelompokParam)) {
 			selectedPklKelompokId = kelompokParam;
+		}
+		const programParam = page.url.searchParams.get('program');
+		if (programParam && programUnggulanList.some((p) => String(p.id) === programParam)) {
+			selectedProgramUnggulanId = programParam;
 		}
 	});
 
@@ -218,6 +236,31 @@
 							nis: a.nis,
 							nisn: a.nisn,
 							p5ProjekIds: [p.id]
+						});
+					}
+				}
+			}
+			return [...byMurid.values()].sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+		}
+		if (selectedDocument === 'rapor-program-unggulan') {
+			const programs = selectedProgramUnggulanId
+				? programUnggulanList.filter((p) => String(p.id) === selectedProgramUnggulanId)
+				: programUnggulanList;
+			const byMurid = new Map<number, MuridData & { programUnggulanIds: number[] }>();
+			for (const prog of programs) {
+				for (const a of prog.anggota) {
+					const existing = byMurid.get(a.muridId);
+					if (existing) {
+						if (!existing.programUnggulanIds.includes(prog.id)) {
+							existing.programUnggulanIds.push(prog.id);
+						}
+					} else {
+						byMurid.set(a.muridId, {
+							id: a.muridId,
+							nama: a.nama,
+							nis: a.nis,
+							nisn: a.nisn,
+							programUnggulanIds: [prog.id]
 						});
 					}
 				}
@@ -333,6 +376,24 @@
 					return;
 				}
 				res = await fetch(`/cetak/rapor-p5.pdf?projek=${selectedP5Ids.join(',')}`);
+			} else if (documentType === 'rapor-program-unggulan') {
+				const selectedProgramIds = (
+					selectedProgramUnggulanId
+						? programUnggulanList.filter((p) => String(p.id) === selectedProgramUnggulanId)
+						: programUnggulanList
+				).map((p) => p.id);
+				if (!selectedProgramIds.length) {
+					toast('Belum ada Program Unggulan untuk dicetak.', 'warning');
+					downloadLoading = false;
+					return;
+				}
+				const params = new URLSearchParams({
+					program: selectedProgramIds.join(','),
+					bg_logo: showBgLogo ? '1' : '0',
+					download: '1'
+				});
+				if (data.kelasId) params.set('kelas_id', String(data.kelasId));
+				res = await fetch(`/cetak/rapor-program-unggulan.pdf?${params.toString()}`);
 			} else {
 				res = await fetch('/api/pdf/bulk', {
 					method: 'POST',
@@ -407,6 +468,8 @@
 		bind:selectedPklKelompokId
 		{p5ProjekOptions}
 		bind:selectedP5ProjekId
+		{programUnggulanOptions}
+		bind:selectedProgramUnggulanId
 		bind:searchTerm
 		{daftarMurid}
 		{piagamRankingOptions}
@@ -422,7 +485,8 @@
 		bind:bukuTamuTanggalSelesai
 		muridCount={daftarMurid.length}
 		isRaporSelected={selectedDocument === 'rapor'}
-		isRaporPklSelected={selectedDocument === 'rapor-pkl'}
+		isRaporPklSelected={selectedDocument === 'rapor-pkl' ||
+			selectedDocument === 'rapor-program-unggulan'}
 		isBiodataSelected={selectedDocument === 'biodata'}
 		isBukuIndukSelected={selectedDocument === 'buku-induk'}
 		isTranskripSelected={selectedDocument === 'transkrip-nilai'}

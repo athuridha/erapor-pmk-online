@@ -13,6 +13,7 @@ import {
 	tablePklKelompok
 } from '$lib/server/db/schema';
 import { buildKelasContext, fetchMuridList } from '$lib/server/route-utils';
+import { loadAccessibleProgramUnggulan } from '$lib/server/program-unggulan';
 import { isAdminUser } from '../pengguna/permissions';
 
 export type MapelJurnalCetakOption = {
@@ -49,6 +50,20 @@ export type P5ProjekCetakItem = {
 	}>;
 };
 
+export type ProgramUnggulanCetakItem = {
+	id: number;
+	nama: string;
+	judul: string;
+	guruNama: string | null;
+	anggota: Array<{
+		muridId: number;
+		nama: string;
+		nis: string | null;
+		nisn: string | null;
+		kelasNama: string | null;
+	}>;
+};
+
 export async function load({ locals, url, depends, parent }) {
 	depends('app:cetak');
 
@@ -59,6 +74,34 @@ export async function load({ locals, url, depends, parent }) {
 	]);
 	const defaultShowPkl = customCetak.teks.tampilkanPkl;
 
+	const activeSemesterIdEarly =
+		locals.activeSemesterId ?? academicContext?.activeSemesterId ?? null;
+	const programUnggulanList: ProgramUnggulanCetakItem[] =
+		sekolahId && activeSemesterIdEarly && locals.user
+			? await loadAccessibleProgramUnggulan({
+					sekolahId,
+					semesterId: activeSemesterIdEarly,
+					user: locals.user,
+					kelasFilterId: kelasId ? Number(kelasId) : null
+				})
+					.then((list) =>
+						list.map((item) => ({
+							id: item.id,
+							nama: item.nama,
+							judul: item.judul,
+							guruNama: item.guruNama,
+							anggota: item.anggota.map((a) => ({
+								muridId: a.muridId,
+								nama: a.nama,
+								nis: a.nis,
+								nisn: a.nisn,
+								kelasNama: a.kelasNama
+							}))
+						}))
+					)
+					.catch(() => [])
+			: [];
+
 	if (!sekolahId || !kelasIds.length) {
 		return {
 			academicContext,
@@ -68,6 +111,7 @@ export async function load({ locals, url, depends, parent }) {
 			piagamRankingOptions: [],
 			pklKelompokList: [] as PklKelompokCetakItem[],
 			p5ProjekList: [] as P5ProjekCetakItem[],
+			programUnggulanList,
 			daftarMapelJurnal: [] as MapelJurnalCetakOption[],
 			tanggalMasuk: '',
 			tanggalBagiRaport: '',
@@ -277,6 +321,7 @@ export async function load({ locals, url, depends, parent }) {
 		piagamRankingOptions,
 		pklKelompokList,
 		p5ProjekList,
+		programUnggulanList,
 		daftarMapelJurnal,
 		tanggalMasuk,
 		tanggalBagiRaport,

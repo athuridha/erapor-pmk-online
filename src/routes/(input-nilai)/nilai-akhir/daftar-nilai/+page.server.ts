@@ -1,6 +1,7 @@
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
+import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
 import { tableAsesmenSumatif, tableMataPelajaran, tableMurid } from '$lib/server/db/schema';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { relevanMapelUntukMurid } from '$lib/server/mapel-picker';
@@ -46,7 +47,10 @@ export async function load({ parent, url, locals, depends }) {
 		throw error(401, 'Sekolah aktif tidak ditemukan');
 	}
 
-	if (!kelasAktif?.id) {
+	const adminMode = isAdminUser(
+		user as { type?: string; operatorLevel?: string | null } | null | undefined
+	);
+	if (!kelasAktif?.id && !adminMode) {
 		throw error(400, 'Pilih kelas aktif terlebih dahulu');
 	}
 
@@ -76,11 +80,11 @@ export async function load({ parent, url, locals, depends }) {
 		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
 	const murid = await db.query.tableMurid.findFirst({
-		columns: { id: true, nama: true, agama: true },
+		columns: { id: true, nama: true, agama: true, kelasId: true },
 		where: and(
 			eq(tableMurid.id, muridId),
 			eq(tableMurid.sekolahId, sekolahId),
-			eq(tableMurid.kelasId, kelasAktif.id),
+			kelasAktif?.id ? eq(tableMurid.kelasId, kelasAktif.id) : undefined,
 			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
 		)
 	});
@@ -95,6 +99,13 @@ export async function load({ parent, url, locals, depends }) {
 		};
 	}
 
+	const targetKelasId = kelasAktif?.id ?? murid.kelasId;
+	if (!targetKelasId) {
+		throw error(400, 'Kelas murid tidak ditemukan');
+	}
+
+	await ensureMataPelajaranKategoriSchema();
+
 	const rawMapelRecords = await db.query.tableMataPelajaran.findMany({
 		columns: {
 			id: true,
@@ -105,20 +116,31 @@ export async function load({ parent, url, locals, depends }) {
 			bobotAs: true
 		},
 		where: and(
-			eq(tableMataPelajaran.kelasId, kelasAktif.id),
+			eq(tableMataPelajaran.kelasId, targetKelasId),
 			eq(tableMataPelajaran.kategori, 'intrakurikuler')
 		)
 	});
 
 	let scopedMapels = rawMapelRecords;
 	const maybeUser = user as
-		| { id?: number; type?: string; operatorLevel?: string | null; mataPelajaranId?: number }
+		| {
+				id?: number;
+				type?: string;
+				operatorLevel?: string | null;
+				pegawaiId?: number | null;
+				mataPelajaranId?: number;
+		  }
 		| null
 		| undefined;
 	if (activeModul === 'guru' && !isAdminUser(maybeUser) && maybeUser?.id) {
 		const userAkses = await getAksesMapelUser(
-			{ id: maybeUser.id, mataPelajaranId: maybeUser.mataPelajaranId },
-			kelasAktif.id
+			{
+				id: maybeUser.id,
+				pegawaiId: maybeUser.pegawaiId,
+				mataPelajaranId: maybeUser.mataPelajaranId
+			},
+			targetKelasId,
+			{ sekolahId, semesterId: activeSemesterId }
 		);
 		scopedMapels = rawMapelRecords.filter(
 			(r) => userAkses.ids.has(r.id) || userAkses.names.has(r.nama.trim().toLowerCase())

@@ -12,7 +12,6 @@
 
 	let {
 		cloudBackup,
-		kunciNilai,
 		aiConfigured = false,
 		appVersion = '1.0.0',
 		isCloudD1 = false,
@@ -21,10 +20,6 @@
 		cloudBackup: {
 			config: BackupConfigOverview;
 			status: StoredBackupStatus;
-		};
-		kunciNilai: {
-			terkunci: number;
-			totalMapel: number;
 		};
 		aiConfigured?: boolean;
 		appVersion?: string;
@@ -166,17 +161,15 @@
 </script>
 
 <section
-	class="overflow-hidden rounded-2xl border border-slate-200/85 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
+	class="overflow-hidden rounded-2xl border border-slate-200/85 bg-white dark:border-zinc-800 dark:bg-zinc-900"
 >
 	<div
-		class="flex items-start justify-between gap-3 border-b border-slate-200/80 px-4 py-4 sm:px-5 dark:border-zinc-800"
+		class="flex items-start justify-between gap-3 border-b border-slate-200/80 px-4 py-3 sm:px-5 dark:border-zinc-800"
 	>
 		<div class="min-w-0">
-			<h2 class="text-base font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-				Operasional &amp; Cadangan
-			</h2>
+			<h2 class="text-sm font-semibold text-slate-900 dark:text-zinc-100">Cadangan &amp; sistem</h2>
 			<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
-				Sinkronisasi harian Turso/D1 serta kontrol sistem rapor.
+				Sinkronisasi database harian ke Turso dan D1.
 			</p>
 		</div>
 		<a
@@ -297,15 +290,6 @@
 	<div
 		class="divide-y divide-slate-100 border-t border-slate-200/80 dark:divide-zinc-800 dark:border-zinc-800"
 	>
-		<a
-			href="/kunci-nilai"
-			class="flex min-h-11 items-center justify-between gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#2563eb] sm:px-5 dark:hover:bg-zinc-800/50 dark:focus-visible:outline-blue-400"
-		>
-			<span class="font-semibold text-slate-800 dark:text-zinc-200">Kunci Nilai Rapor</span>
-			<span class="font-bold text-slate-700 tabular-nums dark:text-zinc-300">
-				{kunciNilai.terkunci} / {kunciNilai.totalMapel} mapel
-			</span>
-		</a>
 		<a
 			href="/pengaturan#integrasi-ai"
 			class="flex min-h-11 items-center justify-between gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#2563eb] sm:px-5 dark:hover:bg-zinc-800/50 dark:focus-visible:outline-blue-400"

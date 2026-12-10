@@ -12,6 +12,7 @@
 		| 'daftar-hadir-rapor'
 		| 'rapor-pkl'
 		| 'rapor-p5'
+		| 'rapor-program-unggulan'
 		| 'piagam'
 		| 'jurnal-mengajar'
 		| 'buku-tamu'
@@ -26,6 +27,7 @@
 		nisn?: string | null;
 		pklKelompokId?: number;
 		p5ProjekIds?: number[];
+		programUnggulanIds?: number[];
 	};
 
 	type PiagamRankingOption = {
@@ -57,6 +59,8 @@
 		selectedPklKelompokId = $bindable(''),
 		p5ProjekOptions = [],
 		selectedP5ProjekId = $bindable(''),
+		programUnggulanOptions = [],
+		selectedProgramUnggulanId = $bindable(''),
 		searchTerm = $bindable(''),
 		daftarMurid = [],
 		piagamRankingOptions = [],
@@ -110,6 +114,8 @@
 		selectedPklKelompokId?: string;
 		p5ProjekOptions?: Array<{ id: number; label: string }>;
 		selectedP5ProjekId?: string;
+		programUnggulanOptions?: Array<{ id: number; label: string }>;
+		selectedProgramUnggulanId?: string;
 		searchTerm: string;
 		daftarMurid: MuridData[];
 		piagamRankingOptions: PiagamRankingOption[];
@@ -178,6 +184,19 @@
 			params.set('projek', projekIds.join(','));
 			params.set('murid', String(muridId));
 			return `/cetak/rapor-p5.pdf?${params.toString()}`;
+		}
+		if (doc === 'rapor-program-unggulan') {
+			const params = new URLSearchParams();
+			const programIds =
+				entry?.programUnggulanIds && entry.programUnggulanIds.length > 0
+					? entry.programUnggulanIds
+					: selectedProgramUnggulanId
+						? [Number(selectedProgramUnggulanId)]
+						: programUnggulanOptions.map((p) => p.id);
+			params.set('program', programIds.join(','));
+			params.set('murid', String(muridId));
+			params.set('bg_logo', showBgLogo ? '1' : '0');
+			return `/cetak/rapor-program-unggulan.pdf?${params.toString()}`;
 		}
 		const params = new URLSearchParams();
 		params.set('murid_id', String(muridId));
@@ -448,6 +467,26 @@
 					<option value="">Semua Projek P5 ({p5ProjekOptions.length})</option>
 					{#each p5ProjekOptions as proj (proj.id)}
 						<option value={String(proj.id)}>{proj.label}</option>
+					{/each}
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+		{/if}
+		{#if selectedDocument === 'rapor-program-unggulan'}
+			<div class="relative flex min-w-0 flex-1 items-center">
+				<select
+					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					bind:value={selectedProgramUnggulanId}
+					title="Filter program unggulan"
+				>
+					<option value="">Semua Program Unggulan ({programUnggulanOptions.length})</option>
+					{#each programUnggulanOptions as prog (prog.id)}
+						<option value={String(prog.id)}>{prog.label}</option>
 					{/each}
 				</select>
 				<span

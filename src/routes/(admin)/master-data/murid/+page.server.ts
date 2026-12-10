@@ -12,6 +12,7 @@ import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import { isAdminUser } from '../../../pengguna/permissions';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { queryInChunks, runInChunks } from '$lib/server/db/chunk';
+import { loadMuridProgressionSummaries, type MuridProgresSummary } from '$lib/server/murid-riwayat';
 
 /** ID unik dari form (hindari duplikat & nilai tidak valid). */
 function parseMuridIds(formData: FormData, key = 'muridIds'): number[] {
@@ -51,6 +52,98 @@ function faseKeAngka(fase: string | null | undefined): number | null {
 	if (!/^[A-Z]$/.test(huruf)) return null;
 	return huruf.charCodeAt(0) - 'A'.charCodeAt(0);
 }
+
+function normalizeAlumniIdentityKey(row: { id: number; nis: string; nisn: string }): string {
+	const nisn = (row.nisn ?? '').trim();
+	if (nisn.length >= 6 && nisn !== '-' && !/^0+$/.test(nisn)) {
+		return `nisn:${nisn}`;
+	}
+	const nis = (row.nis ?? '').trim();
+	if (nis && nis !== '-' && !/^0+$/.test(nis)) {
+		return `nis:${nis}`;
+	}
+	return `id:${row.id}`;
+}
+
+async function loadCrossYearAlumni(sekolahId: number) {
+	const rows = await db.query.tableMurid.findMany({
+		where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.status, 'lulus')),
+		columns: {
+			id: true,
+			nama: true,
+			nis: true,
+			nisn: true,
+			jenisKelamin: true,
+			agama: true,
+			tempatLahir: true,
+			tanggalLahir: true,
+			status: true,
+			belumAdaKelas: true,
+			tanggalKeluar: true,
+			alasanKeluar: true,
+			tanggalLulus: true,
+			semesterId: true
+		},
+		with: {
+			kelas: {
+				columns: { id: true, nama: true, fase: true },
+				with: { jurusan: { columns: { id: true, kode: true, nama: true } } }
+			},
+			semester: {
+				columns: { id: true, tipe: true },
+				with: { tahunAjaran: { columns: { nama: true } } }
+			},
+			ayah: { columns: { nama: true } }
+		}
+	});
+
+	const byIdentity = new Map<string, (typeof rows)[number]>();
+	for (const row of rows) {
+		const key = normalizeAlumniIdentityKey(row);
+		const existing = byIdentity.get(key);
+		if (!existing) {
+			byIdentity.set(key, row);
+			continue;
+		}
+		const taA = existing.semester?.tahunAjaran?.nama ?? '';
+		const taB = row.semester?.tahunAjaran?.nama ?? '';
+		const cmpTa = taB.localeCompare(taA, 'id', { numeric: true });
+		if (cmpTa > 0) {
+			byIdentity.set(key, row);
+			continue;
+		}
+		if (cmpTa === 0) {
+			const tipeScore = (t: string | null | undefined) =>
+				t === 'genap' ? 2 : t === 'ganjil' ? 1 : 0;
+			const cmpTipe = tipeScore(row.semester?.tipe) - tipeScore(existing.semester?.tipe);
+			if (cmpTipe > 0 || (cmpTipe === 0 && row.id > existing.id)) {
+				byIdentity.set(key, row);
+			}
+		}
+	}
+
+	const allAlumni = [...byIdentity.values()].map((row) => ({
+		...row,
+		tahunLulus: (row.semester?.tahunAjaran?.nama ?? null) as string | null
+	}));
+
+	const tahunSet = new Set<string>();
+	for (const a of allAlumni) {
+		if (a.tahunLulus) tahunSet.add(a.tahunLulus);
+	}
+	const daftarTahunLulus = [...tahunSet].sort((a, b) =>
+		b.localeCompare(a, 'id', { numeric: true })
+	);
+
+	return { allAlumni, daftarTahunLulus };
+}
+
+type MuridPageItem = Omit<
+	Awaited<ReturnType<typeof loadCrossYearAlumni>>['allAlumni'][number],
+	'jenisKelamin' | 'semesterId' | 'semester'
+> & {
+	progres: MuridProgresSummary | null;
+};
 
 export async function load({ locals, url, depends, parent }) {
 	depends('app:murid');
@@ -135,19 +228,38 @@ export async function load({ locals, url, depends, parent }) {
 		? kelasTujuan.filter((k) => !activeSemesterId || k.semesterId === activeSemesterId)
 		: kelasTujuan.filter((k) => waliSet.has(k.id));
 	const waliKelasIds = [...waliSet];
+	const tahunLulusParam = url.searchParams.get('tahun_lulus')?.trim() || null;
+	const isAlumniCrossYearMode = Boolean(
+		sekolahId && adminMode && statusParam === 'lulus' && !kelasId
+	);
+	const realActiveSemesterId =
+		academicContext?.tahunAjaranList?.flatMap((ta) => ta.semester).find((sem) => sem.isAktif)?.id ??
+		activeSemesterId;
+	const crossYearAlumni =
+		adminMode && sekolahId && !kelasId ? await loadCrossYearAlumni(sekolahId) : null;
 
-	if (!sekolahId || (!kelasIds.length && !pilihBelumKelas)) {
+	if (!sekolahId || (!kelasIds.length && !pilihBelumKelas && !isAlumniCrossYearMode)) {
 		return {
-			daftarMurid: [],
+			daftarMurid: [] as MuridPageItem[],
 			daftarJurusan,
+			daftarTahunLulus: crossYearAlumni?.daftarTahunLulus ?? ([] as string[]),
+			isAlumniMode: false,
 			academicContext,
 			kelasTujuan,
 			kelasKelolaMasuk,
 			waliKelasIds,
-			statusCounts: { aktif: 0, belum_kelas: 0, keluar: 0, pindah: 0, lulus: 0, semua: 0 },
+			statusCounts: {
+				aktif: 0,
+				belum_kelas: 0,
+				keluar: 0,
+				pindah: 0,
+				lulus: crossYearAlumni?.allAlumni.length ?? 0,
+				semua: 0
+			},
 			page: {
 				kelasId: effectiveKelasId,
 				jurusanId: jurusanFilterId,
+				tahunLulus: null as string | null,
 				search,
 				status: statusParam,
 				jk: null,
@@ -251,6 +363,102 @@ export async function load({ locals, url, depends, parent }) {
 		totalSemua += row.count;
 	}
 	countsMap.semua = totalSemua;
+	if (crossYearAlumni) {
+		countsMap.lulus = crossYearAlumni.allAlumni.length;
+	}
+
+	if (isAlumniCrossYearMode && crossYearAlumni) {
+		const searchLower = search?.trim().toLowerCase() ?? '';
+		const filteredAlumni = crossYearAlumni.allAlumni
+			.filter((row) => {
+				if (tahunLulusParam && row.tahunLulus !== tahunLulusParam) return false;
+				if (jurusanFilterId && row.kelas?.jurusan?.id !== jurusanFilterId) return false;
+				if (jkFilterValue && row.jenisKelamin !== jkFilterValue) return false;
+				if (searchLower) {
+					const inNama = row.nama.toLowerCase().includes(searchLower);
+					const inNis = (row.nis ?? '').toLowerCase().includes(searchLower);
+					const inNisn = (row.nisn ?? '').toLowerCase().includes(searchLower);
+					if (!inNama && !inNis && !inNisn) return false;
+				}
+				return true;
+			})
+			.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+
+		const total = filteredAlumni.length;
+		const totalPages = Math.max(1, Math.ceil(total / perPage));
+		const currentPage = Math.min(Math.max(pageNumber, 1), totalPages);
+		const offset = (currentPage - 1) * perPage;
+
+		if (pageNumber !== currentPage) {
+			const params = new URLSearchParams(url.searchParams);
+			if (currentPage <= 1) {
+				params.delete('page');
+			} else {
+				params.set('page', String(currentPage));
+			}
+			throw redirect(303, `${url.pathname}${params.size ? `?${params}` : ''}`);
+		}
+
+		const pageRows = filteredAlumni.slice(offset, offset + perPage);
+		const progresMap =
+			pageRows.length > 0
+				? await loadMuridProgressionSummaries(
+						sekolahId,
+						pageRows.map((m) => ({
+							id: m.id,
+							nis: m.nis,
+							nisn: m.nisn,
+							kelasNama: m.belumAdaKelas ? null : (m.kelas?.nama ?? null),
+							status: m.status
+						})),
+						null,
+						realActiveSemesterId
+					)
+				: new Map<number, MuridProgresSummary>();
+
+		const daftarMuridAlumni: MuridPageItem[] = pageRows.map((m) => ({
+			id: m.id,
+			nama: m.nama,
+			nis: m.nis,
+			nisn: m.nisn,
+			agama: m.agama,
+			tempatLahir: m.tempatLahir,
+			tanggalLahir: m.tanggalLahir,
+			status: m.status,
+			belumAdaKelas: m.belumAdaKelas,
+			tanggalKeluar: m.tanggalKeluar,
+			alasanKeluar: m.alasanKeluar,
+			tanggalLulus: m.tanggalLulus,
+			kelas: m.kelas,
+			ayah: m.ayah,
+			tahunLulus: m.tahunLulus,
+			progres: progresMap.get(m.id) ?? null
+		}));
+
+		return {
+			daftarMurid: daftarMuridAlumni,
+			daftarJurusan,
+			daftarTahunLulus: crossYearAlumni.daftarTahunLulus,
+			isAlumniMode: true,
+			academicContext,
+			kelasTujuan,
+			kelasKelolaMasuk,
+			waliKelasIds,
+			statusCounts: countsMap,
+			page: {
+				kelasId: null,
+				jurusanId: jurusanFilterId,
+				tahunLulus: tahunLulusParam,
+				search,
+				status: statusParam,
+				jk: jkFilterValue,
+				currentPage,
+				totalPages,
+				totalItems: total,
+				perPage
+			}
+		};
+	}
 
 	const total = totalItems ?? 0;
 	const totalPages = Math.max(1, Math.ceil(total / perPage));
@@ -270,7 +478,8 @@ export async function load({ locals, url, depends, parent }) {
 			status: true,
 			belumAdaKelas: true,
 			tanggalKeluar: true,
-			alasanKeluar: true
+			alasanKeluar: true,
+			tanggalLulus: true
 		},
 		// Kolom identitas (kelas & nama ayah) ikut dimuat supaya halaman ini bisa
 		// menjadi satu-satunya daftar murid: identitas lengkap + aksi lengkap.
@@ -286,6 +495,28 @@ export async function load({ locals, url, depends, parent }) {
 		offset
 	});
 
+	const progresMap =
+		sekolahId && daftarMurid.length > 0
+			? await loadMuridProgressionSummaries(
+					sekolahId,
+					daftarMurid.map((m) => ({
+						id: m.id,
+						nis: m.nis,
+						nisn: m.nisn,
+						kelasNama: m.belumAdaKelas ? null : (m.kelas?.nama ?? null),
+						status: m.status
+					})),
+					activeSemesterId,
+					realActiveSemesterId
+				)
+			: new Map<number, MuridProgresSummary>();
+
+	const daftarMuridDenganProgres: MuridPageItem[] = daftarMurid.map((m) => ({
+		...m,
+		tahunLulus: null as string | null,
+		progres: progresMap.get(m.id) ?? null
+	}));
+
 	if (pageNumber !== currentPage) {
 		const params = new URLSearchParams(url.searchParams);
 		if (currentPage <= 1) {
@@ -297,8 +528,10 @@ export async function load({ locals, url, depends, parent }) {
 	}
 
 	return {
-		daftarMurid,
+		daftarMurid: daftarMuridDenganProgres,
 		daftarJurusan,
+		daftarTahunLulus: crossYearAlumni?.daftarTahunLulus ?? ([] as string[]),
+		isAlumniMode: false,
 		academicContext,
 		kelasTujuan,
 		kelasKelolaMasuk,
@@ -307,6 +540,7 @@ export async function load({ locals, url, depends, parent }) {
 		page: {
 			kelasId: effectiveKelasId,
 			jurusanId: jurusanFilterId,
+			tahunLulus: null as string | null,
 			search,
 			status: statusParam,
 			jk: jkFilterValue,

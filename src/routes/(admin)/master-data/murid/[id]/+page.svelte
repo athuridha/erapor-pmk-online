@@ -248,6 +248,10 @@
 						{@render field('Agama', data.murid.agama)}
 						{@render field('Pendidikan Sebelumnya', data.murid.pendidikanSebelumnya)}
 						{@render field('Tanggal Masuk Sekolah Ini', data.murid.tanggalMasuk)}
+						{#if data.progres}
+							{@render field('Angkatan / Awal Masuk', data.progres.awalLabel)}
+							{@render field('Posisi Kelas Sekarang', data.progres.posisiSekarangLabel)}
+						{/if}
 						{@render field('Status', statusLabel(data.murid.status))}
 						{#if data.murid.status === 'lulus'}
 							{@render field('Tanggal Lulus', data.murid.tanggalLulus)}
@@ -256,6 +260,25 @@
 							{@render field('Alasan Keluar', data.murid.alasanKeluar)}
 						{/if}
 					</div>
+					{#if data.progres && data.progres.riwayatPerTahun.length > 0}
+						<div class="border-t border-slate-200/75 pt-4 sm:col-span-3 dark:border-zinc-800">
+							<p class="mb-2 text-xs font-semibold text-slate-600 dark:text-zinc-400">
+								Riwayat Kelas per Tahun Ajaran
+							</p>
+							<div class="flex flex-wrap gap-2">
+								{#each data.progres.riwayatPerTahun as item (`${item.tahunAjaran}-${item.kelasNama}`)}
+									<span
+										class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+									>
+										<span class="font-semibold text-slate-900 dark:text-zinc-100"
+											>{item.tahunAjaran}:</span
+										>
+										<span>{item.kelasNama}</span>
+									</span>
+								{/each}
+							</div>
+						</div>
+					{/if}
 				</div>
 			</div>
 			<!-- data Orang Tua -->

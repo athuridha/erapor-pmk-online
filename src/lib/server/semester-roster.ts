@@ -9,7 +9,7 @@ import {
 	tableSemester,
 	tableTahunAjaran
 } from '$lib/server/db/schema';
-import { and, asc, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, or } from 'drizzle-orm';
 
 type DbExecutor = Pick<typeof db, 'select' | 'insert' | 'update' | 'delete' | 'query'>;
 
@@ -416,8 +416,8 @@ export async function copySemesterRoster(
 /**
  * Automatically populates an empty/uninitialized semester with matching classes,
  * active students (excluding `keluar`/`lulus`/`pindah`), and subject definitions
- * from the school's canonical populated semester. Steady-state calls hit the
- * in-memory cache with 0 DB queries.
+ * from the sibling populated semester in the same academic year. Steady-state
+ * calls hit the in-memory cache with 0 DB queries.
  */
 export async function ensureSemesterRosterSynced(
 	sekolahId: number | null | undefined,
@@ -492,7 +492,7 @@ export async function ensureSemesterRosterSynced(
 			}
 
 			const scoreCandidate = (s: (typeof semesterList)[number], forMurid: boolean) => {
-				if (s.id === targetSemesterId) return -1;
+				if (s.id === targetSemesterId || s.tahunAjaranId !== targetSem.tahunAjaranId) return -1;
 				const m = muridStats.get(s.id)?.active ?? 0;
 				const mp = mapelStats.get(s.id) ?? 0;
 				const primary = forMurid ? m : mp;
@@ -552,8 +552,8 @@ export async function ensureSemesterRosterSynced(
 }
 
 /**
- * Propagate newly inserted active students to any other already-populated semesters
- * in the same school (creating missing classes in batch and skipping existing NIS).
+ * Propagate newly inserted active students to any other already-populated sibling
+ * semester in the same academic year (creating missing classes in batch and skipping existing NIS).
  */
 export async function propagateNewStudentsToOtherSemesters(
 	sekolahId: number,
@@ -563,10 +563,16 @@ export async function propagateNewStudentsToOtherSemesters(
 	const uniqueIds = [...new Set(insertedMuridIds.filter((id) => Number.isInteger(id) && id > 0))];
 	if (!uniqueIds.length) return;
 
+	const sourceSem = await db.query.tableSemester.findFirst({
+		where: eq(tableSemester.id, sourceSemesterId),
+		columns: { tahunAjaranId: true }
+	});
+	if (!sourceSem?.tahunAjaranId) return;
+
 	const [otherSemRes, sourceStudents] = await Promise.all([
 		db.$client.execute({
-			sql: `SELECT DISTINCT m.semester_id AS semester_id, s.tahun_ajaran_id AS tahun_ajaran_id FROM murid m INNER JOIN semester s ON s.id = m.semester_id WHERE m.sekolah_id = ? AND m.semester_id != ?`,
-			args: [sekolahId, sourceSemesterId]
+			sql: `SELECT DISTINCT m.semester_id AS semester_id, s.tahun_ajaran_id AS tahun_ajaran_id FROM murid m INNER JOIN semester s ON s.id = m.semester_id WHERE m.sekolah_id = ? AND m.semester_id != ? AND s.tahun_ajaran_id = ?`,
+			args: [sekolahId, sourceSemesterId, sourceSem.tahunAjaranId]
 		}),
 		queryInChunks(uniqueIds, (ids) =>
 			db.query.tableMurid.findMany({
@@ -709,8 +715,10 @@ export async function propagateNewStudentsToOtherSemesters(
 }
 
 /**
- * Sync student personal bio fields across semesters in 1 batch SQL UPDATE
+ * Sync student personal bio fields across semesters in batch SQL UPDATEs
  * (preserving each semester's own `kelasId`, `semesterId`, `status`, and grades).
+ * Bio fields match by `nis` or `nisn` so historical rows with different NIS still sync,
+ * while an explicit NIS rename only updates rows sharing `oldNis`.
  */
 export async function syncStudentProfileAcrossSemesters(
 	sekolahId: number,
@@ -728,36 +736,59 @@ export async function syncStudentProfileAcrossSemesters(
 		nik?: string | null;
 		anakKe?: number | null;
 		foto?: string | null;
-	}
+	},
+	oldNisn?: string | null
 ): Promise<void> {
-	if (!oldNis) return;
+	const cleanOldNis = oldNis.trim();
+	const cleanOldNisn = (oldNisn ?? '').trim();
+	if (!cleanOldNis && !cleanOldNisn) return;
+
 	const now = new Date().toISOString();
-	const sharedSet: Partial<typeof tableMurid.$inferInsert> = {
+	const bioSet: Partial<typeof tableMurid.$inferInsert> = {
 		updatedAt: now
 	};
-	if (fields.nama !== undefined) sharedSet.nama = fields.nama;
-	if (fields.nis !== undefined) sharedSet.nis = fields.nis;
-	if (fields.nisn != null) sharedSet.nisn = fields.nisn;
-	if (fields.tempatLahir !== undefined) sharedSet.tempatLahir = fields.tempatLahir;
-	if (fields.tanggalLahir !== undefined) sharedSet.tanggalLahir = fields.tanggalLahir;
-	if (fields.jenisKelamin !== undefined) sharedSet.jenisKelamin = fields.jenisKelamin;
-	if (fields.agama !== undefined) sharedSet.agama = fields.agama;
+	if (fields.nama !== undefined) bioSet.nama = fields.nama;
+	if (fields.nisn != null) bioSet.nisn = fields.nisn;
+	if (fields.tempatLahir !== undefined) bioSet.tempatLahir = fields.tempatLahir;
+	if (fields.tanggalLahir !== undefined) bioSet.tanggalLahir = fields.tanggalLahir;
+	if (fields.jenisKelamin !== undefined) bioSet.jenisKelamin = fields.jenisKelamin;
+	if (fields.agama !== undefined) bioSet.agama = fields.agama;
 	if (fields.pendidikanSebelumnya !== undefined) {
-		sharedSet.pendidikanSebelumnya = fields.pendidikanSebelumnya;
+		bioSet.pendidikanSebelumnya = fields.pendidikanSebelumnya;
 	}
-	if (fields.tanggalMasuk !== undefined) sharedSet.tanggalMasuk = fields.tanggalMasuk;
-	if (fields.nik !== undefined) sharedSet.nik = fields.nik;
-	if (fields.anakKe !== undefined) sharedSet.anakKe = fields.anakKe;
-	if (fields.foto !== undefined) sharedSet.foto = fields.foto;
+	if (fields.tanggalMasuk !== undefined) bioSet.tanggalMasuk = fields.tanggalMasuk;
+	if (fields.nik !== undefined) bioSet.nik = fields.nik;
+	if (fields.anakKe !== undefined) bioSet.anakKe = fields.anakKe;
+	if (fields.foto !== undefined) bioSet.foto = fields.foto;
 
-	try {
-		await db
-			.update(tableMurid)
-			.set(sharedSet)
-			.where(and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.nis, oldNis)));
-	} catch (err) {
-		// Ignore cross-semester unique NIS conflict during NIS rename.
-		console.warn('[semester-roster] Cross-semester bio sync warning:', err);
+	const identityCond =
+		cleanOldNis && cleanOldNisn
+			? or(eq(tableMurid.nis, cleanOldNis), eq(tableMurid.nisn, cleanOldNisn))
+			: cleanOldNis
+				? eq(tableMurid.nis, cleanOldNis)
+				: eq(tableMurid.nisn, cleanOldNisn);
+
+	if (Object.keys(bioSet).length > 1) {
+		try {
+			await db
+				.update(tableMurid)
+				.set(bioSet)
+				.where(and(eq(tableMurid.sekolahId, sekolahId), identityCond));
+		} catch (err) {
+			console.warn('[semester-roster] Cross-semester bio sync warning:', err);
+		}
+	}
+
+	if (cleanOldNis && fields.nis !== undefined && fields.nis !== cleanOldNis) {
+		try {
+			await db
+				.update(tableMurid)
+				.set({ nis: fields.nis, updatedAt: now })
+				.where(and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.nis, cleanOldNis)));
+		} catch (err) {
+			// Ignore cross-semester unique NIS conflict during NIS rename.
+			console.warn('[semester-roster] Cross-semester NIS rename sync warning:', err);
+		}
 	}
 }
 
@@ -815,7 +846,7 @@ export async function propagateExpulsionToSiblingGenap(
 
 /**
  * Propagate newly added subjects (`mata_pelajaran`) to any other already-populated
- * semesters in the same school matching by class name, in batch queries (0 N+1).
+ * sibling semester in the same academic year matching by class name, in batch queries (0 N+1).
  */
 export async function propagateMapelToOtherSemesters(
 	sekolahId: number,
@@ -845,6 +876,7 @@ export async function propagateMapelToOtherSemesters(
 	if (!sourceKelasRows.length) return;
 
 	const sourceSemIdSet = new Set(sourceKelasRows.map((k) => k.semesterId));
+	const sourceTaIdSet = new Set(sourceKelasRows.map((k) => k.tahunAjaranId));
 	const populatedRes = await db.$client.execute({
 		sql: `SELECT DISTINCT sem_id, s.tahun_ajaran_id AS ta_id
 			  FROM (
@@ -861,7 +893,7 @@ export async function propagateMapelToOtherSemesters(
 			const row = r as unknown as { sem_id: number; ta_id: number };
 			return { semesterId: Number(row.sem_id), tahunAjaranId: Number(row.ta_id) };
 		})
-		.filter((s) => !sourceSemIdSet.has(s.semesterId));
+		.filter((s) => !sourceSemIdSet.has(s.semesterId) && sourceTaIdSet.has(s.tahunAjaranId));
 
 	if (!otherSemesters.length) return;
 
@@ -884,6 +916,7 @@ export async function propagateMapelToOtherSemesters(
 
 	for (const sem of otherSemesters) {
 		for (const srcK of sourceKelasRows) {
+			if (sem.tahunAjaranId !== srcK.tahunAjaranId) continue;
 			const key = `${sem.semesterId}:${srcK.nama.trim().toLowerCase()}`;
 			const existingId = kelasBySemName.get(key);
 			if (existingId && existingId > 0) {

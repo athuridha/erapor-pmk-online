@@ -79,7 +79,7 @@ export async function loadOpsiRelasi(sekolahId: number): Promise<PetaRelasi> {
 			.from(tableSemester)
 			.innerJoin(tableTahunAjaran, eq(tableSemester.tahunAjaranId, tableTahunAjaran.id))
 			.where(eq(tableTahunAjaran.sekolahId, sekolahId))
-			.orderBy(asc(tableTahunAjaran.nama), asc(tableSemester.tipe)),
+			.orderBy(desc(tableTahunAjaran.nama), asc(tableSemester.tipe)),
 		db
 			.select({ id: tableKelas.id, nama: tableKelas.nama })
 			.from(tableKelas)
@@ -258,7 +258,9 @@ async function muatSemuaBaris(
 					id: tableJurusan.id,
 					kode: tableJurusan.kode,
 					nama: tableJurusan.nama,
-					jumlah_kelas: sql<number>`(select count(*) from kelas k where k.jurusan_id = jurusan.id)`
+					jumlah_kelas: activeSemesterId
+						? sql<number>`(select count(*) from kelas k where k.jurusan_id = jurusan.id and k.semester_id = ${activeSemesterId})`
+						: sql<number>`(select count(*) from kelas k where k.jurusan_id = jurusan.id)`
 				})
 				.from(tableJurusan)
 				.where(

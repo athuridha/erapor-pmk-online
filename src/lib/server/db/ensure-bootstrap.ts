@@ -40,6 +40,7 @@ import { ensurePresensiSettingsSchema } from './ensure-presensi-settings';
 import { ensureEkspansiModulSchema } from './ensure-ekspansi-modul';
 import { ensureTeknikPenilaianSchema } from './ensure-teknik-penilaian';
 import { ensureMataPelajaranKategoriSchema } from './ensure-mata-pelajaran-kategori';
+import { ensureProgramUnggulanSchema } from './ensure-program-unggulan';
 import { resetEnsuredSchemas } from './ensure-helper';
 
 let startupEnsuresDone = false;
@@ -72,6 +73,7 @@ async function runStartupEnsuresInternal() {
 	await ensureJadwalBellSchema();
 	await ensurePresensiSettingsSchema();
 	await ensureEkspansiModulSchema();
+	await ensureProgramUnggulanSchema();
 	await ensureTeknikPenilaianSchema();
 	await ensureMataPelajaranKategoriSchema();
 	await ensureLoginAttemptsSchema();

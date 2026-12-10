@@ -107,7 +107,7 @@
 		};
 	}
 
-	function gantiFilterUrl(key: 'filterFase' | 'filterJurusan', value: string) {
+	function gantiFilterUrl(key: 'filterFase' | 'filterJurusan' | 'semester', value: string) {
 		const params = new URLSearchParams(page.url.search);
 		if (value && value !== 'semua') params.set(key, value);
 		else params.delete(key);
@@ -135,7 +135,28 @@
 				</p>
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
-				{#if semesterTerpilih}
+				{#if semesterOptions.length > 1}
+					<div class="relative inline-flex items-center">
+						<span
+							aria-hidden="true"
+							class="pointer-events-none absolute left-3 text-blue-600 dark:text-blue-400"
+						>
+							<Icon name="calendar" class="h-3.5 w-3.5" />
+						</span>
+						<select
+							aria-label="Pilih tahun ajaran dan semester"
+							class="h-8 cursor-pointer rounded-xl border border-slate-200 bg-slate-50 pr-3 pl-8 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus:border-blue-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+							value={semesterTerpilih ? String(semesterTerpilih.id) : ''}
+							onchange={(e) => gantiFilterUrl('semester', e.currentTarget.value)}
+						>
+							{#each semesterOptions as opsi (opsi.id)}
+								<option value={String(opsi.id)}>
+									{opsi.nama} · {opsi.tahunAjaran}
+								</option>
+							{/each}
+						</select>
+					</div>
+				{:else if semesterTerpilih}
 					<span
 						class="inline-flex h-8 w-fit items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
 					>
