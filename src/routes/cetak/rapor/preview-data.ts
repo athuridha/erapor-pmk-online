@@ -56,7 +56,12 @@ import {
 } from '$lib/server/pdf/preview-utils';
 import { computeRaporAttendance } from '$lib/server/pdf/attendance-utils';
 import { personSignatureDataUrl } from '$lib/server/ttd';
-import { buatQrDataUri, buatTokenRapor, type RaporQrPayload } from '$lib/server/rapor-qr';
+import {
+	buatQrDataUri,
+	buatTokenRapor,
+	buatUrlVerifikasiRapor,
+	type RaporQrPayload
+} from '$lib/server/rapor-qr';
 
 const LOCALE_ID = 'id-ID';
 
@@ -693,7 +698,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		tanggal: ttdTanggal
 	};
 	const qrToken = buatTokenRapor(qrPayload);
-	const qrUrl = `${url.origin}/rapor/verifikasi?token=${encodeURIComponent(qrToken)}`;
+	const qrUrl = buatUrlVerifikasiRapor(url.origin, qrToken).href;
 	const qrImage = await buatQrDataUri(qrUrl);
 
 	const semesterData = murid.kelas?.semester ?? murid.semester;

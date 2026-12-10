@@ -36,6 +36,15 @@ export function buatTokenRapor(payload: RaporQrPayload): string {
 	return `${data}.${sign(data)}`;
 }
 
+export function buatUrlVerifikasiRapor(origin: string, token?: string | null): URL {
+	const configured = process.env.PORTAL_URL?.trim();
+	const portal = configured && URL.canParse(configured) ? new URL(configured) : null;
+	const base = portal && ['http:', 'https:'].includes(portal.protocol) ? portal.origin : origin;
+	const url = new URL('/rapor/verifikasi', base);
+	if (token) url.searchParams.set('token', token);
+	return url;
+}
+
 /** Baca & verifikasi token. Mengembalikan null bila tidak valid. */
 export function bacaTokenRapor(token: string | null | undefined): RaporQrPayload | null {
 	if (!token) return null;

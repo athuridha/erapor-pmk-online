@@ -556,7 +556,10 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// eslint-disable-next-line @typescript-eslint/ban-ts-comment
 	// @ts-ignore -- allow adding a custom property to locals
 	event.locals.bodySizeLimit = bodySizeLimit;
-	const response = await _composed({ event, resolve });
+	const response =
+		event.route.id === '/api/rapor/verifikasi' && event.request.method === 'POST'
+			? await resolve(event)
+			: await _composed({ event, resolve });
 
 	// Security headers
 	response.headers.set(
