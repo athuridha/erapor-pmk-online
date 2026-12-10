@@ -31,9 +31,10 @@ type BulkRequest = {
 async function fetchStudentData(
 	locals: App.Locals,
 	body: BulkRequest,
-	muridId: number
+	muridId: number,
+	origin: string
 ): Promise<Record<string, unknown>> {
-	const url = new URL('http://localhost');
+	const url = new URL(origin);
 	url.searchParams.set('murid_id', String(muridId));
 	if (body.kelasId) url.searchParams.set('kelas_id', String(body.kelasId));
 	if (body.tpMode === 'full-desc') url.searchParams.set('full_tp', 'desc');
@@ -82,7 +83,7 @@ async function fetchStudentData(
 	}
 }
 
-export const POST = (async ({ locals, request }) => {
+export const POST = (async ({ locals, request, url }) => {
 	if (!locals.user) {
 		throw error(401, 'Silakan login terlebih dahulu.');
 	}
@@ -97,7 +98,7 @@ export const POST = (async ({ locals, request }) => {
 	}
 
 	const allData = await Promise.all(
-		body.muridIds.map((muridId) => fetchStudentData(locals, body, muridId))
+		body.muridIds.map((muridId) => fetchStudentData(locals, body, muridId, url.origin))
 	);
 
 	const items = allData.map((data) => ({
