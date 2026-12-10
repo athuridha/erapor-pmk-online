@@ -49,8 +49,8 @@
 
 	const pageData = $derived(
 		data as PageData & {
-			portalTarget?: 'd1' | 'local' | 'unconfigured';
-			isD1Configured?: boolean;
+			portalTarget?: 'libsql' | 'd1' | 'local' | 'unconfigured';
+			portalConfigured?: boolean;
 			classes?: Array<{
 				id: number;
 				nama: string;
@@ -72,7 +72,7 @@
 	const students = $derived(pageData.students ?? []);
 	const classOptions = $derived(pageData.classes ?? []);
 	const targetMode = $derived(
-		pageData.portalTarget ?? (pageData.isD1Configured ? 'd1' : 'unconfigured')
+		pageData.portalTarget ?? (pageData.portalConfigured ? 'd1' : 'unconfigured')
 	);
 
 	let cariAkun = $state('');
@@ -268,12 +268,12 @@
 					>
 						Portal Orang Tua
 					</h1>
-					{#if targetMode === 'd1'}
+					{#if targetMode === 'libsql' || targetMode === 'd1'}
 						<span
 							class="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300"
 						>
 							<Icon name="check" class="h-3 w-3" />
-							<span>D1 Portal Siap</span>
+							<span>{targetMode === 'libsql' ? 'libSQL Portal Siap' : 'D1 Portal Siap'}</span>
 						</span>
 					{:else if targetMode === 'local'}
 						<span
@@ -287,7 +287,7 @@
 							class="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300"
 						>
 							<Icon name="warning" class="h-3 w-3" />
-							<span>D1 Portal Belum Diatur</span>
+							<span>Database Portal Belum Diatur</span>
 						</span>
 					{/if}
 				</div>
@@ -348,9 +348,7 @@
 					<p class="font-semibold">Variabel lingkungan database portal belum lengkap</p>
 					<p class="mt-0.5 leading-relaxed">
 						Anda tetap dapat membuat akun orang tua dan mengunduh CSV kredensial sekarang. Sebelum
-						menjalankan publikasi daring, isi <code>PORTAL_D1_API_URL</code> dan
-						<code>PORTAL_D1_API_TOKEN</code> (atau <code>PORTAL_D1_DATABASE_ID</code> dan
-						<code>CLOUDFLARE_ACCOUNT_ID</code>) pada pengaturan server.
+						menjalankan publikasi daring, atur koneksi database portal pada pengaturan server.
 					</p>
 				</div>
 			</div>

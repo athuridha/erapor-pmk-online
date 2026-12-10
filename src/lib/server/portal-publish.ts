@@ -1,7 +1,7 @@
 import { createClient, type InValue } from '@libsql/client';
 import { env } from '$env/dynamic/private';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
-import db from '$lib/server/db';
+import db, { dbDriver } from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { queryInChunks } from '$lib/server/db/chunk';
 import {
@@ -45,7 +45,10 @@ export function getPortalD1Config(): PortalD1Config {
 	return { apiUrl, accountId, databaseId, apiToken, localDbUrl };
 }
 
-export function getPortalTargetMode(): 'd1' | 'local' | 'unconfigured' {
+export function getPortalTargetMode(): 'libsql' | 'd1' | 'local' | 'unconfigured' {
+	if ((process.env.PORTAL_DB_DRIVER || env.PORTAL_DB_DRIVER)?.trim() === 'libsql') {
+		return dbDriver() === 'turso' ? 'libsql' : 'unconfigured';
+	}
 	const cfg = getPortalD1Config();
 	if (cfg.apiUrl && cfg.apiToken) return 'd1';
 	if (cfg.accountId && cfg.databaseId && cfg.apiToken) return 'd1';
@@ -53,7 +56,7 @@ export function getPortalTargetMode(): 'd1' | 'local' | 'unconfigured' {
 	return 'unconfigured';
 }
 
-export function isPortalD1Configured(): boolean {
+export function isPortalConfigured(): boolean {
 	return getPortalTargetMode() !== 'unconfigured';
 }
 
@@ -291,14 +294,10 @@ async function d1(
 	return (result.result as D1QueryResult[] | undefined) ?? [];
 }
 
-async function ensurePortalRemoteSchema(config: PortalD1Config): Promise<void> {
-	for (const ddl of PORTAL_SCHEMA_DDL) {
-		await d1(config, ddl);
-	}
-}
+type PortalQuery = (sql: string, params?: unknown[]) => Promise<D1QueryResult[]>;
 
 async function insertRows(
-	config: PortalD1Config,
+	query: PortalQuery,
 	table: string,
 	columns: string[],
 	rows: Row[]
@@ -309,7 +308,7 @@ async function insertRows(
 		const chunk = rows.slice(start, start + chunkSize);
 		const placeholders = chunk.map(() => `(${columns.map(() => '?').join(', ')})`).join(', ');
 		const params = chunk.flatMap((row) => columns.map((column) => row[column] ?? null));
-		await d1(config, `insert into ${table} (${columns.join(', ')}) values ${placeholders}`, params);
+		await query(`insert into ${table} (${columns.join(', ')}) values ${placeholders}`, params);
 	}
 }
 
@@ -371,7 +370,10 @@ async function signatureFor(pegawaiId: number | null | undefined): Promise<strin
 	}
 }
 
-export async function publishPortalToD1(sekolahId: number): Promise<PortalPublishResult> {
+export async function publishPortal(sekolahId: number): Promise<PortalPublishResult> {
+	const mode = getPortalTargetMode();
+	if (mode === 'unconfigured') throw new Error('Database portal belum dikonfigurasi.');
+	const shared = mode === 'libsql';
 	const school =
 		(await db.query.tableSekolah.findFirst({ where: eq(tableSekolah.id, sekolahId) })) ??
 		(await db.query.tableSekolah.findFirst());
@@ -492,24 +494,35 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	);
 
 	const config = getPortalD1Config();
-	await ensurePortalRemoteSchema(config);
+	const statements: Array<{ sql: string; args: InValue[] }> = [];
+	const query: PortalQuery = shared
+		? async (sql, params = []) => {
+				statements.push({ sql, args: params as InValue[] });
+				return [];
+			}
+		: (sql, params) => d1(config, sql, params);
+	for (const ddl of PORTAL_SCHEMA_DDL) await query(ddl);
 
-	// shortcut: single-school portal DB; scope deletes by sekolah_id when multi-school sharing is needed
-	// Keep portal_orangtua rows intact so parent-changed passwords survive routine publishes.
-	await d1(config, 'delete from portal_orangtua_murid');
-	await d1(config, 'delete from portal_nilai');
-	await d1(config, 'delete from portal_presensi');
-	await d1(config, 'delete from portal_catatan');
-	await d1(config, 'delete from portal_jadwal');
-	await d1(config, 'delete from portal_mapel');
-	await d1(config, 'delete from portal_murid');
-	await d1(config, 'delete from portal_kelas');
-	await d1(config, 'delete from portal_semester');
-	await d1(config, 'delete from portal_sekolah');
-	await d1(config, 'update portal_orangtua set is_active = 0');
+	if (!shared) {
+		await query('delete from portal_orangtua_murid');
+		await query('update portal_orangtua set is_active = 0');
+	}
+	for (const table of [
+		'portal_nilai',
+		'portal_presensi',
+		'portal_catatan',
+		'portal_jadwal',
+		'portal_mapel',
+		'portal_murid',
+		'portal_kelas',
+		'portal_semester',
+		'portal_sekolah'
+	]) {
+		await query(`delete from ${table}`);
+	}
 
 	await insertRows(
-		config,
+		query,
 		'portal_sekolah',
 		[
 			'id',
@@ -544,7 +557,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	);
 
 	await insertRows(
-		config,
+		query,
 		'portal_semester',
 		[
 			'id',
@@ -569,7 +582,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	);
 
 	await insertRows(
-		config,
+		query,
 		'portal_kelas',
 		[
 			'id',
@@ -599,7 +612,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	);
 
 	await insertRows(
-		config,
+		query,
 		'portal_murid',
 		[
 			'id',
@@ -638,7 +651,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	);
 
 	await insertRows(
-		config,
+		query,
 		'portal_mapel',
 		['id', 'kelas_id', 'nama', 'nama_lokal', 'kode', 'kkm', 'urutan', 'jenis'],
 		subjectRows.map((row) => ({
@@ -672,14 +685,14 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 		};
 	});
 	await insertRows(
-		config,
+		query,
 		'portal_nilai',
 		['murid_id', 'mapel_id', 'semester_id', 'nilai', 'nilai_rts', 'deskripsi'],
 		gradePayload
 	);
 
 	await insertRows(
-		config,
+		query,
 		'portal_presensi',
 		['murid_id', 'semester_id', 'sakit', 'izin', 'alfa', 'hari_efektif'],
 		attendanceRows.map((row) => ({
@@ -693,7 +706,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	);
 
 	await insertRows(
-		config,
+		query,
 		'portal_catatan',
 		['murid_id', 'semester_id', 'catatan'],
 		noteRows
@@ -706,7 +719,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	);
 
 	await insertRows(
-		config,
+		query,
 		'portal_jadwal',
 		['id', 'kelas_id', 'hari', 'jam_ke', 'kode', 'nama', 'jenis'],
 		scheduleRows.map((row) => {
@@ -724,96 +737,103 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 	);
 
 	const activeAccounts = accountRows.filter((row) => row.isActive);
-	const forceAccounts = activeAccounts.filter((row) => row.forcePasswordSync);
-	const preserveAccounts = activeAccounts.filter((row) => !row.forcePasswordSync);
+	let publishedLinks: number;
+	if (shared) {
+		const studentSet = new Set(studentIds);
+		const accountSet = new Set(activeAccounts.map((row) => row.id));
+		publishedLinks = linkRows.filter(
+			(row) => accountSet.has(row.orangtuaId) && studentSet.has(row.muridId)
+		).length;
+	} else {
+		const forceAccounts = activeAccounts.filter((row) => row.forcePasswordSync);
+		const preserveAccounts = activeAccounts.filter((row) => !row.forcePasswordSync);
 
-	const accountColumns = [
-		'sekolah_id',
-		'telepon',
-		'nama',
-		'password_hash',
-		'password_salt',
-		'must_change_password',
-		'is_active',
-		'created_at',
-		'updated_at'
-	];
-	const accountRow = (row: (typeof activeAccounts)[number]) => ({
-		sekolah_id: row.sekolahId,
-		telepon: row.telepon,
-		nama: row.nama,
-		password_hash: row.passwordHash,
-		password_salt: row.passwordSalt,
-		must_change_password: row.mustChangePassword ? 1 : 0,
-		is_active: 1,
-		created_at: row.createdAt,
-		updated_at: new Date().toISOString()
-	});
-
-	// Akun baru / hasil reset: timpa hash di portal.
-	await upsertAccounts(config, accountColumns, forceAccounts.map(accountRow), true);
-	// Akun lama: perbarui nama saja, jangan sentuh password yang mungkin sudah
-	// diganti orang tua di portal.
-	await upsertAccounts(config, accountColumns, preserveAccounts.map(accountRow), false);
-
-	// Pertahankan akun berbasis NIS/NISN yang sudah otomatis aktif saat orang tua masuk pertama kali di portal.
-	const allPortalAccountsResult = await d1(
-		config,
-		'select id, telepon, is_active from portal_orangtua'
-	);
-	const allPortalAccounts = allPortalAccountsResult[0]?.results ?? [];
-	const portalAccountByKey = new Map(
-		allPortalAccounts.map((row) => [
-			String(row.telepon),
-			{ id: Number(row.id), active: Number(row.is_active) === 1 }
-		])
-	);
-
-	const localAccountPhone = new Map(accountRows.map((row) => [row.id, row.telepon]));
-	const linkedMuridIds = new Set<number>();
-	const linkPayload: Row[] = [];
-	for (const row of linkRows) {
-		const phone = localAccountPhone.get(row.orangtuaId);
-		const entry = phone ? portalAccountByKey.get(phone) : null;
-		if (!entry || !entry.active) continue;
-		linkedMuridIds.add(row.muridId);
-		linkPayload.push({
-			orangtua_id: entry.id,
-			murid_id: row.muridId,
-			hubungan: row.hubungan
+		const accountColumns = [
+			'sekolah_id',
+			'telepon',
+			'nama',
+			'password_hash',
+			'password_salt',
+			'must_change_password',
+			'is_active',
+			'created_at',
+			'updated_at'
+		];
+		const accountRow = (row: (typeof activeAccounts)[number]) => ({
+			sekolah_id: row.sekolahId,
+			telepon: row.telepon,
+			nama: row.nama,
+			password_hash: row.passwordHash,
+			password_salt: row.passwordSalt,
+			must_change_password: row.mustChangePassword ? 1 : 0,
+			is_active: 1,
+			created_at: row.createdAt,
+			updated_at: new Date().toISOString()
 		});
-	}
 
-	const reactivateIds: number[] = [];
-	for (const student of studentRows) {
-		if (linkedMuridIds.has(student.id)) continue;
-		const matched =
-			(student.nis ? portalAccountByKey.get(student.nis.trim()) : undefined) ??
-			(student.nisn ? portalAccountByKey.get(student.nisn.trim()) : undefined);
-		if (!matched) continue;
-		if (!matched.active) reactivateIds.push(matched.id);
-		linkPayload.push({
-			orangtua_id: matched.id,
-			murid_id: student.id,
-			hubungan: 'wali'
-		});
-	}
+		// Akun baru / hasil reset: timpa hash di portal.
+		await upsertAccounts(query, accountColumns, forceAccounts.map(accountRow), true);
+		// Akun lama: perbarui nama saja, jangan sentuh password yang mungkin sudah
+		// diganti orang tua di portal.
+		await upsertAccounts(query, accountColumns, preserveAccounts.map(accountRow), false);
 
-	for (let i = 0; i < reactivateIds.length; i += 80) {
-		const slice = reactivateIds.slice(i, i + 80);
-		await d1(
-			config,
-			`update portal_orangtua set is_active = 1 where id in (${slice.map(() => '?').join(', ')})`,
-			slice
+		// Pertahankan akun berbasis NIS/NISN yang sudah otomatis aktif saat orang tua masuk pertama kali di portal.
+		const allPortalAccountsResult = await query('select id, telepon, is_active from portal_orangtua');
+		const allPortalAccounts = allPortalAccountsResult[0]?.results ?? [];
+		const portalAccountByKey = new Map(
+			allPortalAccounts.map((row) => [
+				String(row.telepon),
+				{ id: Number(row.id), active: Number(row.is_active) === 1 }
+			])
 		);
-	}
 
-	await insertRows(
-		config,
-		'portal_orangtua_murid',
-		['orangtua_id', 'murid_id', 'hubungan'],
-		linkPayload
-	);
+		const localAccountPhone = new Map(accountRows.map((row) => [row.id, row.telepon]));
+		const linkedMuridIds = new Set<number>();
+		const linkPayload: Row[] = [];
+		for (const row of linkRows) {
+			const phone = localAccountPhone.get(row.orangtuaId);
+			const entry = phone ? portalAccountByKey.get(phone) : null;
+			if (!entry || !entry.active) continue;
+			linkedMuridIds.add(row.muridId);
+			linkPayload.push({
+				orangtua_id: entry.id,
+				murid_id: row.muridId,
+				hubungan: row.hubungan
+			});
+		}
+
+		const reactivateIds: number[] = [];
+		for (const student of studentRows) {
+			if (linkedMuridIds.has(student.id)) continue;
+			const matched =
+				(student.nis ? portalAccountByKey.get(student.nis.trim()) : undefined) ??
+				(student.nisn ? portalAccountByKey.get(student.nisn.trim()) : undefined);
+			if (!matched) continue;
+			if (!matched.active) reactivateIds.push(matched.id);
+			linkPayload.push({
+				orangtua_id: matched.id,
+				murid_id: student.id,
+				hubungan: 'wali'
+			});
+		}
+
+		for (let i = 0; i < reactivateIds.length; i += 80) {
+			const slice = reactivateIds.slice(i, i + 80);
+			await query(
+				`update portal_orangtua set is_active = 1 where id in (${slice.map(() => '?').join(', ')})`,
+				slice
+			);
+		}
+
+		await insertRows(
+			query,
+			'portal_orangtua_murid',
+			['orangtua_id', 'murid_id', 'hubungan'],
+			linkPayload
+		);
+
+		publishedLinks = linkPayload.length;
+	}
 
 	const now = new Date().toISOString();
 	for (const [key, value] of [
@@ -822,23 +842,30 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 		['source', 'e-Rapor'],
 		['sekolah_id', String(sekolahId)]
 	]) {
-		await d1(
-			config,
+		await query(
 			`insert into portal_meta (key, value) values (?, ?)
 			 on conflict(key) do update set value = excluded.value`,
 			[key, value]
 		);
 	}
 
-	await db
-		.update(tablePortalOrangtua)
-		.set({ lastPublishedAt: now, forcePasswordSync: false })
-		.where(eq(tablePortalOrangtua.sekolahId, sekolahId));
+	if (shared) {
+		await query('update portal_orangtua set last_published_at = ? where sekolah_id = ?', [
+			now,
+			sekolahId
+		]);
+		await db.$client.batch(statements, 'write');
+	} else {
+		await db
+			.update(tablePortalOrangtua)
+			.set({ lastPublishedAt: now, forcePasswordSync: false })
+			.where(eq(tablePortalOrangtua.sekolahId, sekolahId));
+	}
 
 	return {
 		students: studentRows.length,
 		parents: activeAccounts.length,
-		links: linkPayload.length,
+		links: publishedLinks,
 		grades: gradePayload.length,
 		attendance: attendanceRows.length,
 		schedules: scheduleRows.length,
@@ -847,7 +874,7 @@ export async function publishPortalToD1(sekolahId: number): Promise<PortalPublis
 }
 
 async function upsertAccounts(
-	config: PortalD1Config,
+	query: PortalQuery,
 	columns: string[],
 	rows: Row[],
 	forcePassword: boolean
@@ -865,8 +892,7 @@ async function upsertAccounts(
 			   updated_at = excluded.updated_at`
 			: `nama = excluded.nama, sekolah_id = excluded.sekolah_id,
 			   is_active = 1, updated_at = excluded.updated_at`;
-		await d1(
-			config,
+		await query(
 			`insert into portal_orangtua (${columns.join(', ')}) values ${placeholders}
 			 on conflict(telepon) do update set ${update}`,
 			params

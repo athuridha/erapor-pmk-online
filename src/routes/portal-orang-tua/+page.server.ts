@@ -21,8 +21,8 @@ import {
 } from '$lib/server/portal-auth';
 import {
 	getPortalTargetMode,
-	isPortalD1Configured,
-	publishPortalToD1
+	isPortalConfigured,
+	publishPortal
 } from '$lib/server/portal-publish';
 import { authority } from '../pengguna/utils.server';
 import type { Actions, PageServerLoad } from './$types';
@@ -211,7 +211,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		contactCount: uniqueValidPhones.size,
 		lastPublish: lastPublish ?? null,
 		portalTarget: getPortalTargetMode(),
-		isD1Configured: isPortalD1Configured(),
+		portalConfigured: isPortalConfigured(),
 		portalUrl: process.env.PORTAL_URL?.trim() || 'https://portal-pmk.vercel.app'
 	};
 };
@@ -563,7 +563,7 @@ export const actions: Actions = {
 		authority('portal_orang_tua');
 		const sekolahId = activeContext(locals);
 		try {
-			const result = await publishPortalToD1(sekolahId);
+			const result = await publishPortal(sekolahId);
 			return { publish: result };
 		} catch (err) {
 			console.error('[portal] publikasi gagal', err);
