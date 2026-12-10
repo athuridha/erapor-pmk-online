@@ -16,6 +16,17 @@
 			watermarkOpacity: number;
 			cellPadding: string;
 			coverSectionGap: string;
+			piagamPaddingTop: string;
+			piagamPaddingBottom: string;
+			piagamPaddingX: string;
+			piagamLogoSize: string;
+			piagamTitleSize: string;
+			piagamNameSize: string;
+			piagamRankSize: string;
+			piagamTtdGap: string;
+			piagamFooterPaddingX: string;
+			piagamBgOpacity: number;
+			piagamTextColor: string;
 		};
 		teks: {
 			namaSekolah: string;
@@ -43,6 +54,14 @@
 			tampilkanNamaPemda: boolean;
 			tampilkanWatermark: boolean;
 			tampilkanPkl: boolean;
+			piagamLabelSebagai: string;
+			piagamTeksCapaian: string;
+			piagamMotivasi: string;
+			piagamLabelWali: string;
+			piagamTampilkanKop: boolean;
+			piagamTampilkanAlamat: boolean;
+			piagamTampilkanRataRata: boolean;
+			piagamTampilkanBg: boolean;
 		};
 		gambar: {
 			logo: string | null;
@@ -183,6 +202,31 @@
 	let previewError = $state('');
 	let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	let previewAbort: AbortController | null = null;
+	let piagamBgNonce = $state(0);
+	let piagamBgUploading = $state<'1' | '2' | null>(null);
+	let piagamBgDeleting = $state<'1' | '2' | null>(null);
+	let piagamBgFiles = $state<Record<'1' | '2', File | null>>({ '1': null, '2': null });
+	const piagamBgStatus = $derived(data.piagamBgStatus ?? { '1': false, '2': false });
+
+	const piagamLogoMm = $derived.by(() => {
+		const raw = String(form.layout.piagamLogoSize ?? '20mm')
+			.trim()
+			.replace(',', '.');
+		const parsed = Number.parseFloat(raw);
+		if (!Number.isFinite(parsed)) return 20;
+		return Math.min(35, Math.max(12, Math.round(parsed)));
+	});
+
+	function setPiagamLogoMm(value: number) {
+		if (!Number.isFinite(value)) return;
+		const clamped = Math.min(35, Math.max(12, Math.round(value)));
+		form.layout.piagamLogoSize = `${clamped}mm`;
+	}
+
+	const formTanpaGambar = $derived({
+		layout: form.layout,
+		teks: form.teks
+	});
 
 	const daftarMurid = $derived(data.daftarMurid ?? []);
 	// svelte-ignore state_referenced_locally
@@ -219,7 +263,7 @@
 					doc: dokumen,
 					muridId,
 					template: templatePiagam,
-					custom: form
+					custom: formTanpaGambar
 				}),
 				signal: controller.signal
 			});
@@ -241,8 +285,11 @@
 	}
 
 	$effect(() => {
-		// dependensi: dokumen, muridId, template, serta isi form
-		void JSON.stringify(form);
+		// dependensi: dokumen, muridId, template, gambar, background piagam, serta isi form
+		void JSON.stringify(formTanpaGambar);
+		void form.gambar.logo;
+		void form.gambar.watermark;
+		void piagamBgNonce;
 		void dokumen;
 		void muridId;
 		void templatePiagam;
@@ -262,7 +309,90 @@
 
 	async function handleGambarSelesai() {
 		await invalidateAll();
+		void refreshPreview();
 		toast({ message: 'Gambar kustomisasi diperbarui.', type: 'success' });
+	}
+
+	async function uploadPiagamBg(tpl: '1' | '2') {
+		const file = piagamBgFiles[tpl];
+		if (!file) {
+			toast({ message: 'Pilih berkas background piagam terlebih dahulu.', type: 'warning' });
+			return;
+		}
+		piagamBgUploading = tpl;
+		try {
+			const fd = new FormData();
+			fd.append('bg', file);
+			const res = await fetch(`/api/sekolah/piagam-bg/${tpl}`, {
+				method: 'POST',
+				body: fd
+			});
+			if (!res.ok) {
+				const detail = await res.text().catch(() => '');
+				throw new Error(detail || 'Gagal mengunggah background piagam.');
+			}
+			piagamBgFiles[tpl] = null;
+			piagamBgNonce += 1;
+			await invalidateAll();
+			void refreshPreview();
+			toast({ message: `Background piagam Template ${tpl} diperbarui.`, type: 'success' });
+		} catch (error) {
+			toast({
+				message: error instanceof Error ? error.message : 'Gagal mengunggah background piagam.',
+				type: 'error'
+			});
+		} finally {
+			piagamBgUploading = null;
+		}
+	}
+
+	async function hapusPiagamBg(tpl: '1' | '2') {
+		piagamBgDeleting = tpl;
+		try {
+			const res = await fetch(`/api/sekolah/piagam-bg/${tpl}`, { method: 'DELETE' });
+			if (!res.ok) {
+				throw new Error('Gagal menghapus background piagam.');
+			}
+			piagamBgNonce += 1;
+			await invalidateAll();
+			void refreshPreview();
+			toast({
+				message: `Background piagam Template ${tpl} dikembalikan ke bawaan.`,
+				type: 'success'
+			});
+		} catch (error) {
+			toast({
+				message: error instanceof Error ? error.message : 'Gagal menghapus background piagam.',
+				type: 'error'
+			});
+		} finally {
+			piagamBgDeleting = null;
+		}
+	}
+
+	function resetPengaturanPiagam() {
+		const def = data.defaults;
+		if (!def) return;
+		form.layout.piagamPaddingTop = def.layout.piagamPaddingTop;
+		form.layout.piagamPaddingBottom = def.layout.piagamPaddingBottom;
+		form.layout.piagamPaddingX = def.layout.piagamPaddingX;
+		form.layout.piagamLogoSize = def.layout.piagamLogoSize;
+		form.layout.piagamTitleSize = def.layout.piagamTitleSize;
+		form.layout.piagamNameSize = def.layout.piagamNameSize;
+		form.layout.piagamRankSize = def.layout.piagamRankSize;
+		form.layout.piagamTtdGap = def.layout.piagamTtdGap;
+		form.layout.piagamFooterPaddingX = def.layout.piagamFooterPaddingX;
+		form.layout.piagamBgOpacity = def.layout.piagamBgOpacity;
+		form.layout.piagamTextColor = def.layout.piagamTextColor;
+		form.teks.piagamLabelSebagai = def.teks.piagamLabelSebagai;
+		form.teks.piagamTeksCapaian = def.teks.piagamTeksCapaian;
+		form.teks.piagamMotivasi = def.teks.piagamMotivasi;
+		form.teks.piagamLabelWali = def.teks.piagamLabelWali;
+		form.teks.piagamTampilkanKop = def.teks.piagamTampilkanKop;
+		form.teks.piagamTampilkanAlamat = def.teks.piagamTampilkanAlamat;
+		form.teks.piagamTampilkanRataRata = def.teks.piagamTampilkanRataRata;
+		form.teks.piagamTampilkanBg = def.teks.piagamTampilkanBg;
+		toast({ message: 'Pengaturan piagam dikembalikan ke standar bawaan.', type: 'success' });
 	}
 </script>
 
@@ -299,9 +429,188 @@
 			{/each}
 		</div>
 
+		{#if tab === 'gambar'}
+			<div class="mb-4 space-y-4">
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div
+						class="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-zinc-800 dark:bg-zinc-950/30"
+					>
+						<h3 class="mb-2 text-xs font-semibold text-slate-900 dark:text-zinc-100">Logo kop</h3>
+						<div
+							class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+						>
+							{#if form.gambar.logo}
+								<img src={form.gambar.logo} alt="Logo kop" class="max-h-full max-w-full" />
+							{:else}
+								<span class="px-3 text-center text-xs text-slate-500 dark:text-zinc-400">
+									Belum ada logo custom (pakai logo sekolah)
+								</span>
+							{/if}
+						</div>
+						<FormEnhance
+							action="?/uploadGambar"
+							enctype="multipart/form-data"
+							showToast={false}
+							onsuccess={handleGambarSelesai}
+						>
+							{#snippet children({ submitting })}
+								<input type="hidden" name="jenis" value="logo" />
+								<input
+									type="file"
+									name="file"
+									accept="image/png,image/jpeg,image/webp"
+									class="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:h-8 file:cursor-pointer file:rounded-lg file:border file:border-[#7e8b9b] file:bg-white file:px-2.5 file:text-xs file:font-semibold file:text-slate-800 dark:text-zinc-400 dark:file:border-slate-500 dark:file:bg-zinc-900 dark:file:text-zinc-100"
+									disabled={submitting}
+								/>
+								<button
+									type="submit"
+									class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
+									disabled={submitting}
+								>
+									<Icon name="save" class="h-3.5 w-3.5" />
+									Unggah Logo
+								</button>
+							{/snippet}
+						</FormEnhance>
+						{#if form.gambar.logo}
+							<FormEnhance action="?/hapusGambar" showToast={false} onsuccess={handleGambarSelesai}>
+								{#snippet children({ submitting })}
+									<input type="hidden" name="jenis" value="logo" />
+									<button
+										type="submit"
+										class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
+										disabled={submitting}
+									>
+										<Icon name="del" class="h-3.5 w-3.5" />
+										Hapus Logo
+									</button>
+								{/snippet}
+							</FormEnhance>
+						{/if}
+					</div>
+
+					<div
+						class="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-zinc-800 dark:bg-zinc-950/30"
+					>
+						<h3 class="mb-2 text-xs font-semibold text-slate-900 dark:text-zinc-100">
+							Gambar watermark
+						</h3>
+						<div
+							class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+						>
+							{#if form.gambar.watermark}
+								<img src={form.gambar.watermark} alt="Watermark" class="max-h-full max-w-full" />
+							{:else}
+								<span class="px-3 text-center text-xs text-slate-500 dark:text-zinc-400">
+									Kosong = pakai logo sekolah sebagai watermark
+								</span>
+							{/if}
+						</div>
+						<FormEnhance
+							action="?/uploadGambar"
+							enctype="multipart/form-data"
+							showToast={false}
+							onsuccess={handleGambarSelesai}
+						>
+							{#snippet children({ submitting })}
+								<input type="hidden" name="jenis" value="watermark" />
+								<input
+									type="file"
+									name="file"
+									accept="image/png,image/jpeg,image/webp"
+									class="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:h-8 file:cursor-pointer file:rounded-lg file:border file:border-[#7e8b9b] file:bg-white file:px-2.5 file:text-xs file:font-semibold file:text-slate-800 dark:text-zinc-400 dark:file:border-slate-500 dark:file:bg-zinc-900 dark:file:text-zinc-100"
+									disabled={submitting}
+								/>
+								<button
+									type="submit"
+									class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
+									disabled={submitting}
+								>
+									<Icon name="save" class="h-3.5 w-3.5" />
+									Unggah Watermark
+								</button>
+							{/snippet}
+						</FormEnhance>
+						{#if form.gambar.watermark}
+							<FormEnhance action="?/hapusGambar" showToast={false} onsuccess={handleGambarSelesai}>
+								{#snippet children({ submitting })}
+									<input type="hidden" name="jenis" value="watermark" />
+									<button
+										type="submit"
+										class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
+										disabled={submitting}
+									>
+										<Icon name="del" class="h-3.5 w-3.5" />
+										Hapus Watermark
+									</button>
+								{/snippet}
+							</FormEnhance>
+						{/if}
+					</div>
+				</div>
+
+				<div class="grid gap-4 sm:grid-cols-2">
+					{#each ['1', '2'] as const as tpl (tpl)}
+						<div
+							class="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-zinc-800 dark:bg-zinc-950/30"
+						>
+							<div class="mb-2 flex items-center justify-between gap-2">
+								<h3 class="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+									Background Piagam (Template {tpl})
+								</h3>
+								<span class="text-[11px] text-slate-500 dark:text-zinc-400">
+									{piagamBgStatus[tpl] ? 'Kustom aktif' : 'Bawaan'}
+								</span>
+							</div>
+							<div
+								class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+							>
+								<img
+									src={`/api/sekolah/piagam-bg/${tpl}?v=${piagamBgNonce}`}
+									alt={`Background Piagam Template ${tpl}`}
+									class="max-h-full max-w-full object-contain"
+								/>
+							</div>
+							<input
+								type="file"
+								accept="image/png,image/jpeg,image/webp"
+								class="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:h-8 file:cursor-pointer file:rounded-lg file:border file:border-[#7e8b9b] file:bg-white file:px-2.5 file:text-xs file:font-semibold file:text-slate-800 dark:text-zinc-400 dark:file:border-slate-500 dark:file:bg-zinc-900 dark:file:text-zinc-100"
+								onchange={(event) => {
+									piagamBgFiles[tpl] = event.currentTarget.files?.[0] ?? null;
+								}}
+								disabled={piagamBgUploading === tpl || piagamBgDeleting === tpl}
+							/>
+							<div class="mt-2 flex flex-wrap gap-2">
+								<button
+									type="button"
+									class="inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
+									onclick={() => uploadPiagamBg(tpl)}
+									disabled={piagamBgUploading === tpl || piagamBgDeleting === tpl}
+								>
+									<Icon name="save" class="h-3.5 w-3.5" />
+									{piagamBgUploading === tpl ? 'Mengunggah...' : 'Unggah Background'}
+								</button>
+								{#if piagamBgStatus[tpl]}
+									<button
+										type="button"
+										class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
+										onclick={() => hapusPiagamBg(tpl)}
+										disabled={piagamBgUploading === tpl || piagamBgDeleting === tpl}
+									>
+										<Icon name="del" class="h-3.5 w-3.5" />
+										Kembalikan Bawaan
+									</button>
+								{/if}
+							</div>
+						</div>
+					{/each}
+				</div>
+			</div>
+		{/if}
+
 		<FormEnhance action="?/simpan" showToast={false} onsuccess={handleSimpan}>
 			{#snippet children({ submitting })}
-				<input type="hidden" name="custom" value={JSON.stringify(form)} />
+				<input type="hidden" name="custom" value={JSON.stringify(formTanpaGambar)} />
 
 				{#if tab === 'teks'}
 					<div
@@ -786,183 +1095,162 @@
 								</a>
 							</div>
 						{/if}
+						{#if dokumen === 'piagam'}
+							<div
+								class="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:col-span-2 sm:grid-cols-2 dark:border-zinc-800 dark:bg-zinc-900/50"
+							>
+								<div class="sm:col-span-2">
+									<p class="text-xs font-bold text-slate-800 dark:text-zinc-100">
+										Teks &amp; Elemen Khusus Piagam
+									</p>
+								</div>
+								<label class="flex flex-col gap-1">
+									<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+										>Label penghubung peringkat</span
+									>
+									<input
+										class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+										bind:value={form.teks.piagamLabelSebagai}
+										placeholder="SEBAGAI"
+									/>
+								</label>
+								<label class="flex flex-col gap-1">
+									<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+										>Label jabatan kanan</span
+									>
+									<input
+										class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+										bind:value={form.teks.piagamLabelWali}
+										placeholder="Wali Kelas"
+									/>
+								</label>
+								<label class="flex flex-col gap-1 sm:col-span-2">
+									<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+										>Kalimat capaian</span
+									>
+									<textarea
+										rows="2"
+										class="w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+										bind:value={form.teks.piagamTeksCapaian}
+										placeholder="Kosong = kalimat bawaan template"></textarea>
+									<span class="text-[11px] text-slate-500 dark:text-zinc-400">
+										Placeholder yang tersedia: {'{rata_rata}'}, {'{kelas}'}, {'{semester}'}, {'{tahun_ajaran}'}.
+									</span>
+								</label>
+								<label class="flex flex-col gap-1 sm:col-span-2">
+									<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+										>Kalimat motivasi</span
+									>
+									<textarea
+										rows="2"
+										class="w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+										bind:value={form.teks.piagamMotivasi}
+										placeholder="Kosong = tidak ditampilkan"></textarea>
+								</label>
+								<div class="grid gap-2 sm:col-span-2 sm:grid-cols-3">
+									<label class="flex cursor-pointer items-center gap-2">
+										<input
+											type="checkbox"
+											class="toggle toggle-primary toggle-sm"
+											bind:checked={form.teks.piagamTampilkanKop}
+										/>
+										<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+											>Tampilkan kop surat (Template 1)</span
+										>
+									</label>
+									<label class="flex cursor-pointer items-center gap-2">
+										<input
+											type="checkbox"
+											class="toggle toggle-primary toggle-sm"
+											bind:checked={form.teks.piagamTampilkanAlamat}
+										/>
+										<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+											>Tampilkan alamat &amp; kontak di kop</span
+										>
+									</label>
+									<label class="flex cursor-pointer items-center gap-2">
+										<input
+											type="checkbox"
+											class="toggle toggle-primary toggle-sm"
+											bind:checked={form.teks.piagamTampilkanRataRata}
+										/>
+										<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+											>Tampilkan nilai rata-rata</span
+										>
+									</label>
+								</div>
+							</div>
+						{/if}
 					</div>
 				{:else if tab === 'gambar'}
-					<div class="grid gap-4 sm:grid-cols-2">
-						<div
-							class="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-zinc-800 dark:bg-zinc-950/30"
-						>
-							<h3 class="mb-2 text-xs font-semibold text-slate-900 dark:text-zinc-100">Logo kop</h3>
-							<div
-								class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-							>
-								{#if form.gambar.logo}
-									<img src={form.gambar.logo} alt="Logo kop" class="max-h-full max-w-full" />
-								{:else}
-									<span class="px-3 text-center text-xs text-slate-500 dark:text-zinc-400">
-										Belum ada logo custom (pakai logo sekolah)
-									</span>
-								{/if}
-							</div>
-							<FormEnhance
-								action="?/uploadGambar"
-								showToast={false}
-								onsuccess={handleGambarSelesai}
-							>
-								{#snippet children({ submitting })}
-									<input type="hidden" name="jenis" value="logo" />
-									<input
-										type="file"
-										name="file"
-										accept="image/png,image/jpeg,image/webp"
-										class="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:h-8 file:cursor-pointer file:rounded-lg file:border file:border-[#7e8b9b] file:bg-white file:px-2.5 file:text-xs file:font-semibold file:text-slate-800 dark:text-zinc-400 dark:file:border-slate-500 dark:file:bg-zinc-900 dark:file:text-zinc-100"
-										disabled={submitting}
-									/>
-									<button
-										type="submit"
-										class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
-										disabled={submitting}
-									>
-										<Icon name="save" class="h-3.5 w-3.5" />
-										Unggah Logo
-									</button>
-								{/snippet}
-							</FormEnhance>
-							{#if form.gambar.logo}
-								<FormEnhance
-									action="?/hapusGambar"
-									showToast={false}
-									onsuccess={handleGambarSelesai}
+					<div
+						class="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-zinc-800 dark:bg-zinc-950/30"
+					>
+						<h3 class="mb-2.5 text-xs font-semibold text-slate-900 dark:text-zinc-100">
+							Opsi Tampilan Gambar
+						</h3>
+						<div class="grid gap-2 sm:grid-cols-3">
+							<label class="flex cursor-pointer items-center gap-2">
+								<input
+									type="checkbox"
+									class="toggle toggle-primary toggle-sm"
+									bind:checked={form.teks.tampilkanLogo}
+								/>
+								<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+									>Tampilkan logo di kop</span
 								>
-									{#snippet children({ submitting })}
-										<input type="hidden" name="jenis" value="logo" />
-										<button
-											type="submit"
-											class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
-											disabled={submitting}
-										>
-											<Icon name="del" class="h-3.5 w-3.5" />
-											Hapus Logo
-										</button>
-									{/snippet}
-								</FormEnhance>
-							{/if}
-						</div>
-
-						<div
-							class="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-zinc-800 dark:bg-zinc-950/30"
-						>
-							<h3 class="mb-2 text-xs font-semibold text-slate-900 dark:text-zinc-100">
-								Gambar watermark
-							</h3>
-							<div
-								class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-							>
-								{#if form.gambar.watermark}
-									<img src={form.gambar.watermark} alt="Watermark" class="max-h-full max-w-full" />
-								{:else}
-									<span class="px-3 text-center text-xs text-slate-500 dark:text-zinc-400">
-										Kosong = pakai logo sekolah sebagai watermark
-									</span>
-								{/if}
-							</div>
-							<FormEnhance
-								action="?/uploadGambar"
-								showToast={false}
-								onsuccess={handleGambarSelesai}
-							>
-								{#snippet children({ submitting })}
-									<input type="hidden" name="jenis" value="watermark" />
-									<input
-										type="file"
-										name="file"
-										accept="image/png,image/jpeg,image/webp"
-										class="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:h-8 file:cursor-pointer file:rounded-lg file:border file:border-[#7e8b9b] file:bg-white file:px-2.5 file:text-xs file:font-semibold file:text-slate-800 dark:text-zinc-400 dark:file:border-slate-500 dark:file:bg-zinc-900 dark:file:text-zinc-100"
-										disabled={submitting}
-									/>
-									<button
-										type="submit"
-										class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
-										disabled={submitting}
-									>
-										<Icon name="save" class="h-3.5 w-3.5" />
-										Unggah Watermark
-									</button>
-								{/snippet}
-							</FormEnhance>
-							{#if form.gambar.watermark}
-								<FormEnhance
-									action="?/hapusGambar"
-									showToast={false}
-									onsuccess={handleGambarSelesai}
+							</label>
+							<label class="flex cursor-pointer items-center gap-2">
+								<input
+									type="checkbox"
+									class="toggle toggle-primary toggle-sm"
+									bind:checked={form.teks.tampilkanWatermark}
+								/>
+								<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+									>Tampilkan watermark</span
 								>
-									{#snippet children({ submitting })}
-										<input type="hidden" name="jenis" value="watermark" />
-										<button
-											type="submit"
-											class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
-											disabled={submitting}
-										>
-											<Icon name="del" class="h-3.5 w-3.5" />
-											Hapus Watermark
-										</button>
-									{/snippet}
-								</FormEnhance>
-							{/if}
+							</label>
+							<label class="flex cursor-pointer items-center gap-2">
+								<input
+									type="checkbox"
+									class="toggle toggle-primary toggle-sm"
+									bind:checked={form.teks.tampilkanFoto}
+								/>
+								<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+									>Tampilkan foto murid</span
+								>
+							</label>
+							<label class="flex cursor-pointer items-center gap-2">
+								<input
+									type="checkbox"
+									class="toggle toggle-primary toggle-sm"
+									bind:checked={form.teks.tampilkanLogoPemda}
+								/>
+								<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+									>Tampilkan logo Pemda (opsional)</span
+								>
+							</label>
+							<label class="flex cursor-pointer items-center gap-2">
+								<input
+									type="checkbox"
+									class="toggle toggle-primary toggle-sm"
+									bind:checked={form.teks.tampilkanNamaPemda}
+								/>
+								<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+									>Tampilkan nama Pemda di kop (opsional)</span
+								>
+							</label>
+							<label class="flex cursor-pointer items-center gap-2">
+								<input
+									type="checkbox"
+									class="toggle toggle-primary toggle-sm"
+									bind:checked={form.teks.piagamTampilkanBg}
+								/>
+								<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
+									>Tampilkan background piagam</span
+								>
+							</label>
 						</div>
-					</div>
-
-					<div class="mt-4 grid gap-2 sm:grid-cols-3">
-						<label class="flex cursor-pointer items-center gap-2">
-							<input
-								type="checkbox"
-								class="toggle toggle-primary toggle-sm"
-								bind:checked={form.teks.tampilkanLogo}
-							/>
-							<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
-								>Tampilkan logo di kop</span
-							>
-						</label>
-						<label class="flex cursor-pointer items-center gap-2">
-							<input
-								type="checkbox"
-								class="toggle toggle-primary toggle-sm"
-								bind:checked={form.teks.tampilkanWatermark}
-							/>
-							<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
-								>Tampilkan watermark</span
-							>
-						</label>
-						<label class="flex cursor-pointer items-center gap-2">
-							<input
-								type="checkbox"
-								class="toggle toggle-primary toggle-sm"
-								bind:checked={form.teks.tampilkanFoto}
-							/>
-							<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
-								>Tampilkan foto murid</span
-							>
-						</label>
-						<label class="flex cursor-pointer items-center gap-2">
-							<input
-								type="checkbox"
-								class="toggle toggle-primary toggle-sm"
-								bind:checked={form.teks.tampilkanLogoPemda}
-							/>
-							<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
-								>Tampilkan logo Pemda (opsional)</span
-							>
-						</label>
-						<label class="flex cursor-pointer items-center gap-2">
-							<input
-								type="checkbox"
-								class="toggle toggle-primary toggle-sm"
-								bind:checked={form.teks.tampilkanNamaPemda}
-							/>
-							<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
-								>Tampilkan nama Pemda di kop (opsional)</span
-							>
-						</label>
 					</div>
 				{:else}
 					<div class="grid gap-3 sm:grid-cols-2">
@@ -1108,19 +1396,29 @@
 								placeholder="45%"
 							/>
 						</label>
-						<label class="flex flex-col gap-1">
+						<div class="flex flex-col gap-1">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-								>Opasitas watermark</span
+								>Opasitas watermark ({Math.round(form.layout.watermarkOpacity * 100)}%)</span
 							>
-							<input
-								type="number"
-								min="0"
-								max="1"
-								step="0.01"
-								class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-								bind:value={form.layout.watermarkOpacity}
-							/>
-						</label>
+							<div class="flex items-center gap-2">
+								<input
+									type="range"
+									min="0"
+									max="1"
+									step="0.02"
+									class="range range-primary range-xs grow"
+									bind:value={form.layout.watermarkOpacity}
+								/>
+								<input
+									type="number"
+									min="0"
+									max="1"
+									step="0.01"
+									class="h-8 w-20 shrink-0 rounded-xl border border-[#7e8b9b] bg-white px-2 text-right text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									bind:value={form.layout.watermarkOpacity}
+								/>
+							</div>
+						</div>
 						<label class="flex flex-col gap-1">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
 								>Padding sel tabel</span
@@ -1141,6 +1439,203 @@
 								placeholder="mis. 5mm (kosong = tanpa jarak)"
 							/>
 						</label>
+					</div>
+
+					<div
+						class="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/50"
+					>
+						<div
+							class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-zinc-800"
+						>
+							<div>
+								<h3 class="text-xs font-bold text-slate-900 dark:text-zinc-100">
+									Pengaturan Khusus Piagam
+								</h3>
+								<p class="text-[11px] text-slate-500 dark:text-zinc-400">
+									Atur posisi agar teks dan tanda tangan pas di bingkai piagam.
+								</p>
+							</div>
+							<div class="flex flex-wrap items-center gap-1.5">
+								{#if dokumen !== 'piagam'}
+									<button
+										type="button"
+										class="inline-flex h-7 items-center rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
+										onclick={() => (dokumen = 'piagam')}
+									>
+										Lihat Preview Piagam
+									</button>
+								{/if}
+								<button
+									type="button"
+									class="inline-flex h-7 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+									onclick={resetPengaturanPiagam}
+								>
+									Reset Piagam
+								</button>
+							</div>
+						</div>
+
+						<div class="grid gap-3 sm:grid-cols-2">
+							<label class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Padding atas piagam</span
+								>
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									bind:value={form.layout.piagamPaddingTop}
+									placeholder="12mm"
+								/>
+							</label>
+							<label class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Padding bawah piagam</span
+								>
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									bind:value={form.layout.piagamPaddingBottom}
+									placeholder="24mm"
+								/>
+								<span class="text-[11px] text-slate-500 dark:text-zinc-400">
+									Perbesar jika nama TTD menyentuh hiasan bawah.
+								</span>
+							</label>
+							<label class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Padding kiri-kanan piagam</span
+								>
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									bind:value={form.layout.piagamPaddingX}
+									placeholder="20mm"
+								/>
+							</label>
+							<div class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Ukuran logo piagam</span
+								>
+								<div class="flex items-center gap-2">
+									<input
+										type="range"
+										min="12"
+										max="35"
+										step="1"
+										class="range range-primary range-xs grow"
+										value={piagamLogoMm}
+										oninput={(event) => setPiagamLogoMm(Number(event.currentTarget.value))}
+									/>
+									<label
+										class="flex h-8 w-24 shrink-0 items-center gap-1 rounded-xl border border-[#7e8b9b] bg-white px-2 dark:border-zinc-700 dark:bg-zinc-900"
+									>
+										<input
+											type="number"
+											min="12"
+											max="35"
+											step="1"
+											class="w-full bg-transparent text-right text-xs text-slate-900 focus:outline-none dark:text-zinc-100"
+											value={piagamLogoMm}
+											oninput={(event) => {
+												const raw = event.currentTarget.value;
+												if (raw === '') return;
+												setPiagamLogoMm(Number(raw));
+											}}
+										/>
+										<span class="text-xs text-slate-500 dark:text-zinc-400">mm</span>
+									</label>
+								</div>
+							</div>
+							<label class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Ukuran font judul piagam</span
+								>
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									bind:value={form.layout.piagamTitleSize}
+									placeholder="24pt"
+								/>
+							</label>
+							<label class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Ukuran font nama murid</span
+								>
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									bind:value={form.layout.piagamNameSize}
+									placeholder="20pt"
+								/>
+							</label>
+							<label class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Ukuran font peringkat</span
+								>
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									bind:value={form.layout.piagamRankSize}
+									placeholder="18pt"
+								/>
+							</label>
+							<label class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Tinggi ruang tanda tangan</span
+								>
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									bind:value={form.layout.piagamTtdGap}
+									placeholder="15mm"
+								/>
+							</label>
+							<label class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Jarak samping tanda tangan</span
+								>
+								<input
+									class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+									bind:value={form.layout.piagamFooterPaddingX}
+									placeholder="24mm"
+								/>
+							</label>
+							<div class="flex flex-col gap-1">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Opasitas background piagam ({Math.round(
+										form.layout.piagamBgOpacity * 100
+									)}%)</span
+								>
+								<div class="flex items-center gap-2">
+									<input
+										type="range"
+										min="0"
+										max="1"
+										step="0.05"
+										class="range range-primary range-xs grow"
+										bind:value={form.layout.piagamBgOpacity}
+									/>
+									<input
+										type="number"
+										min="0"
+										max="1"
+										step="0.05"
+										class="h-8 w-20 shrink-0 rounded-xl border border-[#7e8b9b] bg-white px-2 text-right text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+										bind:value={form.layout.piagamBgOpacity}
+									/>
+								</div>
+							</div>
+							<div class="flex flex-col gap-1 sm:col-span-2">
+								<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
+									>Warna teks piagam</span
+								>
+								<div class="flex items-center gap-2">
+									<input
+										type="color"
+										class="h-8 w-12 cursor-pointer rounded-lg border border-[#7e8b9b] bg-white p-0.5 dark:border-zinc-700 dark:bg-zinc-900"
+										bind:value={form.layout.piagamTextColor}
+									/>
+									<input
+										class="h-8 w-32 rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+										bind:value={form.layout.piagamTextColor}
+										placeholder="#000000"
+									/>
+								</div>
+							</div>
+						</div>
 					</div>
 				{/if}
 

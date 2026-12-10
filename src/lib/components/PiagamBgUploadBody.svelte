@@ -19,8 +19,8 @@
 		const file = input.files?.[0];
 		if (!file) return;
 
-		if (file.type !== 'image/png') {
-			toast('File harus berformat PNG.', 'warning');
+		if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+			toast('Format gambar harus PNG, JPG, atau WEBP.', 'warning');
 			input.value = '';
 			return;
 		}
@@ -62,14 +62,14 @@
 
 <div class="w-full space-y-4">
 	<p class="text-xs text-slate-600 dark:text-zinc-300">
-		Pastikan gambar berorientasi landscape dan berformat PNG.
+		Pastikan gambar berorientasi landscape dan berformat PNG, JPG, atau WEBP.
 	</p>
 
 	<div class="flex flex-col gap-3">
 		<input
 			bind:this={fileInput}
 			type="file"
-			accept="image/png"
+			accept="image/png,image/jpeg,image/webp"
 			class="file-input file-input-bordered w-full rounded-xl border-[#7e8b9b] bg-white text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
 			onchange={handleFileChange}
 		/>

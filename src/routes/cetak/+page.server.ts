@@ -70,7 +70,9 @@ export async function load({ locals, url, depends, parent }) {
 	if (kelasId) {
 		const rekap = await computeNilaiAkhirRekap({ sekolahId, kelasId: Number(kelasId) });
 		piagamRankingOptions = rekap.rows
-			.filter((row) => Number.isFinite(row.peringkat) && row.peringkat >= 1)
+			.filter(
+				(row) => row.jumlahMapelDinilai > 0 && Number.isFinite(row.peringkat) && row.peringkat >= 1
+			)
 			.sort((a, b) => a.peringkat - b.peringkat)
 			.slice(0, 4)
 			.map((row) => ({

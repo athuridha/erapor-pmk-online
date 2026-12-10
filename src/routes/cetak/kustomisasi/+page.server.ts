@@ -18,6 +18,7 @@ import {
 	invalidateLogoCache
 } from '$lib/server/pdf/preview-utils';
 import { resolveJenjangInfo, resolveJenjangLabel, resolveNaunganHeaderLines } from '$lib/statics';
+import { hasCustomPiagamBg } from '$lib/components/piagam-bg.server';
 import { isAdminUser } from '../../pengguna/permissions';
 
 const MAKS_UPLOAD_GAMBAR = 1_500_000; // 1,5 MB (data URL disimpan di app_meta)
@@ -89,7 +90,7 @@ export const load = async ({ locals }) => {
 	const academicContext = sekolahId ? await resolveSekolahAcademicContext(sekolahId) : null;
 	const activeSemesterId = academicContext?.activeSemesterId ?? null;
 
-	const [custom, sekolahSekarang, muridRows] = await Promise.all([
+	const [custom, sekolahSekarang, muridRows, hasBg1, hasBg2] = await Promise.all([
 		loadCustomCetak(),
 		ambilSekolahSekarang(locals),
 		sekolahId
@@ -106,7 +107,9 @@ export const load = async ({ locals }) => {
 					)
 					.orderBy(asc(tableMurid.nama))
 					.limit(60)
-			: Promise.resolve([])
+			: Promise.resolve([]),
+		sekolahId ? hasCustomPiagamBg(sekolahId, '1') : Promise.resolve(false),
+		sekolahId ? hasCustomPiagamBg(sekolahId, '2') : Promise.resolve(false)
 	]);
 
 	return {
@@ -115,7 +118,8 @@ export const load = async ({ locals }) => {
 		defaults: DEFAULT_CUSTOM_CETAK,
 		sekolahSekarang,
 		kopSekarang: kopSekarang(locals),
-		daftarMurid: muridRows
+		daftarMurid: muridRows,
+		piagamBgStatus: { '1': hasBg1, '2': hasBg2 }
 	};
 };
 
@@ -212,6 +216,8 @@ export const actions = {
 			if (samaSemua) custom.teks.kopBaris[doc] = [];
 		}
 
+		const existingCustom = await loadCustomCetak();
+		custom.gambar = existingCustom.gambar;
 		await simpanCustomCetak(custom);
 		return { message: 'Kustomisasi cetak & biodata sekolah disimpan.' };
 	},

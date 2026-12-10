@@ -7,7 +7,11 @@ import { tableMurid } from '$lib/server/db/schema';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { renderHTMLWithCustom } from '$lib/server/pdf/generate';
 import { renderPaginatedHTML } from '$lib/server/pdf/pagedpdf';
-import { normalisasiCustomCetak, type CustomCetak } from '$lib/server/cetak/customization';
+import {
+	loadCustomCetak,
+	normalisasiCustomCetak,
+	type CustomCetak
+} from '$lib/server/cetak/customization';
 import { getBiodataPreviewPayload } from '../../biodata/preview-data';
 import { getCoverPreviewPayload } from '../../cover/preview-data';
 import { getPiagamPreviewPayload } from '../../piagam/preview-data';
@@ -49,7 +53,10 @@ export const POST = (async ({ request, locals, url }) => {
 		throw error(400, 'Dokumen tidak dikenal.');
 	}
 
-	const academicContext = await resolveSekolahAcademicContext(sekolahId);
+	const [academicContext, storedCustom] = await Promise.all([
+		resolveSekolahAcademicContext(sekolahId),
+		loadCustomCetak()
+	]);
 	const activeSemesterId = locals.activeSemesterId ?? academicContext.activeSemesterId;
 
 	let muridId: number;
@@ -86,7 +93,10 @@ export const POST = (async ({ request, locals, url }) => {
 		throw error(403, 'Anda tidak berwenang mengakses preview murid ini.');
 	}
 
-	const custom = normalisasiCustomCetak(body.custom ?? {});
+	const custom = normalisasiCustomCetak({
+		...(body.custom ?? {}),
+		gambar: storedCustom.gambar
+	});
 	const previewUrl = new URL(url.origin);
 	previewUrl.searchParams.set('murid_id', String(muridId));
 	previewUrl.searchParams.set('bg_logo', '1');

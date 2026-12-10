@@ -47,6 +47,28 @@ export interface CustomLayout {
 	cellPadding: string;
 	/** Jarak antar bagian cover (top/middle/bottom), contoh "10mm". Kosong = tidak ada jarak. */
 	coverSectionGap: string;
+	/** Padding atas piagam landscape, contoh "12mm". */
+	piagamPaddingTop: string;
+	/** Padding bawah piagam landscape, contoh "24mm". */
+	piagamPaddingBottom: string;
+	/** Padding kiri-kanan piagam landscape, contoh "20mm". */
+	piagamPaddingX: string;
+	/** Ukuran logo header piagam, contoh "20mm". */
+	piagamLogoSize: string;
+	/** Ukuran font judul piagam, contoh "24pt". */
+	piagamTitleSize: string;
+	/** Ukuran font nama penerima piagam, contoh "20pt". */
+	piagamNameSize: string;
+	/** Ukuran font label peringkat piagam, contoh "18pt". */
+	piagamRankSize: string;
+	/** Tinggi ruang tanda tangan piagam, contoh "15mm". */
+	piagamTtdGap: string;
+	/** Jarak samping footer tanda tangan piagam, contoh "24mm". */
+	piagamFooterPaddingX: string;
+	/** Opasitas background piagam 0-1. */
+	piagamBgOpacity: number;
+	/** Warna teks utama piagam (hex), contoh "#000000". */
+	piagamTextColor: string;
 }
 
 export interface CustomGambar {
@@ -107,6 +129,22 @@ export interface CustomTeks {
 	tampilkanWatermark: boolean;
 	/** Tampilkan tabel nilai PKL di rapor semester. */
 	tampilkanPkl: boolean;
+	/** Label penghubung di piagam (mis. SEBAGAI). */
+	piagamLabelSebagai: string;
+	/** Kalimat capaian piagam kustom (kosong = bawaan template). */
+	piagamTeksCapaian: string;
+	/** Kalimat motivasi piagam (kosong = disembunyikan). */
+	piagamMotivasi: string;
+	/** Label jabatan penandatangan kanan di piagam (default Wali Kelas). */
+	piagamLabelWali: string;
+	/** Tampilkan kop surat & garis pada piagam Template 1. */
+	piagamTampilkanKop: boolean;
+	/** Tampilkan alamat & kontak pada kop piagam Template 1. */
+	piagamTampilkanAlamat: boolean;
+	/** Tampilkan nilai rata-rata di kalimat capaian piagam. */
+	piagamTampilkanRataRata: boolean;
+	/** Tampilkan background piagam. */
+	piagamTampilkanBg: boolean;
 }
 
 export interface CustomCetak {
@@ -145,7 +183,18 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 		watermarkWidth: '45%',
 		watermarkOpacity: 0.12,
 		cellPadding: '',
-		coverSectionGap: ''
+		coverSectionGap: '',
+		piagamPaddingTop: '12mm',
+		piagamPaddingBottom: '24mm',
+		piagamPaddingX: '20mm',
+		piagamLogoSize: '20mm',
+		piagamTitleSize: '24pt',
+		piagamNameSize: '20pt',
+		piagamRankSize: '18pt',
+		piagamTtdGap: '15mm',
+		piagamFooterPaddingX: '24mm',
+		piagamBgOpacity: 0.6,
+		piagamTextColor: '#000000'
 	},
 	teks: {
 		namaSekolah: '',
@@ -186,7 +235,16 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 		tampilkanLogoPemda: false,
 		tampilkanNamaPemda: false,
 		tampilkanWatermark: true,
-		tampilkanPkl: true
+		tampilkanPkl: true,
+		piagamLabelSebagai: 'SEBAGAI',
+		piagamTeksCapaian: '',
+		piagamMotivasi:
+			'Semoga prestasi yang diraih menjadi motivasi untuk meraih kesuksesan di masa yang akan datang.',
+		piagamLabelWali: 'Wali Kelas',
+		piagamTampilkanKop: true,
+		piagamTampilkanAlamat: true,
+		piagamTampilkanRataRata: true,
+		piagamTampilkanBg: true
 	},
 	gambar: {
 		logo: null,
@@ -210,6 +268,7 @@ const SAFE_CSS_LEN_RE =
 	/^(?:\d{1,3}(?:\.\d{1,2})?(?:mm|px|pt|cm|em|rem|%)|0)(?:\s+(?:\d{1,3}(?:\.\d{1,2})?(?:mm|px|pt|cm|em|rem|%)|0)){0,3}$/;
 const SAFE_CSS_LINE_RE = /^\d{1,2}(?:\.\d{1,2})?(?:mm|px|pt|cm|em|rem|%)?$/;
 const SAFE_RASTER_DATA_URI_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 function cssLen(value: unknown, fallback: string, allowEmpty = false): string {
 	if (typeof value !== 'string') return fallback;
@@ -228,6 +287,12 @@ function safeRasterDataUri(value: unknown): string | null {
 	if (typeof value !== 'string') return null;
 	const trimmed = value.trim();
 	return SAFE_RASTER_DATA_URI_RE.test(trimmed) ? trimmed : null;
+}
+
+function safeHexColor(value: unknown, fallback: string): string {
+	if (typeof value !== 'string') return fallback;
+	const trimmed = value.trim();
+	return SAFE_HEX_COLOR_RE.test(trimmed) ? trimmed : fallback;
 }
 
 function nomor(value: unknown, fallback: number, min: number, max: number): number {
@@ -298,7 +363,35 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 				1
 			),
 			cellPadding: cssLen(layout.cellPadding, '', true),
-			coverSectionGap: cssLen(layout.coverSectionGap, '', true)
+			coverSectionGap: cssLen(layout.coverSectionGap, '', true),
+			piagamPaddingTop: cssLen(
+				layout.piagamPaddingTop,
+				DEFAULT_CUSTOM_CETAK.layout.piagamPaddingTop
+			),
+			piagamPaddingBottom: cssLen(
+				layout.piagamPaddingBottom,
+				DEFAULT_CUSTOM_CETAK.layout.piagamPaddingBottom
+			),
+			piagamPaddingX: cssLen(layout.piagamPaddingX, DEFAULT_CUSTOM_CETAK.layout.piagamPaddingX),
+			piagamLogoSize: cssLen(layout.piagamLogoSize, DEFAULT_CUSTOM_CETAK.layout.piagamLogoSize),
+			piagamTitleSize: cssLen(layout.piagamTitleSize, DEFAULT_CUSTOM_CETAK.layout.piagamTitleSize),
+			piagamNameSize: cssLen(layout.piagamNameSize, DEFAULT_CUSTOM_CETAK.layout.piagamNameSize),
+			piagamRankSize: cssLen(layout.piagamRankSize, DEFAULT_CUSTOM_CETAK.layout.piagamRankSize),
+			piagamTtdGap: cssLen(layout.piagamTtdGap, DEFAULT_CUSTOM_CETAK.layout.piagamTtdGap),
+			piagamFooterPaddingX: cssLen(
+				layout.piagamFooterPaddingX,
+				DEFAULT_CUSTOM_CETAK.layout.piagamFooterPaddingX
+			),
+			piagamBgOpacity: nomor(
+				layout.piagamBgOpacity,
+				DEFAULT_CUSTOM_CETAK.layout.piagamBgOpacity,
+				0,
+				1
+			),
+			piagamTextColor: safeHexColor(
+				layout.piagamTextColor,
+				DEFAULT_CUSTOM_CETAK.layout.piagamTextColor
+			)
 		},
 		teks: {
 			namaSekolah: teks(teksRaw.namaSekolah),
@@ -325,7 +418,39 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 			tampilkanLogoPemda: bool(teksRaw.tampilkanLogoPemda, false),
 			tampilkanNamaPemda: bool(teksRaw.tampilkanNamaPemda, false),
 			tampilkanWatermark: bool(teksRaw.tampilkanWatermark, true),
-			tampilkanPkl: bool(teksRaw.tampilkanPkl, true)
+			tampilkanPkl: bool(teksRaw.tampilkanPkl, true),
+			piagamLabelSebagai:
+				typeof teksRaw.piagamLabelSebagai === 'string'
+					? teksRaw.piagamLabelSebagai
+					: DEFAULT_CUSTOM_CETAK.teks.piagamLabelSebagai,
+			piagamTeksCapaian: teks(
+				teksRaw.piagamTeksCapaian,
+				DEFAULT_CUSTOM_CETAK.teks.piagamTeksCapaian
+			),
+			piagamMotivasi:
+				typeof teksRaw.piagamMotivasi === 'string'
+					? teksRaw.piagamMotivasi
+					: DEFAULT_CUSTOM_CETAK.teks.piagamMotivasi,
+			piagamLabelWali:
+				typeof teksRaw.piagamLabelWali === 'string'
+					? teksRaw.piagamLabelWali
+					: DEFAULT_CUSTOM_CETAK.teks.piagamLabelWali,
+			piagamTampilkanKop: bool(
+				teksRaw.piagamTampilkanKop,
+				DEFAULT_CUSTOM_CETAK.teks.piagamTampilkanKop
+			),
+			piagamTampilkanAlamat: bool(
+				teksRaw.piagamTampilkanAlamat,
+				DEFAULT_CUSTOM_CETAK.teks.piagamTampilkanAlamat
+			),
+			piagamTampilkanRataRata: bool(
+				teksRaw.piagamTampilkanRataRata,
+				DEFAULT_CUSTOM_CETAK.teks.piagamTampilkanRataRata
+			),
+			piagamTampilkanBg: bool(
+				teksRaw.piagamTampilkanBg,
+				DEFAULT_CUSTOM_CETAK.teks.piagamTampilkanBg
+			)
 		},
 		gambar: {
 			logo: safeRasterDataUri(gambar.logo),
@@ -357,44 +482,90 @@ export async function simpanCustomCetak(custom: CustomCetak): Promise<void> {
 }
 
 /** CSS tambahan untuk mengatur jarak/layout seluruh dokumen cetak. */
-export function customCss(custom: CustomCetak): string {
+export function customCss(custom: CustomCetak, docType?: string): string {
 	const { layout } = custom;
 	const padding = layout.cellPadding.trim();
 	const coverGap = layout.coverSectionGap.trim();
+	const isPiagam = docType === 'piagam';
 	return `
 /* — kustomisasi cetak — */
-@page {
+${
+	isPiagam
+		? ''
+		: `@page {
 	margin: ${layout.margin};
 }
 
 body {
 	font-size: ${layout.fontSize};
 	line-height: ${layout.lineHeight};
+}`
 }
 
 .custom-note {
-	margin-top: 8mm;
-	font-size: 9pt;
+	margin-top: ${isPiagam ? '2mm' : '8mm'};
+	font-size: ${isPiagam ? '8.5pt' : '9pt'};
 	text-align: center;
 }
 
 img.watermark,
 img.watermark-cover {
-	opacity: ${layout.watermarkOpacity};
-	width: ${layout.watermarkWidth};
+	opacity: ${layout.watermarkOpacity} !important;
+	width: ${layout.watermarkWidth} !important;
 }
 
-	img.cover-logo {
-		width: ${layout.coverLogoWidth};
-		height: auto;
-	}
+img.cover-logo {
+	width: ${layout.coverLogoWidth};
+	height: auto;
+}
 
-	img.header-logo,
-	img.t2-header-logo,
-	img.kop-logo {
-		width: ${layout.logoWidth};
-		height: auto;
-	}
+${
+	isPiagam
+		? `.piagam-page {
+	color: ${layout.piagamTextColor};
+}
+.piagam-page.has-bg {
+	padding: ${layout.piagamPaddingTop} ${layout.piagamPaddingX} ${layout.piagamPaddingBottom};
+}
+.piagam-bg {
+	opacity: ${layout.piagamBgOpacity};
+}
+.header {
+	grid-template-columns: ${layout.piagamLogoSize} 1fr ${layout.piagamLogoSize};
+}
+.header-logo {
+	width: ${layout.piagamLogoSize};
+	height: ${layout.piagamLogoSize};
+}
+.t2-header-logo {
+	height: ${layout.piagamLogoSize};
+}
+.title-main,
+.t2-title {
+	font-size: ${layout.piagamTitleSize};
+}
+.murid-name,
+.t2-murid-name {
+	font-size: ${layout.piagamNameSize};
+}
+.ranking-label {
+	font-size: ${layout.piagamRankSize};
+}
+.footer {
+	padding: 0 ${layout.piagamFooterPaddingX};
+}
+.ttd-slot {
+	height: ${layout.piagamTtdGap};
+}
+.ttd-img {
+	max-height: ${layout.piagamTtdGap};
+}`
+		: `img.header-logo,
+img.kop-logo {
+	width: ${layout.logoWidth};
+	height: auto;
+}`
+}
 ${coverGap ? `.cover-page { gap: ${coverGap}; }` : ''}
 ${padding ? `table td, table th { padding: ${padding} !important; }` : ''}
 `;
@@ -515,8 +686,12 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 		overrideSekolah.logoUrl = custom.gambar.logo;
 		overrideSekolah.bgLogoSrc = custom.gambar.logo;
 	}
+	if (custom.gambar.watermark) {
+		overrideSekolah.bgLogoSrc = custom.gambar.watermark;
+	}
 	if (custom.teks.tampilkanWatermark === false) {
 		overrideSekolah.bgLogoSrc = null;
+		hasil.showBgLogo = false;
 	}
 	hasil.sekolah = overrideSekolah;
 
@@ -540,7 +715,8 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 		catatan: custom.teks.catatan[docType] || '',
 		tampilkanPkl: custom.teks.tampilkanPkl,
 		tampilkanLogoPemda: custom.teks.tampilkanLogoPemda,
-		tampilkanNamaPemda: custom.teks.tampilkanNamaPemda
+		tampilkanNamaPemda: custom.teks.tampilkanNamaPemda,
+		tampilkanWatermark: custom.teks.tampilkanWatermark
 	};
 
 	return hasil as T;

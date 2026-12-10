@@ -19,6 +19,35 @@ import {
 import { isAuthorizedUser } from '../../routes/pengguna/permissions';
 
 const ALLOWED_TEMPLATES = new Set(['1', '2']);
+const MAKS_PIAGAM_BG_BYTES = 4 * 1024 * 1024;
+type SupportedPiagamMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+function detectImageMime(buffer: Buffer): SupportedPiagamMime | null {
+	if (
+		buffer.length >= 8 &&
+		buffer[0] === 0x89 &&
+		buffer[1] === 0x50 &&
+		buffer[2] === 0x4e &&
+		buffer[3] === 0x47 &&
+		buffer[4] === 0x0d &&
+		buffer[5] === 0x0a &&
+		buffer[6] === 0x1a &&
+		buffer[7] === 0x0a
+	) {
+		return 'image/png';
+	}
+	if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+		return 'image/jpeg';
+	}
+	if (
+		buffer.length >= 12 &&
+		buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+		buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+	) {
+		return 'image/webp';
+	}
+	return null;
+}
 
 // Servable template, or null if not one of the known certificate variants. Keeps
 // the source filename under `sekolah-<id>-piagam-bg-<1|2>.png` and blocks any
@@ -63,7 +92,20 @@ async function readPiagamBlobUrl(sekolahId: number, template: string): Promise<s
 	}
 }
 
-/** Read custom piagam background as a PNG data URI (Blob first, then local disk). */
+/** Check whether a custom piagam background has been uploaded (Blob or local disk). */
+export async function hasCustomPiagamBg(sekolahId: number, template: '1' | '2'): Promise<boolean> {
+	if (!sekolahId) return false;
+	const blobUrl = await readPiagamBlobUrl(sekolahId, template);
+	if (blobUrl) return true;
+	try {
+		await fs.access(path.join(uploadsDir(), filenameFor(sekolahId, template)));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Read custom piagam background as a raster image data URI (Blob first, then local disk). */
 export async function getPiagamBgDataUri(
 	sekolahId: number,
 	template: '1' | '2'
@@ -76,7 +118,8 @@ export async function getPiagamBgDataUri(
 	try {
 		const filePath = path.join(uploadsDir(), filenameFor(sekolahId, template));
 		const data = await fs.readFile(filePath);
-		return `data:image/png;base64,${Buffer.from(data).toString('base64')}`;
+		const mime = detectImageMime(data) ?? 'image/png';
+		return `data:${mime};base64,${Buffer.from(data).toString('base64')}`;
 	} catch {
 		return null;
 	}
@@ -110,8 +153,9 @@ export async function handleGet({
 	if (blobUrl) {
 		const blob = await readBlobFile(blobUrl);
 		if (blob?.data.length) {
+			const mime = detectImageMime(blob.data) ?? 'image/png';
 			return new Response(new Uint8Array(blob.data), {
-				headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' }
+				headers: { 'Content-Type': mime, 'Cache-Control': 'no-cache' }
 			});
 		}
 	}
@@ -120,7 +164,8 @@ export async function handleGet({
 	const filePath = path.join(dir, filenameFor(sekolahId, resolved));
 	try {
 		const data = await fs.readFile(filePath);
-		return new Response(Buffer.from(data), { headers: { 'Content-Type': 'image/png' } });
+		const mime = detectImageMime(data) ?? 'image/png';
+		return new Response(Buffer.from(data), { headers: { 'Content-Type': mime } });
 	} catch {
 		return new Response(Buffer.from(await staticFile(resolved)), {
 			headers: { 'Content-Type': 'image/png' }
@@ -154,18 +199,18 @@ export async function handlePost({
 	if (!file || !file.size) {
 		return new Response('No file', { status: 400 });
 	}
+	if (file.size > MAKS_PIAGAM_BG_BYTES) {
+		return new Response('Ukuran gambar maksimal 4 MB.', { status: 400 });
+	}
 
-	// Only accept png
-	if (file.type !== 'image/png') {
-		return new Response('Only PNG allowed', { status: 400 });
+	if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+		return new Response('Format gambar harus PNG, JPG, atau WEBP.', { status: 400 });
 	}
 
 	const buffer = Buffer.from(await file.arrayBuffer());
-
-	// Validate PNG magic bytes — MIME type from browser is spoofable
-	const PNG_SIGNATURE = '\x89PNG\r\n\x1a\n';
-	if (buffer.length < 8 || buffer.subarray(0, 8).toString('latin1') !== PNG_SIGNATURE) {
-		return new Response('File bukan PNG yang valid.', { status: 400 });
+	const detectedMime = detectImageMime(buffer);
+	if (!detectedMime) {
+		return new Response('Isi gambar tidak valid (harus PNG, JPG, atau WEBP).', { status: 400 });
 	}
 
 	if (isBlobEnabled()) {
@@ -173,7 +218,7 @@ export async function handlePost({
 		const uploaded = await uploadBlobFile(
 			`piagam-bg/${filenameFor(sekolahId, resolved)}`,
 			buffer,
-			'image/png',
+			detectedMime,
 			{ addRandomSuffix: true }
 		);
 		const now = new Date().toISOString();

@@ -10,6 +10,7 @@
 		hasMurid = false,
 		muridCount = 0,
 		isPiagamSelected = false,
+		piagamCount = 0,
 		selectedTemplate = '1',
 		onBgRefresh,
 		onSetKriteria = () => {},
@@ -34,6 +35,7 @@
 		hasMurid: boolean;
 		muridCount: number;
 		isPiagamSelected: boolean;
+		piagamCount?: number;
 		selectedTemplate: '1' | '2';
 		onBgRefresh: () => void;
 		isRaporSelected: boolean;
@@ -163,6 +165,22 @@
 		{:else}
 			<p class="font-medium text-amber-700 dark:text-amber-300">
 				Belum ada data murid untuk dicetak pada daftar hadir pengambilan rapor.
+			</p>
+		{/if}
+	{:else if isPiagamSelected}
+		{#if !kelasId}
+			<p class="font-medium text-amber-700 dark:text-amber-300">
+				Pilih salah satu kelas terlebih dahulu untuk menampilkan peringkat piagam.
+			</p>
+		{:else if piagamCount > 0}
+			<p class="text-slate-600 dark:text-zinc-400">
+				Menampilkan <strong class="font-semibold text-slate-900 dark:text-zinc-100"
+					>{piagamCount}</strong
+				> murid peraih peringkat teratas di kelas ini untuk cetak piagam.
+			</p>
+		{:else}
+			<p class="font-medium text-amber-700 dark:text-amber-300">
+				Belum ada data nilai peringkat untuk mencetak piagam di kelas ini.
 			</p>
 		{/if}
 	{:else if hasMurid}

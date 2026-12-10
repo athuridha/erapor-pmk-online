@@ -688,6 +688,7 @@
 		{hasMurid}
 		muridCount={daftarMurid.length}
 		{isPiagamSelected}
+		piagamCount={piagamRankingOptions.length}
 		{selectedTemplate}
 		{onBgRefresh}
 		{isRaporSelected}

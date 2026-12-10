@@ -62,8 +62,8 @@ export function renderHTML(
 }
 
 /** Sisipkan CSS kustomisasi (jarak/layout) ke dalam HTML dokumen. */
-export function suntikCustomCss(html: string, custom: CustomCetak): string {
-	const style = `<style id="cetak-custom">${customCss(custom)}</style>`;
+export function suntikCustomCss(html: string, custom: CustomCetak, docType?: string): string {
+	const style = `<style id="cetak-custom">${customCss(custom, docType)}</style>`;
 	if (html.includes('</head>')) return html.replace('</head>', `${style}</head>`);
 	return `${style}${html}`;
 }
@@ -84,8 +84,39 @@ export function renderHTMLWithCustom(
 		: null;
 	const merged = dokumen
 		? terapkanCustom(data, custom, dokumen, options)
-		: { ...data, custom: { ...custom, docType, judul: '', subjudul: '', catatan: '' } };
-	return suntikCustomCss(renderHTML(docType, merged, template), custom);
+		: (() => {
+				const hasil: Record<string, unknown> = {
+					...data,
+					custom: {
+						...custom,
+						docType,
+						judul: '',
+						subjudul: '',
+						catatan: '',
+						tampilkanWatermark: custom.teks.tampilkanWatermark
+					}
+				};
+				if (data.sekolah && typeof data.sekolah === 'object') {
+					const overrideSekolah = { ...(data.sekolah as Record<string, unknown>) };
+					if (custom.gambar.logo) {
+						overrideSekolah.logoSrc = custom.gambar.logo;
+						overrideSekolah.logoUrl = custom.gambar.logo;
+						overrideSekolah.bgLogoSrc = custom.gambar.logo;
+					}
+					if (custom.gambar.watermark) {
+						overrideSekolah.bgLogoSrc = custom.gambar.watermark;
+					}
+					if (custom.teks.tampilkanWatermark === false) {
+						overrideSekolah.bgLogoSrc = null;
+					}
+					hasil.sekolah = overrideSekolah;
+				}
+				if (custom.teks.tampilkanWatermark === false) {
+					hasil.showBgLogo = false;
+				}
+				return hasil;
+			})();
+	return suntikCustomCss(renderHTML(docType, merged, template), custom, docType);
 }
 
 export async function generatePDF(

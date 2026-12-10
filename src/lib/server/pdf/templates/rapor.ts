@@ -111,7 +111,10 @@ export interface RaporPrintData {
 
 export function renderRaporHTML(data: RaporPrintData): string {
 	const custom = customDoc(data);
-	const bgLogoSrc = data.showBgLogo ? data.sekolah.bgLogoSrc || getTutwuriBwDataUri() : null;
+	const bgLogoSrc =
+		data.showBgLogo && custom.tampilkanWatermark
+			? data.sekolah.bgLogoSrc || getTutwuriBwDataUri()
+			: null;
 
 	const isGenap =
 		data.periode.semester.toLowerCase().includes('genap') || data.periode.semester.includes('2');
@@ -648,7 +651,7 @@ ${
 			</tr>
 			<tr>
 				<td class="spacer-5"></td>
-				<td class="text-center">
+				<td class="text-center spacer-5">
 					${
 						data.waliKelas.tandaTangan
 							? `<img class="ttd-img" src="${escHtml(data.waliKelas.tandaTangan)}" alt="" />`
@@ -675,7 +678,7 @@ ${
 				<td colspan="2" class="text-center font-bold" style="padding-top:8pt;">${kepalaStatus}</td>
 			</tr>
 			<tr>
-				<td colspan="2" class="text-center">
+				<td colspan="2" class="text-center spacer-5">
 					${
 						data.kepalaSekolah.tandaTangan
 							? `<img class="ttd-img" src="${escHtml(data.kepalaSekolah.tandaTangan)}" alt="" />`

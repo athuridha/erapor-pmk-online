@@ -78,7 +78,8 @@ export function renderBiodataHTML(data: BiodataPrintData): string {
 
 	const custom = customDoc(data);
 
-	const bgLogoSrc = showBgLogo ? sekolah.bgLogoSrc || getTutwuriBwDataUri() : null;
+	const bgLogoSrc =
+		showBgLogo && custom.tampilkanWatermark ? sekolah.bgLogoSrc || getTutwuriBwDataUri() : null;
 
 	const foto = data.murid.foto ?? null;
 

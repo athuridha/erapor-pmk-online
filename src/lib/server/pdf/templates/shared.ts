@@ -79,6 +79,14 @@ export interface CustomCetakDoc {
 	tampilkanWatermark: boolean;
 	tampilkanPkl: boolean;
 	labelMengetahui: string;
+	piagamLabelSebagai: string;
+	piagamTeksCapaian: string;
+	piagamMotivasi: string | null;
+	piagamLabelWali: string;
+	piagamTampilkanKop: boolean;
+	piagamTampilkanAlamat: boolean;
+	piagamTampilkanRataRata: boolean;
+	piagamTampilkanBg: boolean;
 }
 
 /**
@@ -95,6 +103,14 @@ export function customDoc(data: unknown): CustomCetakDoc {
 		tampilkanNamaPemda?: boolean;
 		tampilkanWatermark?: boolean;
 		tampilkanPkl?: boolean;
+		piagamLabelSebagai?: string;
+		piagamTeksCapaian?: string;
+		piagamMotivasi?: string;
+		piagamLabelWali?: string;
+		piagamTampilkanKop?: boolean;
+		piagamTampilkanAlamat?: boolean;
+		piagamTampilkanRataRata?: boolean;
+		piagamTampilkanBg?: boolean;
 	};
 	const legacy1 = typeof raw.kopBaris1 === 'string' ? raw.kopBaris1 : '';
 	const legacy2 = typeof raw.kopBaris2 === 'string' ? raw.kopBaris2 : '';
@@ -129,7 +145,16 @@ export function customDoc(data: unknown): CustomCetakDoc {
 				: teks.tampilkanWatermark !== false,
 		tampilkanPkl:
 			typeof raw.tampilkanPkl === 'boolean' ? raw.tampilkanPkl : teks.tampilkanPkl !== false,
-		labelMengetahui: teks.labelMengetahui || 'Mengetahui'
+		labelMengetahui: teks.labelMengetahui || 'Mengetahui',
+		piagamLabelSebagai:
+			typeof teks.piagamLabelSebagai === 'string' ? teks.piagamLabelSebagai : 'SEBAGAI',
+		piagamTeksCapaian: typeof teks.piagamTeksCapaian === 'string' ? teks.piagamTeksCapaian : '',
+		piagamMotivasi: typeof teks.piagamMotivasi === 'string' ? teks.piagamMotivasi : null,
+		piagamLabelWali: typeof teks.piagamLabelWali === 'string' ? teks.piagamLabelWali : 'Wali Kelas',
+		piagamTampilkanKop: teks.piagamTampilkanKop !== false,
+		piagamTampilkanAlamat: teks.piagamTampilkanAlamat !== false,
+		piagamTampilkanRataRata: teks.piagamTampilkanRataRata !== false,
+		piagamTampilkanBg: teks.piagamTampilkanBg !== false
 	};
 }
 

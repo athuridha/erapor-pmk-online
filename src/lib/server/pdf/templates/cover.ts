@@ -29,6 +29,7 @@ export interface CoverPrintData {
 		website?: string | null;
 		email?: string | null;
 		logoSrc?: string | null;
+		bgLogoSrc?: string | null;
 		logoDinasUrl?: string | null;
 	};
 	murid: {
@@ -213,7 +214,9 @@ body {
 
 export function renderCoverHTML(data: CoverPrintData): string {
 	const custom = customDoc(data);
-	const bgLogoSrc = data.sekolah.logoSrc || getTutwuriBwDataUri();
+	const bgLogoSrc = custom.tampilkanWatermark
+		? data.sekolah.bgLogoSrc || data.sekolah.logoSrc || getTutwuriBwDataUri()
+		: null;
 
 	const [headerBawaan1, headerBawaan2] = resolveNaunganHeaderLines(data.sekolah.naungan);
 	const defaultKop = [headerBawaan1, headerBawaan2].filter(Boolean);

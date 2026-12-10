@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { uploadsDir } from '$lib/server/data-dirs';
 import { getKopSuratLines } from '$lib/statics';
-import { sharedStyles, formatUpper, formatValue, escHtml, customDoc } from './shared';
+import { sharedStyles, formatUpper, formatValue, escHtml, customDoc, FALLBACK } from './shared';
 import {
 	kumerLogoDataUri as bundledKumerLogo,
 	bgCertificateDataUri as bundledBgCertificate,
@@ -103,7 +103,10 @@ function readCustomBg(filePath: string): Buffer {
 	return fs.readFileSync(filePath);
 }
 
-function getJenjangLabel(jenjang: string | null): string {
+function getJenjangLabel(jenjang: string | null, jenjangVariant?: string | null): string {
+	if (jenjangVariant?.trim().toLowerCase() === 'smk') {
+		return 'SEKOLAH MENENGAH KEJURUAN';
+	}
 	switch (jenjang) {
 		case 'sd':
 			return 'SEKOLAH DASAR';
@@ -116,14 +119,35 @@ function getJenjangLabel(jenjang: string | null): string {
 	}
 }
 
-function schoolHeading(jenjang: string | null, nama: string): string {
-	const label = getJenjangLabel(jenjang);
-	const upper = formatUpper(nama);
-	const words = label.split(' ').slice(1).join(' ');
-	return words && upper.includes(words) ? upper : `${label} ${upper}`;
+function schoolHeading(
+	jenjang: string | null,
+	jenjangVariant: string | null | undefined,
+	nama: string
+): string {
+	const clean = (nama ?? '').trim();
+	if (!clean) return FALLBACK;
+	const upper = clean.toUpperCase();
+	if (/\b(SMK|SMA|SMP|SD|MA|MTS|MI|SLB|PKBM|SEKOLAH|MADRASAH|TK|PAUD|RA)\b/i.test(upper)) {
+		return upper;
+	}
+	const label = getJenjangLabel(jenjang, jenjangVariant);
+	return `${label} ${upper}`;
 }
 
-function piagamStyles(margin16mm = true): string {
+function formatNip(nip?: string | null): string {
+	const trimmed = (nip ?? '').trim();
+	if (!trimmed) return '';
+	return /^nip/i.test(trimmed) ? trimmed : `NIP. ${trimmed}`;
+}
+
+function resolveKepalaTitle(status?: string | null): string {
+	const norm = (status ?? '').trim().toLowerCase();
+	if (norm === 'plt') return 'Plt. Kepala Sekolah';
+	if (norm === 'plh') return 'Plh. Kepala Sekolah';
+	return 'Kepala Sekolah';
+}
+
+function piagamStyles(hasBg = true): string {
 	let fontCss = '';
 	for (const [name, file, style, weight] of [
 		['EB Garamond', 'EBGaramond.woff2', 'normal', '400 700'],
@@ -139,27 +163,50 @@ function piagamStyles(margin16mm = true): string {
 	return `${fontCss}
 @page {
 	size: A4 landscape;
-	margin: ${margin16mm ? '16mm' : '0'};
+	margin: ${hasBg ? '0' : '14mm'};
 }
 
 .piagam-page {
+	position: relative;
+	width: 100%;
+	height: ${hasBg ? '209.5mm' : '181.5mm'};
+	padding: 0;
 	display: flex;
 	flex-direction: column;
-	min-height: 100vh;
-	${margin16mm ? '' : 'padding: 16mm;'}
+	overflow: hidden;
+	box-sizing: border-box;
+}
+
+.piagam-page.has-bg {
+	padding: 12mm 20mm 24mm;
 }
 
 .piagam-bg {
-	position: fixed;
-	top: 0;
-	left: 0;
+	position: absolute;
+	inset: 0;
 	width: 100%;
 	height: 100%;
-	z-index: -1;
-	background-size: cover;
-	background-position: center;
-	background-repeat: no-repeat;
+	object-fit: cover;
 	opacity: 0.6;
+	z-index: 0;
+	pointer-events: none;
+}
+
+.piagam-inner {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	justify-content: space-between;
+	min-height: 0;
+}
+
+.custom-note {
+	margin-top: 2mm;
+	font-size: 8.5pt;
+	text-align: center;
+	color: #334155;
 }
 
 .font-palatino {
@@ -171,9 +218,10 @@ function piagamStyles(margin16mm = true): string {
 }
 
 .header {
-	display: flex;
+	display: grid;
+	grid-template-columns: 20mm 1fr 20mm;
 	align-items: center;
-	justify-content: space-between;
+	gap: 4mm;
 	margin-bottom: 2mm;
 }
 
@@ -181,6 +229,7 @@ function piagamStyles(margin16mm = true): string {
 	width: 20mm;
 	height: 20mm;
 	object-fit: contain;
+	justify-self: center;
 }
 
 .header-center {
@@ -221,101 +270,97 @@ function piagamStyles(margin16mm = true): string {
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	gap: 3mm;
+	gap: 2mm;
 }
 
 .title-main {
-	font-size: 26pt;
+	font-size: 24pt;
 	font-weight: bold;
 	text-transform: uppercase;
 	text-align: center;
+	line-height: 1.15;
 }
 
 .title-sub {
-	font-size: 14pt;
+	font-size: 13.5pt;
 	text-align: center;
 }
 
 .murid-name {
-	font-size: 21pt;
+	font-size: 20pt;
 	font-weight: bold;
 	text-transform: uppercase;
 	text-align: center;
 }
 
 .ranking-label {
-	font-size: 21pt;
+	font-size: 18pt;
 	font-weight: bold;
 	text-transform: uppercase;
 	text-align: center;
 }
 
 .achievement-text {
-	font-size: 13pt;
+	font-size: 12pt;
 	text-align: center;
-	max-width: 200mm;
+	max-width: 210mm;
 }
 
 .motivation-text {
-	font-size: 13pt;
+	font-size: 12pt;
 	font-style: italic;
 	text-align: center;
-	max-width: 200mm;
+	max-width: 210mm;
 }
 
 .sebagai-text {
-	font-size: 14pt;
+	font-size: 13.5pt;
 	text-align: center;
 }
 
 .footer {
 	display: flex;
 	justify-content: space-between;
-	align-items: flex-end;
-	margin-top: 8mm;
-	padding: 0 20mm;
+	align-items: flex-start;
+	margin-top: 3mm;
+	padding: 0 24mm;
 }
 
-.footer-left {
+.footer-col {
+	width: 72mm;
 	text-align: center;
 }
 
-.footer-right {
-	text-align: center;
+.footer-top-line,
+.footer-role {
+	font-size: 11.5pt;
+	line-height: 1.3;
 }
 
-.footer-label {
-	font-size: 12pt;
-	margin-bottom: 18mm;
+.ttd-slot {
+	height: 15mm;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	margin: 1mm 0;
 }
 
-.footer-right .footer-label:first-child {
-	margin-bottom: 2mm;
-}
-
-.kepala-status {
-	font-size: 12pt;
-	margin-bottom: 16mm;
+.ttd-img {
+	max-height: 15mm;
+	max-width: 45mm;
+	object-fit: contain;
 }
 
 .ttd-name {
 	font-weight: bold;
 	text-decoration: underline;
-	font-size: 12pt;
-	margin-bottom: 2mm;
+	font-size: 11.5pt;
+	line-height: 1.25;
 }
 
 .ttd-nip {
-	font-size: 12pt;
-}
-
-/* Gambar tanda tangan (diunggah di /tanda-tangan) */
-.ttd-img {
-	height: 18mm;
-	max-width: 45mm;
-	object-fit: contain;
-	vertical-align: middle;
-	margin-bottom: 2mm;
+	font-size: 10.5pt;
+	margin-top: 0.5mm;
 }
 
 .t2-header-row {
@@ -323,37 +368,32 @@ function piagamStyles(margin16mm = true): string {
 	align-items: center;
 	justify-content: center;
 	gap: 8mm;
-	margin-bottom: 8mm;
-}
-
-.t2-school-name {
-	font-size: 22pt;
-	font-weight: bold;
-	text-align: center;
-	margin-bottom: 2mm;
+	margin-bottom: 4mm;
 }
 
 .t2-header-logo {
-	height: 14mm;
+	height: 20mm;
 	width: auto;
+	max-width: 55mm;
 	object-fit: contain;
 }
 
 .t2-school-name {
-	font-size: 22pt;
+	font-size: 21pt;
 	font-weight: bold;
 	text-align: center;
 	margin-bottom: 1mm;
 }
 
 .t2-title {
-	font-size: 34pt;
+	font-size: 32pt;
 	font-weight: bold;
 	text-align: center;
+	line-height: 1.15;
 }
 
 .t2-murid-name {
-	font-size: 24pt;
+	font-size: 23pt;
 	font-weight: bold;
 	font-style: italic;
 	text-align: center;
@@ -361,7 +401,7 @@ function piagamStyles(margin16mm = true): string {
 }
 
 .t2-subtitle {
-	font-size: 14pt;
+	font-size: 13.5pt;
 	text-align: center;
 }
 `;
@@ -382,12 +422,14 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 	const alamatLine = escHtml(alamatParts.join(', '));
 
 	const contactParts: string[] = [];
-	contactParts.push(`NPSN: ${data.sekolah.npsn}`);
+	if (data.sekolah.npsn) contactParts.push(`NPSN: ${data.sekolah.npsn}`);
 	if (data.sekolah.website) contactParts.push(`Website: ${data.sekolah.website}`);
 	if (data.sekolah.email) contactParts.push(`Email: ${data.sekolah.email}`);
 	const contactLine = escHtml(contactParts.join(' | '));
 
-	const schoolHeadingText = escHtml(schoolHeading(data.sekolah.jenjang, data.sekolah.nama));
+	const schoolHeadingText = escHtml(
+		schoolHeading(data.sekolah.jenjang, data.sekolah.jenjangVariant, data.sekolah.nama)
+	);
 
 	const kopBawaan = custom.tampilkanNamaPemda
 		? getKopSuratLines({
@@ -410,9 +452,34 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 	const ttd = data.ttd;
 	const sekolahId = data.sekolah.id;
 
+	const rawSemester = (periode.semester ?? '').trim();
+	const semesterText = rawSemester
+		? /^semester\b/i.test(rawSemester)
+			? rawSemester
+			: `Semester ${rawSemester}`
+		: '';
+	const periodeParts = [
+		semesterText,
+		periode.tahunAjaran ? `tahun ajaran ${periode.tahunAjaran}` : ''
+	]
+		.filter(Boolean)
+		.join(' ');
+	const achievementTemplate = custom.piagamTeksCapaian.trim();
 	const achievementText = escHtml(
-		`Dengan total nilai rata-rata ${penghargaan.rataRataFormatted}${periode.namaKelas ? ` di ${periode.namaKelas}` : ''} pada ${periode.semester} tahun ajaran ${periode.tahunAjaran}.`
+		achievementTemplate
+			? achievementTemplate
+					.replaceAll('{rata_rata}', penghargaan.rataRataFormatted)
+					.replaceAll('{kelas}', periode.namaKelas ?? '')
+					.replaceAll('{semester}', semesterText)
+					.replaceAll('{tahun_ajaran}', periode.tahunAjaran ?? '')
+			: custom.piagamTampilkanRataRata === false
+				? `${periode.namaKelas ? `Di kelas ${periode.namaKelas}` : 'Prestasi diraih'}${periodeParts ? ` pada ${periodeParts}` : ''}.`
+				: `Dengan total nilai rata-rata ${penghargaan.rataRataFormatted}${periode.namaKelas ? ` di kelas ${periode.namaKelas}` : ''}${periodeParts ? ` pada ${periodeParts}` : ''}.`
 	);
+	const labelSebagai = custom.piagamLabelSebagai.trim();
+	const motivasiRaw =
+		custom.piagamMotivasi !== null ? custom.piagamMotivasi.trim() : penghargaan.motivasi;
+	const waliRole = custom.piagamLabelWali.trim();
 
 	function footerHTML(): string {
 		const kepalaImg = ttd.kepalaSekolah.tandaTangan
@@ -421,26 +488,32 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 		const waliImg = ttd.waliKelas.tandaTangan
 			? `<img class="ttd-img" src="${ttd.waliKelas.tandaTangan}" alt="" />`
 			: '';
+		const kepalaNip = formatNip(ttd.kepalaSekolah.nip);
+		const waliNip = formatNip(ttd.waliKelas.nip);
+		const tempatTanggal = [ttd.tempat, ttd.tanggal].filter(Boolean).join(', ');
 		return `
 	<div class="footer">
-		<div class="footer-left">
-			<div class="kepala-status">${ttd.kepalaSekolah.statusKepalaSekolah === 'plt' ? 'Plt. Kepala Sekolah' : 'Kepala Sekolah'}</div>
-			${kepalaImg}
+		<div class="footer-col">
+			<div class="footer-top-line">${escHtml(custom.labelMengetahui)},</div>
+			<div class="footer-role">${escHtml(resolveKepalaTitle(ttd.kepalaSekolah.statusKepalaSekolah))}</div>
+			<div class="ttd-slot">${kepalaImg}</div>
 			<div class="ttd-name">${formatValue(ttd.kepalaSekolah.nama)}</div>
-			<div class="ttd-nip">${escHtml(ttd.kepalaSekolah.nip ?? '')}</div>
+			${kepalaNip ? `<div class="ttd-nip">${escHtml(kepalaNip)}</div>` : ''}
 		</div>
-		<div class="footer-right">
-			<div class="footer-label">${escHtml(ttd.tempat)}, ${escHtml(ttd.tanggal)}</div>
-			<div class="footer-label">Wali Kelas</div>
-			${waliImg}
+		<div class="footer-col">
+			<div class="footer-top-line">${escHtml(tempatTanggal || ' ')}</div>
+			${waliRole ? `<div class="footer-role">${escHtml(waliRole)}</div>` : '<div class="footer-role">&nbsp;</div>'}
+			<div class="ttd-slot">${waliImg}</div>
 			<div class="ttd-name">${formatValue(ttd.waliKelas.nama)}</div>
-			<div class="ttd-nip">${escHtml(ttd.waliKelas.nip ?? '')}</div>
+			${waliNip ? `<div class="ttd-nip">${escHtml(waliNip)}</div>` : ''}
 		</div>
 	</div>`;
 	}
 
 	if (template === '1') {
-		const bgCert = data.sekolah.customBg1DataUri || getBgCertificateDataUri(sekolahId);
+		const bgCert = custom.piagamTampilkanBg
+			? data.sekolah.customBg1DataUri || getBgCertificateDataUri(sekolahId)
+			: null;
 
 		return `<!DOCTYPE html>
 <html lang="id">
@@ -448,44 +521,54 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 <meta charset="UTF-8">
 <style>
 ${sharedStyles()}
-${piagamStyles(!bgCert)}
+${piagamStyles(Boolean(bgCert))}
 </style>
 </head>
 <body class="font-palatino">
-${bgCert ? `<div class="piagam-bg" style="background-image: url('${bgCert}')"></div>` : ''}
-<div class="piagam-page">
-	<div class="header">
-		${leftHeaderLogo ? `<img src="${leftHeaderLogo}" alt="" class="header-logo">` : '<div class="header-logo"></div>'}
-		<div class="header-center">
-			${kopLines.map((line) => `<div class="header-text">${line}</div>`).join('')}
-			<div class="header-text-14">${schoolHeadingText}</div>
-			${alamatLine ? `<div class="header-info">${alamatLine}</div>` : ''}
-			${contactLine ? `<div class="header-contact">${contactLine}</div>` : ''}
+<div class="piagam-page${bgCert ? ' has-bg' : ''}">
+	${bgCert ? `<img class="piagam-bg" src="${bgCert}" alt="" />` : ''}
+	<div class="piagam-inner">
+		${
+			custom.piagamTampilkanKop
+				? `<div>
+			<div class="header">
+				${leftHeaderLogo ? `<img src="${leftHeaderLogo}" alt="" class="header-logo">` : '<div class="header-logo"></div>'}
+				<div class="header-center">
+					${kopLines.map((line) => `<div class="header-text">${line}</div>`).join('')}
+					<div class="header-text-14">${schoolHeadingText}</div>
+					${custom.piagamTampilkanAlamat && alamatLine ? `<div class="header-info">${alamatLine}</div>` : ''}
+					${custom.piagamTampilkanAlamat && contactLine ? `<div class="header-contact">${contactLine}</div>` : ''}
+				</div>
+				${rightHeaderLogo ? `<img src="${rightHeaderLogo}" alt="" class="header-logo">` : '<div class="header-logo"></div>'}
+			</div>
+			<div class="double-line"></div>
+		</div>`
+				: '<div></div>'
+		}
+
+		<div class="main-content">
+			<div class="title-main">${formatUpper(custom.judul || penghargaan.judul)}</div>
+			<div class="title-sub">${formatUpper(custom.subjudul || penghargaan.subjudul)}</div>
+			<div class="murid-name">${formatUpper(data.murid.nama)}</div>
+			${labelSebagai ? `<div class="sebagai-text">${escHtml(labelSebagai)}</div>` : ''}
+			<div class="ranking-label">${formatUpper(penghargaan.rankingLabel)}</div>
+			<p class="achievement-text">${achievementText}</p>
+			${motivasiRaw ? `<p class="motivation-text">${escHtml(motivasiRaw)}</p>` : ''}
 		</div>
-		${rightHeaderLogo ? `<img src="${rightHeaderLogo}" alt="" class="header-logo">` : '<div class="header-logo"></div>'}
+
+		<div>
+			${footerHTML()}
+			${custom.catatan ? `<div class="custom-note">${escHtml(custom.catatan)}</div>` : ''}
+		</div>
 	</div>
-
-	<div class="double-line"></div>
-
-	<div class="main-content">
-		<div class="title-main">${formatUpper(custom.judul || penghargaan.judul)}</div>
-		<div class="title-sub">${formatUpper(custom.subjudul || penghargaan.subjudul)}</div>
-		<div class="murid-name">${formatUpper(data.murid.nama)}</div>
-		<div class="sebagai-text">SEBAGAI</div>
-		<div class="ranking-label">${formatUpper(penghargaan.rankingLabel)}</div>
-		<p class="achievement-text">${achievementText}</p>
-		<p class="motivation-text">${escHtml(penghargaan.motivasi)}</p>
-	</div>
-
-	${footerHTML()}
 </div>
-
-${custom.catatan ? `<div class="custom-note">${escHtml(custom.catatan)}</div>` : ''}
 </body>
 </html>`;
 	}
 
-	const bgCert2 = data.sekolah.customBg2DataUri || getBgCertificate2DataUri(sekolahId);
+	const bgCert2 = custom.piagamTampilkanBg
+		? data.sekolah.customBg2DataUri || getBgCertificate2DataUri(sekolahId)
+		: null;
 
 	return `<!DOCTYPE html>
 <html lang="id">
@@ -493,34 +576,38 @@ ${custom.catatan ? `<div class="custom-note">${escHtml(custom.catatan)}</div>` :
 <meta charset="UTF-8">
 <style>
 ${sharedStyles()}
-${piagamStyles(!bgCert2)}
+${piagamStyles(Boolean(bgCert2))}
 </style>
 </head>
 <body class="font-garamond">
-${bgCert2 ? `<div class="piagam-bg" style="background-image: url('${bgCert2}')"></div>` : ''}
-<div class="piagam-page">
-	<div class="t2-header-row">
-		${showLogoPemda ? `<img src="${logoDinasUrl}" alt="" class="t2-header-logo">` : ''}
-		${kumerLogo ? `<img src="${kumerLogo}" alt="" class="t2-header-logo">` : ''}
-		${custom.tampilkanLogo && logoUrl ? `<img src="${logoUrl}" alt="" class="t2-header-logo">` : ''}
+<div class="piagam-page${bgCert2 ? ' has-bg' : ''}">
+	${bgCert2 ? `<img class="piagam-bg" src="${bgCert2}" alt="" />` : ''}
+	<div class="piagam-inner">
+		<div>
+			<div class="t2-header-row">
+				${showLogoPemda ? `<img src="${logoDinasUrl}" alt="" class="t2-header-logo">` : ''}
+				${kumerLogo ? `<img src="${kumerLogo}" alt="" class="t2-header-logo">` : ''}
+				${custom.tampilkanLogo && logoUrl ? `<img src="${logoUrl}" alt="" class="t2-header-logo">` : ''}
+			</div>
+			<div class="t2-school-name">${formatUpper(data.sekolah.nama)}</div>
+		</div>
+
+		<div class="main-content">
+			<div class="t2-title">${escHtml(custom.judul || penghargaan.judul)}</div>
+			<div class="t2-subtitle">${escHtml(custom.subjudul || penghargaan.subjudul)}</div>
+			<div class="t2-murid-name">${escHtml(data.murid.nama)}</div>
+			${labelSebagai ? `<div class="sebagai-text">${escHtml(labelSebagai)}</div>` : ''}
+			<div class="ranking-label">${formatUpper(penghargaan.rankingLabel)}</div>
+			<p class="achievement-text">${achievementText}</p>
+			${motivasiRaw ? `<p class="motivation-text">${escHtml(motivasiRaw)}</p>` : ''}
+		</div>
+
+		<div>
+			${footerHTML()}
+			${custom.catatan ? `<div class="custom-note">${escHtml(custom.catatan)}</div>` : ''}
+		</div>
 	</div>
-
-	<div class="t2-school-name">${formatUpper(data.sekolah.nama)}</div>
-
-	<div class="main-content">
-		<div class="t2-title">${escHtml(custom.judul || penghargaan.judul)}</div>
-		<div class="t2-subtitle">${escHtml(custom.subjudul || penghargaan.subjudul)}</div>
-		<div class="t2-murid-name">${escHtml(data.murid.nama)}</div>
-		<div class="sebagai-text">SEBAGAI</div>
-		<div class="ranking-label">${formatUpper(penghargaan.rankingLabel)}</div>
-		<p class="achievement-text">${achievementText}</p>
-		<p class="motivation-text">${escHtml(penghargaan.motivasi)}</p>
-	</div>
-
-	${footerHTML()}
 </div>
-
-${custom.catatan ? `<div class="custom-note">${escHtml(custom.catatan)}</div>` : ''}
 </body>
 </html>`;
 }
