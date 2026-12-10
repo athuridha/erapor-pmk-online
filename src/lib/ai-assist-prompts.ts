@@ -721,3 +721,221 @@ export function parseP5IdePayload(parsed: unknown): GeneratedP5Ide[] {
 	}
 	return results.slice(0, 5);
 }
+
+/* ==================== 7. Program Unggulan ==================== */
+
+export type ProgramUnggulanMateriPromptInput = {
+	namaProgram: string;
+	judul?: string | null;
+	standarKompetensi: string;
+	labelKolomMateri?: string | null;
+	jenjangLabel?: string | null;
+	jumlah: number;
+	topik?: string | null;
+	existingJudul?: string[];
+};
+
+export type GeneratedProgramUnggulanMateri = {
+	judul: string;
+	subMateri: string[];
+};
+
+export function buildProgramUnggulanMateriPrompt(input: ProgramUnggulanMateriPromptInput): string {
+	const existing = (input.existingJudul ?? []).slice(0, 12);
+
+	return `Kamu adalah guru ahli yang menyusun materi Program Unggulan (penguatan kompetensi) di ${input.jenjangLabel?.trim() || 'SMK'}.
+
+KONTEKS PROGRAM:
+- Nama Program: ${input.namaProgram.trim()}
+${input.judul?.trim() ? `- Judul Rapor: ${input.judul.trim()}\n` : ''}- Standar Kompetensi: ${input.standarKompetensi.trim()}
+${input.labelKolomMateri?.trim() ? `- Judul Kolom Materi di rapor: ${input.labelKolomMateri.trim()}\n` : ''}${input.topik?.trim() ? `- Arahan / Catatan Guru: ${input.topik.trim()}\n` : ''}${existing.length ? `- Materi yang sudah ada (jangan diulang): ${existing.join('; ')}\n` : ''}
+ATURAN WAJIB:
+1. Susun tepat ${input.jumlah} materi pokok yang berurutan dari dasar ke lanjut dan sesuai Standar Kompetensi.
+2. "judul": nama materi pokok singkat dan jelas (maksimal 70 karakter).
+3. "subMateri": daftar 3 sampai 6 sub materi konkret yang diajarkan pada materi tersebut. Tiap sub materi berupa frasa pendek (maksimal 60 karakter), tanpa nomor atau huruf di depan.
+4. Gunakan bahasa Indonesia yang lugas dan dilarang memakai tanda pisah panjang.
+
+Jawab HANYA dengan JSON valid tanpa teks lain:
+{"items":[{"judul":"Nama Materi Pokok","subMateri":["Sub materi pertama","Sub materi kedua"]}]}`;
+}
+
+export function parseProgramUnggulanMateriPayload(
+	parsed: unknown
+): GeneratedProgramUnggulanMateri[] {
+	const rawList = Array.isArray(parsed)
+		? parsed
+		: parsed && typeof parsed === 'object'
+			? ((parsed as Record<string, unknown>).items ??
+				(parsed as Record<string, unknown>).materi ??
+				(parsed as Record<string, unknown>).data)
+			: null;
+
+	if (!Array.isArray(rawList)) {
+		throw new Error('Format respons AI tidak sesuai untuk materi program unggulan.');
+	}
+
+	const results: GeneratedProgramUnggulanMateri[] = [];
+	const seen = new Set<string>();
+	for (const entry of rawList) {
+		if (!entry || typeof entry !== 'object') continue;
+		const obj = entry as Record<string, unknown>;
+		const rawJudul = obj.judul ?? obj.nama ?? obj.materi;
+		if (typeof rawJudul !== 'string') continue;
+		const judul = sanitizeAiText(rawJudul, { maxLength: 90, stripTrailingPeriod: true });
+		if (!judul) continue;
+		const key = judul.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+
+		const rawSub = obj.subMateri ?? obj.sub_materi ?? obj.sub ?? [];
+		const subList = Array.isArray(rawSub)
+			? rawSub
+			: typeof rawSub === 'string'
+				? rawSub.split(/\r?\n/)
+				: [];
+		const subMateri: string[] = [];
+		for (const item of subList) {
+			if (typeof item !== 'string') continue;
+			const cleaned = sanitizeAiText(item.replace(/^\s*(?:[a-zA-Z][.)]|\d+[.)]|[-*•])\s+/, ''), {
+				maxLength: 80,
+				stripTrailingPeriod: true
+			});
+			if (cleaned && !subMateri.includes(cleaned)) subMateri.push(cleaned);
+		}
+		results.push({ judul, subMateri: subMateri.slice(0, 8) });
+	}
+
+	if (results.length === 0) {
+		throw new Error('AI tidak menghasilkan materi program unggulan yang valid.');
+	}
+	return results.slice(0, 10);
+}
+
+export type ProgramUnggulanDeskripsiPromptInput = {
+	namaProgram: string;
+	standarKompetensi: string;
+	jenjangLabel?: string | null;
+	siswa: Array<{
+		muridId: number;
+		nama: string;
+		predikatAkhir: string;
+		materi: Array<{ judul: string; predikat: string }>;
+	}>;
+};
+
+export type GeneratedProgramUnggulanDeskripsi = {
+	muridId: number;
+	deskripsi: string;
+};
+
+export function buildProgramUnggulanDeskripsiPrompt(
+	input: ProgramUnggulanDeskripsiPromptInput
+): string {
+	const lines = input.siswa
+		.map((s) => {
+			const materi = s.materi.map((m) => `${m.judul}=${m.predikat}`).join('; ');
+			return `- muridId ${s.muridId} | ${s.nama} | predikat akhir ${s.predikatAkhir} | ${materi}`;
+		})
+		.join('\n');
+
+	return `Kamu adalah guru ${input.jenjangLabel?.trim() || 'SMK'} yang menulis deskripsi kompetensi pada rapor Program Unggulan.
+
+PROGRAM:
+- Nama: ${input.namaProgram.trim()}
+- Standar Kompetensi: ${input.standarKompetensi.trim()}
+
+KETERANGAN PREDIKAT: A = Sangat Baik, B = Baik, C = Cukup.
+
+DATA SISWA (materi=predikat):
+${lines}
+
+ATURAN WAJIB:
+1. Tulis satu deskripsi per siswa, 1 sampai 2 kalimat, maksimal 220 karakter.
+2. Sebutkan materi yang paling dikuasai (predikat tertinggi) dan, bila ada predikat C, materi yang masih perlu penguatan.
+3. Jangan menulis nama siswa, jangan menyebut huruf predikat, dan jangan mencantumkan angka.
+4. Gunakan bahasa Indonesia baku yang positif dan dilarang memakai tanda pisah panjang.
+
+Jawab HANYA dengan JSON valid tanpa teks lain:
+{"items":[{"muridId":123,"deskripsi":"Deskripsi kompetensi siswa."}]}`;
+}
+
+export function parseProgramUnggulanDeskripsiPayload(
+	parsed: unknown,
+	validMuridIds: number[]
+): GeneratedProgramUnggulanDeskripsi[] {
+	const rawList = Array.isArray(parsed)
+		? parsed
+		: parsed && typeof parsed === 'object'
+			? ((parsed as Record<string, unknown>).items ??
+				(parsed as Record<string, unknown>).deskripsi ??
+				(parsed as Record<string, unknown>).data)
+			: null;
+
+	if (!Array.isArray(rawList)) {
+		throw new Error('Format respons AI tidak sesuai untuk deskripsi program unggulan.');
+	}
+
+	const allowed = new Set(validMuridIds);
+	const seen = new Set<number>();
+	const results: GeneratedProgramUnggulanDeskripsi[] = [];
+	for (const entry of rawList) {
+		if (!entry || typeof entry !== 'object') continue;
+		const obj = entry as Record<string, unknown>;
+		const muridId = Number(obj.muridId ?? obj.murid_id ?? obj.id);
+		if (!Number.isInteger(muridId) || !allowed.has(muridId) || seen.has(muridId)) continue;
+		const raw = obj.deskripsi ?? obj.catatan ?? obj.teks;
+		if (typeof raw !== 'string') continue;
+		const deskripsi = sanitizeAiText(raw, { maxLength: 260 });
+		if (!deskripsi) continue;
+		seen.add(muridId);
+		results.push({ muridId, deskripsi });
+	}
+
+	if (results.length === 0) {
+		throw new Error('AI tidak menghasilkan deskripsi program unggulan yang valid.');
+	}
+	return results;
+}
+
+export type ProgramUnggulanStandarPromptInput = {
+	namaProgram: string;
+	judul?: string | null;
+	labelKolomMateri?: string | null;
+	jenjangLabel?: string | null;
+};
+
+export function buildProgramUnggulanStandarPrompt(
+	input: ProgramUnggulanStandarPromptInput
+): string {
+	return `Kamu adalah guru ahli di ${input.jenjangLabel?.trim() || 'SMK'} yang menyusun Standar Kompetensi untuk rapor Program Unggulan (penguatan kompetensi).
+
+KONTEKS PROGRAM:
+- Nama Program: ${input.namaProgram.trim()}
+${input.judul?.trim() ? `- Judul Rapor: ${input.judul.trim()}\n` : ''}${input.labelKolomMateri?.trim() ? `- Level / Kolom Materi: ${input.labelKolomMateri.trim()}\n` : ''}
+ATURAN WAJIB:
+1. Tulis 1 kalimat ringkas Standar Kompetensi yang konkret dan operasional (maksimal 120 karakter), diawali kata kerja operasional seperti "Menerapkan", "Menguasai", "Memahami", atau "Mengembangkan".
+2. Jangan menuliskan prefiks "Standar Kompetensi:" di awal teks.
+3. Gunakan bahasa Indonesia baku tanpa tanda pisah panjang.
+
+Jawab HANYA dengan JSON valid tanpa teks lain:
+{"standarKompetensi":"Menerapkan Teknik Pengolahan dan Produksi Karya Desain Grafis"}`;
+}
+
+export function parseProgramUnggulanStandarPayload(parsed: unknown): string {
+	if (!parsed || typeof parsed !== 'object') {
+		throw new Error('Format respons AI tidak sesuai untuk standar kompetensi.');
+	}
+	const obj = parsed as Record<string, unknown>;
+	const raw = obj.standarKompetensi ?? obj.standar_kompetensi ?? obj.standar ?? obj.teks;
+	if (typeof raw !== 'string') {
+		throw new Error('AI tidak menghasilkan standar kompetensi yang valid.');
+	}
+	const cleaned = sanitizeAiText(raw.replace(/^standar\s+kompetensi\s*:\s*/i, ''), {
+		maxLength: 160,
+		stripTrailingPeriod: true
+	});
+	if (!cleaned) {
+		throw new Error('AI tidak menghasilkan standar kompetensi yang valid.');
+	}
+	return cleaned;
+}

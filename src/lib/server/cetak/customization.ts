@@ -487,6 +487,16 @@ export function customCss(custom: CustomCetak, docType?: string): string {
 	const padding = layout.cellPadding.trim();
 	const coverGap = layout.coverSectionGap.trim();
 	const isPiagam = docType === 'piagam';
+	const isProgramUnggulan = docType === 'rapor-program-unggulan';
+	if (isProgramUnggulan) {
+		return `
+/* — kustomisasi cetak (program unggulan) — */
+img.watermark {
+	opacity: ${layout.watermarkOpacity} !important;
+	width: ${layout.watermarkWidth} !important;
+}
+`;
+	}
 	return `
 /* — kustomisasi cetak — */
 ${

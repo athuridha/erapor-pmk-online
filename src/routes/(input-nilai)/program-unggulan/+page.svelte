@@ -3,12 +3,6 @@
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
-	import {
-		DEFAULT_BATAS_A,
-		DEFAULT_BATAS_B,
-		DEFAULT_TELEPON_PROGRAM_UNGGULAN,
-		DEFAULT_YAYASAN_PROGRAM_UNGGULAN
-	} from '$lib/program-unggulan';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -27,12 +21,46 @@
 	let formStandarKompetensi = $state('');
 	let formLabelKolomMateri = $state('Materi Level I');
 	let formGuruPegawaiId = $state('');
-	let formLabelJabatanGuru = $state('');
-	let formJabatanTouched = $state(false);
-	let formBatasA = $state(DEFAULT_BATAS_A);
-	let formBatasB = $state(DEFAULT_BATAS_B);
-	let formNamaYayasan = $state(DEFAULT_YAYASAN_PROGRAM_UNGGULAN);
-	let formTelepon = $state(DEFAULT_TELEPON_PROGRAM_UNGGULAN);
+	let aiStandarLoading = $state(false);
+
+	async function generateStandarAi() {
+		if (aiStandarLoading) return;
+		if (!formNama.trim()) {
+			toast('Isi Nama Program terlebih dahulu.', 'warning');
+			return;
+		}
+		aiStandarLoading = true;
+		try {
+			const res = await fetch('/api/ai/program-unggulan', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					mode: 'standar',
+					nama: formNama.trim(),
+					judul: formJudul.trim(),
+					labelKolomMateri: formLabelKolomMateri.trim()
+				})
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				toast(
+					typeof payload?.message === 'string'
+						? payload.message
+						: 'Gagal menyusun standar kompetensi dengan AI.',
+					'error'
+				);
+				return;
+			}
+			if (typeof payload?.standarKompetensi === 'string' && payload.standarKompetensi.trim()) {
+				formStandarKompetensi = payload.standarKompetensi.trim();
+				toast('Standar kompetensi disusun oleh AI.', 'success');
+			}
+		} catch {
+			toast('Terjadi kesalahan jaringan saat menghubungi AI.', 'error');
+		} finally {
+			aiStandarLoading = false;
+		}
+	}
 
 	const programs = $derived(data.programs ?? []);
 	const filteredPrograms = $derived.by(() => {
@@ -61,12 +89,6 @@
 		formStandarKompetensi = '';
 		formLabelKolomMateri = 'Materi Level I';
 		formGuruPegawaiId = '';
-		formLabelJabatanGuru = '';
-		formJabatanTouched = false;
-		formBatasA = DEFAULT_BATAS_A;
-		formBatasB = DEFAULT_BATAS_B;
-		formNamaYayasan = DEFAULT_YAYASAN_PROGRAM_UNGGULAN;
-		formTelepon = DEFAULT_TELEPON_PROGRAM_UNGGULAN;
 		modalOpen = true;
 	}
 
@@ -78,12 +100,6 @@
 		formStandarKompetensi = prog.standarKompetensi;
 		formLabelKolomMateri = prog.labelKolomMateri || 'Materi Pokok';
 		formGuruPegawaiId = prog.guruPegawaiId ? String(prog.guruPegawaiId) : '';
-		formLabelJabatanGuru = prog.labelJabatanGuru ?? `Guru Mata Pelajaran ${prog.nama}`;
-		formJabatanTouched = true;
-		formBatasA = prog.batasA;
-		formBatasB = prog.batasB;
-		formNamaYayasan = prog.namaYayasan ?? DEFAULT_YAYASAN_PROGRAM_UNGGULAN;
-		formTelepon = prog.telepon ?? DEFAULT_TELEPON_PROGRAM_UNGGULAN;
 		modalOpen = true;
 	}
 
@@ -91,9 +107,6 @@
 		formNama = value;
 		if (!formJudulTouched) {
 			formJudul = value.trim() ? `PENGUATAN KOMPETENSI ${value.trim().toUpperCase()}` : '';
-		}
-		if (!formJabatanTouched) {
-			formLabelJabatanGuru = value.trim() ? `Guru Mata Pelajaran ${value.trim()}` : '';
 		}
 	}
 </script>
@@ -109,7 +122,7 @@
 				</h1>
 				<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
 					Kelola mapel penguatan kompetensi yang memiliki rapor terpisah dari rapor umum, lengkap
-					dengan materi pokok, peserta fleksibel, input nilai 0-100, dan cetak PDF.
+					dengan materi pokok, peserta fleksibel, input predikat A/B/C, dan cetak PDF.
 				</p>
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
@@ -199,7 +212,7 @@
 			<p class="mx-auto mt-1 max-w-md text-xs text-slate-600 dark:text-zinc-400">
 				{#if data.isAdmin && programs.length === 0}
 					Tambahkan program unggulan pertama (misalnya Desain Grafis), lalu atur materi pokok,
-					peserta per kelas atau per siswa, dan input nilai 0-100.
+					peserta per kelas atau per siswa, dan input predikat A/B/C.
 				{:else if programs.length === 0}
 					Belum ada program unggulan yang ditugaskan kepada Anda atau diikuti siswa kelas perwalian
 					Anda pada semester aktif.
@@ -245,12 +258,6 @@
 									{prog.judul}
 								</p>
 							</div>
-							<span
-								class="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-								title="Batas konversi nilai angka ke predikat"
-							>
-								A &ge; {prog.batasA} · B &ge; {prog.batasB}
-							</span>
 						</div>
 
 						<p
@@ -442,12 +449,23 @@
 						</div>
 
 						<div class="sm:col-span-2">
-							<label
-								for="pu-standar"
-								class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-							>
-								A. Standar Kompetensi <span class="text-red-500">*</span>
-							</label>
+							<div class="mb-1 flex items-center justify-between gap-2">
+								<label
+									for="pu-standar"
+									class="block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+								>
+									A. Standar Kompetensi <span class="text-red-500">*</span>
+								</label>
+								<button
+									type="button"
+									class="inline-flex h-7 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
+									onclick={generateStandarAi}
+									disabled={aiStandarLoading}
+								>
+									<Icon name="sparkles" class="h-3 w-3" />
+									{aiStandarLoading ? 'AI menyusun...' : 'Buat dengan AI'}
+								</button>
+							</div>
 							<textarea
 								id="pu-standar"
 								name="standarKompetensi"
@@ -459,7 +477,7 @@
 						</div>
 
 						{#if data.isAdmin}
-							<div>
+							<div class="sm:col-span-2">
 								<label
 									for="pu-guru"
 									class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
@@ -481,100 +499,6 @@
 								</select>
 							</div>
 						{/if}
-
-						<div class={data.isAdmin ? '' : 'sm:col-span-2'}>
-							<label
-								for="pu-jabatan"
-								class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-							>
-								Label Jabatan di Tanda Tangan
-							</label>
-							<input
-								id="pu-jabatan"
-								name="labelJabatanGuru"
-								type="text"
-								placeholder="Guru Mata Pelajaran Desain Grafis"
-								class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-								value={formLabelJabatanGuru}
-								oninput={(e) => {
-									formLabelJabatanGuru = e.currentTarget.value;
-									formJabatanTouched = true;
-								}}
-							/>
-						</div>
-
-						<div>
-							<label
-								for="pu-batas-a"
-								class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-							>
-								Batas Minimal Predikat A (Sangat Baik)
-							</label>
-							<input
-								id="pu-batas-a"
-								name="batasA"
-								type="number"
-								min="1"
-								max="100"
-								required
-								class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-								bind:value={formBatasA}
-							/>
-						</div>
-
-						<div>
-							<label
-								for="pu-batas-b"
-								class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-							>
-								Batas Minimal Predikat B (Baik)
-							</label>
-							<input
-								id="pu-batas-b"
-								name="batasB"
-								type="number"
-								min="0"
-								max="99"
-								required
-								class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-								bind:value={formBatasB}
-							/>
-							<p class="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
-								Nilai di bawah {formBatasB} otomatis menjadi predikat C (Cukup).
-							</p>
-						</div>
-
-						<div>
-							<label
-								for="pu-yayasan"
-								class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-							>
-								Nama Yayasan (Kop Rapor)
-							</label>
-							<input
-								id="pu-yayasan"
-								name="namaYayasan"
-								type="text"
-								class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-								bind:value={formNamaYayasan}
-							/>
-						</div>
-
-						<div>
-							<label
-								for="pu-telepon"
-								class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-							>
-								Telepon Sekolah (Kop Rapor)
-							</label>
-							<input
-								id="pu-telepon"
-								name="telepon"
-								type="text"
-								class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-								bind:value={formTelepon}
-							/>
-						</div>
 					</div>
 
 					<div

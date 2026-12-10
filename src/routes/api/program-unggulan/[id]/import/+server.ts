@@ -9,6 +9,7 @@ import {
 	tableProgramUnggulanNilai,
 	tableProgramUnggulanPeserta
 } from '$lib/server/db/schema';
+import { parsePredikatInput, predikatKeNilai } from '$lib/program-unggulan';
 import { canManageProgramUnggulan } from '$lib/server/program-unggulan';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 
@@ -19,18 +20,6 @@ function normKey(value: unknown): string {
 		.trim()
 		.toLowerCase()
 		.replace(/\s+/g, ' ');
-}
-
-function parseScoreCell(raw: unknown): number | null {
-	if (raw == null) return null;
-	if (typeof raw === 'number') {
-		return Number.isFinite(raw) && raw >= 0 && raw <= 100 ? Math.round(raw * 100) / 100 : null;
-	}
-	const text = String(raw).trim().replace(',', '.');
-	if (!text) return null;
-	const num = Number(text);
-	if (!Number.isFinite(num) || num < 0 || num > 100) return null;
-	return Math.round(num * 100) / 100;
 }
 
 export const POST: RequestHandler = async ({ params, request, locals }) => {
@@ -198,9 +187,9 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 
 		const scores: Array<{ materiId: number; nilai: number }> = [];
 		for (const pair of materiColPairs) {
-			const val = parseScoreCell(row[pair.colIdx]);
-			if (val != null) {
-				scores.push({ materiId: pair.materiId, nilai: val });
+			const pred = parsePredikatInput(row[pair.colIdx], program.batasA, program.batasB);
+			if (pred != null) {
+				scores.push({ materiId: pair.materiId, nilai: predikatKeNilai(pred) });
 			}
 		}
 
@@ -220,7 +209,8 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (pendingUpdates.length === 0) {
 		return json(
 			{
-				message: 'Tidak ada nilai valid (0-100) yang cocok dengan peserta terdaftar di program ini.'
+				message:
+					'Tidak ada predikat valid (A, B, atau C) yang cocok dengan peserta terdaftar di program ini.'
 			},
 			{ status: 400 }
 		);

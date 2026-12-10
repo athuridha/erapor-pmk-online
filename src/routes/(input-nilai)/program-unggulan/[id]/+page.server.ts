@@ -13,6 +13,7 @@ import {
 	tableProgramUnggulanPeserta
 } from '$lib/server/db/schema';
 import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
+import { parsePredikatInput, predikatKeNilai } from '$lib/program-unggulan';
 import { canManageProgramUnggulan } from '$lib/server/program-unggulan';
 
 function parseId(raw: unknown): number | null {
@@ -252,6 +253,60 @@ export const actions: Actions = {
 		return { ok: true, message: 'Materi pokok berhasil ditambahkan.' };
 	},
 
+	async saveMateriBatch({ params, request, locals }) {
+		const programId = parseId(params.id);
+		if (!programId) return fail(400, { fail: 'ID program tidak valid.' });
+		const { err, program } = await resolveEditableProgram(programId, locals);
+		if (err || !program) return err;
+
+		const formData = await request.formData();
+		let items: Array<{ judul?: unknown; subMateri?: unknown }>;
+		try {
+			const parsed = JSON.parse(String(formData.get('payload') ?? '[]'));
+			if (!Array.isArray(parsed)) throw new Error('bukan array');
+			items = parsed;
+		} catch {
+			return fail(400, { fail: 'Data materi tidak valid.' });
+		}
+
+		const clean = items
+			.map((it) => ({
+				judul: String(it.judul ?? '')
+					.trim()
+					.slice(0, 150),
+				subMateri: String(it.subMateri ?? '')
+					.trim()
+					.slice(0, 2000)
+			}))
+			.filter((it) => it.judul);
+		if (!clean.length) {
+			return fail(400, { fail: 'Tidak ada materi yang dapat disimpan.' });
+		}
+
+		const existingMateri = await db.query.tableProgramUnggulanMateri.findMany({
+			columns: { urutan: true },
+			where: eq(tableProgramUnggulanMateri.programId, program.id)
+		});
+		let urutan = existingMateri.reduce((acc, m) => Math.max(acc, m.urutan), 0);
+		const now = new Date().toISOString();
+
+		await db.insert(tableProgramUnggulanMateri).values(
+			clean.map((it) => {
+				urutan += 1;
+				return {
+					programId: program.id,
+					urutan,
+					judul: it.judul,
+					subMateri: it.subMateri,
+					createdAt: now,
+					updatedAt: now
+				};
+			})
+		);
+
+		return { ok: true, message: `${clean.length} materi pokok berhasil ditambahkan.` };
+	},
+
 	async deleteMateri({ params, request, locals }) {
 		const programId = parseId(params.id);
 		if (!programId) return fail(400, { fail: 'ID program tidak valid.' });
@@ -485,9 +540,9 @@ export const actions: Actions = {
 				const materiId = Number(mIdStr);
 				if (!validMateriSet.has(materiId)) continue;
 				if (rawVal === '' || rawVal == null) continue;
-				const num = Number(rawVal);
-				if (!Number.isFinite(num) || num < 0 || num > 100) {
-					return fail(400, { fail: 'Setiap nilai materi harus berupa angka antara 0 sampai 100.' });
+				const pred = parsePredikatInput(rawVal, program.batasA, program.batasB);
+				if (!pred) {
+					return fail(400, { fail: 'Setiap predikat materi harus A, B, atau C.' });
 				}
 			}
 		}
@@ -520,7 +575,9 @@ export const actions: Actions = {
 								)
 							);
 					} else {
-						const num = Math.round(Number(rawVal) * 100) / 100;
+						const pred = parsePredikatInput(rawVal, program.batasA, program.batasB);
+						if (!pred) continue;
+						const num = predikatKeNilai(pred);
 						await tx
 							.insert(tableProgramUnggulanNilai)
 							.values({
@@ -545,6 +602,6 @@ export const actions: Actions = {
 			}
 		});
 
-		return { ok: true, message: 'Seluruh nilai Program Unggulan berhasil disimpan.' };
+		return { ok: true, message: 'Seluruh predikat Program Unggulan berhasil disimpan.' };
 	}
 };

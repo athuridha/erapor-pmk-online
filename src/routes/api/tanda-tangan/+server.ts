@@ -1,8 +1,14 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import db from '$lib/server/db';
-import { tableKelas, tablePegawai, tableSekolah } from '$lib/server/db/schema';
-import { and, eq, inArray } from 'drizzle-orm';
+import { ensureProgramUnggulanSchema } from '$lib/server/db/ensure-program-unggulan';
+import {
+	tableKelas,
+	tablePegawai,
+	tableProgramUnggulan,
+	tableSekolah
+} from '$lib/server/db/schema';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { deletePersonSignature, hasPersonSignature, savePersonSignature } from '$lib/server/ttd';
 import { isAdminUser } from '../../pengguna/permissions';
 
@@ -41,23 +47,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 	const admin = isAdminUser(user);
 
-	// Wali kelas hanya boleh mengunggah tanda tangannya sendiri.
+	// Non-admin hanya boleh mengunggah tanda tangannya sendiri (pegawaiId cocok).
 	if (!admin) {
 		const pegawaiIdSendiri = (user as { pegawaiId?: number | null }).pegawaiId ?? null;
 		if (!pegawaiIdSendiri || pegawaiIdSendiri !== pegawaiId) {
 			return json(
 				{ message: 'Hanya tanda tangan Anda sendiri yang bisa diunggah.' },
-				{ status: 403 }
-			);
-		}
-
-		const kelasMilikSendiri = await db.query.tableKelas.findFirst({
-			columns: { id: true },
-			where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.waliKelasId, pegawaiIdSendiri))
-		});
-		if (!kelasMilikSendiri && user.type !== 'wali_kelas') {
-			return json(
-				{ message: 'Tanda tangan hanya bisa diunggah oleh wali kelas atau admin.' },
 				{ status: 403 }
 			);
 		}
@@ -116,19 +111,30 @@ export const GET: RequestHandler = async ({ locals }) => {
 		return json({ message: 'Data sekolah aktif tidak ditemukan.' }, { status: 400 });
 	}
 
-	if (!isAdminUser(user) && user.type !== 'wali_kelas') {
+	const admin = isAdminUser(user);
+	const pegawaiIdSendiri = (user as { pegawaiId?: number | null }).pegawaiId ?? null;
+	if (!admin && !pegawaiIdSendiri) {
 		return json({ message: 'Anda tidak memiliki akses ke tanda tangan.' }, { status: 403 });
 	}
 
-	const sekolah = await db.query.tableSekolah.findFirst({
-		columns: { kepalaSekolahId: true },
-		where: eq(tableSekolah.id, sekolahId)
-	});
-
-	const kelasRows = await db.query.tableKelas.findMany({
-		columns: { id: true, nama: true, waliKelasId: true },
-		where: eq(tableKelas.sekolahId, sekolahId)
-	});
+	await ensureProgramUnggulanSchema();
+	const [sekolah, kelasRows, programRows] = await Promise.all([
+		db.query.tableSekolah.findFirst({
+			columns: { kepalaSekolahId: true },
+			where: eq(tableSekolah.id, sekolahId)
+		}),
+		db.query.tableKelas.findMany({
+			columns: { id: true, nama: true, waliKelasId: true },
+			where: eq(tableKelas.sekolahId, sekolahId)
+		}),
+		db.query.tableProgramUnggulan.findMany({
+			columns: { id: true, nama: true, guruPegawaiId: true },
+			where: and(
+				eq(tableProgramUnggulan.sekolahId, sekolahId),
+				isNotNull(tableProgramUnggulan.guruPegawaiId)
+			)
+		})
+	]);
 
 	const waliIds = [
 		...new Set(
@@ -137,9 +143,24 @@ export const GET: RequestHandler = async ({ locals }) => {
 				.filter((value): value is number => typeof value === 'number')
 		)
 	];
-	const semuaId = [
-		...new Set([...(sekolah?.kepalaSekolahId ? [sekolah.kepalaSekolahId] : []), ...waliIds])
+	const guruProgramIds = [
+		...new Set(
+			programRows
+				.map((prog) => prog.guruPegawaiId)
+				.filter((value): value is number => typeof value === 'number')
+		)
 	];
+	const semuaId = admin
+		? [
+				...new Set([
+					...(sekolah?.kepalaSekolahId ? [sekolah.kepalaSekolahId] : []),
+					...waliIds,
+					...guruProgramIds
+				])
+			]
+		: pegawaiIdSendiri
+			? [pegawaiIdSendiri]
+			: [];
 
 	const pegawaiRows = semuaId.length
 		? await db.query.tablePegawai.findMany({
@@ -150,15 +171,31 @@ export const GET: RequestHandler = async ({ locals }) => {
 
 	const penandatangan = await Promise.all(
 		pegawaiRows.map(async (pegawai) => {
-			const kelasMilik = kelasRows
-				.filter((kelas) => kelas.waliKelasId === pegawai.id)
-				.map((kelas) => kelas.nama);
+			const kelasMilik = [
+				...new Set(
+					kelasRows.filter((kelas) => kelas.waliKelasId === pegawai.id).map((kelas) => kelas.nama)
+				)
+			];
+			const programMilik = [
+				...new Set(
+					programRows.filter((prog) => prog.guruPegawaiId === pegawai.id).map((prog) => prog.nama)
+				)
+			];
+			const peran =
+				sekolah?.kepalaSekolahId === pegawai.id
+					? 'Kepala Sekolah'
+					: kelasMilik.length > 0
+						? 'Wali Kelas'
+						: programMilik.length > 0
+							? 'Guru Program Unggulan'
+							: 'Guru';
 			return {
 				pegawaiId: pegawai.id,
 				nama: pegawai.nama,
 				nip: pegawai.nip,
-				peran: sekolah?.kepalaSekolahId === pegawai.id ? 'Kepala Sekolah' : 'Wali Kelas',
+				peran,
 				kelas: kelasMilik,
+				programUnggulan: programMilik,
 				hasSignature: await hasPersonSignature(pegawai.id)
 			};
 		})

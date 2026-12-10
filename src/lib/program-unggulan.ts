@@ -1,15 +1,58 @@
 export type PredikatUnggulan = 'A' | 'B' | 'C';
 
+export const PREDIKAT_UNGGULAN_OPTIONS: readonly PredikatUnggulan[] = ['A', 'B', 'C'] as const;
+
 export const PREDIKAT_UNGGULAN_LABEL: Record<PredikatUnggulan, string> = {
 	A: 'Sangat Baik',
 	B: 'Baik',
 	C: 'Cukup'
 };
 
+export const PREDIKAT_TO_SCORE: Record<PredikatUnggulan, number> = {
+	A: 90,
+	B: 80,
+	C: 70
+};
+
 export const DEFAULT_YAYASAN_PROGRAM_UNGGULAN = 'YAYASAN NUURUL IFAADAH';
 export const DEFAULT_TELEPON_PROGRAM_UNGGULAN = '081276112012 - 085780822444';
 export const DEFAULT_BATAS_A = 85;
 export const DEFAULT_BATAS_B = 75;
+
+/**
+ * Convert A/B/C predikat into its canonical numeric score (90/80/70) for DB storage & averaging.
+ */
+export function predikatKeNilai(pred: PredikatUnggulan): number {
+	return PREDIKAT_TO_SCORE[pred];
+}
+
+/**
+ * Parse a predikat input from UI or Excel: accepts 'A'/'B'/'C', 'Sangat Baik'/'Baik'/'Cukup',
+ * or legacy 0-100 numeric values.
+ */
+export function parsePredikatInput(
+	raw: unknown,
+	batasA = DEFAULT_BATAS_A,
+	batasB = DEFAULT_BATAS_B
+): PredikatUnggulan | null {
+	if (raw == null) return null;
+	if (typeof raw === 'number') {
+		return Number.isFinite(raw) && raw >= 0 && raw <= 100
+			? nilaiKePredikat(raw, batasA, batasB)
+			: null;
+	}
+	const text = String(raw).trim();
+	if (!text) return null;
+	const upper = text.toUpperCase();
+	if (upper === 'A' || upper === 'SANGAT BAIK' || upper === 'SB') return 'A';
+	if (upper === 'B' || upper === 'BAIK') return 'B';
+	if (upper === 'C' || upper === 'CUKUP') return 'C';
+	const num = Number(text.replace(',', '.'));
+	if (Number.isFinite(num) && num >= 0 && num <= 100) {
+		return nilaiKePredikat(num, batasA, batasB);
+	}
+	return null;
+}
 
 /**
  * Convert numeric score (0-100) into A/B/C predikat using program thresholds.

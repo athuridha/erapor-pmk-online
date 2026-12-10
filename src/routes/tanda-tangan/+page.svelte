@@ -10,23 +10,58 @@
 		pegawaiId: number;
 		nama: string;
 		nip: string;
-		peran: 'Kepala Sekolah' | 'Wali Kelas';
+		peran: 'Kepala Sekolah' | 'Wali Kelas' | 'Guru Program Unggulan' | 'Guru';
 		kelas: string[];
+		programUnggulan?: string[];
 		hasSignature: boolean;
 		signatureUrl: string | null;
 		bisaUbah: boolean;
 	}
 
 	const penandatangan = $derived((data.penandatangan ?? []) as Penandatangan[]);
+	let cari = $state('');
+	const penandatanganTampil = $derived.by(() => {
+		const q = cari.trim().toLowerCase();
+		if (!q) return penandatangan;
+		return penandatangan.filter(
+			(o) =>
+				o.nama.toLowerCase().includes(q) ||
+				(o.nip ?? '').toLowerCase().includes(q) ||
+				o.peran.toLowerCase().includes(q) ||
+				o.kelas.some((k) => k.toLowerCase().includes(q)) ||
+				(o.programUnggulan ?? []).some((p) => p.toLowerCase().includes(q))
+		);
+	});
 </script>
 
 <div class="space-y-4">
-	<header class="space-y-1">
-		<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">Tanda Tangan</h1>
-		<p class="text-xs text-slate-600 dark:text-zinc-400">
-			Unggah tanda tangan kepala sekolah dan wali kelas. Tanda tangan ini dipakai otomatis di
-			dokumen cetak (rapor, piagam, berita acara) sebagai gambar di atas nama penandatangan.
-		</p>
+	<header class="flex flex-wrap items-end justify-between gap-3">
+		<div class="space-y-1">
+			<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
+				Tanda Tangan
+			</h1>
+			<p class="text-xs text-slate-600 dark:text-zinc-400">
+				Unggah atau gambar tanda tangan digital kepala sekolah, wali kelas, dan guru pengampu
+				program unggulan. Tanda tangan dipakai otomatis di dokumen cetak (rapor, rapor program
+				unggulan, piagam, daftar hadir, dan jurnal).
+			</p>
+		</div>
+		{#if penandatangan.length > 4}
+			<div class="relative w-full sm:w-64">
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"
+				>
+					<Icon name="search" class="h-4 w-4" />
+				</span>
+				<input
+					type="search"
+					class="h-9 w-full rounded-xl border border-slate-300 bg-white pr-3 pl-9 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+					placeholder="Cari nama, NIP, kelas, program..."
+					bind:value={cari}
+				/>
+			</div>
+		{/if}
 	</header>
 
 	{#if penandatangan.length === 0}
@@ -35,13 +70,19 @@
 		>
 			<Icon name="info" class="h-4 w-4 shrink-0" />
 			<span>
-				Belum ada kepala sekolah atau wali kelas yang bisa ditandatangani. Isi data kelas dan
-				penugasan wali kelas terlebih dahulu.
+				Belum ada penandatangan yang terdaftar. Atur kepala sekolah, wali kelas, atau guru pengampu
+				program unggulan terlebih dahulu.
 			</span>
+		</div>
+	{:else if penandatanganTampil.length === 0}
+		<div
+			class="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-8 text-center text-xs text-slate-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400"
+		>
+			Tidak ada penandatangan yang cocok dengan pencarian "{cari}".
 		</div>
 	{:else}
 		<div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-			{#each penandatangan as orang (orang.pegawaiId)}
+			{#each penandatanganTampil as orang (orang.pegawaiId)}
 				<section
 					class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
 				>
@@ -58,7 +99,12 @@
 								</p>
 								{#if orang.kelas.length > 0}
 									<p class="mt-1 text-xs font-medium text-slate-700 dark:text-zinc-300">
-										{orang.kelas.join(', ')}
+										Wali Kelas: {orang.kelas.join(', ')}
+									</p>
+								{/if}
+								{#if orang.programUnggulan && orang.programUnggulan.length > 0}
+									<p class="mt-1 text-xs font-medium text-blue-700 dark:text-blue-300">
+										Program Unggulan: {orang.programUnggulan.join(', ')}
 									</p>
 								{/if}
 							</div>

@@ -4,9 +4,12 @@
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import {
+		PREDIKAT_UNGGULAN_LABEL,
+		PREDIKAT_UNGGULAN_OPTIONS,
 		hitungRingkasanProgramUnggulan,
 		nilaiKePredikat,
 		parseSubMateriLines,
+		predikatKeNilai,
 		type PredikatUnggulan
 	} from '$lib/program-unggulan';
 	import type { PageData } from './$types';
@@ -26,8 +29,8 @@
 	let searchPeserta = $state('');
 	let filterKelasPeserta = $state('');
 
-	// Local editable score/description state keyed by muridId
-	let draftScores = $state<Record<number, Record<number, string>>>({});
+	// Local editable predikat/description state keyed by muridId
+	let draftPredikat = $state<Record<number, Record<number, PredikatUnggulan | ''>>>({});
 	let draftDeskripsi = $state<Record<number, string>>({});
 	let hasUnsavedChanges = $state(false);
 	let lastSyncedSig = '';
@@ -39,17 +42,18 @@
 		});
 		if (sig === lastSyncedSig) return;
 		lastSyncedSig = sig;
-		const nextScores: Record<number, Record<number, string>> = {};
+		const nextPredikat: Record<number, Record<number, PredikatUnggulan | ''>> = {};
 		const nextDesk: Record<number, string> = {};
 		for (const p of data.pesertaList) {
-			nextScores[p.muridId] = {};
+			nextPredikat[p.muridId] = {};
 			for (const m of data.materiList) {
 				const v = p.scores[m.id];
-				nextScores[p.muridId][m.id] = v != null ? String(v) : '';
+				nextPredikat[p.muridId][m.id] =
+					v != null ? (nilaiKePredikat(v, data.program.batasA, data.program.batasB) ?? '') : '';
 			}
 			nextDesk[p.muridId] = p.deskripsi ?? '';
 		}
-		draftScores = nextScores;
+		draftPredikat = nextPredikat;
 		draftDeskripsi = nextDesk;
 		hasUnsavedChanges = false;
 	});
@@ -145,19 +149,23 @@
 		return 'border-slate-200 bg-slate-50 text-slate-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-500';
 	}
 
-	function parseScoreNum(raw: string | undefined): number | null {
-		if (raw == null || raw.trim() === '') return null;
-		const num = Number(raw);
-		if (!Number.isFinite(num) || num < 0 || num > 100) return null;
-		return num;
+	function predikatButtonClass(opt: PredikatUnggulan, active: boolean): string {
+		if (!active) {
+			return 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800';
+		}
+		if (opt === 'A') return 'border-emerald-600 bg-emerald-600 text-white shadow-xs';
+		if (opt === 'B') return 'border-blue-600 bg-blue-600 text-white shadow-xs';
+		return 'border-amber-500 bg-amber-500 text-white shadow-xs';
 	}
 
 	function computeRowSummary(muridId: number) {
-		const row = draftScores[muridId] ?? {};
+		const row = draftPredikat[muridId] ?? {};
 		const numMap = new Map<number, number>();
 		for (const m of data.materiList) {
-			const val = parseScoreNum(row[m.id]);
-			if (val != null) numMap.set(m.id, val);
+			const pred = row[m.id];
+			if (pred === 'A' || pred === 'B' || pred === 'C') {
+				numMap.set(m.id, predikatKeNilai(pred));
+			}
 		}
 		return hitungRingkasanProgramUnggulan(
 			data.materiList,
@@ -167,9 +175,10 @@
 		);
 	}
 
-	function setScore(muridId: number, materiId: number, value: string) {
-		if (!draftScores[muridId]) draftScores[muridId] = {};
-		draftScores[muridId][materiId] = value;
+	function togglePredikat(muridId: number, materiId: number, value: PredikatUnggulan) {
+		if (!data.canEdit) return;
+		if (!draftPredikat[muridId]) draftPredikat[muridId] = {};
+		draftPredikat[muridId][materiId] = draftPredikat[muridId][materiId] === value ? '' : value;
 		hasUnsavedChanges = true;
 	}
 
@@ -180,11 +189,11 @@
 
 	const serializedPayload = $derived.by(() => {
 		const list = data.pesertaList.map((p) => {
-			const row = draftScores[p.muridId] ?? {};
-			const scores: Record<number, number | null> = {};
+			const row = draftPredikat[p.muridId] ?? {};
+			const scores: Record<number, PredikatUnggulan | null> = {};
 			for (const m of data.materiList) {
-				const raw = row[m.id]?.trim() ?? '';
-				scores[m.id] = raw === '' ? null : Number(raw);
+				const pred = row[m.id];
+				scores[m.id] = pred === 'A' || pred === 'B' || pred === 'C' ? pred : null;
 			}
 			return {
 				muridId: p.muridId,
@@ -249,6 +258,162 @@
 			input.value = '';
 		}
 	}
+
+	// ---- AI: materi pokok & deskripsi ----
+	type AiMateriItem = { judul: string; subMateri: string[]; selected: boolean };
+	let aiMateriOpen = $state(false);
+	let aiJumlah = $state(4);
+	let aiTopik = $state('');
+	let aiGenerating = $state(false);
+	let aiSaving = $state(false);
+	let aiError = $state('');
+	let aiItems = $state<AiMateriItem[]>([]);
+	let aiDeskripsiLoading = $state(false);
+
+	function openAiMateri() {
+		aiError = '';
+		aiItems = [];
+		aiMateriOpen = true;
+	}
+
+	async function generateMateriAi() {
+		if (aiGenerating) return;
+		aiGenerating = true;
+		aiError = '';
+		try {
+			const res = await fetch('/api/ai/program-unggulan', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					mode: 'materi',
+					programId: data.program.id,
+					jumlah: aiJumlah,
+					topik: aiTopik.trim()
+				})
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				aiError =
+					typeof payload?.message === 'string'
+						? payload.message
+						: 'Gagal menyusun materi dengan AI.';
+				return;
+			}
+			const list = Array.isArray(payload?.items) ? payload.items : [];
+			aiItems = list.map((it: { judul?: string; subMateri?: string[] }) => ({
+				judul: String(it.judul ?? ''),
+				subMateri: Array.isArray(it.subMateri) ? it.subMateri.map(String) : [],
+				selected: true
+			}));
+		} catch {
+			aiError = 'Terjadi kesalahan jaringan saat menghubungi AI.';
+		} finally {
+			aiGenerating = false;
+		}
+	}
+
+	const aiSelectedItems = $derived(aiItems.filter((it) => it.selected && it.judul.trim()));
+
+	async function simpanMateriAi() {
+		if (aiSaving || aiSelectedItems.length === 0) return;
+		aiSaving = true;
+		aiError = '';
+		try {
+			const fd = new FormData();
+			fd.set(
+				'payload',
+				JSON.stringify(
+					aiSelectedItems.map((it) => ({
+						judul: it.judul.trim(),
+						subMateri: it.subMateri
+							.map((s) => s.trim())
+							.filter(Boolean)
+							.join('\n')
+					}))
+				)
+			);
+			const res = await fetch('?/saveMateriBatch', {
+				method: 'POST',
+				headers: { 'x-sveltekit-action': 'true' },
+				body: fd
+			});
+			const result = await res.json().catch(() => null);
+			if (!res.ok || result?.type === 'failure' || result?.type === 'error') {
+				aiError = 'Gagal menyimpan materi hasil AI.';
+				return;
+			}
+			aiMateriOpen = false;
+			await invalidate('app:program-unggulan-detail');
+			toast(`${aiSelectedItems.length} materi pokok dari AI berhasil ditambahkan.`, 'success');
+		} catch {
+			aiError = 'Terjadi kesalahan jaringan saat menyimpan materi.';
+		} finally {
+			aiSaving = false;
+		}
+	}
+
+	/** Buat deskripsi dengan AI untuk siswa yang sudah dipilih predikatnya dan deskripsinya masih kosong. */
+	async function generateDeskripsiAi() {
+		if (aiDeskripsiLoading) return;
+		const targets = filteredPesertaNilai.filter((p) => {
+			if ((draftDeskripsi[p.muridId] ?? '').trim()) return false;
+			const row = draftPredikat[p.muridId] ?? {};
+			return data.materiList.some(
+				(m) => row[m.id] === 'A' || row[m.id] === 'B' || row[m.id] === 'C'
+			);
+		});
+		if (targets.length === 0) {
+			toast(
+				'Tidak ada siswa dengan predikat terisi dan deskripsi kosong. Isi predikat materi dulu.',
+				'warning'
+			);
+			return;
+		}
+		aiDeskripsiLoading = true;
+		let berhasil = 0;
+		try {
+			for (let i = 0; i < targets.length; i += 20) {
+				const batch = targets.slice(i, i + 20);
+				const res = await fetch('/api/ai/program-unggulan', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({
+						mode: 'deskripsi',
+						programId: data.program.id,
+						entries: batch.map((p) => ({
+							muridId: p.muridId,
+							nama: p.nama,
+							scores: draftPredikat[p.muridId] ?? {}
+						}))
+					})
+				});
+				const payload = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					toast(
+						typeof payload?.message === 'string'
+							? payload.message
+							: 'Gagal membuat deskripsi dengan AI.',
+						'error'
+					);
+					break;
+				}
+				for (const it of payload?.items ?? []) {
+					if (typeof it?.muridId === 'number' && typeof it?.deskripsi === 'string') {
+						draftDeskripsi[it.muridId] = it.deskripsi;
+						berhasil += 1;
+					}
+				}
+			}
+			if (berhasil > 0) {
+				hasUnsavedChanges = true;
+				toast(`${berhasil} deskripsi dibuat AI. Periksa lalu klik Simpan.`, 'success');
+			}
+		} catch {
+			toast('Terjadi kesalahan jaringan saat menghubungi AI.', 'error');
+		} finally {
+			aiDeskripsiLoading = false;
+		}
+	}
 </script>
 
 <div class="space-y-5">
@@ -276,8 +441,7 @@
 					<span
 						class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
 					>
-						A &ge; {data.program.batasA} · B &ge; {data.program.batasB} · C &lt; {data.program
-							.batasB}
+						A = Sangat Baik · B = Baik · C = Cukup
 					</span>
 				</div>
 				<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
@@ -331,7 +495,7 @@
 				onclick={() => (activeTab = 'nilai')}
 			>
 				<Icon name="pen" class="h-3.5 w-3.5" />
-				Input Nilai (0-100)
+				Input Predikat (A / B / C)
 			</button>
 			<button
 				type="button"
@@ -429,6 +593,16 @@
 
 					{#if data.canEdit}
 						<div class="flex flex-wrap items-center gap-2">
+							<button
+								type="button"
+								class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950"
+								onclick={generateDeskripsiAi}
+								disabled={aiDeskripsiLoading}
+								title="Buat deskripsi dengan AI untuk siswa yang deskripsinya masih kosong"
+							>
+								<Icon name="sparkles" class="h-3.5 w-3.5" />
+								{aiDeskripsiLoading ? 'AI menulis...' : 'Deskripsi AI'}
+							</button>
 							<a
 								href="/api/program-unggulan/{data.program.id}/template"
 								class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
@@ -472,7 +646,7 @@
 											? 'Menyimpan...'
 											: hasUnsavedChanges
 												? 'Simpan Perubahan *'
-												: 'Simpan Nilai'}
+												: 'Simpan Predikat'}
 									</button>
 								{/snippet}
 							</FormEnhance>
@@ -494,7 +668,7 @@
 										<span class="line-clamp-2 font-semibold">{materi.judul}</span>
 									</th>
 								{/each}
-								<th class="w-24 px-2.5 py-2.5 text-center">Rata-rata / Predikat</th>
+								<th class="w-28 px-2.5 py-2.5 text-center">Predikat Akhir</th>
 								<th class="min-w-64 px-3 py-2.5">Deskripsi Kompetensi (Kosong = Otomatis)</th>
 								<th class="w-14 px-2.5 py-2.5 text-center">PDF</th>
 							</tr>
@@ -512,33 +686,27 @@
 										</p>
 									</td>
 									{#each data.materiList as materi (materi.id)}
-										{@const rawVal = draftScores[peserta.muridId]?.[materi.id] ?? ''}
-										{@const pred = nilaiKePredikat(
-											parseScoreNum(rawVal),
-											data.program.batasA,
-											data.program.batasB
-										)}
+										{@const activePred = draftPredikat[peserta.muridId]?.[materi.id] ?? ''}
 										<td class="px-2 py-2 text-center">
-											<div class="inline-flex items-center gap-1">
-												<input
-													type="number"
-													min="0"
-													max="100"
-													step="0.5"
-													disabled={!data.canEdit}
-													value={rawVal}
-													oninput={(e) =>
-														setScore(peserta.muridId, materi.id, e.currentTarget.value)}
-													placeholder="0-100"
-													class="h-8 w-16 rounded-lg border border-slate-300 bg-white px-2 text-center text-xs font-medium text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:disabled:bg-zinc-800"
-												/>
-												<span
-													class="inline-flex h-6 w-6 items-center justify-center rounded-md border text-[11px] font-bold {predikatBadgeClass(
-														pred
-													)}"
-												>
-													{pred ?? '-'}
-												</span>
+											<div
+												class="inline-flex items-center gap-1"
+												role="group"
+												aria-label={materi.judul}
+											>
+												{#each PREDIKAT_UNGGULAN_OPTIONS as opt (opt)}
+													<button
+														type="button"
+														disabled={!data.canEdit}
+														onclick={() => togglePredikat(peserta.muridId, materi.id, opt)}
+														title="{opt} ({PREDIKAT_UNGGULAN_LABEL[opt]})"
+														class="inline-flex h-7 w-7 items-center justify-center rounded-lg border text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-60 {predikatButtonClass(
+															opt,
+															activePred === opt
+														)}"
+													>
+														{opt}
+													</button>
+												{/each}
 											</div>
 										</td>
 									{/each}
@@ -546,14 +714,14 @@
 										{#if summary.predikat}
 											<div class="inline-flex flex-col items-center gap-0.5">
 												<span
-													class="inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-bold {predikatBadgeClass(
+													class="inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-bold {predikatBadgeClass(
 														summary.predikat
 													)}"
 												>
 													{summary.predikat}
 												</span>
-												<span class="text-[10px] text-slate-500 tabular-nums dark:text-zinc-400">
-													{summary.rataRata}
+												<span class="text-[10px] text-slate-500 dark:text-zinc-400">
+													{PREDIKAT_UNGGULAN_LABEL[summary.predikat]}
 												</span>
 											</div>
 										{:else}
@@ -567,7 +735,7 @@
 											value={draftDeskripsi[peserta.muridId] ?? ''}
 											oninput={(e) => setDeskripsi(peserta.muridId, e.currentTarget.value)}
 											placeholder={summary.deskripsiOtomatis ||
-												'Isi nilai terlebih dahulu untuk deskripsi otomatis...'}
+												'Pilih predikat materi terlebih dahulu untuk deskripsi otomatis...'}
 											class="w-full rounded-lg border border-slate-300 bg-white p-2 text-[11px] leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:disabled:bg-zinc-800"
 										></textarea>
 									</td>
@@ -605,14 +773,24 @@
 					</p>
 				</div>
 				{#if data.canEdit}
-					<button
-						type="button"
-						class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
-						onclick={openAddMateri}
-					>
-						<Icon name="plus" class="h-4 w-4" />
-						Tambah Materi
-					</button>
+					<div class="flex flex-wrap items-center gap-2">
+						<button
+							type="button"
+							class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950"
+							onclick={openAiMateri}
+						>
+							<Icon name="sparkles" class="h-4 w-4" />
+							Buat dengan AI
+						</button>
+						<button
+							type="button"
+							class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
+							onclick={openAddMateri}
+						>
+							<Icon name="plus" class="h-4 w-4" />
+							Tambah Materi
+						</button>
+					</div>
 				{/if}
 			</div>
 
@@ -872,6 +1050,152 @@
 		</section>
 	{/if}
 </div>
+
+<!-- Modal Materi dengan AI -->
+{#if aiMateriOpen}
+	<div class="modal modal-open z-50">
+		<div
+			class="modal-box max-h-[88vh] max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+		>
+			<div
+				class="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-zinc-800"
+			>
+				<h2 class="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-zinc-100">
+					<Icon name="sparkles" class="h-4 w-4 text-blue-600 dark:text-blue-400" />
+					Susun Materi Pokok dengan AI
+				</h2>
+				<button
+					type="button"
+					class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-zinc-800"
+					onclick={() => (aiMateriOpen = false)}
+					disabled={aiGenerating || aiSaving}
+					aria-label="Tutup"
+				>
+					<Icon name="close" class="h-4 w-4" />
+				</button>
+			</div>
+
+			<p class="mt-3 text-xs text-slate-600 dark:text-zinc-400">
+				AI menyusun materi dan sub materi berdasarkan standar kompetensi program. Periksa dan ubah
+				hasilnya sebelum disimpan.
+			</p>
+
+			<div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
+				<div class="sm:col-span-1">
+					<label
+						for="ai-jumlah"
+						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+					>
+						Jumlah materi
+					</label>
+					<input
+						id="ai-jumlah"
+						type="number"
+						min="1"
+						max="8"
+						class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+						bind:value={aiJumlah}
+					/>
+				</div>
+				<div class="sm:col-span-3">
+					<label
+						for="ai-topik"
+						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+					>
+						Arahan tambahan (opsional)
+					</label>
+					<input
+						id="ai-topik"
+						type="text"
+						placeholder="Contoh: fokus ke CorelDRAW dan Adobe Illustrator"
+						class="h-9 w-full rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+						bind:value={aiTopik}
+					/>
+				</div>
+			</div>
+
+			<div class="mt-3">
+				<button
+					type="button"
+					class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60"
+					onclick={generateMateriAi}
+					disabled={aiGenerating || aiSaving}
+				>
+					<Icon name="sparkles" class="h-3.5 w-3.5" />
+					{aiGenerating ? 'AI menyusun...' : aiItems.length ? 'Susun Ulang' : 'Susun dengan AI'}
+				</button>
+			</div>
+
+			{#if aiError}
+				<p
+					class="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+				>
+					{aiError}
+				</p>
+			{/if}
+
+			{#if aiItems.length > 0}
+				<div class="mt-4 space-y-3">
+					{#each aiItems as item, idx (idx)}
+						<div
+							class="rounded-xl border p-3 {item.selected
+								? 'border-blue-300 bg-blue-50/40 dark:border-blue-800 dark:bg-blue-950/20'
+								: 'border-slate-200 opacity-60 dark:border-zinc-800'}"
+						>
+							<div class="flex items-center gap-2">
+								<input
+									type="checkbox"
+									class="checkbox checkbox-sm checkbox-primary"
+									aria-label="Pakai materi {idx + 1}"
+									bind:checked={item.selected}
+								/>
+								<input
+									type="text"
+									class="h-8 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+									bind:value={item.judul}
+								/>
+							</div>
+							<textarea
+								rows="4"
+								class="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-[11px] leading-relaxed text-slate-800 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+								value={item.subMateri.join('\n')}
+								oninput={(e) => (item.subMateri = e.currentTarget.value.split(/\r?\n/))}></textarea>
+						</div>
+					{/each}
+				</div>
+
+				<div
+					class="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-zinc-800"
+				>
+					<button
+						type="button"
+						class="inline-flex h-9 items-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+						onclick={() => (aiMateriOpen = false)}
+						disabled={aiSaving}
+					>
+						Batal
+					</button>
+					<button
+						type="button"
+						class="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+						onclick={simpanMateriAi}
+						disabled={aiSaving || aiSelectedItems.length === 0}
+					>
+						<Icon name="save" class="h-3.5 w-3.5" />
+						{aiSaving ? 'Menyimpan...' : `Simpan ${aiSelectedItems.length} Materi`}
+					</button>
+				</div>
+			{/if}
+		</div>
+		<button
+			type="button"
+			class="modal-backdrop bg-slate-900/40"
+			onclick={() => (aiMateriOpen = false)}
+			aria-label="Tutup"
+			disabled={aiGenerating || aiSaving}
+		></button>
+	</div>
+{/if}
 
 <!-- Modal Tambah / Edit Materi -->
 {#if materiModalOpen}

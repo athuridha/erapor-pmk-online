@@ -1,12 +1,22 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { tableKelas, tableSekolah } from '$lib/server/db/schema';
+import { ensureProgramUnggulanSchema } from '$lib/server/db/ensure-program-unggulan';
+import { tableKelas, tableProgramUnggulan, tableSekolah } from '$lib/server/db/schema';
 import { redirect } from '@sveltejs/kit';
 import { hasPersonSignature, personSignatureRelPath } from '$lib/server/ttd';
 import { isAdminUser } from '../pengguna/permissions';
 import type { PageServerLoad } from './$types';
+
+type PeranPenandatangan = 'Kepala Sekolah' | 'Wali Kelas' | 'Guru Program Unggulan' | 'Guru';
+
+const PERAN_ORDER: Record<PeranPenandatangan, number> = {
+	'Kepala Sekolah': 0,
+	'Wali Kelas': 1,
+	'Guru Program Unggulan': 2,
+	Guru: 3
+};
 
 export const load: PageServerLoad = async ({ locals }) => {
 	const user = locals.user;
@@ -31,32 +41,56 @@ export const load: PageServerLoad = async ({ locals }) => {
 		};
 	}
 
-	const academic = await resolveSekolahAcademicContext(sekolahId);
-	const sekolah = await db.query.tableSekolah.findFirst({
-		columns: { kepalaSekolahId: true },
-		where: eq(tableSekolah.id, sekolahId)
-	});
+	await ensureProgramUnggulanSchema();
+	const [academic, sekolah] = await Promise.all([
+		resolveSekolahAcademicContext(sekolahId),
+		db.query.tableSekolah.findFirst({
+			columns: { kepalaSekolahId: true },
+			where: eq(tableSekolah.id, sekolahId)
+		})
+	]);
 
-	const kelasRows = await db.query.tableKelas.findMany({
-		columns: { id: true, nama: true, waliKelasId: true },
-		where: academic?.activeSemesterId
-			? and(
-					eq(tableKelas.sekolahId, sekolahId),
-					eq(tableKelas.semesterId, academic.activeSemesterId)
-				)
-			: eq(tableKelas.sekolahId, sekolahId)
-	});
+	const [kelasRows, programUnggulanRows] = await Promise.all([
+		db.query.tableKelas.findMany({
+			columns: { id: true, nama: true, waliKelasId: true },
+			where: academic?.activeSemesterId
+				? and(
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, academic.activeSemesterId)
+					)
+				: eq(tableKelas.sekolahId, sekolahId)
+		}),
+		db.query.tableProgramUnggulan.findMany({
+			columns: { id: true, nama: true, guruPegawaiId: true },
+			where: academic?.activeSemesterId
+				? and(
+						eq(tableProgramUnggulan.sekolahId, sekolahId),
+						eq(tableProgramUnggulan.semesterId, academic.activeSemesterId),
+						isNotNull(tableProgramUnggulan.guruPegawaiId)
+					)
+				: and(
+						eq(tableProgramUnggulan.sekolahId, sekolahId),
+						isNotNull(tableProgramUnggulan.guruPegawaiId)
+					)
+		})
+	]);
 
 	const entries = new Map<
 		number,
-		{ pegawaiId: number; peran: 'Kepala Sekolah' | 'Wali Kelas'; kelas: string[] }
+		{
+			pegawaiId: number;
+			peran: PeranPenandatangan;
+			kelas: string[];
+			programUnggulan: string[];
+		}
 	>();
 
 	if (sekolah?.kepalaSekolahId) {
 		entries.set(sekolah.kepalaSekolahId, {
 			pegawaiId: sekolah.kepalaSekolahId,
 			peran: 'Kepala Sekolah',
-			kelas: []
+			kelas: [],
+			programUnggulan: []
 		});
 	}
 
@@ -64,24 +98,37 @@ export const load: PageServerLoad = async ({ locals }) => {
 		if (!kelas.waliKelasId) continue;
 		const entry = entries.get(kelas.waliKelasId) ?? {
 			pegawaiId: kelas.waliKelasId,
-			peran: 'Wali Kelas' as const,
-			kelas: []
+			peran: 'Wali Kelas' as PeranPenandatangan,
+			kelas: [],
+			programUnggulan: []
 		};
-		entry.kelas.push(kelas.nama);
+		if (!entry.kelas.includes(kelas.nama)) entry.kelas.push(kelas.nama);
 		entries.set(kelas.waliKelasId, entry);
 	}
 
-	// Akun wali_kelas yang belum dipetakan ke waliKelasId rombel tetap bisa mengisi tanda tangannya sendiri.
-	if (waliKelas && pegawaiIdSendiri && !entries.has(pegawaiIdSendiri)) {
+	for (const prog of programUnggulanRows) {
+		if (!prog.guruPegawaiId) continue;
+		const entry = entries.get(prog.guruPegawaiId) ?? {
+			pegawaiId: prog.guruPegawaiId,
+			peran: 'Guru Program Unggulan' as PeranPenandatangan,
+			kelas: [],
+			programUnggulan: []
+		};
+		if (!entry.programUnggulan.includes(prog.nama)) entry.programUnggulan.push(prog.nama);
+		entries.set(prog.guruPegawaiId, entry);
+	}
+
+	// Akun guru/wali yang punya pegawaiId tetap bisa mengisi tanda tangan digitalnya sendiri.
+	if (pegawaiIdSendiri && !entries.has(pegawaiIdSendiri)) {
 		entries.set(pegawaiIdSendiri, {
 			pegawaiId: pegawaiIdSendiri,
-			peran: 'Wali Kelas',
-			kelas: []
+			peran: waliKelas ? 'Wali Kelas' : 'Guru',
+			kelas: [],
+			programUnggulan: []
 		});
 	}
 
-	// Guru merangkap wali kelas (user.type === 'user' dengan waliKelasId di rombel) tetap diizinkan
-	if (!admin && !waliKelas && !(pegawaiIdSendiri && entries.has(pegawaiIdSendiri))) {
+	if (!admin && !(pegawaiIdSendiri && entries.has(pegawaiIdSendiri))) {
 		redirect(303, '/forbidden?required=administrasi_tanda_tangan');
 	}
 
@@ -96,7 +143,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	const penandatangan = [];
 	for (const entry of entries.values()) {
-		// Wali kelas hanya melihat dan mengubah tanda tangannya sendiri.
+		// Non-admin hanya melihat dan mengubah tanda tangannya sendiri.
 		if (!admin && entry.pegawaiId !== pegawaiIdSendiri) continue;
 		const pegawai = pegawaiMap.get(entry.pegawaiId);
 		if (!pegawai) continue;
@@ -107,6 +154,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 			nip: pegawai.nip,
 			peran: entry.peran,
 			kelas: entry.kelas,
+			programUnggulan: entry.programUnggulan,
 			hasSignature,
 			signatureUrl: hasSignature ? `/api/ttd/${personSignatureRelPath(entry.pegawaiId)}` : null,
 			bisaUbah: admin || entry.pegawaiId === pegawaiIdSendiri
@@ -114,7 +162,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 	}
 
 	penandatangan.sort((a, b) => {
-		if (a.peran !== b.peran) return a.peran === 'Kepala Sekolah' ? -1 : 1;
+		const orderDiff = PERAN_ORDER[a.peran] - PERAN_ORDER[b.peran];
+		if (orderDiff !== 0) return orderDiff;
 		return a.nama.localeCompare(b.nama, 'id');
 	});
 

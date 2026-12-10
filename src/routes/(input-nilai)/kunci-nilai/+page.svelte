@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { invalidateAll, goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -23,9 +22,6 @@
 	let alasan = $state('');
 
 	const mapel = $derived((data.mapel ?? []) as Mapel[]);
-	const daftarKelas = $derived(
-		(page.data.daftarKelas ?? []) as Array<{ id: number; nama: string; fase: string | null }>
-	);
 	const jumlahTerkunci = $derived(mapel.filter((row) => row.terkunci).length);
 	const daftarTersaring = $derived.by(() => {
 		const keyword = cari.trim().toLowerCase();
@@ -35,11 +31,6 @@
 				row.nama.toLowerCase().includes(keyword) || row.pengampu.toLowerCase().includes(keyword)
 		);
 	});
-
-	/** Pilihan kelas lokal halaman ini (tidak mengubah konteks halaman lain). */
-	function pilihKelas(kelasId: number) {
-		goto(`/kunci-nilai?kelas_id=${kelasId}`, { invalidateAll: true });
-	}
 
 	function formatWaktu(value: string | null): string {
 		if (!value) return '-';
@@ -117,41 +108,6 @@
 			</div>
 		{/if}
 	</div>
-
-	{#if daftarKelas.length > 0}
-		<div class="mb-4 flex flex-wrap items-center gap-2">
-			<label
-				for="pilih-kelas-kunci"
-				class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-			>
-				Kelas
-			</label>
-			<div class="relative flex w-full items-center sm:w-64">
-				<select
-					id="pilih-kelas-kunci"
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-					value={data.kelasId ?? ''}
-					onchange={(event) => {
-						const nilai = Number((event.currentTarget as HTMLSelectElement).value);
-						if (Number.isInteger(nilai) && nilai > 0) pilihKelas(nilai);
-					}}
-				>
-					<option value="">Pilih kelas...</option>
-					{#each daftarKelas as kelas (kelas.id)}
-						<option value={kelas.id}>
-							{kelas.fase ? `${kelas.nama} - ${kelas.fase}` : kelas.nama}
-						</option>
-					{/each}
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-400 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		</div>
-	{/if}
 
 	{#if !data.kelasId}
 		<div

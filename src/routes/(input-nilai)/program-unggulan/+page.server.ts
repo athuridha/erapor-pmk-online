@@ -22,13 +22,6 @@ function parseOptionalId(raw: FormDataEntryValue | null): number | null {
 	return Number.isInteger(value) && value > 0 ? value : null;
 }
 
-function parseIntClamped(raw: FormDataEntryValue | null, fallback: number): number {
-	if (raw == null || String(raw).trim() === '') return fallback;
-	const value = Number(raw);
-	if (!Number.isFinite(value)) return fallback;
-	return Math.max(0, Math.min(100, Math.round(value)));
-}
-
 export const load: PageServerLoad = async ({ depends, locals }) => {
 	depends('app:program-unggulan');
 	if (!locals.user) {
@@ -108,23 +101,18 @@ export const actions: Actions = {
 		const standarKompetensi = String(formData.get('standarKompetensi') ?? '').trim();
 		const labelKolomMateri =
 			String(formData.get('labelKolomMateri') ?? '').trim() || 'Materi Pokok';
-		const labelJabatanGuru = String(formData.get('labelJabatanGuru') ?? '').trim() || null;
-		const namaYayasan =
-			String(formData.get('namaYayasan') ?? '').trim() || DEFAULT_YAYASAN_PROGRAM_UNGGULAN;
-		const telepon =
-			String(formData.get('telepon') ?? '').trim() || DEFAULT_TELEPON_PROGRAM_UNGGULAN;
+		const labelJabatanGuru: string | null = null;
+		const namaYayasan = DEFAULT_YAYASAN_PROGRAM_UNGGULAN;
+		const telepon = DEFAULT_TELEPON_PROGRAM_UNGGULAN;
 		const guruPegawaiIdInput = parseOptionalId(formData.get('guruPegawaiId'));
-		const batasA = parseIntClamped(formData.get('batasA'), DEFAULT_BATAS_A);
-		const batasB = parseIntClamped(formData.get('batasB'), DEFAULT_BATAS_B);
+		const batasA = DEFAULT_BATAS_A;
+		const batasB = DEFAULT_BATAS_B;
 
 		if (!nama) {
 			return fail(400, { fail: 'Nama program unggulan wajib diisi.' });
 		}
 		if (!standarKompetensi) {
 			return fail(400, { fail: 'Standar kompetensi wajib diisi.' });
-		}
-		if (batasA <= batasB) {
-			return fail(400, { fail: 'Batas minimal predikat A harus lebih tinggi dari batas B.' });
 		}
 
 		const judul = judulInput || `PENGUATAN KOMPETENSI ${nama.toUpperCase()}`;

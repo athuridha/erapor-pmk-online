@@ -90,13 +90,14 @@ function renderKopHTML(sekolah: RaporProgramUnggulanPrintData['sekolah']): strin
 		<div class="kop-accent-left-top"></div>
 		<div class="kop-accent-left-bottom"></div>
 		<div class="kop-inner">
-			${sekolah.logoSrc ? `<div class="kop-logo-col"><img class="kop-logo" src="${escHtml(sekolah.logoSrc)}" alt="Logo" /></div>` : ''}
+			${sekolah.logoSrc ? `<div class="kop-logo-col"><img class="pu-kop-logo" src="${escHtml(sekolah.logoSrc)}" alt="Logo" /></div>` : ''}
 			<div class="kop-text-col">
 				${yayasan ? `<div class="kop-yayasan">${formatUpper(yayasan)}</div>` : ''}
 				<div class="kop-sekolah">${formatUpper(sekolah.nama)}</div>
 				${alamatParts ? `<div class="kop-meta">${escHtml(alamatParts)}</div>` : ''}
 				${kontakParts ? `<div class="kop-meta">${escHtml(kontakParts)}</div>` : ''}
 			</div>
+			${sekolah.logoSrc ? '<div class="kop-logo-spacer" aria-hidden="true"></div>' : ''}
 		</div>
 	</div>`;
 }
@@ -276,7 +277,7 @@ body {
 	display: flex;
 	flex-direction: column;
 	justify-content: space-between;
-	min-height: 270mm;
+	min-height: 268mm;
 }
 
 .pu-main {
@@ -325,16 +326,26 @@ body {
 .kop-inner {
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: 10px;
+}
+
+.kop-logo-col,
+.kop-logo-spacer {
+	flex: 0 0 68px;
+	width: 68px;
 }
 
 .kop-logo-col {
-	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
 }
 
-.kop-logo {
-	width: 66px;
-	height: 66px;
+.pu-kop-logo {
+	width: 68px;
+	height: 68px;
+	max-width: 68px;
+	max-height: 68px;
 	object-fit: contain;
 	display: block;
 }
@@ -510,7 +521,7 @@ body {
 }
 
 .ttd-space {
-	height: 54px;
+	height: 64px;
 	display: flex;
 	align-items: center;
 	justify-content: flex-start;
@@ -518,9 +529,10 @@ body {
 }
 
 .ttd-img {
-	max-height: 52px;
-	max-width: 150px;
+	max-height: 62px;
+	max-width: 170px;
 	object-fit: contain;
+	display: block;
 }
 
 .ttd-name {

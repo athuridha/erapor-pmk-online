@@ -167,6 +167,7 @@
 			page.data as {
 				user?:
 					| (Pick<AuthUser, 'permissions' | 'type'> & {
+							pegawaiId?: number | null;
 							kelasId?: number | null;
 							ownKelasIds?: number[] | null;
 					  })
@@ -252,7 +253,6 @@
 				'/catatan-wali-kelas',
 				'/keputusan',
 				'/legger',
-				'/tanda-tangan',
 				'/p5',
 				'/prakerin',
 				'/kokurikuler',
@@ -311,7 +311,7 @@
 			return true;
 		}
 		if (path === '/tanda-tangan') {
-			return !kelasOperis && user?.type !== 'wali_kelas' && !canAccessWaliKelas;
+			return !kelasOperis && user?.type !== 'wali_kelas' && !canAccessWaliKelas && !user?.pegawaiId;
 		}
 		if (
 			path === '/asesmen-kokurikuler' &&

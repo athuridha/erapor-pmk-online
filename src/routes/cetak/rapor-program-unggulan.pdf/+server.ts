@@ -158,7 +158,7 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 
 	const [custom, kepalaTtd] = await Promise.all([
 		loadCustomCetak(),
-		personSignatureDataUrl(sekolah.kepalaSekolah?.id ?? null)
+		personSignatureDataUrl(sekolah.kepalaSekolah?.id ?? sekolah.kepalaSekolahId ?? null)
 	]);
 
 	const guruIds = [

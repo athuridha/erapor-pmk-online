@@ -400,6 +400,11 @@ export const menuModulGuru: MenuItem[] = [
 				tags: ['cetak', 'jurnal mengajar', 'program unggulan', 'rapor program unggulan', 'pdf']
 			},
 			{
+				title: 'Tanda Tangan',
+				path: '/tanda-tangan',
+				tags: ['tanda tangan', 'paraf', 'ttd', 'program unggulan']
+			},
+			{
 				title: 'Poin Siswa',
 				path: '/poin-siswa',
 				tags: ['poin', 'pelanggaran', 'prestasi', 'tata tertib']
