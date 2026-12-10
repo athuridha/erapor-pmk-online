@@ -160,6 +160,9 @@ export interface CustomDocumentStyle {
 	tableHeaderColor: string;
 	tableHeaderText: string;
 	stripeRows: boolean;
+	watermarkMode: 'sized' | 'page';
+	watermarkWidth: number | null;
+	watermarkHeight: number | null;
 	watermarkX: number | null;
 	watermarkY: number | null;
 }
@@ -202,6 +205,9 @@ const DEFAULT_DOCUMENT_STYLE: CustomDocumentStyle = {
 	tableHeaderColor: '',
 	tableHeaderText: '',
 	stripeRows: false,
+	watermarkMode: 'sized',
+	watermarkWidth: null,
+	watermarkHeight: null,
 	watermarkX: null,
 	watermarkY: null
 };
@@ -224,6 +230,9 @@ function documentStyles(input?: Partial<CustomCetak['perDokumen']>): CustomCetak
 					tableHeaderColor: safeHexColor(value.tableHeaderColor, ''),
 					tableHeaderText: safeHexColor(value.tableHeaderText, ''),
 					stripeRows: value.stripeRows === true,
+					watermarkMode: value.watermarkMode === 'page' ? 'page' : 'sized',
+					watermarkWidth: optionalNumber(value.watermarkWidth, 10, 100),
+					watermarkHeight: optionalNumber(value.watermarkHeight, 10, 100),
 					watermarkX: optionalNumber(value.watermarkX, 20, 80),
 					watermarkY: optionalNumber(value.watermarkY, 20, 80)
 				} satisfies CustomDocumentStyle
@@ -638,11 +647,20 @@ function documentStyleCss(style: CustomDocumentStyle, doc: DokumenCetak): string
 	if (style.stripeRows) {
 		rules.push('table:has(thead) tbody tr:nth-child(even):not(.group-header) td { background-color: #f1f5f9; }');
 	}
-	if (style.watermarkX != null || style.watermarkY != null) {
-		rules.push(`img.watermark, img.watermark-cover {
-	${style.watermarkX == null ? '' : `left: ${style.watermarkX}% !important;`}
-	${style.watermarkY == null ? '' : `top: ${style.watermarkY}% !important;`}
-}`);
+	if (style.watermarkMode === 'sized') {
+		const geometry = [
+			['width', style.watermarkWidth],
+			['height', style.watermarkHeight],
+			['left', style.watermarkX],
+			['top', style.watermarkY]
+		] as const;
+		const declarations = geometry
+			.filter(([, value]) => value != null)
+			.map(([property, value]) => `${property}: ${value}% !important;`)
+			.join(' ');
+		if (declarations) {
+			rules.push(`img.watermark, img.watermark-cover { ${declarations} object-fit: contain; }`);
+		}
 	}
 	return rules.join('\n');
 }

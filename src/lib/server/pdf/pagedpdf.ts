@@ -409,7 +409,31 @@ Paged.registerHandlers(RepeatTableHeadersHandler);
 
 		await rendered;
 		await page.waitForSelector('.pagedjs_pages', { timeout: 30000 });
-		await page.evaluate(() => document.fonts.ready);
+		await page.evaluate(async () => {
+			await document.fonts.ready;
+			if (!document.querySelector('meta[name="print-watermark"][content="page"]')) return;
+
+			const pages = document.querySelector('.pagedjs_pages');
+			if (!pages) return;
+			const repeated = pages.querySelector<HTMLImageElement>('img.watermark');
+			const images: HTMLImageElement[] = [];
+			for (const pageBox of pages.querySelectorAll<HTMLElement>('.pagedjs_pagebox')) {
+				const source = repeated ?? pageBox.querySelector<HTMLImageElement>('img.watermark-cover');
+				if (!source) continue;
+
+				const image = document.createElement('img');
+				image.src = source.src;
+				image.alt = '';
+				const opacity = getComputedStyle(source).opacity;
+				image.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;opacity:${opacity}`;
+				pageBox.style.position = 'relative';
+				pageBox.style.isolation = 'isolate';
+				pageBox.prepend(image);
+				images.push(image);
+			}
+			pages.querySelectorAll('img.watermark, img.watermark-cover').forEach((image) => image.remove());
+			await Promise.allSettled(images.map((image) => image.decode()));
+		});
 
 		return page;
 	} catch (error) {

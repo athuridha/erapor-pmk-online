@@ -63,9 +63,15 @@ export function renderHTML(
 
 /** Sisipkan CSS kustomisasi (jarak/layout) ke dalam HTML dokumen. */
 export function suntikCustomCss(html: string, custom: CustomCetak, docType?: string): string {
-	const style = `<style id="cetak-custom">${customCss(custom, docType)}</style>`;
-	if (html.includes('</head>')) return html.replace('</head>', `${style}</head>`);
-	return `${style}${html}`;
+	const style = docType && Object.hasOwn(custom.perDokumen, docType)
+		? custom.perDokumen[docType as DokumenCetak]
+		: undefined;
+	const watermark = style?.watermarkMode === 'page' && docType !== 'piagam'
+		? '<meta name="print-watermark" content="page">'
+		: '';
+	const settings = `${watermark}<style id="cetak-custom">${customCss(custom, docType)}</style>`;
+	if (html.includes('</head>')) return html.replace('</head>', `${settings}</head>`);
+	return `${settings}${html}`;
 }
 
 /**

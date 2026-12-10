@@ -5,12 +5,14 @@
 		settings = $bindable(),
 		defaults,
 		doc,
-		baseMargin
+		baseMargin,
+		baseWatermarkWidth
 	}: {
 		settings: CustomDocumentStyle;
 		defaults: CustomDocumentStyle;
 		doc: DokumenCetak;
 		baseMargin: string;
+		baseWatermarkWidth: string;
 	} = $props();
 
 	const margins = [
@@ -149,31 +151,66 @@
 
 	{#if doc !== 'piagam'}
 		<fieldset class="rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
-			<legend class="px-1.5 text-sm font-semibold">Posisi watermark (%)</legend>
-			<div class="grid grid-cols-2 gap-3">
-				<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
-					Kiri ke kanan
-					<input
-						type="number"
-						min="20"
-						max="80"
-						placeholder="50 (tengah)"
-						class={controlClass}
-						bind:value={settings.watermarkX}
-					/>
-				</label>
-				<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
-					Atas ke bawah
-					<input
-						type="number"
-						min="20"
-						max="80"
-						placeholder="50 (tengah)"
-						class={controlClass}
-						bind:value={settings.watermarkY}
-					/>
-				</label>
-			</div>
+			<legend class="px-1.5 text-sm font-semibold">Ukuran dan posisi watermark</legend>
+			<label class="flex flex-col gap-1.5 text-sm font-medium">
+				Ukuran watermark
+				<select class={controlClass} bind:value={settings.watermarkMode}>
+					<option value="sized">Atur ukuran</option>
+					<option value="page">Penuhi halaman</option>
+				</select>
+			</label>
+			{#if settings.watermarkMode === 'page'}
+				<p class="mt-2 text-xs text-slate-600 dark:text-zinc-400">
+					Gambar mengisi lembar PDF sampai tepi dan dapat terpotong agar pas.
+				</p>
+			{:else}
+				<div class="mt-3 grid grid-cols-2 gap-3">
+					<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+						Lebar (%)
+						<input
+							type="number"
+							min="10"
+							max="100"
+							placeholder={baseWatermarkWidth}
+							class={controlClass}
+							bind:value={settings.watermarkWidth}
+						/>
+					</label>
+					<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+						Tinggi (%)
+						<input
+							type="number"
+							min="10"
+							max="100"
+							placeholder="Otomatis"
+							class={controlClass}
+							bind:value={settings.watermarkHeight}
+						/>
+					</label>
+					<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+						Kiri ke kanan (%)
+						<input
+							type="number"
+							min="20"
+							max="80"
+							placeholder="50 (tengah)"
+							class={controlClass}
+							bind:value={settings.watermarkX}
+						/>
+					</label>
+					<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
+						Atas ke bawah (%)
+						<input
+							type="number"
+							min="20"
+							max="80"
+							placeholder="50 (tengah)"
+							class={controlClass}
+							bind:value={settings.watermarkY}
+						/>
+					</label>
+				</div>
+			{/if}
 		</fieldset>
 	{/if}
 </div>

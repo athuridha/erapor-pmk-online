@@ -591,7 +591,7 @@
 
 				{#if tab === 'gaya'}
 					<GayaDokumen bind:settings={form.perDokumen[dokumen]} defaults={data.defaults.perDokumen[dokumen]}
-						doc={dokumen} baseMargin={form.layout.margin} />
+							doc={dokumen} baseMargin={form.layout.margin} baseWatermarkWidth={form.layout.watermarkWidth} />
 				{:else if tab === 'teks'}
 					{#if dokumen === 'rapor'}
 					<div
