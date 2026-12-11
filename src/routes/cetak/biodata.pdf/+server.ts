@@ -9,7 +9,9 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 	const payload = await getBiodataPreviewPayload({ locals, url });
 	const pdfBuffer = await generatePDF(
 		'biodata',
-		payload.biodataData as unknown as Record<string, unknown>
+		payload.biodataData as unknown as Record<string, unknown>,
+		undefined,
+		{ locals }
 	);
 
 	const filename = `Biodata_${payload.biodataData?.murid?.nama?.replace(/\s+/g, '_') || 'dokumen'}.pdf`;

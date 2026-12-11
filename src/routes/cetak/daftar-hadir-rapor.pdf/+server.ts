@@ -5,7 +5,7 @@ import { loadDaftarHadirRapor } from './preview-data';
 
 async function handle({ locals, url, cookies }: Pick<RequestEvent, 'locals' | 'url' | 'cookies'>) {
 	const { data, filename } = await loadDaftarHadirRapor({ locals, url, cookies });
-	return pdfResponse(await generatePDF('daftar-hadir-rapor', data as unknown as Record<string, unknown>), filename, url);
+	return pdfResponse(await generatePDF('daftar-hadir-rapor', data as unknown as Record<string, unknown>, undefined, { locals }), filename, url);
 }
 
 function pdfResponse(bytes: Uint8Array, filename: string, url: URL) {

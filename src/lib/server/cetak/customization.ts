@@ -84,6 +84,7 @@ export interface CustomGambar {
 	/** Gambar watermark (Blob URL atau data URL lama). */
 	watermark: string | null;
 	watermarkDokumen: Partial<Record<DokumenCetak, string>>;
+	piagamBg?: Partial<Record<'1' | '2', string>>;
 }
 
 export interface CustomTeks {
@@ -412,12 +413,12 @@ function cssLineHeight(value: unknown, fallback: string): string {
 }
 
 export function isCustomCetakBlobUrl(value: string): boolean {
-	return /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/cetak-custom\/(logo|watermark)-[a-z0-9-]+\.(png|jpg|webp)$/i.test(
+	return /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/cetak-custom\/(logo|watermark|piagam-[12])-[a-z0-9-]+\.(png|jpg|webp)$/i.test(
 		value
 	);
 }
 
-function safeRasterSource(value: unknown): string | null {
+export function safeRasterSource(value: unknown): string | null {
 	if (typeof value !== 'string') return null;
 	const trimmed = value.trim();
 	return SAFE_RASTER_DATA_URI_RE.test(trimmed) || isCustomCetakBlobUrl(trimmed) ? trimmed : null;
@@ -605,7 +606,13 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 			logo: safeRasterSource(gambar.logo),
 			logoDokumen,
 			watermark: safeRasterSource(gambar.watermark),
-			watermarkDokumen: documentRasterSources(gambar.watermarkDokumen)
+			watermarkDokumen: documentRasterSources(gambar.watermarkDokumen),
+			piagamBg: Object.fromEntries(
+				(['1', '2'] as const).flatMap((template) => {
+					const source = safeRasterSource(gambar.piagamBg?.[template]);
+					return source ? [[template, source]] : [];
+				})
+			)
 		}
 	};
 }
@@ -1010,6 +1017,11 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 	if (logo) {
 		overrideSekolah.logoSrc = logo;
 		overrideSekolah.logoUrl = logo;
+	}
+	if (docType === 'piagam') {
+		const backgrounds = custom.gambar.piagamBg;
+		if (backgrounds?.['1']) overrideSekolah.customBg1DataUri = backgrounds['1'];
+		if (backgrounds?.['2']) overrideSekolah.customBg2DataUri = backgrounds['2'];
 	}
 	hasil.sekolah = overrideSekolah;
 

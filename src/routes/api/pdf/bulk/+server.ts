@@ -107,7 +107,7 @@ export const POST = (async ({ locals, request, url }) => {
 		template: body.template
 	}));
 
-	const pdfBuffer = await generateBulkPDF(items);
+	const pdfBuffer = await generateBulkPDF(items, locals);
 
 	const docLabel = body.docLabel || body.docType;
 	const kelasLabel = body.kelasLabel || 'Semua-Kelas';
@@ -115,7 +115,8 @@ export const POST = (async ({ locals, request, url }) => {
 
 	return new Response(new Blob([pdfBuffer as unknown as BlobPart], { type: 'application/pdf' }), {
 		headers: {
-			'Content-Disposition': `attachment; filename="${filename}"`
+			'Content-Disposition': `attachment; filename="${filename}"`,
+			'Cache-Control': 'private, no-store'
 		}
 	});
 }) satisfies RequestHandler;

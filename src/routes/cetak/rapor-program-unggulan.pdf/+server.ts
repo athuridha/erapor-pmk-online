@@ -5,7 +5,7 @@ import { loadRaporProgramUnggulan } from './preview-data';
 
 async function handle({ locals, url }: Pick<RequestEvent, 'locals' | 'url'>) {
 	const { items, filename } = await loadRaporProgramUnggulan({ locals, url });
-	return pdfResponse(await generatePDF('rapor-program-unggulan', { items }), filename, url);
+	return pdfResponse(await generatePDF('rapor-program-unggulan', { items }, undefined, { locals }), filename, url);
 }
 
 function pdfResponse(bytes: Uint8Array, filename: string, url: URL) {

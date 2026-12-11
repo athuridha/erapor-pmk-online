@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
-	import { invalidate, invalidateAll } from '$app/navigation';
+	import { goto, invalidate, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -15,17 +16,19 @@
 
 	const DOKUMEN = $derived(data.dokumenCetak);
 
-	const tabs: Array<{ key: Tab; label: string }> = [
+	const tabs: Array<{ key: Tab; label: string }> = $derived([
 		{ key: 'gaya', label: 'Per dokumen' },
 		{ key: 'teks', label: 'Teks' },
 		{ key: 'gambar', label: 'Gambar' },
-		{ key: 'jarak', label: 'Umum' }
-	];
+		{ key: 'jarak', label: data.personal ? 'Tambahan' : 'Umum' }
+	]);
 	let tab = $state<Tab>('gaya');
-	let dokumen = $state<DokumenCetak>('cover');
+	let dokumen = $state<DokumenCetak>(untrack(() => data.dokumenAktif));
 	let cakupanGambar = $state<'global' | 'dokumen'>('dokumen');
 	let mobilePanel = $state<'settings' | 'preview'>('settings');
 	let savingDraft = $state(false);
+	let changingDocument = $state(false);
+	const drafPribadi = new Map<DokumenCetak, { form: CustomCetak; dasar: CustomCetak }>();
 	const documentLabel = $derived(DOKUMEN.find((item) => item.value === dokumen)?.label ?? '');
 	const fieldClass = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 sm:text-sm dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100';
 	const sekolahSekarang = $derived(
@@ -48,6 +51,7 @@
 	);
 	function buildInitialForm(): CustomCetak {
 		const baseCustom = structuredClone(data.custom);
+		if (data.personal) return baseCustom;
 		const teksBase = baseCustom.teks;
 		const sek = sekolahSekarang;
 		return {
@@ -74,13 +78,55 @@
 	}
 
 	let form = $state<CustomCetak>(untrack(() => buildInitialForm()));
-	const gambarCetak = [
+	let dasarPribadi = $state.raw<CustomCetak>(untrack(() => data.custom));
+	const standardGambar = [
 		{ jenis: 'logo', label: 'Logo sekolah', unggah: 'Unggah logo', hapus: 'Hapus logo', pakai: 'Pakai logo ini' },
 		{ jenis: 'watermark', label: 'Watermark', unggah: 'Unggah watermark', hapus: 'Hapus watermark', pakai: 'Pakai watermark ini' }
 	] as const;
+	const piagamGambar = [
+		{ jenis: 'piagam-1', label: 'Latar piagam template 1', unggah: 'Unggah latar', hapus: 'Hapus latar', pakai: '' },
+		{ jenis: 'piagam-2', label: 'Latar piagam template 2', unggah: 'Unggah latar', hapus: 'Hapus latar', pakai: '' }
+	] as const;
+	const gambarCetak = $derived(data.personal && dokumen === 'piagam'
+		? [...standardGambar, ...piagamGambar] : standardGambar);
+
+	async function gantiDokumen(select: HTMLSelectElement) {
+		const next = select.value as DokumenCetak;
+		if (!data.personal) {
+			dokumen = next;
+			return;
+		}
+		drafPribadi.set(dokumen, { form: $state.snapshot(form), dasar: dasarPribadi });
+		changingDocument = true;
+		try {
+			const url = new URL(page.url);
+			url.searchParams.set('dokumen', next);
+			await goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+		} catch {
+			select.value = dokumen;
+			toast({ message: 'Dokumen gagal dibuka. Coba lagi.', type: 'error' });
+		} finally {
+			changingDocument = false;
+		}
+	}
+
+	$effect(() => {
+		const next = data.dokumenAktif;
+		if (!data.personal) return;
+		untrack(() => {
+			if (next === dokumen) return;
+			const saved = buildInitialForm();
+			const draft = drafPribadi.get(next);
+			form = draft ? { ...draft.form, gambar: saved.gambar } : saved;
+			dasarPribadi = draft?.dasar ?? data.custom;
+			dokumen = next;
+		});
+	});
 
 	function pakaiGambarDokumen(jenis: 'logo' | 'watermark', doc: DokumenCetak) {
-		const style = form.perDokumen[doc];
+		const draft = data.personal && doc !== dokumen ? drafPribadi.get(doc)?.form : form;
+		const style = draft?.perDokumen[doc];
+		if (!style) return;
 		if (jenis === 'logo') style.logoSource = 'custom';
 		else style.watermarkSource = 'custom';
 	}
@@ -187,6 +233,11 @@
 	// svelte-ignore state_referenced_locally
 	let muridId = $state<number>(data.daftarMurid?.[0]?.id ?? 0);
 	let programId = $state(untrack(() => data.daftarProgram[0]?.id ?? 0));
+	$effect(() => {
+		const list = data.daftarProgram;
+		const selected = untrack(() => programId);
+		if (!list.some((program) => program.id === selected)) programId = list[0]?.id ?? 0;
+	});
 	let kelasId = $state(untrack(() => data.daftarKelas[0]?.id ?? 0));
 	let templatePiagam = $state<'1' | '2'>('1');
 	let raporPeriode = $state<'ras' | 'rts'>('ras');
@@ -248,6 +299,7 @@
 		void form.gambar.logoDokumen[dokumen];
 		void form.gambar.watermark;
 		void form.gambar.watermarkDokumen[dokumen];
+		void form.gambar.piagamBg;
 		void piagamBgNonce;
 		void previewRetry;
 		const version = ++previewVersion;
@@ -273,7 +325,11 @@
 
 	async function handleSimpan({ data: hasil }: { data?: Record<string, unknown> }) {
 		await invalidateAll();
-		await invalidate('app:sekolah');
+		if (data.personal) {
+			drafPribadi.delete(dokumen);
+			dasarPribadi = data.custom;
+		}
+		else await invalidate('app:sekolah');
 		form = buildInitialForm();
 		alamatSingleLineTouched = false;
 		toast({
@@ -369,26 +425,29 @@
 			<div class="min-w-0 sm:self-center">
 				<h1 class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-zinc-100">Kustomisasi Cetak</h1>
 				<p class="mt-1 max-w-xl text-sm text-slate-600 dark:text-zinc-400">
-					Atur tampilan dokumen dan periksa PDF sebelum menyimpan.
+					{data.personal
+						? 'Simpan tampilan dokumen untuk akunmu. Bagian yang belum kamu ubah mengikuti pengaturan sekolah.'
+						: 'Simpan tampilan bawaan untuk semua akun. Pengaturan pribadi guru tetap dipakai saat mereka mencetak.'}
 				</p>
 			</div>
 			<div class="grid items-end gap-2 sm:shrink-0 sm:grid-cols-[minmax(10rem,1fr)_auto]">
 				<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
 					Dokumen
-					<select class={fieldClass} bind:value={dokumen}>
+					<select class={fieldClass} value={dokumen} disabled={changingDocument || savingDraft}
+						onchange={(event) => gantiDokumen(event.currentTarget)}>
 						{#each DOKUMEN as item (item.value)}
 							<option value={item.value}>{item.label}</option>
 						{/each}
 					</select>
 				</label>
-				<button type="submit" form="print-customization" disabled={savingDraft}
+				<button type="submit" form="print-customization" disabled={savingDraft || changingDocument}
 					class="inline-flex min-h-11 items-center justify-center gap-2 justify-self-end rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
 					{#if savingDraft}
 						<span class="loading loading-spinner loading-xs"></span>
 					{:else}
 						<Icon name="save" class="h-4 w-4" />
 					{/if}
-					{savingDraft ? 'Menyimpan…' : 'Simpan pengaturan'}
+					{savingDraft ? 'Menyimpan…' : data.personal ? 'Simpan untuk saya' : 'Simpan untuk semua'}
 				</button>
 			</div>
 		</div>
@@ -423,6 +482,9 @@
 
 		{#if tab === 'gambar'}
 			<div class="mb-4 space-y-4">
+				{#if data.personal}
+					<p class="text-sm font-medium">Gambar pribadi untuk {documentLabel}</p>
+				{:else}
 				<label class="flex max-w-md flex-col gap-1.5 text-sm font-medium">
 					Gambar untuk
 					<select class={fieldClass} bind:value={cakupanGambar}>
@@ -430,12 +492,14 @@
 						<option value="global">Semua dokumen yang mengikuti gambar umum</option>
 					</select>
 				</label>
+				{/if}
 
 				<div class="grid gap-4 sm:grid-cols-2">
 					{#each gambarCetak as item (item.jenis)}
-						{@const scopeDoc = cakupanGambar === 'dokumen' ? dokumen : ''}
-						{@const docImages = item.jenis === 'logo' ? form.gambar.logoDokumen : form.gambar.watermarkDokumen}
-						{@const src = scopeDoc ? docImages[scopeDoc] : form.gambar[item.jenis]}
+						{@const scopeDoc = data.personal || cakupanGambar === 'dokumen' ? dokumen : ''}
+						{@const kind = item.jenis === 'logo' || item.jenis === 'watermark' ? item.jenis : null}
+						{@const docImages = kind === 'logo' ? form.gambar.logoDokumen : form.gambar.watermarkDokumen}
+						{@const src = data.personal ? data.gambarPribadi?.[item.jenis] : scopeDoc ? docImages[scopeDoc] : kind && form.gambar[kind]}
 						{@const sumber = scopeDoc && form.perDokumen[scopeDoc][item.jenis === 'logo' ? 'logoSource' : 'watermarkSource']}
 						<div class="rounded-xl border border-slate-200 p-3 dark:border-zinc-800">
 							<h3 class="mb-2 text-sm font-semibold">{item.label}</h3>
@@ -446,8 +510,8 @@
 									<span class="text-center text-sm text-slate-600 dark:text-zinc-400">Belum ada gambar yang diunggah.</span>
 								{/if}
 							</div>
-							{#if scopeDoc && src && sumber !== 'custom'}
-								<button type="button" class="btn btn-outline mt-2 min-h-11" onclick={() => pakaiGambarDokumen(item.jenis, scopeDoc)}>
+							{#if kind && scopeDoc && src && sumber !== 'custom'}
+								<button type="button" class="btn btn-outline mt-2 min-h-11" onclick={() => pakaiGambarDokumen(kind, scopeDoc)}>
 									{item.pakai}
 								</button>
 							{/if}
@@ -457,8 +521,8 @@
 									enctype="multipart/form-data"
 									onsuccess={({ data: hasil }) => {
 										const target = hasil?.dokumenGambar as DokumenCetak | undefined;
-										if (target && Object.hasOwn(form.perDokumen, target)) {
-											pakaiGambarDokumen(item.jenis, target);
+										if (kind && target && Object.hasOwn(form.perDokumen, target)) {
+											pakaiGambarDokumen(kind, target);
 										}
 										if (!target || target === dokumen) previewRetry += 1;
 									}}
@@ -481,7 +545,10 @@
 									{/snippet}
 								</FormEnhance>
 								{#if src}
-									<FormEnhance action="?/hapusGambar">
+									<FormEnhance action="?/hapusGambar" onsuccess={() => {
+											if (data.personal && kind === 'logo') form.perDokumen[dokumen].logoSource = data.custom.perDokumen[dokumen].logoSource;
+											if (data.personal && kind === 'watermark') form.perDokumen[dokumen].watermarkSource = data.custom.perDokumen[dokumen].watermarkSource;
+										}}>
 										{#snippet children({ submitting })}
 											<input type="hidden" name="jenis" value={item.jenis} />
 											<input type="hidden" name="dokumen" value={scopeDoc} />
@@ -497,7 +564,7 @@
 				</div>
 				<p class="text-sm text-slate-600 dark:text-zinc-400">Atur sumber dan ukuran logo serta watermark di tab Per dokumen.</p>
 
-				{#if dokumen === 'piagam'}
+				{#if dokumen === 'piagam' && !data.personal}
 				<div class="grid gap-4 sm:grid-cols-2">
 					{#each ['1', '2'] as const as tpl (tpl)}
 						<div
@@ -562,6 +629,12 @@
 			submitStateChange={(submitting) => (savingDraft = submitting)}
 			onfailure={() => toast({ message: 'Pengaturan gagal disimpan. Coba simpan lagi.', type: 'error' })}>
 				<input type="hidden" name="custom" value={JSON.stringify(formTanpaGambar)} />
+				<input type="hidden" name="dokumen" value={dokumen} />
+				{#if data.personal}
+					<input type="hidden" name="ditampilkan" value={JSON.stringify({
+						layout: dasarPribadi.layout, teks: dasarPribadi.teks, perDokumen: dasarPribadi.perDokumen
+					})} />
+				{/if}
 
 				{#if tab === 'gaya'}
 					<GayaDokumen bind:settings={form.perDokumen[dokumen]} defaults={data.defaults.perDokumen[dokumen]}
@@ -600,7 +673,7 @@
 
 					<details class="group mb-4 rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
 						<summary class="flex min-h-9 cursor-pointer items-center justify-between gap-2 font-semibold">
-							Identitas sekolah
+							{data.personal ? 'Identitas pada dokumen' : 'Identitas sekolah'}
 							<span aria-hidden="true" class="group-open:rotate-180"><Icon name="down" class="h-4 w-4" /></span>
 						</summary>
 
@@ -608,14 +681,16 @@
 						<span
 							class="text-xs text-slate-600 dark:text-zinc-400"
 						>
-							Perubahan identitas berlaku juga di data sekolah.
+							{data.personal ? 'Teks ini dipakai pada PDF pribadi dokumen ini.' : 'Perubahan identitas berlaku juga di data sekolah.'}
 						</span>
+						{#if !data.personal}
 						<a
 							href="/sekolah/form?sekolahId=1"
 							class="text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
 						>
 							Buka Form Sekolah
 						</a>
+						{/if}
 					</div>
 					<div class="grid gap-3 sm:grid-cols-2">
 						<label class="flex flex-col gap-1">
@@ -1595,6 +1670,20 @@
 				{/if}
 
 		</FormEnhance>
+		{#if data.personal && data.adaPengaturanPribadi}
+			<FormEnhance action="?/resetPribadi" class="mt-5 border-t border-slate-200 pt-3 dark:border-zinc-700"
+				showToast={false} onsuccess={handleSimpan} submitStateChange={(submitting) => (savingDraft = submitting)}>
+				{#snippet children({ submitting })}
+					<input type="hidden" name="dokumen" value={dokumen} />
+					<button type="button" class="btn btn-outline min-h-11" disabled={savingDraft || submitting || changingDocument}
+						onclick={(event) => {
+							if (confirm('Hapus pengaturan dan gambar pribadi untuk dokumen ini?')) event.currentTarget.form?.requestSubmit();
+						}}>
+						Gunakan pengaturan sekolah
+					</button>
+				{/snippet}
+			</FormEnhance>
+		{/if}
 		</div>
 
 		<aside aria-label="Pratinjau cetak" class="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-5 xl:sticky xl:top-17 xl:block dark:border-zinc-800 dark:bg-zinc-900" class:hidden={mobilePanel !== 'preview'}>
@@ -1668,7 +1757,11 @@
 					<PratinjauPdf file={previewPdf} busy={previewLoading} filename={`Pratinjau-${dokumen}.pdf`}
 						documentKey={`${dokumen}:${previewId}:${dokumen === 'piagam' ? templatePiagam : raporPeriode}`} />
 				{:else}
-					<p class="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-600 dark:border-zinc-700 dark:text-zinc-400">Belum ada data semester aktif untuk pratinjau dokumen ini.</p>
+					<p class="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-600 dark:border-zinc-700 dark:text-zinc-400">
+						{data.personal && dokumen === 'daftar-hadir-rapor'
+							? 'Pratinjau daftar hadir tersedia untuk kelas perwalianmu.'
+							: 'Belum ada data semester aktif untuk pratinjau dokumen ini.'}
+					</p>
 				{/if}
 			</div>
 		</aside>

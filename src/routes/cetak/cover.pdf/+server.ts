@@ -9,7 +9,9 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 	const payload = await getCoverPreviewPayload({ locals, url });
 	const pdfBuffer = await generatePDF(
 		'cover',
-		payload.coverData as unknown as Record<string, unknown>
+		payload.coverData as unknown as Record<string, unknown>,
+		undefined,
+		{ locals }
 	);
 
 	return new Response(new Blob([pdfBuffer as BlobPart], { type: 'application/pdf' }), {

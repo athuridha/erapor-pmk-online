@@ -9,7 +9,9 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 	const payload = await getBukuIndukPreviewPayload({ locals, url });
 	const pdfBuffer = await generatePDF(
 		'buku-induk',
-		payload.bukuIndukData as unknown as Record<string, unknown>
+		payload.bukuIndukData as unknown as Record<string, unknown>,
+		undefined,
+		{ locals }
 	);
 	const safeName =
 		(payload.bukuIndukData?.murid?.nama || 'murid').trim().replace(/[^a-zA-Z0-9._-]+/g, '_') ||

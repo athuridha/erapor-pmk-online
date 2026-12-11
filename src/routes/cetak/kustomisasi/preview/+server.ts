@@ -2,10 +2,10 @@ import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import {
 	DOKUMEN_CETAK,
-	loadCustomCetak,
 	normalisasiCustomCetak,
 	type DokumenCetak
 } from '$lib/server/cetak/customization';
+import { loadCustomCetakForPrint, requirePrintEditor } from '$lib/server/cetak/personal-customization';
 import { generatePDF } from '$lib/server/pdf/generate';
 import { assertCanPreviewMuridPdf } from '$lib/server/route-utils';
 import { getBiodataPreviewPayload } from '../../biodata/preview-data';
@@ -16,7 +16,6 @@ import { getBukuIndukPreviewPayload } from '../../buku-induk/preview-data';
 import { getTranskripNilaiPreviewPayload } from '../../transkrip-nilai/preview-data';
 import { loadRaporProgramUnggulan } from '../../rapor-program-unggulan.pdf/preview-data';
 import { loadDaftarHadirRapor } from '../../daftar-hadir-rapor.pdf/preview-data';
-import { isAdminUser } from '../../../pengguna/permissions';
 
 type PreviewContext = { locals: App.Locals; url: URL };
 
@@ -37,8 +36,7 @@ const loadDocument = {
 };
 
 export const POST: RequestHandler = async ({ request, locals, url }) => {
-	if (!isAdminUser(locals.user))
-		error(403, 'Kustomisasi cetak hanya tersedia untuk admin dan kepala sekolah.');
+	const owner = requirePrintEditor(locals);
 
 	const body = (await request.json().catch(() => null)) as {
 		doc?: DokumenCetak;
@@ -73,7 +71,7 @@ export const POST: RequestHandler = async ({ request, locals, url }) => {
 
 	const [data, saved] = await Promise.all([
 		loadDocument[doc]({ locals, url: previewUrl }),
-		loadCustomCetak()
+		loadCustomCetakForPrint(locals, doc)
 	]);
 	const draft = body?.custom
 		? normalisasiCustomCetak({ ...body.custom, gambar: saved.gambar })
@@ -83,7 +81,7 @@ export const POST: RequestHandler = async ({ request, locals, url }) => {
 		doc,
 		data as unknown as Record<string, unknown>,
 		template,
-		body?.custom ? draft : undefined
+		{ custom: draft, explicitDraft: !owner && Boolean(body?.custom) }
 	);
 
 	return new Response(new Blob([bytes as BlobPart]).stream(), {

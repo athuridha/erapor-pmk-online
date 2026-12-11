@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
-import { loadCustomCetak } from '$lib/server/cetak/customization';
+import { loadCustomCetakForPrint } from '$lib/server/cetak/personal-customization';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { resolveFallbackTeachersByMapel } from '$lib/server/mapel-teacher';
@@ -70,7 +70,7 @@ export async function load({ locals, url, depends, parent }) {
 	const parentData = await parent();
 	const [{ sekolahId, kelasId, kelasIds, academicContext }, customCetak] = await Promise.all([
 		buildKelasContext(locals, parentData, url),
-		loadCustomCetak()
+		loadCustomCetakForPrint(locals, 'rapor')
 	]);
 	const defaultShowPkl = customCetak.teks.tampilkanPkl;
 

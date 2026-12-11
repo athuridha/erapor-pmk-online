@@ -416,6 +416,11 @@ export const menuModulGuru: MenuItem[] = [
 				tags: ['cetak', 'jurnal mengajar', 'program unggulan', 'rapor program unggulan', 'pdf']
 			},
 			{
+				title: 'Kustomisasi Cetak',
+				path: '/cetak/kustomisasi',
+				tags: ['cetak', 'pengaturan pribadi', 'logo', 'watermark']
+			},
+			{
 				title: 'Tanda Tangan',
 				path: '/tanda-tangan',
 				tags: ['tanda tangan', 'paraf', 'ttd', 'program unggulan']
@@ -580,6 +585,11 @@ export const menuModulWaliKelas: MenuItem[] = [
 					'daftar hadir',
 					'pengambilan rapor'
 				]
+			},
+			{
+				title: 'Kustomisasi Cetak',
+				path: '/cetak/kustomisasi',
+				tags: ['cetak', 'pengaturan pribadi', 'logo', 'watermark']
 			},
 			{
 				title: 'Tanda Tangan',

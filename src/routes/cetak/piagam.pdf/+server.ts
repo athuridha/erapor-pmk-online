@@ -11,7 +11,8 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 	const pdfBuffer = await generatePDF(
 		'piagam',
 		payload.piagamData as unknown as Record<string, unknown>,
-		template
+		template,
+		{ locals }
 	);
 
 	const filename = `Piagam_${payload.piagamData?.murid?.nama?.replace(/\s+/g, '_') || 'dokumen'}.pdf`;

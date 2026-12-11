@@ -9,7 +9,9 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 	const payload = await getTranskripNilaiPreviewPayload({ locals, url });
 	const pdfBuffer = await generatePDF(
 		'transkrip-nilai',
-		payload.transkripData as unknown as Record<string, unknown>
+		payload.transkripData as unknown as Record<string, unknown>,
+		undefined,
+		{ locals }
 	);
 	const safeName =
 		(payload.transkripData?.murid?.nama || 'murid').trim().replace(/[^a-zA-Z0-9._-]+/g, '_') ||

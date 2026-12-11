@@ -249,8 +249,7 @@
 					'/buku-tamu',
 					'/sppd',
 					'/kunci-nilai',
-					'/audit',
-					'/cetak/kustomisasi'
+					'/audit'
 				]);
 			const isWaliOnly = isMatchPrefix([
 				'/catatan-wali-kelas',

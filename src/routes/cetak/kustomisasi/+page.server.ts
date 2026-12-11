@@ -1,10 +1,17 @@
 import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
 import { deleteBlobFile, shouldStoreInBlob, uploadBlobFile } from '$lib/server/blob-storage';
-import { fail, error } from '@sveltejs/kit';
-import { and, asc, eq } from 'drizzle-orm';
+import { fail } from '@sveltejs/kit';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { tableAlamat, tableKelas, tableMurid, tableProgramUnggulan, tableSekolah } from '$lib/server/db/schema';
+import {
+	tableAlamat,
+	tableAuthUserKelas,
+	tableKelas,
+	tableMurid,
+	tableProgramUnggulan,
+	tableSekolah
+} from '$lib/server/db/schema';
 import {
 	clearSchoolSyncCustomFields,
 	DEFAULT_CUSTOM_CETAK,
@@ -14,8 +21,7 @@ import {
 	normalisasiCustomCetak,
 	simpanCustomCetak,
 	simpanGambarCetak,
-	type CustomCetak,
-	type DokumenCetak
+	type CustomCetak
 } from '$lib/server/cetak/customization';
 import {
 	composeAlamat,
@@ -25,15 +31,25 @@ import {
 } from '$lib/server/pdf/preview-utils';
 import { resolveJenjangInfo, resolveJenjangLabel, resolveNaunganHeaderLines } from '$lib/statics';
 import { hasCustomPiagamBg } from '$lib/components/piagam-bg.server';
-import { isAdminUser } from '../../pengguna/permissions';
+import { kelasDiampuSet, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
+import { loadAccessibleProgramUnggulan } from '$lib/server/program-unggulan';
+import {
+	applyPersonalPrint,
+	loadPersonalPrint,
+	printDocument,
+	requirePrintEditor,
+	resetPersonalPrint,
+	savePersonalPrint,
+	savePersonalPrintImage
+} from '$lib/server/cetak/personal-customization';
+import type { Actions, PageServerLoad } from './$types';
 
 const MAKS_UPLOAD_GAMBAR = 1_500_000;
 
-function pastikanAdmin(loci: App.Locals) {
-	const user = loci.user as { type?: string } | null;
-	if (!user || !isAdminUser(user)) {
-		throw error(403, 'Kustomisasi cetak hanya bisa diubah admin dan kepala sekolah.');
-	}
+function imageKind(value: FormDataEntryValue | null) {
+	return value === 'logo' || value === 'watermark' || value === 'piagam-1' || value === 'piagam-2'
+		? value
+		: undefined;
 }
 
 /** Baris kop bawaan tiap dokumen (dipakai sebagai teks awal form). */
@@ -89,48 +105,106 @@ async function ambilSekolahSekarang(loci: App.Locals) {
 	};
 }
 
-export const load = async ({ locals }) => {
-	pastikanAdmin(locals);
+export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
+	const owner = requirePrintEditor(locals);
+	setHeaders({ 'cache-control': 'private, no-store' });
+	const dokumenAktif = printDocument(url.searchParams.get('dokumen')) ?? 'cover';
 	const sekolahId = locals.sekolah?.id ?? 0;
-	const academicContext = sekolahId ? await resolveSekolahAcademicContext(sekolahId) : null;
-	const activeSemesterId = academicContext?.activeSemesterId ?? null;
+	const activeSemesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+	const user = locals.user!;
+	const isGuru = user.type === 'user' || user.type === 'wali_kelas';
+	const [waliKelas, kelasAmpu, aksesEksplisit] =
+		owner && isGuru
+			? await Promise.all([
+					managedWaliKelasIdSet(user, sekolahId, activeSemesterId),
+					kelasDiampuSet(user, sekolahId, activeSemesterId),
+					user.type === 'user' || user.permissions?.includes('kelas_pindah')
+						? db.query.tableAuthUserKelas.findMany({
+								columns: { kelasId: true },
+								where: eq(tableAuthUserKelas.authUserId, user.id)
+							})
+						: []
+				])
+			: [new Set<number>(), new Set<number>(), []];
+	const kelasMurid = [
+		...new Set([
+			...waliKelas,
+			...kelasAmpu,
+			...aksesEksplisit.map(({ kelasId }) => kelasId),
+			...(owner && user.type === 'user' && user.kelasId ? [user.kelasId] : [])
+		])
+	];
+	const batasMurid = owner ? inArray(tableMurid.kelasId, kelasMurid) : undefined;
 
-	const [custom, sekolahSekarang, muridRows, hasBg1, hasBg2, daftarKelas, daftarProgram] = await Promise.all([
+	const [
+		customSekolah,
+		pribadi,
+		sekolahSekarang,
+		muridRows,
+		hasBg1,
+		hasBg2,
+		daftarKelas,
+		daftarProgram
+	] = await Promise.all([
 		loadCustomCetak(),
+		owner ? loadPersonalPrint(owner, dokumenAktif) : undefined,
 		ambilSekolahSekarang(locals),
-		sekolahId
+		sekolahId && (!owner || kelasMurid.length)
 			? db
 					.select({ id: tableMurid.id, nama: tableMurid.nama, kelasId: tableMurid.kelasId })
 					.from(tableMurid)
 					.where(
-						activeSemesterId
-							? and(
-									eq(tableMurid.sekolahId, sekolahId),
-									eq(tableMurid.semesterId, activeSemesterId)
-								)
-							: eq(tableMurid.sekolahId, sekolahId)
+						and(
+							eq(tableMurid.sekolahId, sekolahId),
+							activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+							batasMurid
+						)
 					)
 					.orderBy(asc(tableMurid.nama))
 					.limit(60)
 			: Promise.resolve([]),
-		sekolahId ? hasCustomPiagamBg(sekolahId, '1') : Promise.resolve(false),
-		sekolahId ? hasCustomPiagamBg(sekolahId, '2') : Promise.resolve(false),
-		sekolahId && activeSemesterId ? db.query.tableKelas.findMany({
-			columns: { id: true, nama: true },
-			where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId)),
-			orderBy: asc(tableKelas.nama)
-		}) : Promise.resolve([]),
-		sekolahId && activeSemesterId ? db.query.tableProgramUnggulan.findMany({
-			columns: { id: true, nama: true },
-			where: and(eq(tableProgramUnggulan.sekolahId, sekolahId), eq(tableProgramUnggulan.semesterId, activeSemesterId)),
-			orderBy: asc(tableProgramUnggulan.nama)
-		}) : Promise.resolve([])
+		!owner ? hasCustomPiagamBg(sekolahId, '1') : false,
+		!owner ? hasCustomPiagamBg(sekolahId, '2') : false,
+		sekolahId && activeSemesterId && (!owner || waliKelas.size)
+			? db.query.tableKelas.findMany({
+					columns: { id: true, nama: true },
+					where: and(
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, activeSemesterId),
+						owner ? inArray(tableKelas.id, [...waliKelas]) : undefined
+					),
+					orderBy: asc(tableKelas.nama)
+				})
+			: Promise.resolve([]),
+		owner
+			? activeSemesterId && dokumenAktif === 'rapor-program-unggulan'
+				? loadAccessibleProgramUnggulan({ sekolahId, semesterId: activeSemesterId, user }).then(
+						(list) => list.map(({ id, nama }) => ({ id, nama }))
+					)
+				: []
+			: activeSemesterId
+				? db.query.tableProgramUnggulan.findMany({
+						columns: { id: true, nama: true },
+						where: and(
+							eq(tableProgramUnggulan.sekolahId, sekolahId),
+							eq(tableProgramUnggulan.semesterId, activeSemesterId)
+						),
+						orderBy: asc(tableProgramUnggulan.nama)
+					})
+				: Promise.resolve([])
 	]);
 
 	return {
 		meta: { title: 'Kustomisasi Cetak', hideTaskRail: true },
-		custom,
-		defaults: DEFAULT_CUSTOM_CETAK,
+		custom: pribadi ? applyPersonalPrint(customSekolah, dokumenAktif, pribadi) : customSekolah,
+		defaults: owner ? customSekolah : DEFAULT_CUSTOM_CETAK,
+		personal: Boolean(owner),
+		dokumenAktif,
+		gambarPribadi: pribadi?.gambar,
+		adaPengaturanPribadi: Boolean(
+			pribadi?.options || Object.values(pribadi?.gambar ?? {}).some(Boolean)
+		),
 		sekolahSekarang,
 		kopSekarang: kopSekarang(locals),
 		daftarMurid: muridRows,
@@ -143,7 +217,7 @@ export const load = async ({ locals }) => {
 
 export const actions = {
 	async simpan({ request, locals }) {
-		pastikanAdmin(locals);
+		const owner = requirePrintEditor(locals);
 
 		const formData = await request.formData();
 		const mentah = String(formData.get('custom') ?? '{}');
@@ -152,6 +226,21 @@ export const actions = {
 			custom = normalisasiCustomCetak(JSON.parse(mentah));
 		} catch {
 			return fail(400, { fail: 'Data kustomisasi tidak valid.' });
+		}
+		if (owner) {
+			const doc = printDocument(formData.get('dokumen'));
+			if (!doc) return fail(400, { fail: 'Pilih dokumen yang akan disimpan.' });
+			const rawDisplayed = formData.get('ditampilkan');
+			let displayed: CustomCetak | undefined;
+			if (typeof rawDisplayed === 'string' && rawDisplayed) {
+				try {
+					displayed = normalisasiCustomCetak(JSON.parse(rawDisplayed));
+				} catch {
+					return fail(400, { fail: 'Muat ulang dokumen sebelum menyimpan.' });
+				}
+			}
+			await savePersonalPrint(owner, doc, custom, displayed);
+			return { message: 'Pengaturan cetak pribadi disimpan.' };
 		}
 
 		const kop = kopSekarang(locals);
@@ -238,15 +327,17 @@ export const actions = {
 	},
 
 	async uploadGambar({ request, locals }) {
-		pastikanAdmin(locals);
+		const owner = requirePrintEditor(locals);
 
 		const formData = await request.formData();
-		const jenis = String(formData.get('jenis') ?? '');
-		if (jenis !== 'logo' && jenis !== 'watermark') {
+		const jenis = imageKind(formData.get('jenis'));
+		const bgPiagam = jenis === 'piagam-1' || jenis === 'piagam-2';
+		if (!jenis || (bgPiagam && !owner)) {
 			return fail(400, { fail: 'Jenis gambar tidak valid.' });
 		}
-		const doc = String(formData.get('dokumen') ?? '') as DokumenCetak;
-		if (doc && !DOKUMEN_CETAK.includes(doc)) {
+		const rawDoc = formData.get('dokumen');
+		const doc = printDocument(rawDoc);
+		if ((rawDoc && !doc) || (owner && !doc) || (bgPiagam && doc !== 'piagam')) {
 			return fail(400, { fail: 'Pilih dokumen yang menggunakan gambar ini.' });
 		}
 
@@ -286,11 +377,9 @@ export const actions = {
 					await uploadBlobFile(`cetak-custom/${jenis}-gambar.${ext}`, buffer, safeMime)
 				).url;
 			}
-			await simpanGambarCetak(
-				jenis,
-				uploadedUrl ?? `data:${safeMime};base64,${buffer.toString('base64')}`,
-				doc || undefined
-			);
+			const source = uploadedUrl ?? `data:${safeMime};base64,${buffer.toString('base64')}`;
+			if (owner && doc) await savePersonalPrintImage(owner, doc, jenis, source);
+			else if (!bgPiagam) await simpanGambarCetak(jenis, source, doc);
 		} catch (cause) {
 			await deleteBlobFile(uploadedUrl);
 			console.error('[cetak-custom] image upload failed', cause);
@@ -301,20 +390,32 @@ export const actions = {
 	},
 
 	async hapusGambar({ request, locals }) {
-		pastikanAdmin(locals);
+		const owner = requirePrintEditor(locals);
 
 		const formData = await request.formData();
-		const jenis = String(formData.get('jenis') ?? '');
-		if (jenis !== 'logo' && jenis !== 'watermark') {
+		const jenis = imageKind(formData.get('jenis'));
+		const bgPiagam = jenis === 'piagam-1' || jenis === 'piagam-2';
+		if (!jenis || (bgPiagam && !owner)) {
 			return fail(400, { fail: 'Jenis gambar tidak valid.' });
 		}
 
-		const doc = String(formData.get('dokumen') ?? '') as DokumenCetak;
-		if (doc && !DOKUMEN_CETAK.includes(doc)) {
+		const rawDoc = formData.get('dokumen');
+		const doc = printDocument(rawDoc);
+		if ((rawDoc && !doc) || (owner && !doc) || (bgPiagam && doc !== 'piagam')) {
 			return fail(400, { fail: 'Pilih dokumen yang menggunakan gambar ini.' });
 		}
-		await simpanGambarCetak(jenis, null, doc || undefined);
+		if (owner && doc) await savePersonalPrintImage(owner, doc, jenis, null);
+		else if (!bgPiagam) await simpanGambarCetak(jenis, null, doc);
 
 		return { message: 'Gambar dihapus.' };
+	},
+
+	async resetPribadi({ request, locals }) {
+		const owner = requirePrintEditor(locals);
+		if (!owner) return fail(403, { fail: 'Pilih pengaturan cetak pribadi untuk mengatur ulang.' });
+		const doc = printDocument((await request.formData()).get('dokumen'));
+		if (!doc) return fail(400, { fail: 'Pilih dokumen yang akan diatur ulang.' });
+		await resetPersonalPrint(owner, doc);
+		return { message: 'Dokumen kembali memakai pengaturan sekolah.' };
 	}
-};
+} satisfies Actions;

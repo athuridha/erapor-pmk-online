@@ -16,12 +16,12 @@ import { renderRaporProgramUnggulanHTML, type RaporProgramUnggulanPrintData } fr
 import {
 	customCss,
 	DOKUMEN_CETAK,
-	loadCustomCetak,
 	resolveWatermark,
 	terapkanCustom,
 	type CustomCetak,
 	type DokumenCetak
 } from '$lib/server/cetak/customization';
+import { loadCustomCetakForPrint } from '$lib/server/cetak/personal-customization';
 
 export type DocumentType =
 	| 'cover'
@@ -134,10 +134,10 @@ export async function generatePDF(
 	docType: DocumentType,
 	data: Record<string, unknown>,
 	template?: '1' | '2',
-	draft?: CustomCetak
+	options: { locals?: App.Locals; custom?: CustomCetak; explicitDraft?: boolean } = {}
 ): Promise<Uint8Array> {
-	const custom = draft ?? (await loadCustomCetak());
-	return renderPDF(renderHTMLWithCustom(docType, data, template, custom, { explicitDraft: !!draft }));
+	const custom = options.custom ?? (await loadCustomCetakForPrint(options.locals, docType));
+	return renderPDF(renderHTMLWithCustom(docType, data, template, custom, options));
 }
 
 type BulkItem = {
@@ -150,14 +150,17 @@ type BulkItem = {
 const CONCURRENCY = Math.min(availableParallelism() || 4, 8);
 
 /** Tulis tiap PDF student ke temp file, return array path file. */
-async function generateAllPDFs(items: BulkItem[], tmpDir: string): Promise<string[]> {
+async function generateAllPDFs(
+	items: BulkItem[], tmpDir: string, settings: ReadonlyMap<DocumentType, CustomCetak>
+): Promise<string[]> {
 	const filePaths: string[] = new Array(items.length);
 	let index = 0;
 
 	async function worker(): Promise<void> {
 		while (index < items.length) {
 			const i = index++;
-			const pdf = await generatePDF(items[i].docType, items[i].data, items[i].template);
+			const item = items[i];
+			const pdf = await generatePDF(item.docType, item.data, item.template, { custom: settings.get(item.docType) });
 			const filePath = join(tmpDir, `${i}.pdf`);
 			await writeFile(filePath, pdf);
 			filePaths[i] = filePath;
@@ -183,14 +186,18 @@ async function mergeTwoPDFs(aPath: string, bPath: string, outPath: string): Prom
 	await Promise.all([unlink(aPath), unlink(bPath)]);
 }
 
-export async function generateBulkPDF(items: BulkItem[]): Promise<Uint8Array> {
+export async function generateBulkPDF(items: BulkItem[], locals?: App.Locals): Promise<Uint8Array> {
 	if (!items.length) throw new Error('No items to generate PDF for.');
-	if (items.length === 1) return generatePDF(items[0].docType, items[0].data, items[0].template);
+	if (items.length === 1) return generatePDF(items[0].docType, items[0].data, items[0].template, { locals });
+	const types = [...new Set(items.map((item) => item.docType))];
+	const settings = new Map(await Promise.all(types.map(async (type) =>
+		[type, await loadCustomCetakForPrint(locals, type)] as const
+	)));
 
 	const tmpDir = await mkdtemp(join(tmpdir(), 'erapor-pmk-bulk-'));
 
 	try {
-		let batch = await generateAllPDFs(items, tmpDir);
+		let batch = await generateAllPDFs(items, tmpDir, settings);
 
 		// Binary merge tree — each round merges pairs into new files, deleting originals.
 		// Peak memory: only 2 PDFs loaded at a time per merge operation.
