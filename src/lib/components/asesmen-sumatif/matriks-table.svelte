@@ -1,8 +1,10 @@
 <script lang="ts">
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
+	import { deserialize } from '$app/forms';
 	import { invalidate } from '$app/navigation';
 	import { tick } from 'svelte';
+	import { readScoreDraft, writeScoreDraft, type DraftScore, type ScoreColumn } from './score-draft';
 	import {
 		computeLingkupWeightedAverage,
 		deriveColumnShareMap,
@@ -68,6 +70,7 @@
 		kkm?: number;
 		isTerkunci?: boolean;
 		canEdit?: boolean;
+		draftKey?: string | null;
 		sumatifWeights?: SumatifWeightsInfo;
 		mapelNama?: string;
 		bobotModalOpen?: boolean;
@@ -83,6 +86,7 @@
 		kkm = 75,
 		isTerkunci = false,
 		canEdit = true,
+		draftKey = null,
 		sumatifWeights = { lingkup: 60, sts: 20, sas: 20 },
 		mapelNama = 'Mata Pelajaran',
 		bobotModalOpen = $bindable(false)
@@ -144,6 +148,31 @@
 	let saving = $state(false);
 	let initialSnapshot = $state<string>('');
 	let rows = $state<RowState[]>([]);
+	let blockedDraft = $state<DraftScore[]>([]);
+	let restoredCount = $state(0);
+	let draftLoaded = $state(false);
+	let draftStored = $state(false);
+	let memoryDraft: DraftScore[] = [];
+	const tujuanById = $derived(new Map(tujuanList.map((t) => [t.id, t])));
+
+	function readCell(row: RowState, column: ScoreColumn) {
+		return typeof column === 'number' ? row.tp[column] : row[column];
+	}
+
+	function editableCell(row: RowState, column: ScoreColumn) {
+		if (!row.canNilai || row.mapelId == null) return false;
+		if (typeof column === 'number') return tujuanById.get(column)?.mataPelajaranId === row.mapelId;
+		return column === 'revisi' || (column === 'legacySts' ? usesLegacySts : usesLegacySas);
+	}
+
+	function equalScore(a: string, b: string) {
+		const number = parseNum(a);
+		return a === b || (number != null && number === parseNum(b));
+	}
+
+	function cellKey(cell: DraftScore) {
+		return `${cell.muridId}:${cell.mapelId}:${cell.column}`;
+	}
 
 	$effect(() => {
 		const newRows: RowState[] = muridList.map((m) => {
@@ -166,8 +195,41 @@
 				revisi: m.nilaiRevisi != null ? String(m.nilaiRevisi) : ''
 			};
 		});
-		rows = newRows;
 		initialSnapshot = JSON.stringify(newRows);
+		blockedDraft = [];
+		restoredCount = 0;
+		draftLoaded = false;
+		if (draftKey && canEdit && !isTerkunci) {
+			let savedDraft = memoryDraft;
+			try {
+				if (!savedDraft.length) savedDraft = readScoreDraft(draftKey);
+			} catch {
+				draftStored = false;
+			}
+			const byId = new Map(newRows.map((row) => [row.id, row]));
+			const blocked: DraftScore[] = [];
+			let recovered = 0;
+			for (const cell of savedDraft) {
+				const row = byId.get(cell.muridId);
+				if (!row || row.mapelId !== cell.mapelId || !editableCell(row, cell.column)) {
+					blocked.push(cell);
+					continue;
+				}
+				const current = readCell(row, cell.column);
+				if (equalScore(current, cell.value)) continue;
+				if (!equalScore(current, cell.before)) {
+					blocked.push(cell);
+					continue;
+				}
+				if (typeof cell.column === 'number') row.tp[cell.column] = cell.value;
+				else row[cell.column] = cell.value;
+				recovered++;
+			}
+			blockedDraft = blocked;
+			restoredCount = recovered;
+			draftLoaded = true;
+		}
+		rows = newRows;
 	});
 
 	const initialRowMap = $derived.by(() => {
@@ -182,25 +244,48 @@
 		return map;
 	});
 
-	const isDirty = $derived.by(() => {
-		if (!initialSnapshot) return false;
-		return JSON.stringify(rows) !== initialSnapshot;
-	});
-
-	const dirtyCount = $derived.by(() => {
-		if (!initialSnapshot) return 0;
-		let count = 0;
-		for (const r of rows) {
-			const o = initialRowMap.get(r.id);
-			if (!o) continue;
-			if (usesLegacySts && r.legacySts !== o.legacySts) count++;
-			if (usesLegacySas && r.legacySas !== o.legacySas) count++;
-			if (r.revisi !== o.revisi) count++;
-			for (const t of tujuanList) {
-				if (r.tp[t.id] !== o.tp[t.id]) count++;
+	const draftCells = $derived.by(() => {
+		const changes: DraftScore[] = [];
+		const columns: ScoreColumn[] = [
+			...tujuanList.map(({ id }) => id),
+			'legacySts',
+			'legacySas',
+			'revisi'
+		];
+		for (const row of rows) {
+			const original = initialRowMap.get(row.id);
+			if (!original || row.mapelId == null || !row.canNilai) continue;
+			for (const column of columns) {
+				if (!editableCell(row, column)) continue;
+				const value = readCell(row, column);
+				const before = readCell(original, column);
+				if (!equalScore(value, before)) {
+					changes.push({ muridId: row.id, mapelId: row.mapelId, column, before, value });
+				}
 			}
 		}
-		return count;
+		return changes;
+	});
+	const dirtyCount = $derived(draftCells.length);
+	const isDirty = $derived(dirtyCount > 0);
+	const pendingConflicts = $derived.by(() => {
+		const edited = new Set(draftCells.map(cellKey));
+		return blockedDraft.filter((cell) => !edited.has(cellKey(cell)));
+	});
+	const visibleConflicts = $derived(
+		pendingConflicts.filter((cell) => initialRowMap.has(cell.muridId))
+	);
+	const unsavedCount = $derived(dirtyCount + visibleConflicts.length);
+
+	$effect(() => {
+		if (!draftKey || !draftLoaded) return;
+		memoryDraft = [...pendingConflicts, ...draftCells];
+		try {
+			writeScoreDraft(draftKey, memoryDraft);
+			draftStored = isDirty;
+		} catch {
+			draftStored = false;
+		}
 	});
 
 	const filteredRows = $derived.by(() => {
@@ -613,7 +698,12 @@
 			toast('Penilaian terkunci dan tidak dapat diubah.', 'error');
 			return;
 		}
-		if (!rows.length) return;
+		if (saving || !canEdit || !isDirty) return;
+		if (!navigator.onLine) {
+			toast('Sambungkan internet untuk menyimpan nilai ke server.', 'error');
+			return;
+		}
+		const changedRows = new Set(draftCells.map(({ muridId }) => muridId));
 
 		for (const r of rows) {
 			if (!r.canNilai) continue;
@@ -641,9 +731,10 @@
 		}
 
 		saving = true;
+		const sentSnapshot = JSON.stringify(rows);
 		try {
 			const payload = rows
-				.filter((r) => r.canNilai && r.mapelId != null)
+				.filter((r) => r.canNilai && r.mapelId != null && changedRows.has(r.id))
 				.map((r) => {
 					const tpScores: Record<number, number | null> = {};
 					for (const t of tujuanList) {
@@ -667,19 +758,25 @@
 				method: 'POST',
 				body: formData
 			});
-			const result = await res.json().catch(() => null);
-
-			if (!res.ok || (result?.type && result.type !== 'success')) {
-				const msg = result?.data?.fail || result?.message || 'Gagal menyimpan data nilai.';
+			const result = deserialize(await res.text());
+			if (!res.ok || result.type !== 'success' || result.data?.success !== true) {
+				const detail = result.type === 'failure' ? result.data?.fail : undefined;
+				const msg = typeof detail === 'string' ? detail : 'Gagal menyimpan data nilai.';
 				toast(msg, 'error');
 				return;
 			}
 
-			initialSnapshot = JSON.stringify(rows);
-			toast(`Berhasil menyimpan nilai untuk ${payload.length} murid.`, 'success');
-			await invalidate('app:asesmen-sumatif');
-		} catch (err) {
-			toast('Terjadi kesalahan saat menyimpan: ' + String((err as Error)?.message ?? err), 'error');
+			if (result.data.tersimpan === payload.length) {
+				initialSnapshot = sentSnapshot;
+				restoredCount = 0;
+				await tick();
+				toast(`Berhasil menyimpan nilai untuk ${payload.length} murid.`, 'success');
+			} else {
+				toast('Sebagian nilai belum tersimpan. Periksa kembali draf.', 'error');
+			}
+			await invalidate('app:asesmen-sumatif').catch(() => {});
+		} catch {
+			toast('Nilai belum tersimpan ke server. Periksa koneksi dan coba lagi.', 'error');
 		} finally {
 			saving = false;
 		}
@@ -689,6 +786,7 @@
 		if (!initialSnapshot) return;
 		try {
 			rows = JSON.parse(initialSnapshot);
+			restoredCount = 0;
 			toast('Perubahan nilai dibatalkan.', 'info');
 		} catch {
 			// ignore
@@ -1231,6 +1329,45 @@
 	role="region"
 	aria-label="Matriks Penilaian Terpadu"
 >
+	{#if draftKey && isDirty}
+		<p class="text-sm text-slate-700 dark:text-zinc-300" role="status">
+			{#if draftStored}
+				{restoredCount > 0 ? 'Draf sebelumnya dipulihkan. ' : 'Draf tersimpan di perangkat ini. '}
+				Simpan nilai ke server saat koneksi tersedia.
+			{:else}
+				Browser gagal menyimpan draf. Biarkan halaman ini terbuka sampai nilai tersimpan ke server.
+			{/if}
+		</p>
+	{/if}
+	{#if visibleConflicts.length}
+		<details class="rounded-xl border border-amber-200 px-3 text-sm dark:border-amber-800">
+			<summary class="cursor-pointer py-3 font-semibold">
+				{visibleConflicts.length} nilai draf perlu diperiksa
+			</summary>
+			<p>Nilai di server berubah atau kolomnya sudah tidak tersedia.</p>
+			<ul class="my-2 list-disc space-y-1 pl-5">
+				{#each visibleConflicts as cell (cellKey(cell))}
+					{@const row = initialRowMap.get(cell.muridId)}
+					{@const column = cell.column}
+					{@const label = typeof column === 'number' ? tujuanById.get(column)?.deskripsi : column === 'revisi' ? 'Revisi' : column === 'legacySts' ? 'Sumatif' : 'Asesmen akhir'}
+					<li>
+						{row?.nama ?? 'Murid sudah tidak tersedia'} · {label || 'Kolom sudah tidak tersedia'}
+						(draf {cell.value || 'kosong'}{row && row.mapelId === cell.mapelId ? `, server ${readCell(row, column) || 'kosong'}` : ''})
+					</li>
+				{/each}
+			</ul>
+			<button
+				type="button"
+				class="min-h-11 font-semibold underline"
+				onclick={() => {
+					const discarded = new Set(visibleConflicts.map(cellKey));
+					blockedDraft = blockedDraft.filter((cell) => !discarded.has(cellKey(cell)));
+				}}
+			>
+				Buang draf ini
+			</button>
+		</details>
+	{/if}
 	<!-- Toolbar desktop -->
 	<div
 		class="sticky top-14 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white/95 p-3 shadow-xs backdrop-blur-sm max-md:hidden dark:border-zinc-800 dark:bg-zinc-900/95"
@@ -1261,12 +1398,12 @@
 				{/if}
 			</div>
 
-			{#if isDirty}
+			{#if unsavedCount}
 				<div
 					class="inline-flex items-center gap-1.5 rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300"
 				>
 					<span class="inline-block h-2 w-2 animate-ping rounded-full bg-amber-600"></span>
-					{dirtyCount} nilai belum disimpan
+					{unsavedCount} nilai belum disimpan
 				</div>
 			{:else}
 				<div
@@ -1385,12 +1522,12 @@
 					</button>
 				{/if}
 			</div>
-			{#if isDirty}
+			{#if unsavedCount}
 				<span
 					class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-bold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
 				>
 					<span class="h-2 w-2 rounded-full bg-amber-500"></span>
-					{dirtyCount}
+					{unsavedCount}
 				</span>
 			{:else}
 				<span
@@ -2408,12 +2545,12 @@
 		class="mx-auto flex max-w-3xl items-center gap-2 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
 	>
 		<div class="min-w-0 flex-1">
-			{#if isDirty}
+			{#if unsavedCount}
 				<p
 					class="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300"
 				>
 					<span class="h-2 w-2 rounded-full bg-amber-500"></span>
-					{dirtyCount} nilai belum disimpan
+					{unsavedCount} nilai belum disimpan
 				</p>
 			{:else}
 				<p

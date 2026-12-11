@@ -68,6 +68,7 @@
 		teknikList?: Array<{ id: number; nama: string; singkatan: string }>;
 		kkm?: number;
 		isTerkunci?: boolean;
+		draftKey?: string | null;
 		sumatifWeights?: {
 			lingkup: number;
 			sts: number;
@@ -732,20 +733,23 @@
 		{/if}
 	{:else if tampilanMode === 'matriks'}
 		<div class="mt-4">
-			<MatriksTable
-				muridList={data.daftarMurid}
-				tujuanList={data.tujuanList ?? []}
-				teknikList={data.teknikList ?? []}
-				kelasFase={((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.fase ?? null}
-				mapelId={data.selectedMapel?.id ?? null}
-				relevantMapelIds={data.relevantMapelIds ?? []}
-				kkm={data.kkm ?? 75}
-				isTerkunci={data.isTerkunci ?? false}
-				{canEdit}
-				sumatifWeights={data.sumatifWeights ?? { lingkup: 60, sts: 20, sas: 20 }}
-				mapelNama={data.selectedMapel?.nama ?? 'Mata Pelajaran'}
-				bind:bobotModalOpen={mapelBobotModalOpen}
-			/>
+			{#key data.draftKey}
+				<MatriksTable
+					muridList={data.daftarMurid}
+					tujuanList={data.tujuanList ?? []}
+					teknikList={data.teknikList ?? []}
+					kelasFase={((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.fase ?? null}
+					mapelId={data.selectedMapel?.id ?? null}
+					relevantMapelIds={data.relevantMapelIds ?? []}
+					kkm={data.kkm ?? 75}
+					isTerkunci={data.isTerkunci ?? false}
+					{canEdit}
+					draftKey={data.draftKey}
+					sumatifWeights={data.sumatifWeights ?? { lingkup: 60, sts: 20, sas: 20 }}
+					mapelNama={data.selectedMapel?.nama ?? 'Mata Pelajaran'}
+					bind:bobotModalOpen={mapelBobotModalOpen}
+				/>
+			{/key}
 		</div>
 	{:else}
 		<form

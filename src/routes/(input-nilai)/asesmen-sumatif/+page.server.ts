@@ -829,6 +829,10 @@ export async function load({ parent, url, depends, locals }) {
 		teknikList,
 		kkm: selectedMapelRecord?.kkm ?? 75,
 		isTerkunci,
+		draftKey:
+			locals.user && !locals.impersonator && locals.sekolah && activeSemesterId
+				? `erapor:sumatif-draft:v1:${locals.user.id}:${locals.sekolah.id}:${activeSemesterId}:${kelasKontenAktif.id}:${selectedMapelValue}`
+				: null,
 		sumatifWeights: {
 			lingkup: primaryBobot.bobotAkhir.lingkup,
 			sts: primaryBobot.bobotAkhir.sts,
@@ -1124,6 +1128,7 @@ export const actions = {
 
 		return {
 			success: true,
+			tersimpan,
 			message: `Berhasil menyimpan ${tersimpan} nilai.`
 		};
 	},
