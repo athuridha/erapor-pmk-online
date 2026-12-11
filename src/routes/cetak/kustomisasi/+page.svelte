@@ -364,7 +364,7 @@
 					Atur tampilan dokumen dan periksa PDF sebelum menyimpan.
 				</p>
 			</div>
-			<div class="grid items-end gap-2 min-[375px]:grid-cols-[minmax(0,1fr)_auto] sm:shrink-0 sm:grid-cols-[minmax(10rem,1fr)_auto]">
+			<div class="grid items-end gap-2 sm:shrink-0 sm:grid-cols-[minmax(10rem,1fr)_auto]">
 				<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
 					Dokumen
 					<select class={fieldClass} bind:value={dokumen}>
@@ -374,7 +374,7 @@
 					</select>
 				</label>
 				<button type="submit" form="print-customization" disabled={savingDraft}
-					class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+					class="inline-flex min-h-11 items-center justify-center gap-2 justify-self-end rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
 					{#if savingDraft}
 						<span class="loading loading-spinner loading-xs"></span>
 					{:else}
