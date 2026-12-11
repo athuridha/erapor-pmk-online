@@ -411,6 +411,17 @@ export const menuModulGuru: MenuItem[] = [
 				tags: ['jurnal', 'materi', 'pertemuan']
 			},
 			{
+				title: 'Poin Siswa',
+				path: '/poin-siswa',
+				tags: ['poin', 'pelanggaran', 'prestasi', 'tata tertib']
+			}
+		]
+	},
+	{
+		title: 'Cetak',
+		icon: 'print',
+		subMenu: [
+			{
 				title: 'Cetak Dokumen',
 				path: '/cetak',
 				tags: ['cetak', 'jurnal mengajar', 'program unggulan', 'rapor program unggulan', 'pdf']
@@ -424,11 +435,6 @@ export const menuModulGuru: MenuItem[] = [
 				title: 'Tanda Tangan',
 				path: '/tanda-tangan',
 				tags: ['tanda tangan', 'paraf', 'ttd', 'program unggulan']
-			},
-			{
-				title: 'Poin Siswa',
-				path: '/poin-siswa',
-				tags: ['poin', 'pelanggaran', 'prestasi', 'tata tertib']
 			}
 		]
 	},

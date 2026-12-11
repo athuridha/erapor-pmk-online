@@ -476,7 +476,6 @@
 		col?: MatriksTp;
 		lingkupGroup?: FormatifLingkupGroup<MatriksTp>;
 		label: string;
-		sub: string;
 		bobotLabel?: string;
 		deskripsi?: string;
 		lingkupMateri?: string;
@@ -497,7 +496,6 @@
 					col: c,
 					lingkupGroup: group,
 					label: `TP ${tpIdx + 1} · ${shortLingkup}`,
-					sub: `Bobot Lingkup ${formatPercent(group.bobot)}%`,
 					bobotLabel: `${formatPercent(group.bobot)}%`,
 					lingkupMateri: group.lingkupMateri,
 					deskripsi: c.deskripsi
@@ -510,7 +508,6 @@
 				kind: 'legacySts',
 				group: 'sumatif',
 				label: faseLabel ? `(S) ${faseLabel}` : '(S) Sumatif',
-				sub: 'Bobot 100%',
 				bobotLabel: '100%',
 				deskripsi: 'Sumatif Tengah Semester / Lingkup Materi'
 			});
@@ -523,7 +520,6 @@
 					group: 'sumatif',
 					col: c,
 					label: colShortLabel(c, idx),
-					sub: `Bobot ${pct}%`,
 					bobotLabel: `${pct}%`,
 					lingkupMateri: c.lingkupMateri,
 					deskripsi: c.deskripsi
@@ -536,7 +532,6 @@
 				kind: 'legacySas',
 				group: 'as',
 				label: '(AS)',
-				sub: 'Bobot 100%',
 				bobotLabel: '100%',
 				deskripsi: 'Sumatif Akhir Semester'
 			});
@@ -549,7 +544,6 @@
 					group: 'as',
 					col: c,
 					label: colShortLabel(c, idx),
-					sub: `Bobot ${pct}%`,
 					bobotLabel: `${pct}%`,
 					lingkupMateri: c.lingkupMateri,
 					deskripsi: c.deskripsi
@@ -561,7 +555,6 @@
 			kind: 'revisi',
 			group: 'revisi',
 			label: 'REVISI',
-			sub: 'Opsional',
 			deskripsi:
 				'Nilai perbaikan manual. Jika diisi, nilai ini menggantikan AKHIR pada rapor, legger, dan rekap.'
 		});
@@ -572,6 +565,13 @@
 	const kolomAktif = $derived(
 		kolomMobile.find((c) => c.key === kolomAktifKey) ?? kolomMobile[0] ?? null
 	);
+	const mobileColumnGroups = [
+		{ key: 'formatif', name: 'Formatif' },
+		{ key: 'sumatif', name: 'Sumatif' },
+		{ key: 'as', name: 'Asesmen akhir' },
+		{ key: 'revisi', name: 'Nilai rapor' }
+	] as const;
+	let mobileRowsElement = $state<HTMLDivElement>();
 
 	function nilaiSel(r: RowState, kolom: KolomMobile | null): string {
 		if (!kolom) return '';
@@ -605,19 +605,30 @@
 		return true;
 	}
 
-	const terisiAktif = $derived(
-		kolomAktif
-			? filteredRows.filter(
-					(r) => isRowEditableForKolom(r, kolomAktif) && nilaiSel(r, kolomAktif).trim() !== ''
-				).length
-			: 0
+	const editableMobileRows = $derived(
+		filteredRows.filter((row) => isRowEditableForKolom(row, kolomAktif))
 	);
+	const firstEmptyMobileRow = $derived(
+		editableMobileRows.find((row) => !nilaiSel(row, kolomAktif).trim())
+	);
+	const mobileFilledCount = $derived(
+		editableMobileRows.filter((row) => nilaiSel(row, kolomAktif).trim()).length
+	);
+
+	function focusFirstEmptyMobileScore() {
+		if (!firstEmptyMobileRow) return;
+		const input = mobileRowsElement?.querySelector<HTMLInputElement>(
+			`input[data-mobile-student="${firstEmptyMobileRow.id}"]`
+		);
+		input?.focus();
+		input?.scrollIntoView({ block: 'nearest' });
+	}
 
 	function handleMobileInputKeyDown(event: KeyboardEvent, rowIdx: number) {
 		if (event.key !== 'Enter') return;
 		event.preventDefault();
 		for (let next = rowIdx + 1; next < filteredRows.length; next++) {
-			const nextInput = document.querySelector<HTMLInputElement>(
+			const nextInput = mobileRowsElement?.querySelector<HTMLInputElement>(
 				`input[data-mobile-row="${next}"]:not(:disabled)`
 			);
 			if (nextInput) {
@@ -1548,139 +1559,149 @@
 			</div>
 		{/if}
 
-		<!-- Aksi cepat struktur kolom di HP -->
-		{#if canManageStructure}
-			<div class="grid grid-cols-3 gap-1.5">
-				<button
-					type="button"
-					class="inline-flex h-10 items-center justify-center gap-1 rounded-xl border border-blue-200 bg-blue-50/70 px-2 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100/70 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200"
-					onclick={() => openAddColModal('formatif')}
+		<div
+			class="rounded-xl border border-slate-200 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-900"
+		>
+			<label class="block text-sm font-semibold">
+				<span>Kolom nilai</span>
+				<select
+					class="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
+					value={kolomAktif?.key ?? ''}
+					onchange={(event) => (kolomAktifKey = event.currentTarget.value)}
+					disabled={!kolomAktif}
 				>
-					<Icon name="plus" class="h-3.5 w-3.5 shrink-0" />
-					Formatif
-				</button>
-				<button
-					type="button"
-					class="inline-flex h-10 items-center justify-center gap-1 rounded-xl border border-amber-200 bg-amber-50/70 px-2 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100/70 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
-					onclick={() => openAddColModal('sumatif')}
-				>
-					<Icon name="plus" class="h-3.5 w-3.5 shrink-0" />
-					Sumatif
-				</button>
-				<button
-					type="button"
-					class="inline-flex h-10 items-center justify-center gap-1 rounded-xl border border-sky-200 bg-sky-50/70 px-2 text-xs font-semibold text-sky-800 transition-colors hover:bg-sky-100/70 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-200"
-					onclick={() => openAddColModal('as')}
-				>
-					<Icon name="plus" class="h-3.5 w-3.5 shrink-0" />
-					AS
-				</button>
-			</div>
-		{/if}
-
-		<div>
-			<p
-				class="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-zinc-400"
-			>
-				<span>Pilih kolom yang diisi</span>
-				<span class="tabular-nums">{terisiAktif}/{filteredRows.length} terisi</span>
-			</p>
-			<div class="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1">
-				{#each kolomMobile as kolom (kolom.key)}
-					<button
-						type="button"
-						class="min-h-11 shrink-0 snap-start rounded-xl border px-3 py-2 text-left transition-colors {kolomAktif?.key ===
-						kolom.key
-							? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-							: 'border-slate-200 bg-white text-slate-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'}"
-						onclick={() => (kolomAktifKey = kolom.key)}
-						aria-pressed={kolomAktif?.key === kolom.key}
-					>
-						<span class="block text-xs font-bold leading-tight">{kolom.label}</span>
-						<span class="block text-[10px] font-medium leading-tight opacity-80">{kolom.sub}</span>
-					</button>
-				{/each}
-			</div>
-
-			{#if kolomAktif}
-				<div
-					class="mt-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-800/50"
-				>
-					<div class="flex flex-wrap items-center justify-between gap-2">
-						<div class="flex flex-wrap items-center gap-1.5">
-							<span class="text-xs font-bold text-slate-900 dark:text-zinc-100">
-								{kolomAktif.label}
-							</span>
-							{#if kolomAktif.bobotLabel}
-								<button
-									type="button"
-									class="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 disabled:opacity-60 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
-									disabled={!canManageStructure}
-									aria-disabled={!canManageStructure}
-									onclick={() => {
-										if (kolomAktif.group === 'formatif' && kolomAktif.lingkupGroup) {
-											openBobotLingkupModal(kolomAktif.lingkupGroup);
-										} else if (kolomAktif.kind === 'tp' && kolomAktif.col) {
-											openEditColModal(kolomAktif.col, true);
-										} else if (kolomAktif.kind === 'legacySts') {
-											openMaterializeLegacyModal('sumatif', true);
-										} else if (kolomAktif.kind === 'legacySas') {
-											openMaterializeLegacyModal('as', true);
-										}
-									}}
-								>
-									{kolomAktif.group === 'formatif' ? 'Bobot Lingkup' : 'Bobot'}: {kolomAktif.bobotLabel}
-								</button>
-							{/if}
-						</div>
-						<div class="flex items-center gap-1">
-							{#if canManageStructure && kolomAktif.kind === 'tp' && kolomAktif.col}
-								{@const activeTp = kolomAktif.col}
-								<button
-									type="button"
-									class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-emerald-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-emerald-400"
-									onclick={() => openEditColModal(activeTp)}
-									aria-label="Edit kolom {kolomAktif.label}"
-								>
-									<Icon name="edit" class="h-3.5 w-3.5" />
-								</button>
-								<button
-									type="button"
-									class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-red-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-red-400"
-									onclick={() => openDeleteColModal(activeTp, 0)}
-									aria-label="Hapus kolom {kolomAktif.label}"
-								>
-									<Icon name="del" class="h-3.5 w-3.5" />
-								</button>
-							{/if}
-							<button
-								type="button"
-								class="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-								onclick={() => openBulkModal(kolomAktif.kind, kolomAktif.label, kolomAktif.col?.id)}
-								disabled={isTerkunci || !canEdit}
-							>
-								<Icon name="copy" class="h-3.5 w-3.5" />
-								Isi semua
-							</button>
-						</div>
-					</div>
-					{#if kolomAktif.group === 'formatif' && kolomAktif.lingkupMateri}
-						<p class="mt-1 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-							Lingkup Materi: <span class="font-semibold text-slate-700 dark:text-zinc-200"
-								>{kolomAktif.lingkupMateri}</span
-							>
-						</p>
-					{/if}
-					{#if kolomAktif.deskripsi}
-						<p class="mt-1.5 text-xs leading-relaxed text-slate-700 dark:text-zinc-300">
-							{kolomAktif.deskripsi}
-						</p>
+					{#each mobileColumnGroups as group (group.key)}
+						{@const columns = kolomMobile.filter((column) => column.group === group.key)}
+						{#if columns.length}
+							<optgroup label={group.name}>
+								{#each columns as column (column.key)}
+									<option value={column.key}>{column.label}</option>
+								{/each}
+							</optgroup>
+						{/if}
+					{/each}
+				</select>
+			</label>
+			{#if editableMobileRows.length}
+				<div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+					<p class="text-sm text-slate-600 tabular-nums dark:text-zinc-300" role="status">
+						{mobileFilledCount} dari {editableMobileRows.length} terisi
+					</p>
+					{#if firstEmptyMobileRow}
+						<button
+							type="button"
+							class="min-h-11 rounded-lg px-2 text-sm font-semibold text-blue-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300"
+							onclick={focusFirstEmptyMobileScore}>Pindah ke nilai kosong</button
+						>
 					{/if}
 				</div>
 			{/if}
 		</div>
 
-		<div class="space-y-2">
+		{#if kolomAktif || canManageStructure}
+			<details
+				class="rounded-xl border border-slate-200 bg-white px-3 dark:border-zinc-700 dark:bg-zinc-900"
+			>
+				<summary class="min-h-11 cursor-pointer content-center text-sm font-semibold"
+					>Detail dan alat kolom</summary
+				>
+				{#if canManageStructure}
+					<div class="flex flex-wrap gap-2 pb-2">
+						{#each mobileColumnGroups as group (group.key)}
+							{@const kind = group.key}
+							{#if kind !== 'revisi'}
+								<button
+									type="button"
+									class="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 px-2.5 text-xs font-semibold dark:border-zinc-700"
+									onclick={() => openAddColModal(kind)}
+								>
+									<Icon name="plus" class="h-4 w-4" />Tambah {group.name.toLowerCase()}
+								</button>
+							{/if}
+						{/each}
+					</div>
+				{/if}
+				{#if kolomAktif}
+					<div
+						class="mt-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-800/50"
+					>
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<div class="flex flex-wrap items-center gap-1.5">
+								<span class="text-xs font-bold text-slate-900 dark:text-zinc-100">
+									{kolomAktif.label}
+								</span>
+								{#if kolomAktif.bobotLabel}
+									<button
+										type="button"
+										class="inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 disabled:opacity-60 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
+										disabled={!canManageStructure}
+										aria-disabled={!canManageStructure}
+										onclick={() => {
+											if (kolomAktif.group === 'formatif' && kolomAktif.lingkupGroup) {
+												openBobotLingkupModal(kolomAktif.lingkupGroup);
+											} else if (kolomAktif.kind === 'tp' && kolomAktif.col) {
+												openEditColModal(kolomAktif.col, true);
+											} else if (kolomAktif.kind === 'legacySts') {
+												openMaterializeLegacyModal('sumatif', true);
+											} else if (kolomAktif.kind === 'legacySas') {
+												openMaterializeLegacyModal('as', true);
+											}
+										}}
+									>
+										{kolomAktif.group === 'formatif' ? 'Bobot Lingkup' : 'Bobot'}: {kolomAktif.bobotLabel}
+									</button>
+								{/if}
+							</div>
+							<div class="flex items-center gap-1">
+								{#if canManageStructure && kolomAktif.kind === 'tp' && kolomAktif.col}
+									{@const activeTp = kolomAktif.col}
+									<button
+										type="button"
+										class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-emerald-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-emerald-400"
+										onclick={() => openEditColModal(activeTp)}
+										aria-label="Edit kolom {kolomAktif.label}"
+									>
+										<Icon name="edit" class="h-3.5 w-3.5" />
+									</button>
+									<button
+										type="button"
+										class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-red-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-red-400"
+										onclick={() => openDeleteColModal(activeTp, 0)}
+										aria-label="Hapus kolom {kolomAktif.label}"
+									>
+										<Icon name="del" class="h-3.5 w-3.5" />
+									</button>
+								{/if}
+								<button
+									type="button"
+									class="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+									onclick={() =>
+										openBulkModal(kolomAktif.kind, kolomAktif.label, kolomAktif.col?.id)}
+									disabled={isTerkunci || !canEdit}
+								>
+									<Icon name="copy" class="h-3.5 w-3.5" />
+									Isi semua
+								</button>
+							</div>
+						</div>
+						{#if kolomAktif.group === 'formatif' && kolomAktif.lingkupMateri}
+							<p class="mt-1 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+								Lingkup Materi: <span class="font-semibold text-slate-700 dark:text-zinc-200"
+									>{kolomAktif.lingkupMateri}</span
+								>
+							</p>
+						{/if}
+						{#if kolomAktif.deskripsi}
+							<p class="mt-1.5 text-xs leading-relaxed text-slate-700 dark:text-zinc-300">
+								{kolomAktif.deskripsi}
+							</p>
+						{/if}
+					</div>
+				{/if}
+			</details>
+		{/if}
+
+		<div bind:this={mobileRowsElement} class="space-y-2">
 			{#if filteredRows.length === 0}
 				<p
 					class="rounded-xl border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-slate-500 dark:border-zinc-700 dark:text-zinc-400"
@@ -1743,6 +1764,7 @@
 							enterkeyhint="next"
 							maxlength="6"
 							data-mobile-row={rowIdx}
+							data-mobile-student={r.id}
 							value={selVal}
 							oninput={(event) => ubahNilaiSel(r, kolomAktif, event.currentTarget.value)}
 							onfocus={(event) => event.currentTarget.select()}
@@ -1751,7 +1773,7 @@
 							placeholder="-"
 							aria-invalid={selInvalid}
 							aria-label="{kolomAktif?.label ?? 'Nilai'} {r.nama}"
-							class="h-11 w-18 shrink-0 rounded-xl border text-center font-mono text-base font-bold placeholder:text-slate-300 focus:outline-none disabled:bg-slate-100 disabled:opacity-50 dark:disabled:bg-zinc-800 {selInvalid
+							class="h-11 w-18 shrink-0 scroll-mb-24 rounded-xl border text-center font-mono text-base font-bold placeholder:text-slate-300 focus:outline-none disabled:bg-slate-100 disabled:opacity-50 dark:disabled:bg-zinc-800 {selInvalid
 								? 'border-red-400 bg-red-50/60 text-red-900 focus:border-red-600 focus:ring-1 focus:ring-red-600 dark:border-red-700 dark:bg-red-950/30 dark:text-red-200'
 								: selModified
 									? 'border-amber-400 bg-amber-50/70 text-amber-900 ring-1 ring-amber-400/40 dark:border-amber-600 dark:bg-amber-950/30 dark:text-amber-200'

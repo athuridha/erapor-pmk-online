@@ -20,10 +20,15 @@ export async function load({ locals, parent }) {
 		pegawaiId?: number | null;
 	} | null;
 	const sekolahId = locals.sekolah?.id;
+	const draftKey =
+		user?.id && sekolahId && kelasAktif && !locals.impersonator
+			? `erapor:rpm-draft:v1:${user.id}:${sekolahId}:${kelasAktif.id}`
+			: null;
 
 	if (!sekolahId || !kelasAktif) {
 		return {
 			meta: { title: 'RPM' },
+			draftKey,
 			kelasAktif: null,
 			mapelList: [],
 			pickerMapelId: 0,
@@ -90,6 +95,7 @@ export async function load({ locals, parent }) {
 
 	return {
 		meta: { title: 'RPM' },
+		draftKey,
 		kelasAktif,
 		mapelList: picker.mapelList,
 		pickerMapelId: picker.pickerMapelId,

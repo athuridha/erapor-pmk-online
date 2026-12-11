@@ -117,10 +117,6 @@ function renderSheet(
 			? `<tr><td colspan="7" class="text-center empty-cell">Belum ada peserta didik aktif pada kelas ini.</td></tr>`
 			: sheet.murid
 					.map((row) => {
-						const ttdCell =
-							row.no % 2 === 1
-								? `<div class="ttd-odd">${row.no}. ..................</div>`
-								: `<div class="ttd-even">${row.no}. ..................</div>`;
 						const ortuText =
 							data.isiNamaOrangTua && row.namaOrangTua ? escHtml(row.namaOrangTua) : '';
 						return `<tr>
@@ -130,7 +126,9 @@ function renderSheet(
 							<td class="nama-col">${escHtml(row.nama)}</td>
 							<td class="text-center">${escHtml(sheet.kelasNama)}</td>
 							<td>${ortuText}</td>
-							<td class="ttd-col">${ttdCell}</td>
+							<td class="ttd-col">
+								<div class="ttd-guide"><span>${row.no}.</span><span class="ttd-line"></span></div>
+							</td>
 						</tr>`;
 					})
 					.join('');
@@ -389,7 +387,6 @@ body {
 }
 
 .data-table tbody tr {
-	height: 28px;
 	break-inside: avoid;
 }
 
@@ -397,18 +394,24 @@ body {
 	word-break: break-word;
 }
 
-.ttd-col {
+.data-table td.ttd-col {
+	height: 12mm;
+	vertical-align: bottom;
 	font-size: 8pt;
 	white-space: nowrap;
 }
 
-.ttd-odd {
-	text-align: left;
+.ttd-guide {
+	display: flex;
+	align-items: end;
+	gap: 1.25mm;
+	margin: 0 1mm 2mm;
 }
 
-.ttd-even {
-	text-align: left;
-	padding-left: 50%;
+.ttd-line {
+	flex: 1;
+	border-bottom: 0.6pt dotted #222;
+	margin-bottom: 0.2em;
 }
 
 .empty-cell {
