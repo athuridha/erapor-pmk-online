@@ -80,6 +80,7 @@ export interface CustomLayout {
 export interface CustomGambar {
 	/** Logo kop (data URL). */
 	logo: string | null;
+	logoDokumen: Partial<Record<DokumenCetak, string>>;
 	/** Gambar watermark (Blob URL atau data URL lama). */
 	watermark: string | null;
 	watermarkDokumen: Partial<Record<DokumenCetak, string>>;
@@ -157,16 +158,22 @@ export interface CustomTeks {
 export interface CustomDocumentStyle {
 	kopNama: string;
 	kopAlamat: string;
+	kopLogoSize: number | null;
+	logoSource: 'template' | 'global' | 'custom' | 'none';
 	marginTop: number | null;
 	marginRight: number | null;
 	marginBottom: number | null;
 	marginLeft: number | null;
 	fontFamily: '' | 'sans' | 'serif';
+	fontSize: number | null;
+	lineHeight: number | null;
 	titleSize: number | null;
 	titleColor: string;
 	tableHeaderColor: string;
 	tableHeaderText: string;
 	stripeRows: boolean;
+	cellPadding: number | null;
+	showPhoto: boolean | null;
 	watermarkSource: 'global' | 'custom' | 'none';
 	watermarkOpacity: number | null;
 	watermarkMode: 'sized' | 'page';
@@ -210,16 +217,22 @@ export const DEFAULT_SUBJUDUL: Record<DokumenCetak, string> = {
 const DEFAULT_DOCUMENT_STYLE: CustomDocumentStyle = {
 	kopNama: '',
 	kopAlamat: '',
+	kopLogoSize: null,
+	logoSource: 'template',
 	marginTop: null,
 	marginRight: null,
 	marginBottom: null,
 	marginLeft: null,
 	fontFamily: '',
+	fontSize: null,
+	lineHeight: null,
 	titleSize: null,
 	titleColor: '',
 	tableHeaderColor: '',
 	tableHeaderText: '',
 	stripeRows: false,
+	cellPadding: null,
+	showPhoto: null,
 	watermarkSource: 'global',
 	watermarkOpacity: null,
 	watermarkMode: 'sized',
@@ -229,26 +242,38 @@ const DEFAULT_DOCUMENT_STYLE: CustomDocumentStyle = {
 	watermarkY: null
 };
 
-function documentStyles(input?: Partial<CustomCetak['perDokumen']>): CustomCetak['perDokumen'] {
+function documentStyles(
+	input?: Partial<CustomCetak['perDokumen']>,
+	logoDokumen: CustomGambar['logoDokumen'] = {}
+): CustomCetak['perDokumen'] {
 	return Object.fromEntries(
 		DOKUMEN_CETAK.map((doc) => {
 			const value = input?.[doc];
-			if (!value) return [doc, { ...DEFAULT_DOCUMENT_STYLE }];
+			const savedSource = value?.logoSource;
+			const logoSource = savedSource === 'template' || savedSource === 'global' || savedSource === 'custom' || savedSource === 'none'
+				? savedSource : logoDokumen[doc] ? 'custom' : 'template';
+			if (!value) return [doc, { ...DEFAULT_DOCUMENT_STYLE, logoSource }];
 			return [
 				doc,
 				{
 					kopNama: teks(value.kopNama).trim().slice(0, 160),
 					kopAlamat: teks(value.kopAlamat).trim().slice(0, 500),
+					kopLogoSize: optionalNumber(value.kopLogoSize, 8, doc === 'cover' ? 80 : 35),
+					logoSource,
 					marginTop: optionalNumber(value.marginTop, 5, 35),
 					marginRight: optionalNumber(value.marginRight, 5, 35),
 					marginBottom: optionalNumber(value.marginBottom, 5, 35),
 					marginLeft: optionalNumber(value.marginLeft, 5, 35),
 					fontFamily: value.fontFamily === 'sans' || value.fontFamily === 'serif' ? value.fontFamily : '',
+					fontSize: optionalNumber(value.fontSize, 8, 20),
+					lineHeight: optionalNumber(value.lineHeight, 1, 2.5, 10),
 					titleSize: optionalNumber(value.titleSize, 10, 34),
 					titleColor: safeHexColor(value.titleColor, ''),
 					tableHeaderColor: safeHexColor(value.tableHeaderColor, ''),
 					tableHeaderText: safeHexColor(value.tableHeaderText, ''),
 					stripeRows: value.stripeRows === true,
+					cellPadding: optionalNumber(value.cellPadding, 0, 12),
+					showPhoto: typeof value.showPhoto === 'boolean' ? value.showPhoto : null,
 					watermarkSource: value.watermarkSource === 'custom' || value.watermarkSource === 'none'
 						? value.watermarkSource
 						: 'global',
@@ -264,9 +289,9 @@ function documentStyles(input?: Partial<CustomCetak['perDokumen']>): CustomCetak
 	) as CustomCetak['perDokumen'];
 }
 
-function optionalNumber(value: unknown, min: number, max: number): number | null {
+function optionalNumber(value: unknown, min: number, max: number, precision = 1): number | null {
 	if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-	return Math.min(max, Math.max(min, Math.round(value)));
+	return Math.min(max, Math.max(min, Math.round(value * precision) / precision));
 }
 
 export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
@@ -349,6 +374,7 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 	},
 	gambar: {
 		logo: null,
+		logoDokumen: {},
 		watermark: null,
 		watermarkDokumen: {}
 	}
@@ -397,6 +423,15 @@ function safeRasterSource(value: unknown): string | null {
 	return SAFE_RASTER_DATA_URI_RE.test(trimmed) || isCustomCetakBlobUrl(trimmed) ? trimmed : null;
 }
 
+function documentRasterSources(input: Partial<Record<DokumenCetak, string>> | undefined) {
+	return Object.fromEntries(
+		DOKUMEN_CETAK.flatMap((doc) => {
+			const source = safeRasterSource(input?.[doc]);
+			return source ? [[doc, source]] : [];
+		})
+	);
+}
+
 function safeHexColor(value: unknown, fallback: string): string {
 	if (typeof value !== 'string') return fallback;
 	const trimmed = value.trim();
@@ -418,6 +453,7 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 		kopBaris2?: Record<string, unknown>;
 	};
 	const gambar = (raw.gambar ?? {}) as Partial<CustomGambar>;
+	const logoDokumen = documentRasterSources(gambar.logoDokumen);
 
 	const judul = { ...DEFAULT_JUDUL };
 	const subjudul = { ...DEFAULT_SUBJUDUL };
@@ -461,7 +497,7 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 	}
 
 	return {
-		perDokumen: documentStyles(raw.perDokumen),
+		perDokumen: documentStyles(raw.perDokumen, logoDokumen),
 		layout: {
 			margin: cssLen(layout.margin, DEFAULT_CUSTOM_CETAK.layout.margin),
 			fontSize: cssLen(layout.fontSize, DEFAULT_CUSTOM_CETAK.layout.fontSize),
@@ -567,13 +603,9 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 		},
 		gambar: {
 			logo: safeRasterSource(gambar.logo),
+			logoDokumen,
 			watermark: safeRasterSource(gambar.watermark),
-			watermarkDokumen: Object.fromEntries(
-				DOKUMEN_CETAK.flatMap((doc) => {
-					const src = safeRasterSource(gambar.watermarkDokumen?.[doc]);
-					return src ? [[doc, src]] : [];
-				})
-			)
+			watermarkDokumen: documentRasterSources(gambar.watermarkDokumen)
 		}
 	};
 }
@@ -613,7 +645,9 @@ export async function simpanGambarCetak(
 	source: string | null,
 	doc?: DokumenCetak
 ) {
-	const field = doc ? `$.gambar.watermarkDokumen."${doc}"` : `$.gambar.${jenis}`;
+	const documentField = jenis === 'logo' ? 'logoDokumen' : 'watermarkDokumen';
+	const sourceField = jenis === 'logo' ? 'logoSource' : 'watermarkSource';
+	const field = doc ? `$.gambar.${documentField}."${doc}"` : `$.gambar.${jenis}`;
 	const existing = await db
 		.select({
 			url: sql<string | null>`CASE WHEN json_valid(${tableAppMeta.value}) THEN
@@ -625,19 +659,26 @@ export async function simpanGambarCetak(
 		.where(eq(tableAppMeta.key, META_KEY))
 		.get();
 	const timestamp = new Date().toISOString();
+	const withImage = sql`json_set(CASE WHEN json_valid(${tableAppMeta.value})
+		THEN ${tableAppMeta.value} ELSE '{}' END, ${field}, ${source})`;
+	const activateDocumentImage = doc && source;
 	await db
 		.insert(tableAppMeta)
 		.values({
 			key: META_KEY,
-			value: JSON.stringify({ gambar: doc ? { watermarkDokumen: { [doc]: source } } : { [jenis]: source } }),
+			value: JSON.stringify({
+				gambar: doc ? { [documentField]: { [doc]: source } } : { [jenis]: source },
+				...(activateDocumentImage ? { perDokumen: { [doc]: { [sourceField]: 'custom' } } } : {})
+			}),
 			createdAt: timestamp,
 			updatedAt: timestamp
 		})
 		.onConflictDoUpdate({
 			target: tableAppMeta.key,
 			set: {
-				value: sql`json_set(CASE WHEN json_valid(${tableAppMeta.value})
-					THEN ${tableAppMeta.value} ELSE '{}' END, ${field}, ${source})`,
+				value: activateDocumentImage
+					? sql`json_set(${withImage}, ${`$.perDokumen."${doc}".${sourceField}`}, 'custom')`
+					: withImage,
 				updatedAt: timestamp
 			}
 		});
@@ -648,21 +689,34 @@ export async function simpanGambarCetak(
 
 function documentStyleCss(style: CustomDocumentStyle, doc: DokumenCetak): string {
 	const rules: string[] = [];
-	if (doc !== 'piagam') {
-		const margins = [
-			['top', style.marginTop],
-			['right', style.marginRight],
-			['bottom', style.marginBottom],
-			['left', style.marginLeft]
-		] as const;
-		const declarations = margins
-			.filter(([, value]) => value != null)
-			.map(([side, value]) => `margin-${side}: ${value}mm;`)
-			.join(' ');
-		if (declarations) rules.push(`@page { ${declarations} }`);
-		if (doc === 'rapor-program-unggulan' && (style.marginTop != null || style.marginBottom != null)) {
-			rules.push(`.pu-page { min-height: ${292 - (style.marginTop ?? 12) - (style.marginBottom ?? 12)}mm; }`);
+	if (style.kopLogoSize != null) {
+		const size = `${style.kopLogoSize}mm`;
+		if (doc === 'cover') {
+			rules.push(`img.cover-logo { width: ${size}; }`);
+		} else if (doc === 'piagam') {
+			rules.push(`.header { grid-template-columns: ${size} 1fr ${size}; }
+.header-logo { width: ${size}; height: ${size}; }
+.t2-header-logo { height: ${size}; }`);
+		} else if (doc === 'rapor-program-unggulan') {
+			rules.push(`.kop-logo-col, .kop-logo-spacer { flex-basis: ${size}; width: ${size}; }
+.pu-kop-logo { width: ${size}; height: ${size}; max-width: 100%; max-height: none; }`);
+		} else if (doc === 'daftar-hadir-rapor' || doc === 'buku-induk' || doc === 'transkrip-nilai') {
+			rules.push(`.kop-logo { width: ${size}; height: ${size}; }`);
+		} else {
+			rules.push(`img.document-logo { width: ${size}; height: ${size}; }`);
 		}
+	}
+	const margins = [
+		['top', style.marginTop],
+		['right', style.marginRight],
+		['bottom', style.marginBottom],
+		['left', style.marginLeft]
+	] as const;
+	const edgeProperty = doc === 'piagam' ? 'padding' : 'margin';
+	const edges = margins.flatMap(([side, value]) => value == null ? [] : [`${edgeProperty}-${side}: ${value}mm;`]).join(' ');
+	if (edges) rules.push(`${doc === 'piagam' ? '.piagam-page, .piagam-page.has-bg' : '@page'} { ${edges} }`);
+	if (doc === 'rapor-program-unggulan' && (style.marginTop != null || style.marginBottom != null)) {
+		rules.push(`.pu-page { min-height: ${292 - (style.marginTop ?? 12) - (style.marginBottom ?? 12)}mm; }`);
 	}
 	if (style.fontFamily) {
 		const serif = style.fontFamily === 'serif';
@@ -675,6 +729,11 @@ function documentStyleCss(style: CustomDocumentStyle, doc: DokumenCetak): string
 }`);
 		}
 		rules.push(`body, .piagam-page * { font-family: ${font} !important; }`);
+	}
+	if (style.fontSize != null || style.lineHeight != null) {
+		const fontSize = style.fontSize == null ? '' : `font-size: ${style.fontSize}pt;`;
+		const lineHeight = style.lineHeight == null ? '' : `line-height: ${style.lineHeight};`;
+		rules.push(`body, table tbody, .identity-grid, .achievement-text, .motivation-text { ${fontSize} ${lineHeight} }`);
 	}
 	if (style.titleSize != null || style.titleColor) {
 		rules.push(`
@@ -691,6 +750,9 @@ function documentStyleCss(style: CustomDocumentStyle, doc: DokumenCetak): string
 	}
 	if (style.stripeRows) {
 		rules.push('table:has(thead) tbody tr:nth-child(even):not(.group-header) td { background-color: #f1f5f9; }');
+	}
+	if (style.cellPadding != null) {
+		rules.push(`table td, table th { padding: ${style.cellPadding}px !important; }`);
 	}
 	if (style.watermarkOpacity != null) {
 		rules.push(`img.watermark, img.watermark-cover { opacity: ${style.watermarkOpacity / 100} !important; }`);
@@ -804,13 +866,6 @@ img.kop-logo {
 }
 ${coverGap ? `.cover-page { gap: ${coverGap}; }` : ''}
 ${padding ? `table td, table th { padding: ${padding} !important; }` : ''}
-${layout.logoWidth !== DEFAULT_CUSTOM_CETAK.layout.logoWidth && isProgramUnggulan
-	? `.kop-logo-col, .kop-logo-spacer { flex-basis: ${layout.logoWidth}; width: ${layout.logoWidth}; }
-.pu-kop-logo { width: ${layout.logoWidth}; height: ${layout.logoWidth}; max-width: 100%; max-height: none; }`
-	: ''}
-${layout.logoWidth !== DEFAULT_CUSTOM_CETAK.layout.logoWidth && docType === 'daftar-hadir-rapor'
-	? `.kop-logo { width: ${layout.logoWidth}; height: ${layout.logoWidth}; }`
-	: ''}
 ${docType && Object.hasOwn(custom.perDokumen, docType)
 	? documentStyleCss(custom.perDokumen[docType as DokumenCetak], docType as DokumenCetak)
 	: ''}
@@ -946,14 +1001,15 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 		}
 	}
 
-	if (custom.gambar.logo) {
-		overrideSekolah.logoSrc = custom.gambar.logo;
-		overrideSekolah.logoUrl = custom.gambar.logo;
-	}
 	const watermark = resolveWatermark(custom, overrideSekolah, docType);
 	overrideSekolah.bgLogoSrc = watermark;
-	if (!watermark) {
-		hasil.showBgLogo = false;
+	const tampilkanWatermark = style.watermarkSource === 'custom' ||
+		(style.watermarkSource === 'global' && custom.teks.tampilkanWatermark);
+	if (!tampilkanWatermark) hasil.showBgLogo = false;
+	const logo = (style.logoSource === 'custom' ? custom.gambar.logoDokumen[docType] : null) ?? custom.gambar.logo;
+	if (logo) {
+		overrideSekolah.logoSrc = logo;
+		overrideSekolah.logoUrl = logo;
 	}
 	hasil.sekolah = overrideSekolah;
 
@@ -977,10 +1033,15 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 		kopBaris1: custom.teks.kopBaris[docType]?.[0] ?? '',
 		kopBaris2: custom.teks.kopBaris[docType]?.[1] ?? '',
 		catatan: custom.teks.catatan[docType] || '',
+		tampilkanLogo: style.logoSource === 'custom' || (
+			style.logoSource !== 'none' && custom.teks.tampilkanLogo &&
+			(style.logoSource !== 'template' || (docType !== 'biodata' && docType !== 'rapor'))
+		),
+		tampilkanFoto: style.showPhoto ?? custom.teks.tampilkanFoto,
 		tampilkanPkl: custom.teks.tampilkanPkl,
 		tampilkanLogoPemda: custom.teks.tampilkanLogoPemda,
 		tampilkanNamaPemda: custom.teks.tampilkanNamaPemda,
-		tampilkanWatermark: Boolean(watermark)
+		tampilkanWatermark
 	};
 
 	return hasil as T;

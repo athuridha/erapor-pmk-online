@@ -683,7 +683,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	const ttdTanggal = formatTanggal(murid.semester?.tanggalBagiRaport);
 
 	const showBgLogo = url.searchParams.get('bg_logo') === '1';
-	const bgLogoSrc = showBgLogo ? await getBgLogoSrc(sekolah.id) : null;
+	const logoSrc = await getBgLogoSrc(sekolah.id);
 
 	const waliKelasPegawai =
 		murid.kelas?.waliKelas ??
@@ -738,7 +738,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		sekolah: {
 			nama: sekolah.nama,
 			alamat: composeAlamat(sekolah),
-			bgLogoSrc,
+			logoSrc,
+			bgLogoSrc: showBgLogo ? logoSrc : null,
 			jenjangVariant: sekolah.jenjangVariant ?? null,
 			jenjangPendidikan: sekolah.jenjangPendidikan ?? null
 		},

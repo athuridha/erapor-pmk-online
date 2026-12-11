@@ -7,6 +7,17 @@ export function getTutwuriBwDataUri(): string {
 
 export function sharedStyles(): string {
 	return `
+.document-logo {
+	width: 17mm;
+	height: 17mm;
+	object-fit: contain;
+	display: block;
+	margin: 0 auto 2mm;
+}
+
+.document-kop-line {
+	text-align: center;
+}
 * {
 	margin: 0;
 	padding: 0;

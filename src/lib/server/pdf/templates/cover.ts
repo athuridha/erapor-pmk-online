@@ -37,6 +37,7 @@ export interface CoverPrintData {
 		nis?: string | null;
 		nisn?: string | null;
 	};
+	showBgLogo?: boolean;
 }
 
 function getTutwuriDataUri(): string {
@@ -214,7 +215,7 @@ body {
 
 export function renderCoverHTML(data: CoverPrintData): string {
 	const custom = customDoc(data);
-	const bgLogoSrc = custom.tampilkanWatermark
+	const bgLogoSrc = data.showBgLogo !== false && custom.tampilkanWatermark
 		? data.sekolah.bgLogoSrc || data.sekolah.logoSrc || getTutwuriBwDataUri()
 		: null;
 
@@ -246,7 +247,7 @@ ${coverStyles()}
 	<div class="cover-section top">
 		<div class="cover-title">${formatValue(custom.judul || 'LAPORAN')}</div>
 		<div class="cover-subtitle">${formatValue(custom.subjudul || 'HASIL BELAJAR MURID')}</div>
-		<div class="cover-school-name">${formatUpper(data.sekolah.nama)}</div>
+		<div class="cover-school-name">${formatUpper(custom.kopNama || data.sekolah.nama)}</div>
 	</div>
 
 	<div class="cover-section middle">
@@ -275,15 +276,15 @@ ${coverStyles()}
 
 <div class="biodata-page">
 	${bgLogoSrc ? `<img src="${escHtml(bgLogoSrc)}" alt="Watermark" class="watermark-cover">` : ''}
-	<div class="biodata-title">LAPORAN</div>
-	<div class="biodata-subtitle">HASIL BELAJAR MURID</div>
+	<div class="biodata-title">${formatValue(custom.judul || 'LAPORAN')}</div>
+	<div class="biodata-subtitle">${formatValue(custom.subjudul || 'HASIL BELAJAR MURID')}</div>
 	${jenjang ? `<div class="biodata-jenjang">${jenjang}</div>` : ''}
 
 	<table class="biodata-table">
 		<tr>
 			<td class="label">Nama Sekolah</td>
 			<td class="colon">:</td>
-			<td class="value">${formatUpper(data.sekolah.nama)}</td>
+			<td class="value">${formatUpper(custom.kopNama || data.sekolah.nama)}</td>
 		</tr>
 		<tr>
 			<td class="label">NPSN</td>
@@ -293,7 +294,7 @@ ${coverStyles()}
 		<tr>
 			<td class="label">Alamat Sekolah</td>
 			<td class="colon">:</td>
-			<td class="value">${formatValue(alamat.jalan)}</td>
+			<td class="value">${formatValue(custom.kopAlamat || alamat.jalan)}</td>
 		</tr>
 		<tr>
 			<td class="label">Kode Pos</td>
@@ -331,9 +332,9 @@ ${coverStyles()}
 			<td class="value">${formatValue(data.sekolah.email)}</td>
 		</tr>
 	</table>
+	${custom.catatan ? `<div class="custom-note">${formatValue(custom.catatan)}</div>` : ''}
 </div>
 
-${custom.catatan ? `<div class="custom-note">${formatValue(custom.catatan)}</div>` : ''}
 </body>
 </html>`;
 }

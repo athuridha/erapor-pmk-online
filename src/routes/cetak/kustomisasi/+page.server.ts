@@ -246,8 +246,8 @@ export const actions = {
 			return fail(400, { fail: 'Jenis gambar tidak valid.' });
 		}
 		const doc = String(formData.get('dokumen') ?? '') as DokumenCetak;
-		if (doc && (jenis !== 'watermark' || !DOKUMEN_CETAK.includes(doc))) {
-			return fail(400, { fail: 'Pilih dokumen yang menggunakan watermark.' });
+		if (doc && !DOKUMEN_CETAK.includes(doc)) {
+			return fail(400, { fail: 'Pilih dokumen yang menggunakan gambar ini.' });
 		}
 
 		const file = formData.get('file');
@@ -297,7 +297,7 @@ export const actions = {
 			return fail(502, { fail: 'Gambar gagal disimpan. Coba unggah lagi.' });
 		}
 
-		return { message: 'Gambar berhasil diunggah.', watermarkDokumen: doc || null };
+		return { message: 'Gambar berhasil diunggah.', dokumenGambar: doc || null };
 	},
 
 	async hapusGambar({ request, locals }) {
@@ -310,8 +310,8 @@ export const actions = {
 		}
 
 		const doc = String(formData.get('dokumen') ?? '') as DokumenCetak;
-		if (doc && (jenis !== 'watermark' || !DOKUMEN_CETAK.includes(doc))) {
-			return fail(400, { fail: 'Pilih dokumen yang menggunakan watermark.' });
+		if (doc && !DOKUMEN_CETAK.includes(doc)) {
+			return fail(400, { fail: 'Pilih dokumen yang menggunakan gambar ini.' });
 		}
 		await simpanGambarCetak(jenis, null, doc || undefined);
 

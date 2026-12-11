@@ -1,7 +1,7 @@
-import { sharedStyles, formatValue, formatUpper, getTutwuriBwDataUri, customDoc } from './shared';
+import { sharedStyles, formatValue, formatUpper, getTutwuriBwDataUri, customDoc, escHtml } from './shared';
 
 interface BiodataPrintData {
-	sekolah: { nama: string; bgLogoSrc?: string | null; statusKepalaSekolah?: string | null };
+	sekolah: { nama: string; logoSrc?: string | null; bgLogoSrc?: string | null; statusKepalaSekolah?: string | null };
 	murid: {
 		id?: number;
 		foto?: string | null;
@@ -197,8 +197,11 @@ body {
 
 ${bgLogoSrc ? `<img class="watermark" src="${bgLogoSrc}" alt="logo" />` : ''}
 
+${custom.tampilkanLogo && sekolah.logoSrc ? `<img class="document-logo" src="${escHtml(sekolah.logoSrc)}" alt="Logo sekolah" />` : ''}
+${custom.kopBaris.map((line) => `<div class="document-kop-line">${escHtml(line)}</div>`).join('')}
 <div class="header-title">${formatValue(custom.judul || 'IDENTITAS MURID')}</div>
-<div class="header-school">${formatValue(sekolah.nama)}</div>
+${custom.subjudul ? `<div class="document-kop-line">${escHtml(custom.subjudul)}</div>` : ''}
+<div class="header-school">${formatValue(custom.kopNama || sekolah.nama)}${custom.kopAlamat ? `<br>${escHtml(custom.kopAlamat)}` : ''}</div>
 
 <table class="identity-table">
 	<colgroup>
@@ -251,6 +254,7 @@ ${bgLogoSrc ? `<img class="watermark" src="${bgLogoSrc}" alt="logo" />` : ''}
 	</div>
 </div>
 
+${custom.catatan ? `<p class="custom-note">${escHtml(custom.catatan)}</p>` : ''}
 </body>
 </html>`;
 }

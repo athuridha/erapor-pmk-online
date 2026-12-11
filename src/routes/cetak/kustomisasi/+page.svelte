@@ -23,7 +23,7 @@
 	];
 	let tab = $state<Tab>('gaya');
 	let dokumen = $state<DokumenCetak>('cover');
-	let cakupanGambar = $state<'global' | 'dokumen'>('global');
+	let cakupanGambar = $state<'global' | 'dokumen'>('dokumen');
 	let mobilePanel = $state<'settings' | 'preview'>('settings');
 	let savingDraft = $state(false);
 	const documentLabel = $derived(DOKUMEN.find((item) => item.value === dokumen)?.label ?? '');
@@ -74,9 +74,16 @@
 	}
 
 	let form = $state<CustomCetak>(untrack(() => buildInitialForm()));
-	const watermarkGambar = $derived(cakupanGambar === 'global'
-		? form.gambar.watermark
-		: form.gambar.watermarkDokumen[dokumen]);
+	const gambarCetak = [
+		{ jenis: 'logo', label: 'Logo sekolah', unggah: 'Unggah logo', hapus: 'Hapus logo', pakai: 'Pakai logo ini' },
+		{ jenis: 'watermark', label: 'Watermark', unggah: 'Unggah watermark', hapus: 'Hapus watermark', pakai: 'Pakai watermark ini' }
+	] as const;
+
+	function pakaiGambarDokumen(jenis: 'logo' | 'watermark', doc: DokumenCetak) {
+		const style = form.perDokumen[doc];
+		if (jenis === 'logo') style.logoSource = 'custom';
+		else style.watermarkSource = 'custom';
+	}
 	let alamatSingleLineTouched = $state(false);
 
 	function syncSingleLineAlamat() {
@@ -238,6 +245,7 @@
 	$effect(() => {
 		const body = previewBody;
 		void form.gambar.logo;
+		void form.gambar.logoDokumen[dokumen];
 		void form.gambar.watermark;
 		void form.gambar.watermarkDokumen[dokumen];
 		void piagamBgNonce;
@@ -415,130 +423,81 @@
 
 		{#if tab === 'gambar'}
 			<div class="mb-4 space-y-4">
+				<label class="flex max-w-md flex-col gap-1.5 text-sm font-medium">
+					Gambar untuk
+					<select class={fieldClass} bind:value={cakupanGambar}>
+						<option value="dokumen">{documentLabel} saja</option>
+						<option value="global">Semua dokumen yang mengikuti gambar umum</option>
+					</select>
+				</label>
+
 				<div class="grid gap-4 sm:grid-cols-2">
-					<div
-						class="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-zinc-800 dark:bg-zinc-950/30"
-					>
-						<h3 class="mb-2 text-xs font-semibold text-slate-900 dark:text-zinc-100">Logo kop</h3>
-						<div
-							class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-						>
-							{#if form.gambar.logo}
-								<img src={form.gambar.logo} alt="Logo kop" class="max-h-full max-w-full" />
-							{:else}
-								<span class="px-3 text-center text-xs text-slate-500 dark:text-zinc-400">
-									Belum ada logo custom (pakai logo sekolah)
-								</span>
-							{/if}
-						</div>
-						<FormEnhance action="?/uploadGambar" enctype="multipart/form-data">
-							{#snippet children({ submitting })}
-								<input type="hidden" name="jenis" value="logo" />
-								<input
-									type="file"
-									name="file"
-									accept="image/png,image/jpeg,image/webp"
-									class="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:h-8 file:cursor-pointer file:rounded-lg file:border file:border-[#7e8b9b] file:bg-white file:px-2.5 file:text-xs file:font-semibold file:text-slate-800 dark:text-zinc-400 dark:file:border-slate-500 dark:file:bg-zinc-900 dark:file:text-zinc-100"
-									disabled={submitting}
-								/>
-								<button
-									type="submit"
-									class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
-									disabled={submitting}
-								>
-									<Icon name="save" class="h-3.5 w-3.5" />
-									Unggah Logo
+					{#each gambarCetak as item (item.jenis)}
+						{@const scopeDoc = cakupanGambar === 'dokumen' ? dokumen : ''}
+						{@const docImages = item.jenis === 'logo' ? form.gambar.logoDokumen : form.gambar.watermarkDokumen}
+						{@const src = scopeDoc ? docImages[scopeDoc] : form.gambar[item.jenis]}
+						{@const sumber = scopeDoc && form.perDokumen[scopeDoc][item.jenis === 'logo' ? 'logoSource' : 'watermarkSource']}
+						<div class="rounded-xl border border-slate-200 p-3 dark:border-zinc-800">
+							<h3 class="mb-2 text-sm font-semibold">{item.label}</h3>
+							<div class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-2 dark:border-zinc-800 dark:bg-zinc-900">
+								{#if src}
+									<img src={src} alt={item.label} class="max-h-full max-w-full object-contain" />
+								{:else}
+									<span class="text-center text-sm text-slate-600 dark:text-zinc-400">Belum ada gambar yang diunggah.</span>
+								{/if}
+							</div>
+							{#if scopeDoc && src && sumber !== 'custom'}
+								<button type="button" class="btn btn-outline mt-2 min-h-11" onclick={() => pakaiGambarDokumen(item.jenis, scopeDoc)}>
+									{item.pakai}
 								</button>
-							{/snippet}
-						</FormEnhance>
-						{#if form.gambar.logo}
-							<FormEnhance action="?/hapusGambar">
-								{#snippet children({ submitting })}
-									<input type="hidden" name="jenis" value="logo" />
-									<button
-										type="submit"
-										class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
-										disabled={submitting}
-									>
-										<Icon name="del" class="h-3.5 w-3.5" />
-										Hapus Logo
-									</button>
-								{/snippet}
-							</FormEnhance>
-						{/if}
-					</div>
-
-					<div
-						class="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-zinc-800 dark:bg-zinc-950/30"
-					>
-						<h3 class="mb-2 text-xs font-semibold text-slate-900 dark:text-zinc-100">
-							Gambar watermark
-						</h3>
-						<label class="mb-2 flex flex-col gap-1 text-sm font-medium">
-							Pilih berkas untuk
-							<select class={fieldClass} bind:value={cakupanGambar}>
-								<option value="global">Semua dokumen yang memakai watermark umum</option>
-								<option value="dokumen">{documentLabel} saja</option>
-							</select>
-						</label>
-						<div
-							class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-						>
-							{#if watermarkGambar}
-								<img src={watermarkGambar} alt="Watermark" class="max-h-full max-w-full" />
-							{:else}
-								<span class="px-3 text-center text-xs text-slate-500 dark:text-zinc-400">
-									Belum ada gambar watermark yang diunggah.
-								</span>
 							{/if}
-						</div>
-						{#key cakupanGambar === 'global' ? 'global' : dokumen}
-						<FormEnhance action="?/uploadGambar" enctype="multipart/form-data"
-							onsuccess={({ data: hasil }) => {
-								const target = hasil?.watermarkDokumen as DokumenCetak | undefined;
-								if (target && Object.hasOwn(form.perDokumen, target)) form.perDokumen[target].watermarkSource = 'custom';
-							}}>
-							{#snippet children({ submitting })}
-								<input type="hidden" name="jenis" value="watermark" />
-								<input type="hidden" name="dokumen" value={cakupanGambar === 'dokumen' ? dokumen : ''} />
-								<input
-									type="file"
-									name="file"
-									accept="image/png,image/jpeg,image/webp"
-									class="mt-2 block w-full text-xs text-slate-600 file:mr-2 file:h-8 file:cursor-pointer file:rounded-lg file:border file:border-[#7e8b9b] file:bg-white file:px-2.5 file:text-xs file:font-semibold file:text-slate-800 dark:text-zinc-400 dark:file:border-slate-500 dark:file:bg-zinc-900 dark:file:text-zinc-100"
-									disabled={submitting}
-								/>
-								<button
-									type="submit"
-									class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:opacity-50"
-									disabled={submitting}
+							{#key scopeDoc}
+								<FormEnhance
+									action="?/uploadGambar"
+									enctype="multipart/form-data"
+									onsuccess={({ data: hasil }) => {
+										const target = hasil?.dokumenGambar as DokumenCetak | undefined;
+										if (target && Object.hasOwn(form.perDokumen, target)) {
+											pakaiGambarDokumen(item.jenis, target);
+										}
+										if (!target || target === dokumen) previewRetry += 1;
+									}}
 								>
-									<Icon name="save" class="h-3.5 w-3.5" />
-									Unggah Watermark
-								</button>
-							{/snippet}
-						</FormEnhance>
-						{#if watermarkGambar}
-							<FormEnhance action="?/hapusGambar">
-								{#snippet children({ submitting })}
-									<input type="hidden" name="jenis" value="watermark" />
-									<input type="hidden" name="dokumen" value={cakupanGambar === 'dokumen' ? dokumen : ''} />
-									<button
-										type="submit"
-										class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
-										disabled={submitting}
-									>
-										<Icon name="del" class="h-3.5 w-3.5" />
-										Hapus Watermark
-									</button>
-								{/snippet}
-							</FormEnhance>
-						{/if}
-						{/key}
-						<p class="mt-2 text-sm text-slate-600 dark:text-zinc-400">Pilih sumber gambar dan atur tampilannya di tab Per dokumen.</p>
-					</div>
+									{#snippet children({ submitting })}
+										<input type="hidden" name="jenis" value={item.jenis} />
+										<input type="hidden" name="dokumen" value={scopeDoc} />
+										<input
+											type="file"
+											name="file"
+											aria-label={item.label}
+											accept="image/png,image/jpeg,image/webp"
+											class="mt-2 block w-full text-sm file:mr-2 file:min-h-11 file:cursor-pointer file:rounded-lg file:border file:border-slate-400 file:bg-transparent file:px-2"
+											disabled={submitting}
+											required
+										/>
+										<button type="submit" class="btn btn-primary mt-2 min-h-11" disabled={submitting}>
+											{item.unggah}
+										</button>
+									{/snippet}
+								</FormEnhance>
+								{#if src}
+									<FormEnhance action="?/hapusGambar">
+										{#snippet children({ submitting })}
+											<input type="hidden" name="jenis" value={item.jenis} />
+											<input type="hidden" name="dokumen" value={scopeDoc} />
+											<button type="submit" class="btn btn-outline mt-2 min-h-11" disabled={submitting}>
+												{item.hapus}
+											</button>
+										{/snippet}
+									</FormEnhance>
+								{/if}
+							{/key}
+						</div>
+					{/each}
 				</div>
+				<p class="text-sm text-slate-600 dark:text-zinc-400">Atur sumber dan ukuran logo serta watermark di tab Per dokumen.</p>
 
+				{#if dokumen === 'piagam'}
 				<div class="grid gap-4 sm:grid-cols-2">
 					{#each ['1', '2'] as const as tpl (tpl)}
 						<div
@@ -595,6 +554,7 @@
 						</div>
 					{/each}
 				</div>
+				{/if}
 			</div>
 		{/if}
 
@@ -606,7 +566,7 @@
 				{#if tab === 'gaya'}
 					<GayaDokumen bind:settings={form.perDokumen[dokumen]} defaults={data.defaults.perDokumen[dokumen]}
 							doc={dokumen} baseMargin={form.layout.margin} baseWatermarkWidth={form.layout.watermarkWidth}
-							baseWatermarkOpacity={form.layout.watermarkOpacity} onEditWatermark={() => { cakupanGambar = 'dokumen'; tab = 'gambar'; }} />
+							baseWatermarkOpacity={form.layout.watermarkOpacity} onEditGambar={() => { cakupanGambar = 'dokumen'; tab = 'gambar'; }} />
 				{:else if tab === 'teks'}
 					{#if dokumen === 'rapor'}
 					<div
@@ -980,16 +940,14 @@
 					<h2 class="mb-3 text-base font-semibold">Teks {documentLabel}</h2>
 
 					<div class="grid gap-3 sm:grid-cols-2">
-						{#if dokumen === 'daftar-hadir-rapor' || dokumen === 'rapor-program-unggulan'}
 							<label class="flex flex-col gap-1 text-sm font-medium">
-								Nama sekolah pada kop
+								Nama sekolah pada dokumen
 								<input class={fieldClass} bind:value={form.perDokumen[dokumen].kopNama} placeholder={form.teks.namaSekolah} />
 							</label>
 							<label class="flex flex-col gap-1 text-sm font-medium">
-								Alamat pada kop
+								Alamat sekolah pada dokumen
 								<input class={fieldClass} bind:value={form.perDokumen[dokumen].kopAlamat} placeholder={form.teks.alamat} />
 							</label>
-						{/if}
 						<label class="flex flex-col gap-1">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Judul</span>
 							<input

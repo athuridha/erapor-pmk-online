@@ -433,7 +433,7 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 		data.sekolah.alamat.kecamatan,
 		data.sekolah.alamat.kabupaten
 	].filter(Boolean);
-	const alamatLine = escHtml(alamatParts.join(', '));
+	const alamatLine = escHtml(custom.kopAlamat || alamatParts.join(', '));
 
 	const contactParts: string[] = [];
 	if (data.sekolah.npsn) contactParts.push(`NPSN: ${data.sekolah.npsn}`);
@@ -442,7 +442,7 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 	const contactLine = escHtml(contactParts.join(' | '));
 
 	const schoolHeadingText = escHtml(
-		schoolHeading(data.sekolah.jenjang, data.sekolah.jenjangVariant, data.sekolah.nama)
+		custom.kopNama || schoolHeading(data.sekolah.jenjang, data.sekolah.jenjangVariant, data.sekolah.nama)
 	);
 
 	const kopBawaan = custom.tampilkanNamaPemda
@@ -607,7 +607,9 @@ ${piagamStyles(fullPage)}
 				${kumerLogo ? `<img src="${kumerLogo}" alt="" class="t2-header-logo">` : ''}
 				${custom.tampilkanLogo && logoUrl ? `<img src="${logoUrl}" alt="" class="t2-header-logo">` : ''}
 			</div>
-			<div class="t2-school-name">${formatUpper(data.sekolah.nama)}</div>
+			${custom.kopBaris.map((line) => `<div class="header-info document-kop-line">${escHtml(line)}</div>`).join('')}
+			<div class="t2-school-name">${formatUpper(custom.kopNama || data.sekolah.nama)}</div>
+			${custom.piagamTampilkanAlamat && custom.kopAlamat ? `<div class="header-info document-kop-line">${alamatLine}</div>` : ''}
 		</div>
 
 		<div class="main-content">

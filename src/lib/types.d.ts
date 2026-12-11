@@ -45,6 +45,7 @@ interface CoverPrintData {
 interface BiodataPrintData {
 	sekolah: {
 		nama: string;
+		logoSrc?: string | null;
 		bgLogoSrc?: string | null;
 		statusKepalaSekolah?: string | null;
 	};
@@ -104,6 +105,7 @@ interface RaporPrintData {
 	sekolah: {
 		nama: string;
 		alamat: string;
+		logoSrc?: string | null;
 		bgLogoSrc?: string | null;
 		jenjangVariant?: string | null;
 		jenjangPendidikan?: string | null;

@@ -82,7 +82,7 @@ function renderKopSurat(
 			? sekolah.logoSrc
 			: null;
 	const rightLogo = showLogoPemda && custom.tampilkanLogo ? sekolah.logoSrc : null;
-	const alamatSekolah = formatAlamatRingkas(sekolah.alamat);
+	const alamatSekolah = custom.kopAlamat || formatAlamatRingkas(sekolah.alamat);
 	const kontakParts = [
 		sekolah.npsn ? `NPSN: ${sekolah.npsn}` : '',
 		sekolah.website ? sekolah.website : '',
@@ -95,7 +95,7 @@ function renderKopSurat(
 		</div>
 		<div class="kop-center">
 			${lines.map((line) => `<div class="kop-instansi">${escHtml(line)}</div>`).join('')}
-			<div class="kop-sekolah">${formatUpper(sekolah.nama)}</div>
+			<div class="kop-sekolah">${formatUpper(custom.kopNama || sekolah.nama)}</div>
 			${alamatSekolah ? `<div class="kop-meta">${escHtml(alamatSekolah)}</div>` : ''}
 			${kontakParts.length > 0 ? `<div class="kop-meta">${escHtml(kontakParts.join(' | '))}</div>` : ''}
 		</div>

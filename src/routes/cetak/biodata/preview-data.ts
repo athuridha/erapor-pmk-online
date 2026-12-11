@@ -159,7 +159,7 @@ export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) 
 	const tanggalTtd = formatTanggal(murid.semester?.tanggalBagiRaport ?? murid.tanggalMasuk);
 
 	const showBgLogo = url.searchParams.get('bg_logo') === '1';
-	const bgLogoSrc = showBgLogo ? await getLogoSrc(sekolah.id) : null;
+	const logoSrc = await getLogoSrc(sekolah.id);
 
 	// Tanda tangan kepala sekolah yang diunggah di /tanda-tangan.
 	const tandaTanganKepalaSekolah = await personSignatureDataUrl(sekolah.kepalaSekolah?.id ?? null);
@@ -167,7 +167,8 @@ export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) 
 	const biodataData: BiodataPrintData = {
 		sekolah: {
 			nama: sekolah.nama,
-			bgLogoSrc,
+			logoSrc,
+			bgLogoSrc: showBgLogo ? logoSrc : null,
 			statusKepalaSekolah: sekolah.statusKepalaSekolah ?? 'definitif'
 		},
 		showBgLogo,

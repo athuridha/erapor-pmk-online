@@ -13,6 +13,7 @@ export interface RaporPrintData {
 	sekolah: {
 		nama: string;
 		alamat: string;
+		logoSrc?: string | null;
 		bgLogoSrc?: string | null;
 		jenjangVariant?: string | null;
 		jenjangPendidikan?: string | null;
@@ -358,6 +359,8 @@ body {
 ${bgLogoSrc ? `<img src="${escHtml(bgLogoSrc)}" alt="" class="watermark">` : ''}
 
 <!-- Title -->
+${custom.tampilkanLogo && data.sekolah.logoSrc ? `<img class="document-logo" src="${escHtml(data.sekolah.logoSrc)}" alt="Logo sekolah" />` : ''}
+${custom.kopBaris.map((line) => `<div class="document-kop-line">${escHtml(line)}</div>`).join('')}
 <div class="header-title">${formatValue(custom.judul || 'LAPORAN HASIL BELAJAR')}${data.raporPeriode === 'rts' ? '<br>TENGAH SEMESTER' : ''}</div>
 <div class="header-subtitle">${formatValue(custom.subjudul || '(RAPOR)')}</div>
 
@@ -379,14 +382,14 @@ ${bgLogoSrc ? `<img src="${escHtml(bgLogoSrc)}" alt="" class="watermark">` : ''}
 
 	<div class="font-bold">Sekolah</div>
 	<div>:</div>
-	<div>${formatUpper(data.sekolah.nama)}</div>
+	<div>${formatUpper(custom.kopNama || data.sekolah.nama)}</div>
 	<div class="font-bold">Semester</div>
 	<div>:</div>
 	<div>${formatValue(data.periode.semester)}</div>
 
 	<div class="font-bold">Alamat</div>
 	<div>:</div>
-	<div>${formatValue(data.sekolah.alamat)}</div>
+	<div>${formatValue(custom.kopAlamat || data.sekolah.alamat)}</div>
 	<div class="font-bold">Tahun Ajaran</div>
 	<div>:</div>
 	<div>${formatValue(data.periode.tahunPelajaran)}</div>

@@ -64,6 +64,7 @@ export async function getCoverPreviewPayload({ locals, url }: CoverContext) {
 	const logoSrc = await getLogoSrc(sekolah.id);
 
 	const coverData: CoverPrintData = {
+		showBgLogo: url.searchParams.get('bg_logo') !== '0',
 		sekolah: {
 			nama: sekolah.nama,
 			jenjang: sekolah.jenjangPendidikan,
@@ -80,7 +81,8 @@ export async function getCoverPreviewPayload({ locals, url }: CoverContext) {
 			},
 			website: sekolah.website ?? null,
 			email: sekolah.email ?? null,
-			logoSrc
+			logoSrc,
+			bgLogoSrc: logoSrc
 		},
 		murid: {
 			nama: murid.nama,
