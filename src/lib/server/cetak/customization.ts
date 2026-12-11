@@ -17,7 +17,9 @@ export const DOKUMEN_CETAK = [
 	'rapor',
 	'piagam',
 	'buku-induk',
-	'transkrip-nilai'
+	'transkrip-nilai',
+	'rapor-program-unggulan',
+	'daftar-hadir-rapor'
 ] as const;
 export type DokumenCetak = (typeof DOKUMEN_CETAK)[number];
 
@@ -27,7 +29,9 @@ export const LABEL_DOKUMEN: Record<DokumenCetak, string> = {
 	rapor: 'Rapor',
 	piagam: 'Piagam',
 	'buku-induk': 'Buku Induk',
-	'transkrip-nilai': 'Transkrip Nilai'
+	'transkrip-nilai': 'Transkrip Nilai',
+	'rapor-program-unggulan': 'Rapor Program Unggulan',
+	'daftar-hadir-rapor': 'Daftar Hadir Pengambilan Rapor'
 };
 
 export interface CustomLayout {
@@ -78,6 +82,7 @@ export interface CustomGambar {
 	logo: string | null;
 	/** Gambar watermark (Blob URL atau data URL lama). */
 	watermark: string | null;
+	watermarkDokumen: Partial<Record<DokumenCetak, string>>;
 }
 
 export interface CustomTeks {
@@ -150,6 +155,8 @@ export interface CustomTeks {
 }
 
 export interface CustomDocumentStyle {
+	kopNama: string;
+	kopAlamat: string;
 	marginTop: number | null;
 	marginRight: number | null;
 	marginBottom: number | null;
@@ -160,6 +167,8 @@ export interface CustomDocumentStyle {
 	tableHeaderColor: string;
 	tableHeaderText: string;
 	stripeRows: boolean;
+	watermarkSource: 'global' | 'custom' | 'none';
+	watermarkOpacity: number | null;
 	watermarkMode: 'sized' | 'page';
 	watermarkWidth: number | null;
 	watermarkHeight: number | null;
@@ -182,7 +191,9 @@ export const DEFAULT_JUDUL: Record<DokumenCetak, string> = {
 	rapor: 'LAPORAN HASIL BELAJAR',
 	piagam: '',
 	'buku-induk': 'BUKU INDUK PESERTA DIDIK',
-	'transkrip-nilai': 'TRANSKRIP NILAI'
+	'transkrip-nilai': 'TRANSKRIP NILAI',
+	'rapor-program-unggulan': 'PROGRAM UNGGULAN',
+	'daftar-hadir-rapor': 'DAFTAR HADIR PENGAMBILAN RAPOR'
 };
 
 export const DEFAULT_SUBJUDUL: Record<DokumenCetak, string> = {
@@ -191,10 +202,14 @@ export const DEFAULT_SUBJUDUL: Record<DokumenCetak, string> = {
 	rapor: '(RAPOR)',
 	piagam: '',
 	'buku-induk': '',
-	'transkrip-nilai': ''
+	'transkrip-nilai': '',
+	'rapor-program-unggulan': '',
+	'daftar-hadir-rapor': ''
 };
 
 const DEFAULT_DOCUMENT_STYLE: CustomDocumentStyle = {
+	kopNama: '',
+	kopAlamat: '',
 	marginTop: null,
 	marginRight: null,
 	marginBottom: null,
@@ -205,6 +220,8 @@ const DEFAULT_DOCUMENT_STYLE: CustomDocumentStyle = {
 	tableHeaderColor: '',
 	tableHeaderText: '',
 	stripeRows: false,
+	watermarkSource: 'global',
+	watermarkOpacity: null,
 	watermarkMode: 'sized',
 	watermarkWidth: null,
 	watermarkHeight: null,
@@ -220,6 +237,8 @@ function documentStyles(input?: Partial<CustomCetak['perDokumen']>): CustomCetak
 			return [
 				doc,
 				{
+					kopNama: teks(value.kopNama).trim().slice(0, 160),
+					kopAlamat: teks(value.kopAlamat).trim().slice(0, 500),
 					marginTop: optionalNumber(value.marginTop, 5, 35),
 					marginRight: optionalNumber(value.marginRight, 5, 35),
 					marginBottom: optionalNumber(value.marginBottom, 5, 35),
@@ -230,6 +249,10 @@ function documentStyles(input?: Partial<CustomCetak['perDokumen']>): CustomCetak
 					tableHeaderColor: safeHexColor(value.tableHeaderColor, ''),
 					tableHeaderText: safeHexColor(value.tableHeaderText, ''),
 					stripeRows: value.stripeRows === true,
+					watermarkSource: value.watermarkSource === 'custom' || value.watermarkSource === 'none'
+						? value.watermarkSource
+						: 'global',
+					watermarkOpacity: optionalNumber(value.watermarkOpacity, 0, 100),
 					watermarkMode: value.watermarkMode === 'page' ? 'page' : 'sized',
 					watermarkWidth: optionalNumber(value.watermarkWidth, 10, 100),
 					watermarkHeight: optionalNumber(value.watermarkHeight, 10, 100),
@@ -294,7 +317,9 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 			rapor: [],
 			piagam: [],
 			'buku-induk': [],
-			'transkrip-nilai': []
+			'transkrip-nilai': [],
+			'rapor-program-unggulan': [],
+			'daftar-hadir-rapor': []
 		},
 		catatan: {
 			cover: '',
@@ -302,7 +327,9 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 			rapor: '',
 			piagam: '',
 			'buku-induk': '',
-			'transkrip-nilai': ''
+			'transkrip-nilai': '',
+			'rapor-program-unggulan': '',
+			'daftar-hadir-rapor': ''
 		},
 		tampilkanFoto: true,
 		tampilkanLogo: true,
@@ -322,7 +349,8 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 	},
 	gambar: {
 		logo: null,
-		watermark: null
+		watermark: null,
+		watermarkDokumen: {}
 	}
 };
 
@@ -399,7 +427,9 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 		rapor: [],
 		piagam: [],
 		'buku-induk': [],
-		'transkrip-nilai': []
+		'transkrip-nilai': [],
+		'rapor-program-unggulan': [],
+		'daftar-hadir-rapor': []
 	};
 	const catatan: Record<DokumenCetak, string> = {
 		cover: '',
@@ -407,7 +437,9 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 		rapor: '',
 		piagam: '',
 		'buku-induk': '',
-		'transkrip-nilai': ''
+		'transkrip-nilai': '',
+		'rapor-program-unggulan': '',
+		'daftar-hadir-rapor': ''
 	};
 	for (const doc of DOKUMEN_CETAK) {
 		// Judul/subjudul kosong berarti pakai bawaan template.
@@ -535,7 +567,13 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 		},
 		gambar: {
 			logo: safeRasterSource(gambar.logo),
-			watermark: safeRasterSource(gambar.watermark)
+			watermark: safeRasterSource(gambar.watermark),
+			watermarkDokumen: Object.fromEntries(
+				DOKUMEN_CETAK.flatMap((doc) => {
+					const src = safeRasterSource(gambar.watermarkDokumen?.[doc]);
+					return src ? [[doc, src]] : [];
+				})
+			)
 		}
 	};
 }
@@ -570,8 +608,12 @@ export async function simpanCustomCetak(custom: CustomCetak): Promise<void> {
 		});
 }
 
-export async function simpanGambarCetak(jenis: keyof CustomGambar, source: string | null) {
-	const field = `$.gambar.${jenis}`;
+export async function simpanGambarCetak(
+	jenis: 'logo' | 'watermark',
+	source: string | null,
+	doc?: DokumenCetak
+) {
+	const field = doc ? `$.gambar.watermarkDokumen."${doc}"` : `$.gambar.${jenis}`;
 	const existing = await db
 		.select({
 			url: sql<string | null>`CASE WHEN json_valid(${tableAppMeta.value}) THEN
@@ -587,7 +629,7 @@ export async function simpanGambarCetak(jenis: keyof CustomGambar, source: strin
 		.insert(tableAppMeta)
 		.values({
 			key: META_KEY,
-			value: JSON.stringify({ gambar: { [jenis]: source } }),
+			value: JSON.stringify({ gambar: doc ? { watermarkDokumen: { [doc]: source } } : { [jenis]: source } }),
 			createdAt: timestamp,
 			updatedAt: timestamp
 		})
@@ -618,6 +660,9 @@ function documentStyleCss(style: CustomDocumentStyle, doc: DokumenCetak): string
 			.map(([side, value]) => `margin-${side}: ${value}mm;`)
 			.join(' ');
 		if (declarations) rules.push(`@page { ${declarations} }`);
+		if (doc === 'rapor-program-unggulan' && (style.marginTop != null || style.marginBottom != null)) {
+			rules.push(`.pu-page { min-height: ${292 - (style.marginTop ?? 12) - (style.marginBottom ?? 12)}mm; }`);
+		}
 	}
 	if (style.fontFamily) {
 		const serif = style.fontFamily === 'serif';
@@ -647,6 +692,12 @@ function documentStyleCss(style: CustomDocumentStyle, doc: DokumenCetak): string
 	if (style.stripeRows) {
 		rules.push('table:has(thead) tbody tr:nth-child(even):not(.group-header) td { background-color: #f1f5f9; }');
 	}
+	if (style.watermarkOpacity != null) {
+		rules.push(`img.watermark, img.watermark-cover { opacity: ${style.watermarkOpacity / 100} !important; }`);
+	}
+	if (doc === 'piagam' && style.watermarkMode === 'page') {
+		rules.push('.piagam-page img.watermark { position: absolute; inset: 0; width: 100% !important; height: 100%; transform: none; object-fit: cover; }');
+	}
 	if (style.watermarkMode === 'sized') {
 		const geometry = [
 			['width', style.watermarkWidth],
@@ -672,19 +723,10 @@ export function customCss(custom: CustomCetak, docType?: string): string {
 	const coverGap = layout.coverSectionGap.trim();
 	const isPiagam = docType === 'piagam';
 	const isProgramUnggulan = docType === 'rapor-program-unggulan';
-	if (isProgramUnggulan) {
-		return `
-/* — kustomisasi cetak (program unggulan) — */
-img.watermark {
-	opacity: ${layout.watermarkOpacity} !important;
-	width: ${layout.watermarkWidth} !important;
-}
-`;
-	}
 	return `
 /* — kustomisasi cetak — */
 ${
-	isPiagam
+	isPiagam || isProgramUnggulan
 		? ''
 		: `@page {
 	margin: ${layout.margin};
@@ -762,6 +804,13 @@ img.kop-logo {
 }
 ${coverGap ? `.cover-page { gap: ${coverGap}; }` : ''}
 ${padding ? `table td, table th { padding: ${padding} !important; }` : ''}
+${layout.logoWidth !== DEFAULT_CUSTOM_CETAK.layout.logoWidth && isProgramUnggulan
+	? `.kop-logo-col, .kop-logo-spacer { flex-basis: ${layout.logoWidth}; width: ${layout.logoWidth}; }
+.pu-kop-logo { width: ${layout.logoWidth}; height: ${layout.logoWidth}; max-width: 100%; max-height: none; }`
+	: ''}
+${layout.logoWidth !== DEFAULT_CUSTOM_CETAK.layout.logoWidth && docType === 'daftar-hadir-rapor'
+	? `.kop-logo { width: ${layout.logoWidth}; height: ${layout.logoWidth}; }`
+	: ''}
 ${docType && Object.hasOwn(custom.perDokumen, docType)
 	? documentStyleCss(custom.perDokumen[docType as DokumenCetak], docType as DokumenCetak)
 	: ''}
@@ -801,6 +850,24 @@ export function clearSchoolSyncCustomFields(
  * Terapkan teks/gambar kustom ke data cetak. Nilai kosong berarti pakai
  * data master sekolah, jadi tidak ada perubahan tampilan.
  */
+export function resolveWatermark(
+	custom: CustomCetak,
+	sekolah: Record<string, unknown>,
+	doc?: DokumenCetak
+): string | null {
+	const source = doc ? custom.perDokumen[doc].watermarkSource : 'global';
+	if (source === 'none') return null;
+	const fallback = custom.gambar.logo ??
+		(typeof sekolah.bgLogoSrc === 'string' ? sekolah.bgLogoSrc : null);
+	if (source === 'custom' && doc) {
+		return custom.gambar.watermarkDokumen[doc] ?? fallback ??
+			(typeof sekolah.logoSrc === 'string' ? sekolah.logoSrc :
+				typeof sekolah.logoUrl === 'string' ? sekolah.logoUrl : null);
+	}
+	if (!custom.teks.tampilkanWatermark) return null;
+	return custom.gambar.watermark ?? (doc === 'piagam' ? null : fallback);
+}
+
 export function terapkanCustom<T extends Record<string, unknown>>(
 	data: T,
 	custom: CustomCetak,
@@ -810,6 +877,7 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 	const hasil: Record<string, unknown> = { ...data };
 	const sekolah = (hasil.sekolah ?? {}) as Record<string, unknown>;
 	const overrideSekolah: Record<string, unknown> = { ...sekolah };
+	const style = custom.perDokumen[docType];
 	const explicitDraft = options.explicitDraft === true;
 
 	if (custom.teks.namaSekolah.trim()) overrideSekolah.nama = custom.teks.namaSekolah.trim();
@@ -881,13 +949,10 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 	if (custom.gambar.logo) {
 		overrideSekolah.logoSrc = custom.gambar.logo;
 		overrideSekolah.logoUrl = custom.gambar.logo;
-		overrideSekolah.bgLogoSrc = custom.gambar.logo;
 	}
-	if (custom.gambar.watermark) {
-		overrideSekolah.bgLogoSrc = custom.gambar.watermark;
-	}
-	if (custom.teks.tampilkanWatermark === false) {
-		overrideSekolah.bgLogoSrc = null;
+	const watermark = resolveWatermark(custom, overrideSekolah, docType);
+	overrideSekolah.bgLogoSrc = watermark;
+	if (!watermark) {
 		hasil.showBgLogo = false;
 	}
 	hasil.sekolah = overrideSekolah;
@@ -906,6 +971,8 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 		docType,
 		judul: custom.teks.judul[docType] || DEFAULT_JUDUL[docType],
 		subjudul: custom.teks.subjudul[docType] || DEFAULT_SUBJUDUL[docType],
+		kopNama: style.kopNama,
+		kopAlamat: style.kopAlamat,
 		kopBaris: custom.teks.kopBaris[docType] ?? [],
 		kopBaris1: custom.teks.kopBaris[docType]?.[0] ?? '',
 		kopBaris2: custom.teks.kopBaris[docType]?.[1] ?? '',
@@ -913,7 +980,7 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 		tampilkanPkl: custom.teks.tampilkanPkl,
 		tampilkanLogoPemda: custom.teks.tampilkanLogoPemda,
 		tampilkanNamaPemda: custom.teks.tampilkanNamaPemda,
-		tampilkanWatermark: custom.teks.tampilkanWatermark
+		tampilkanWatermark: Boolean(watermark)
 	};
 
 	return hasil as T;

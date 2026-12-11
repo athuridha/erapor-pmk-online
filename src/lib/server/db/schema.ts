@@ -919,6 +919,21 @@ export const tableMuridEkstrakurikuler = sqliteTable(
 	]
 );
 
+export const tableNilaiEkstrakurikuler = sqliteTable(
+	'nilai_ekstrakurikuler',
+	{
+		muridId: int().notNull().references(() => tableMurid.id, { onDelete: 'cascade' }),
+		ekstrakurikulerId: int().notNull().references(() => tableEkstrakurikuler.id, { onDelete: 'cascade' }),
+		kategori: text({ enum: ['sangat-baik', 'baik', 'cukup', 'perlu-bimbingan'] }).notNull(),
+		deskripsi: text().notNull().default(''),
+		...audit
+	},
+	(table) => [
+		unique().on(table.muridId, table.ekstrakurikulerId),
+		index('nilai_ekstrakurikuler_kegiatan_idx').on(table.ekstrakurikulerId)
+	]
+);
+
 export const tableMuridMataPelajaran = sqliteTable(
 	'murid_mata_pelajaran',
 	{

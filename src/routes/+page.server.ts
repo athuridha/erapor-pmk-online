@@ -1,12 +1,12 @@
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { getAiSettings } from '$lib/server/ai';
+import { muridPunyaNilaiEkstra } from '$lib/server/penilaian-ekstrakurikuler';
 import { ensureAuditLogSchema } from '$lib/server/db/ensure-audit-log';
 import { ensureCatatanWaliSchema } from '$lib/server/db/ensure-catatan-wali';
 import { ensureEkspansiModulSchema } from '$lib/server/db/ensure-ekspansi-modul';
 import { ensureKunciNilaiSchema } from '$lib/server/db/ensure-kunci-nilai';
 import {
-	tableAsesmenEkstrakurikuler,
 	tableAsesmenKokurikuler,
 	tableAuthUser,
 	tableAuthUserMataPelajaran,
@@ -225,12 +225,12 @@ export async function load(event) {
 			if (memberIdList.length > 0) {
 				const dinilaiRows = await queryInChunks(memberIdList, (ids) =>
 					db
-						.select({ muridId: tableAsesmenEkstrakurikuler.muridId })
-						.from(tableAsesmenEkstrakurikuler)
+						.select({ muridId: tableMurid.id })
+						.from(tableMurid)
 						.where(
 							and(
-								inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, eskulIds),
-								inArray(tableAsesmenEkstrakurikuler.muridId, ids)
+								inArray(tableMurid.id, ids),
+								muridPunyaNilaiEkstra(eskulIds)
 							)
 						)
 				);
@@ -422,10 +422,9 @@ export async function load(event) {
 			muridIds.length
 				? queryInChunks(muridIds, (part) =>
 						db
-							.select({ muridId: tableAsesmenEkstrakurikuler.muridId })
-							.from(tableAsesmenEkstrakurikuler)
-							.where(inArray(tableAsesmenEkstrakurikuler.muridId, part))
-							.groupBy(tableAsesmenEkstrakurikuler.muridId)
+							.select({ muridId: tableMurid.id })
+							.from(tableMurid)
+							.where(and(inArray(tableMurid.id, part), muridPunyaNilaiEkstra()))
 					)
 				: Promise.resolve([]),
 			muridIds.length
@@ -750,10 +749,9 @@ export async function load(event) {
 				.where(muridAktifScope)
 				.catch(() => [{ total: 0 }]),
 			db
-				.select({ total: sql<number>`count(distinct ${tableAsesmenEkstrakurikuler.muridId})` })
-				.from(tableAsesmenEkstrakurikuler)
-				.innerJoin(tableMurid, eq(tableAsesmenEkstrakurikuler.muridId, tableMurid.id))
-				.where(muridAktifScope)
+				.select({ total: sql<number>`count(*)` })
+				.from(tableMurid)
+				.where(and(muridAktifScope, muridPunyaNilaiEkstra()))
 				.catch(() => [{ total: 0 }]),
 			semTipe === 'genap'
 				? db

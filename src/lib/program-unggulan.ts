@@ -26,6 +26,18 @@ export function predikatKeNilai(pred: PredikatUnggulan): number {
 	return PREDIKAT_TO_SCORE[pred];
 }
 
+export function parseNilaiProgramUnggulan(raw: unknown): number | null {
+	if (typeof raw !== 'number' && typeof raw !== 'string') return null;
+	const text = String(raw).trim();
+	if (!text) return null;
+	const value = Number(text.replace(',', '.'));
+	if (!Number.isNaN(value)) {
+		return value >= 0 && value <= 100 ? value : null;
+	}
+	const predikat = parsePredikatInput(text);
+	return predikat ? predikatKeNilai(predikat) : null;
+}
+
 /**
  * Parse a predikat input from UI or Excel: accepts 'A'/'B'/'C', 'Sangat Baik'/'Baik'/'Cukup',
  * or legacy 0-100 numeric values.

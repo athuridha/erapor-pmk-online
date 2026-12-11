@@ -4,6 +4,7 @@ import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { ensureMataPelajaranKategoriSchema } from '$lib/server/db/ensure-mata-pelajaran-kategori';
+import { ensureAsesmenEkstrakurikulerSchema } from '$lib/server/db/ensure-asesmen-ekstrakurikuler';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { isSmkJenjang, resolveRaporGroupMeta } from '$lib/rapor-kelompok';
 import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
@@ -17,6 +18,7 @@ import {
 	tableKelas,
 	tableMurid,
 	tableMuridEkstrakurikuler,
+	tableNilaiEkstrakurikuler,
 	tablePegawai,
 	tablePklMurid,
 	tablePklNilai
@@ -40,6 +42,7 @@ import {
 } from '$lib/kokurikuler';
 import {
 	buildEkstrakurikulerDeskripsi,
+	ekstrakurikulerNilaiLabelByValue,
 	isEkstrakurikulerNilaiKategori,
 	type EkstrakurikulerNilaiKategori
 } from '$lib/ekstrakurikuler';
@@ -118,7 +121,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	if (!locals.user) {
 		throw error(401, 'Silakan login terlebih dahulu.');
 	}
-	await Promise.all([ensureMataPelajaranKategoriSchema(), ensureJurusanSchema()]);
+	await Promise.all([ensureMataPelajaranKategoriSchema(), ensureJurusanSchema(), ensureAsesmenEkstrakurikulerSchema()]);
 	const sekolah = locals.sekolah;
 	if (!sekolah?.id) {
 		throw error(404, 'Sekolah tidak ditemukan.');
@@ -206,7 +209,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		asesmenKokurikuler,
 		asesmenSumatifTujuan,
 		allEkstrakurikuler,
-		muridEkstrakurikulerSettings
+		muridEkstrakurikulerSettings,
+		nilaiEkstrakurikuler
 	] = await Promise.all([
 		db.query.tableAsesmenSumatif.findMany({
 			where: eq(tableAsesmenSumatif.muridId, murid.id),
@@ -269,6 +273,9 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		db.query.tableMuridEkstrakurikuler.findMany({
 			columns: { ekstrakurikulerId: true, nilaiKosong: true },
 			where: eq(tableMuridEkstrakurikuler.muridId, murid.id)
+		}),
+		db.query.tableNilaiEkstrakurikuler.findMany({
+			where: eq(tableNilaiEkstrakurikuler.muridId, murid.id)
 		})
 	]);
 
@@ -492,6 +499,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		{
 			nama: string;
 			nilaiKosong: boolean;
+			nilai?: string;
+			deskripsi?: string;
 			parts: Array<{ kategori: EkstrakurikulerNilaiKategori; tujuan: string }>;
 		}
 	>();
@@ -499,10 +508,23 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	// Ekskul yang aktif dikonfigurasi pesertanya (pesertaConfigured=1) hanya dicetak
 	// jika murid benar-benar terdaftar sebagai anggota di murid_ekstrakurikuler.
 	const enrolledEkskulIds = new Set(muridEkstrakurikulerSettings.map((s) => s.ekstrakurikulerId));
+	const nilaiEkstraById = new Map(nilaiEkstrakurikuler.map((nilai) => [nilai.ekstrakurikulerId, nilai]));
+	for (const ekskul of allEkstrakurikuler) {
+		const nilai = nilaiEkstraById.get(ekskul.id);
+		if (!nilai || !enrolledEkskulIds.has(ekskul.id)) continue;
+		ekstrakurikulerGrouped.set(ekskul.id, {
+			nama: ekskul.nama,
+			nilai: ekstrakurikulerNilaiLabelByValue[nilai.kategori],
+			deskripsi: nilai.deskripsi || '-',
+			nilaiKosong: false,
+			parts: []
+		});
+	}
 
 	for (const item of asesmenEkstrakurikuler) {
 		const kegiatan = item.ekstrakurikuler;
 		if (!kegiatan) continue;
+		if (ekstrakurikulerGrouped.get(kegiatan.id)?.nilai) continue;
 		if (kegiatan.pesertaConfigured === 1 && !enrolledEkskulIds.has(kegiatan.id)) continue;
 		if (!isEkstrakurikulerNilaiKategori(item.kategori)) continue;
 		const tujuan = item.tujuan?.deskripsi?.trim();
@@ -535,11 +557,12 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	const ekstrakurikuler = Array.from(ekstrakurikulerGrouped.values())
 		.map((entry) => ({
 			nama: entry.nama,
-			deskripsi: entry.nilaiKosong
+			nilai: entry.nilai,
+			deskripsi: entry.deskripsi ?? (entry.nilaiKosong
 				? '-'
 				: entry.parts.length > 0
 					? (buildEkstrakurikulerDeskripsi(entry.parts, murid.nama) ?? 'Belum ada catatan.')
-					: '' // Kosong untuk yang belum dinilai dan tidak ada flag
+					: '')
 		}))
 		.filter((entry) => entry.deskripsi !== '') // Filter yang benar-benar kosong
 		.sort((a, b) => a.nama.localeCompare(b.nama, LOCALE_ID));

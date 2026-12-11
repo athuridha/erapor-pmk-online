@@ -6,7 +6,7 @@ import {
 	parseProgramUnggulanMateriPayload,
 	parseProgramUnggulanStandarPayload
 } from '$lib/ai-assist-prompts';
-import { nilaiKePredikat, parsePredikatInput, predikatKeNilai } from '$lib/program-unggulan';
+import { nilaiKePredikat, parseNilaiProgramUnggulan } from '$lib/program-unggulan';
 import { getAiSettings } from '$lib/server/ai';
 import { formatAiApiError, requestAiJson } from '$lib/server/ai-assist';
 import db from '$lib/server/db';
@@ -241,10 +241,12 @@ export const POST = async ({ request, locals }) => {
 			for (const [mIdStr, rawPred] of Object.entries(entry.scores ?? {})) {
 				const judul = materiById.get(Number(mIdStr));
 				if (!judul) continue;
-				const pred = parsePredikatInput(rawPred, program.batasA, program.batasB);
-				if (!pred) continue;
-				materi.push({ judul, predikat: pred });
-				angka.push(predikatKeNilai(pred));
+				const nilai = parseNilaiProgramUnggulan(rawPred);
+				if (nilai === null) continue;
+				const predikat = nilaiKePredikat(nilai, program.batasA, program.batasB);
+				if (!predikat) continue;
+				materi.push({ judul, predikat });
+				angka.push(nilai);
 			}
 			if (materi.length === 0) continue;
 			const rata = angka.reduce((a, b) => a + b, 0) / angka.length;

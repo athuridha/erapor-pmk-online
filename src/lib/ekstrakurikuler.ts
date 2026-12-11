@@ -2,7 +2,7 @@ const kategoriOptions = [
 	{ value: 'sangat-baik', label: 'Sangat baik' },
 	{ value: 'baik', label: 'Baik' },
 	{ value: 'cukup', label: 'Cukup' },
-	{ value: 'perlu-bimbingan', label: 'Perlu bimbingan' }
+	{ value: 'perlu-bimbingan', label: 'Kurang' }
 ] as const;
 
 export const ekstrakurikulerNilaiOptions = kategoriOptions;
@@ -20,6 +20,12 @@ export const ekstrakurikulerNilaiLabelByValue = kategoriOptions.reduce<
 );
 
 const kategoriSet = new Set(kategoriOptions.map((option) => option.value));
+
+export function parseKategoriEkstrakurikuler(text: string): EkstrakurikulerNilaiKategori | null {
+	const value = text.trim().toLowerCase().replace(/\s+/g, '-');
+	if (value === 'kurang') return 'perlu-bimbingan';
+	return isEkstrakurikulerNilaiKategori(value) ? value : null;
+}
 
 export function isEkstrakurikulerNilaiKategori(
 	value: unknown

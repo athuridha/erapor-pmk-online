@@ -9,6 +9,38 @@ import {
 	tableMuridEkstrakurikuler
 } from '$lib/server/db/schema';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { isAdminUser } from '../../routes/pengguna/permissions';
+
+export function canManageEkstrakurikuler(
+	user: App.Locals['user'],
+	ekstra: { pembinaUserId: number | null }
+) {
+	return Boolean(user && (isAdminUser(user) || ekstra.pembinaUserId === user.id));
+}
+
+export async function listEkstrakurikulerBinaan(
+	locals: App.Locals,
+	ekstrakurikulerId?: number,
+	onlyAssigned = false
+) {
+	const { user, sekolah } = locals;
+	if (!user || !sekolah?.id) return [];
+	await ensureEkstrakurikulerSchema();
+	const semesterId = locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolah.id)).activeSemesterId;
+	if (!semesterId) return [];
+	const rows = await db
+		.select({ ekstra: tableEkstrakurikuler, semesterId: tableKelas.semesterId })
+		.from(tableEkstrakurikuler)
+		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+		.where(and(
+			eq(tableKelas.sekolahId, sekolah.id),
+			eq(tableKelas.semesterId, semesterId),
+			ekstrakurikulerId ? eq(tableEkstrakurikuler.id, ekstrakurikulerId) : undefined,
+			onlyAssigned || !isAdminUser(user) ? eq(tableEkstrakurikuler.pembinaUserId, user.id) : undefined
+		))
+		.orderBy(asc(tableEkstrakurikuler.nama));
+	return rows.map(({ ekstra, semesterId }) => ({ ...ekstra, semesterId }));
+}
 
 export type AnggotaMuridOption = {
 	id: number;
@@ -67,7 +99,9 @@ export async function loadEkstrakurikulerAnggota(params: {
 		return null;
 	}
 	const targetSemesterId = ekstraRow.semesterId;
-	const allowedKelasIds = restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
+	const allowedKelasIds = ekstraRow.semuaKelas !== 1
+		? [ekstraRow.kelasId]
+		: restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
 
 	const kelasCondition = allowedKelasIds
 		? and(
@@ -147,6 +181,8 @@ export async function saveEkstrakurikulerAnggota(params: {
 		.select({
 			id: tableEkstrakurikuler.id,
 			nama: tableEkstrakurikuler.nama,
+			kelasId: tableEkstrakurikuler.kelasId,
+			semuaKelas: tableEkstrakurikuler.semuaKelas,
 			semesterId: tableKelas.semesterId
 		})
 		.from(tableEkstrakurikuler)
@@ -160,7 +196,9 @@ export async function saveEkstrakurikulerAnggota(params: {
 		return { fail: 'Ekstrakurikuler tidak berada pada semester aktif.' };
 	}
 
-	const scopedKelas = restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
+	const scopedKelas = ekstra.semuaKelas !== 1
+		? [ekstra.kelasId]
+		: restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
 	const dedupedInput = [...new Set(muridIds.filter((id) => Number.isInteger(id) && id > 0))];
 
 	const validIds = dedupedInput.length
@@ -170,22 +208,21 @@ export async function saveEkstrakurikulerAnggota(params: {
 						.select({ id: tableMurid.id })
 						.from(tableMurid)
 						.where(
-							scopedKelas
-								? and(
-										eq(tableMurid.sekolahId, sekolahId),
-										eq(tableMurid.semesterId, ekstra.semesterId),
-										inArray(tableMurid.id, ids),
-										inArray(tableMurid.kelasId, scopedKelas)
-									)
-								: and(
-										eq(tableMurid.sekolahId, sekolahId),
-										eq(tableMurid.semesterId, ekstra.semesterId),
-										inArray(tableMurid.id, ids)
-									)
+							and(
+								eq(tableMurid.sekolahId, sekolahId),
+								eq(tableMurid.semesterId, ekstra.semesterId),
+								eq(tableMurid.status, 'aktif'),
+								eq(tableMurid.belumAdaKelas, false),
+								inArray(tableMurid.id, ids),
+								scopedKelas ? inArray(tableMurid.kelasId, scopedKelas) : undefined
+							)
 						)
 				)
 			).map((r) => r.id)
 		: [];
+	if (validIds.length !== dedupedInput.length) {
+		return { fail: 'Sebagian peserta sudah tidak tersedia. Muat ulang daftar anggota.' };
+	}
 
 	const now = new Date().toISOString();
 

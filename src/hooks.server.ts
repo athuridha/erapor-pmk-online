@@ -9,7 +9,7 @@ import {
 	resolveSekolahAcademicContext,
 	runWithAcademicRequestContext
 } from '$lib/server/db/academic';
-import { tableKelas, tableKokurikuler } from '$lib/server/db/schema';
+import { tableEkstrakurikuler, tableKelas, tableKokurikuler } from '$lib/server/db/schema';
 import { isSecureRequest, resolveRequestProtocol } from '$lib/server/http';
 import { cookieNames } from '$lib/utils';
 import { error, redirect, type Handle } from '@sveltejs/kit';
@@ -381,7 +381,13 @@ const authGuard: Handle = async ({ event, resolve }) => {
 					});
 					allowPembinaKokurikuler = Boolean(assigned);
 				}
-				if (!allowPembinaKokurikuler) {
+				const allowPembinaEkstrakurikuler =
+					(pathname === '/ekstrakurikuler' || pathname === '/nilai-ekstrakurikuler') &&
+					Boolean(await db.query.tableEkstrakurikuler.findFirst({
+						columns: { id: true },
+						where: eq(tableEkstrakurikuler.pembinaUserId, event.locals.user.id)
+					}));
+				if (!allowPembinaKokurikuler && !allowPembinaEkstrakurikuler) {
 					throw redirect(303, `/forbidden?required=${required}`);
 				}
 			}

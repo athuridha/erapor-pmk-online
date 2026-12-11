@@ -154,6 +154,7 @@ export async function getPiagamPreviewPayload({ locals, url }: { locals: App.Loc
 	]);
 
 	const piagamData: PiagamPrintData = {
+		showBgLogo: url.searchParams.get('bg_logo') !== '0',
 		sekolah: {
 			id: sekolah.id,
 			nama: sekolah.nama,

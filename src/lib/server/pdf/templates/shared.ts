@@ -68,6 +68,8 @@ export const FALLBACK = '\u2014';
 export interface CustomCetakDoc {
 	judul: string;
 	subjudul: string;
+	kopNama: string;
+	kopAlamat: string;
 	kopBaris: string[];
 	kopBaris1: string;
 	kopBaris2: string;
@@ -123,6 +125,8 @@ export function customDoc(data: unknown): CustomCetakDoc {
 	return {
 		judul: typeof raw.judul === 'string' ? raw.judul : '',
 		subjudul: typeof raw.subjudul === 'string' ? raw.subjudul : '',
+		kopNama: typeof raw.kopNama === 'string' ? raw.kopNama : '',
+		kopAlamat: typeof raw.kopAlamat === 'string' ? raw.kopAlamat : '',
 		kopBaris: lines,
 		kopBaris1: lines[0] ?? '',
 		kopBaris2: lines[1] ?? '',

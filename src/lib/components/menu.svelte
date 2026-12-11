@@ -196,6 +196,9 @@
 	const isPembinaKokurikuler = $derived(
 		Boolean((page.data as { isPembinaKokurikuler?: boolean } | null)?.isPembinaKokurikuler)
 	);
+	const isPembinaEkstrakurikuler = $derived(
+		Boolean((page.data as { isPembinaEkstrakurikuler?: boolean } | null)?.isPembinaEkstrakurikuler)
+	);
 	const hasMultipleModules = $derived(canAccessAdmin || canAccessWaliKelas);
 
 	let currentModul = $derived(serverActiveModul);
@@ -312,6 +315,10 @@
 		}
 		if (path === '/tanda-tangan') {
 			return !kelasOperis && user?.type !== 'wali_kelas' && !canAccessWaliKelas && !user?.pegawaiId;
+		}
+		if (!kelasOperis && path === '/nilai-ekstrakurikuler') return !isPembinaEkstrakurikuler;
+		if (!kelasOperis && path === '/ekstrakurikuler' && (currentModul !== 'wali_kelas' || isPembinaEkstrakurikuler)) {
+			return !isPembinaEkstrakurikuler;
 		}
 		if (
 			path === '/asesmen-kokurikuler' &&

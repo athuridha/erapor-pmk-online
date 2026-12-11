@@ -68,6 +68,7 @@ function renderKopSurat(
 			? sekolah.logoSrc
 			: null;
 	const rightLogo = showLogoPemda && custom.tampilkanLogo ? sekolah.logoSrc : null;
+	const alamat = custom.kopAlamat || sekolah.alamatRingkas;
 	const kontakParts = [
 		sekolah.npsn ? `NPSN: ${sekolah.npsn}` : '',
 		sekolah.website || '',
@@ -80,8 +81,8 @@ function renderKopSurat(
 		</div>
 		<div class="kop-center">
 			${lines.map((line) => `<div class="kop-instansi">${escHtml(line)}</div>`).join('')}
-			<div class="kop-sekolah">${formatUpper(sekolah.nama)}</div>
-			${sekolah.alamatRingkas ? `<div class="kop-meta">${escHtml(sekolah.alamatRingkas)}</div>` : ''}
+			<div class="kop-sekolah">${formatUpper(custom.kopNama || sekolah.nama)}</div>
+			${alamat ? `<div class="kop-meta">${escHtml(alamat)}</div>` : ''}
 			${kontakParts.length > 0 ? `<div class="kop-meta">${escHtml(kontakParts.join(' | '))}</div>` : ''}
 		</div>
 		<div class="kop-logo right">
@@ -106,9 +107,10 @@ function renderSheet(
 	const { sekolah } = data;
 	const judul = custom.judul.trim() || 'DAFTAR HADIR PENGAMBILAN RAPOR';
 	const periodeText = data.periode === 'rts' ? 'RAPOR TENGAH SEMESTER' : 'RAPOR AKHIR SEMESTER';
+	const namaSemester = sheet.semesterNama.replace(/^semester\s+/i, '').toUpperCase();
 	const subjudul =
 		custom.subjudul.trim() ||
-		`${periodeText} ${sheet.semesterNama.toUpperCase()} TAHUN PELAJARAN ${sheet.tahunAjaranNama}`;
+		`${periodeText}${namaSemester ? ' ' + namaSemester : ''} TAHUN PELAJARAN ${sheet.tahunAjaranNama}`;
 
 	const tableRows =
 		sheet.murid.length === 0
@@ -205,7 +207,15 @@ function renderSheet(
 		</table>
 
 		<div class="footer-wrap">
-			<div class="ttd-wali-row">
+				<div class="ttd-box">
+					<p>${escHtml(custom.labelMengetahui)},</p>
+					<p>${escHtml(kepalaTitle)}</p>
+					<div class="ttd-sign">
+						${sekolah.kepalaSekolah.tandaTangan ? `<img src="${sekolah.kepalaSekolah.tandaTangan}" alt="" />` : ''}
+					</div>
+					<p class="ttd-name">${escHtml(sekolah.kepalaSekolah.nama || '.................................')}</p>
+					${sekolah.kepalaSekolah.nip ? `<p class="ttd-nip">NIP. ${escHtml(sekolah.kepalaSekolah.nip)}</p>` : ''}
+				</div>
 				<div class="ttd-box">
 					<p>${escHtml(tempatTanggal)}</p>
 					<p>Wali Kelas ${escHtml(sheet.kelasNama)},</p>
@@ -215,20 +225,8 @@ function renderSheet(
 					<p class="ttd-name">${escHtml(sheet.waliKelas.nama || '.................................')}</p>
 					${sheet.waliKelas.nip ? `<p class="ttd-nip">NIP. ${escHtml(sheet.waliKelas.nip)}</p>` : ''}
 				</div>
-			</div>
-
-			<div class="ttd-kepsek-row">
-				<div class="ttd-box ttd-box-center">
-					<p>${escHtml(custom.labelMengetahui)},</p>
-					<p>${escHtml(kepalaTitle)}</p>
-					<div class="ttd-sign">
-						${sekolah.kepalaSekolah.tandaTangan ? `<img src="${sekolah.kepalaSekolah.tandaTangan}" alt="" />` : ''}
-					</div>
-					<p class="ttd-name">${escHtml(sekolah.kepalaSekolah.nama || '.................................')}</p>
-					${sekolah.kepalaSekolah.nip ? `<p class="ttd-nip">NIP. ${escHtml(sekolah.kepalaSekolah.nip)}</p>` : ''}
-				</div>
-			</div>
 		</div>
+		${custom.catatan ? `<p class="custom-note">${escHtml(custom.catatan)}</p>` : ''}
 	</section>`;
 }
 
@@ -420,30 +418,17 @@ body {
 }
 
 .footer-wrap {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
 	margin-top: 14px;
 	break-inside: avoid;
 	font-size: 9pt;
 }
 
-.ttd-wali-row {
-	display: flex;
-	justify-content: flex-end;
-}
-
-.ttd-kepsek-row {
-	display: flex;
-	justify-content: center;
-	margin-top: 12px;
-}
-
 .ttd-box {
-	width: 240px;
+	width: 38%;
 	text-align: left;
-}
-
-.ttd-box-center {
-	width: 260px;
-	text-align: center;
 }
 
 .ttd-sign {
@@ -454,9 +439,6 @@ body {
 	margin: 2px 0;
 }
 
-.ttd-box-center .ttd-sign {
-	justify-content: center;
-}
 
 .ttd-sign img {
 	max-height: 46px;

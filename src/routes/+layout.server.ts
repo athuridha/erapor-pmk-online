@@ -6,6 +6,7 @@ import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureSemesterRosterSynced } from '$lib/server/semester-roster';
 import { loadSekolahProfile } from '$lib/server/sekolah-profile';
 import {
+	tableEkstrakurikuler,
 	tableKelas,
 	tableKokurikuler,
 	tablePegawai,
@@ -393,7 +394,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	let userForClient = user;
 	const hasMataPelajaran = user?.type === 'user' && Boolean(user.mataPelajaranId || hasMapelRecord);
 	const pegawaiId = user?.pegawaiId;
-	const [pegawaiRecord, signatureReq, assignedKokurikuler] = await Promise.all([
+	const [pegawaiRecord, signatureReq, assignedKokurikuler, assignedEkstrakurikuler] = await Promise.all([
 		pegawaiId
 			? cached(`${CACHE_TAGS.pegawai}:layout:${pegawaiId}`, () =>
 					db.query.tablePegawai.findFirst({
@@ -415,6 +416,14 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 					.from(tableKokurikuler)
 					.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
 					.where(and(scopeKelas, eq(tableKokurikuler.pembinaUserId, user.id)))
+					.limit(1)
+			: [],
+		user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
+			? db
+					.select({ id: tableEkstrakurikuler.id })
+					.from(tableEkstrakurikuler)
+					.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+					.where(and(scopeKelas, eq(tableEkstrakurikuler.pembinaUserId, user.id)))
 					.limit(1)
 			: []
 	]);
@@ -571,6 +580,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		impersonator: locals.impersonator ?? null,
 		hasMataPelajaran,
 		isPembinaKokurikuler: assignedKokurikuler.length > 0,
+		isPembinaEkstrakurikuler: assignedEkstrakurikuler.length > 0,
 		activeSemesterId: academicContext?.activeSemesterId ?? null,
 		activeTahunAjaranId: academicContext?.activeTahunAjaranId ?? null,
 		activeSemesterTipe: academicContext?.activeSemesterTipe ?? null,

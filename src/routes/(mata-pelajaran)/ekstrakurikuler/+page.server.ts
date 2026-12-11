@@ -4,9 +4,11 @@ import { insertInChunks } from '$lib/server/db/chunk';
 import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikuler';
 import {
 	getEkstrakurikulerMemberCounts,
+	canManageEkstrakurikuler,
+	listEkstrakurikulerBinaan,
 	saveEkstrakurikulerAnggota
 } from '$lib/server/ekstrakurikuler-anggota';
-import { canAccessKelas, ownedKelasIdSet } from '$lib/server/kelas-akses';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import {
 	tableAuthUser,
 	tableEkstrakurikuler,
@@ -60,7 +62,8 @@ export async function load({ depends, parent, locals }) {
 	const activeSemesterId = sekolahId
 		? (locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId)
 		: null;
-	const pembinaMode = user?.type === 'pembina_eskul';
+	const assigned = user && !isAdminUser(user) ? await listEkstrakurikulerBinaan(locals, undefined, true) : [];
+	const pembinaMode = user?.type === 'pembina_eskul' || assigned.length > 0;
 
 	// Mode "Semua Kelas" (admin/kepala sekolah): kelola ekstrakurikuler umum
 	// yang berlaku untuk semua kelas tanpa memilih kelas tertentu.
@@ -69,32 +72,8 @@ export async function load({ depends, parent, locals }) {
 	let ekstrakurikulerRaw: Awaited<ReturnType<typeof db.query.tableEkstrakurikuler.findMany>> = [];
 	let tableReady = true;
 
-	if (pembinaMode && user?.id && sekolahId && activeSemesterId) {
-		try {
-			const kelasRows = await db
-				.select({ id: tableKelas.id })
-				.from(tableKelas)
-				.where(
-					and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
-				);
-			const kelasIds = kelasRows.map((row) => row.id);
-			if (kelasIds.length) {
-				ekstrakurikulerRaw = await db.query.tableEkstrakurikuler.findMany({
-					where: and(
-						inArray(tableEkstrakurikuler.kelasId, kelasIds),
-						eq(tableEkstrakurikuler.pembinaUserId, user.id)
-					),
-					orderBy: asc(tableEkstrakurikuler.createdAt)
-				});
-			}
-		} catch (error) {
-			if (isTableMissingError(error)) {
-				tableReady = false;
-				ekstrakurikulerRaw = [];
-			} else {
-				throw error;
-			}
-		}
+	if (pembinaMode) {
+		ekstrakurikulerRaw = assigned;
 	} else if (kelasId && sekolahId && activeSemesterId) {
 		try {
 			const rows = await db
@@ -205,6 +184,7 @@ export async function load({ depends, parent, locals }) {
 	const ekstrakurikuler = ekstrakurikulerRaw.map((row) => ({
 		...row,
 		anggotaCount: memberCounts.get(row.id) ?? 0,
+		canManagePeserta: canManageEkstrakurikuler(user, row),
 		pembinaLabel:
 			row.pembinaNama?.trim() ||
 			(row.pembinaUserId ? (pembinaNameById.get(row.pembinaUserId) ?? null) : null)
@@ -239,6 +219,9 @@ export const actions = {
 		const nama = formData.get('nama')?.toString().trim() ?? '';
 		const pembinaUserIdRaw = Number(formData.get('pembinaUserId') ?? 0) || null;
 		const pembinaNama = formData.get('pembinaNama')?.toString().trim() || null;
+		if ((pembinaUserIdRaw || pembinaNama) && !isAdminUser(locals.user)) {
+			return fail(403, { fail: 'Hubungi admin atau kepala sekolah untuk menetapkan pembina.' });
+		}
 
 		if (!nama) {
 			return fail(400, { fail: 'Nama ekstrakurikuler wajib diisi' });
@@ -391,6 +374,9 @@ export const actions = {
 			? Number(formData.get('pembinaUserId') ?? 0) || null
 			: undefined;
 		const hasPembinaNama = formData.has('pembinaNama');
+		if ((hasPembinaUser || hasPembinaNama) && !isAdminUser(locals.user)) {
+			return fail(403, { fail: 'Hubungi admin atau kepala sekolah untuk menetapkan pembina.' });
+		}
 		const pembinaNama = hasPembinaNama
 			? formData.get('pembinaNama')?.toString().trim() || null
 			: undefined;
@@ -559,7 +545,7 @@ export const actions = {
 
 		try {
 			const rows = await db.query.tableEkstrakurikuler.findMany({
-				columns: { id: true, kelasId: true, semuaKelas: true },
+				columns: { id: true, kelasId: true, semuaKelas: true, pembinaUserId: true },
 				where: inArray(tableEkstrakurikuler.id, ids)
 			});
 
@@ -603,6 +589,9 @@ export const actions = {
 			if (!admin) {
 				const rowsOwned = rows.filter((row) => bolehHapus.includes(row.id));
 				for (const r of rowsOwned) {
+					if (r.pembinaUserId != null) {
+						return fail(403, { fail: 'Hubungi admin atau kepala sekolah untuk menghapus kegiatan yang sudah memiliki pembina.' });
+					}
 					if (!sekolahId || !(await canAccessKelas(locals.user, sekolahId, r.kelasId))) {
 						return fail(403, {
 							fail: 'Anda tidak memiliki izin untuk menghapus di kelas ini.'
@@ -928,52 +917,17 @@ export const actions = {
 			return fail(404, { fail: 'Ekstrakurikuler tidak ditemukan.' });
 		}
 
-		let restrictKelasIds: number[] | null = null;
-		if (isAdminUser(user)) {
-			restrictKelasIds = null;
-		} else if (user.type === 'pembina_eskul') {
-			if (ekstra.pembinaUserId !== user.id) {
-				return fail(403, { fail: 'Ekstrakurikuler ini bukan binaan Anda.' });
-			}
-		} else {
-			if (
-				!isAuthorizedUser(
-					['mata_pelajaran_ekstrakurikuler', 'input_nilai_nilai_ekstrakurikuler'],
-					user
-				)
-			) {
-				return fail(403, { fail: 'Anda tidak memiliki izin mengelola peserta.' });
-			}
-			const rawOwned = await ownedKelasIdSet(user);
-			const activeSemesterKelas = rawOwned.size
-				? await db
-						.select({ id: tableKelas.id })
-						.from(tableKelas)
-						.where(
-							and(
-								eq(tableKelas.sekolahId, sekolahId),
-								eq(tableKelas.semesterId, activeSemesterId),
-								inArray(tableKelas.id, [...rawOwned])
-							)
-						)
-				: [];
-			const owned = new Set(activeSemesterKelas.map((k) => k.id));
-			if (!owned.size) {
-				return fail(403, { fail: 'Hanya wali kelas atau admin yang dapat mengatur peserta.' });
-			}
-			if (!ekstra.semuaKelas && !owned.has(ekstra.kelasId)) {
-				return fail(403, { fail: 'Ekstrakurikuler ini berada di luar kelas Anda.' });
-			}
-			const scopeRaw = Number(formData.get('scopeKelasId') ?? 0);
-			restrictKelasIds = scopeRaw && owned.has(scopeRaw) ? [scopeRaw] : [...owned];
+		if (!canManageEkstrakurikuler(user, ekstra)) {
+			return fail(403, { fail: 'Peserta hanya dapat diatur oleh pembina yang ditugaskan.' });
 		}
 
 		let ids: number[] = [];
 		try {
-			const parsed = JSON.parse(String(formData.get('anggota') ?? '[]'));
-			if (Array.isArray(parsed)) {
-				ids = [...new Set(parsed.map(Number).filter((v) => Number.isInteger(v) && v > 0))];
+			const parsed = JSON.parse(String(formData.get('anggota') ?? 'null'));
+			if (!Array.isArray(parsed) || parsed.some((id) => !Number.isInteger(id) || id <= 0)) {
+				return fail(400, { fail: 'Data peserta tidak valid.' });
 			}
+			ids = [...new Set(parsed)];
 		} catch {
 			return fail(400, { fail: 'Data peserta tidak valid.' });
 		}
@@ -981,8 +935,7 @@ export const actions = {
 		const hasil = await saveEkstrakurikulerAnggota({
 			sekolahId,
 			ekstrakurikulerId,
-			muridIds: ids,
-			restrictKelasIds
+			muridIds: ids
 		});
 		if (hasil.fail) {
 			return fail(400, { fail: hasil.fail });

@@ -5,11 +5,9 @@
 	import { toast } from '$lib/components/toast.svelte';
 	import {
 		PREDIKAT_UNGGULAN_LABEL,
-		PREDIKAT_UNGGULAN_OPTIONS,
 		hitungRingkasanProgramUnggulan,
 		nilaiKePredikat,
 		parseSubMateriLines,
-		predikatKeNilai,
 		type PredikatUnggulan
 	} from '$lib/program-unggulan';
 	import type { PageData } from './$types';
@@ -29,8 +27,7 @@
 	let searchPeserta = $state('');
 	let filterKelasPeserta = $state('');
 
-	// Local editable predikat/description state keyed by muridId
-	let draftPredikat = $state<Record<number, Record<number, PredikatUnggulan | ''>>>({});
+	let draftNilai = $state<Record<number, Record<number, number | null>>>({});
 	let draftDeskripsi = $state<Record<number, string>>({});
 	let hasUnsavedChanges = $state(false);
 	let lastSyncedSig = '';
@@ -42,18 +39,16 @@
 		});
 		if (sig === lastSyncedSig) return;
 		lastSyncedSig = sig;
-		const nextPredikat: Record<number, Record<number, PredikatUnggulan | ''>> = {};
+		const nextNilai: Record<number, Record<number, number | null>> = {};
 		const nextDesk: Record<number, string> = {};
 		for (const p of data.pesertaList) {
-			nextPredikat[p.muridId] = {};
+			nextNilai[p.muridId] = {};
 			for (const m of data.materiList) {
-				const v = p.scores[m.id];
-				nextPredikat[p.muridId][m.id] =
-					v != null ? (nilaiKePredikat(v, data.program.batasA, data.program.batasB) ?? '') : '';
+				nextNilai[p.muridId][m.id] = p.scores[m.id] ?? null;
 			}
 			nextDesk[p.muridId] = p.deskripsi ?? '';
 		}
-		draftPredikat = nextPredikat;
+		draftNilai = nextNilai;
 		draftDeskripsi = nextDesk;
 		hasUnsavedChanges = false;
 	});
@@ -149,36 +144,20 @@
 		return 'border-slate-200 bg-slate-50 text-slate-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-500';
 	}
 
-	function predikatButtonClass(opt: PredikatUnggulan, active: boolean): string {
-		if (!active) {
-			return 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800';
-		}
-		if (opt === 'A') return 'border-emerald-600 bg-emerald-600 text-white shadow-xs';
-		if (opt === 'B') return 'border-blue-600 bg-blue-600 text-white shadow-xs';
-		return 'border-amber-500 bg-amber-500 text-white shadow-xs';
-	}
-
 	function computeRowSummary(muridId: number) {
-		const row = draftPredikat[muridId] ?? {};
-		const numMap = new Map<number, number>();
-		for (const m of data.materiList) {
-			const pred = row[m.id];
-			if (pred === 'A' || pred === 'B' || pred === 'C') {
-				numMap.set(m.id, predikatKeNilai(pred));
-			}
-		}
 		return hitungRingkasanProgramUnggulan(
 			data.materiList,
-			numMap,
+			draftNilai[muridId] ?? {},
 			data.program.batasA,
 			data.program.batasB
 		);
 	}
 
-	function togglePredikat(muridId: number, materiId: number, value: PredikatUnggulan) {
+	function setNilai(muridId: number, materiId: number, input: HTMLInputElement) {
 		if (!data.canEdit) return;
-		if (!draftPredikat[muridId]) draftPredikat[muridId] = {};
-		draftPredikat[muridId][materiId] = draftPredikat[muridId][materiId] === value ? '' : value;
+		if (input.validity.badInput) return;
+		if (!draftNilai[muridId]) draftNilai[muridId] = {};
+		draftNilai[muridId][materiId] = input.value === '' ? null : input.valueAsNumber;
 		hasUnsavedChanges = true;
 	}
 
@@ -189,16 +168,10 @@
 
 	const serializedPayload = $derived.by(() => {
 		const list = data.pesertaList.map((p) => {
-			const row = draftPredikat[p.muridId] ?? {};
-			const scores: Record<number, PredikatUnggulan | null> = {};
-			for (const m of data.materiList) {
-				const pred = row[m.id];
-				scores[m.id] = pred === 'A' || pred === 'B' || pred === 'C' ? pred : null;
-			}
 			return {
 				muridId: p.muridId,
 				deskripsi: draftDeskripsi[p.muridId] ?? '',
-				scores
+				scores: draftNilai[p.muridId] ?? {}
 			};
 		});
 		return JSON.stringify(list);
@@ -352,19 +325,15 @@
 		}
 	}
 
-	/** Buat deskripsi dengan AI untuk siswa yang sudah dipilih predikatnya dan deskripsinya masih kosong. */
 	async function generateDeskripsiAi() {
 		if (aiDeskripsiLoading) return;
 		const targets = filteredPesertaNilai.filter((p) => {
 			if ((draftDeskripsi[p.muridId] ?? '').trim()) return false;
-			const row = draftPredikat[p.muridId] ?? {};
-			return data.materiList.some(
-				(m) => row[m.id] === 'A' || row[m.id] === 'B' || row[m.id] === 'C'
-			);
+			return computeRowSummary(p.muridId).rataRata !== null;
 		});
 		if (targets.length === 0) {
 			toast(
-				'Tidak ada siswa dengan predikat terisi dan deskripsi kosong. Isi predikat materi dulu.',
+				'Isi nilai materi sebelum membuat deskripsi otomatis.',
 				'warning'
 			);
 			return;
@@ -383,7 +352,7 @@
 						entries: batch.map((p) => ({
 							muridId: p.muridId,
 							nama: p.nama,
-							scores: draftPredikat[p.muridId] ?? {}
+							scores: draftNilai[p.muridId] ?? {}
 						}))
 					})
 				});
@@ -495,7 +464,7 @@
 				onclick={() => (activeTab = 'nilai')}
 			>
 				<Icon name="pen" class="h-3.5 w-3.5" />
-				Input Predikat (A / B / C)
+				Input Nilai
 			</button>
 			<button
 				type="button"
@@ -646,7 +615,7 @@
 											? 'Menyimpan...'
 											: hasUnsavedChanges
 												? 'Simpan Perubahan *'
-												: 'Simpan Predikat'}
+												: 'Simpan Nilai'}
 									</button>
 								{/snippet}
 							</FormEnhance>
@@ -668,7 +637,7 @@
 										<span class="line-clamp-2 font-semibold">{materi.judul}</span>
 									</th>
 								{/each}
-								<th class="w-28 px-2.5 py-2.5 text-center">Predikat Akhir</th>
+								<th class="w-28 px-2.5 py-2.5 text-center">Rata-rata dan Predikat</th>
 								<th class="min-w-64 px-3 py-2.5">Deskripsi Kompetensi (Kosong = Otomatis)</th>
 								<th class="w-14 px-2.5 py-2.5 text-center">PDF</th>
 							</tr>
@@ -686,33 +655,24 @@
 										</p>
 									</td>
 									{#each data.materiList as materi (materi.id)}
-										{@const activePred = draftPredikat[peserta.muridId]?.[materi.id] ?? ''}
+										{@const skor = draftNilai[peserta.muridId]?.[materi.id] ?? null}
+										{@const predikat = nilaiKePredikat(skor, data.program.batasA, data.program.batasB)}
 										<td class="px-2 py-2 text-center">
-											<div
-												class="inline-flex items-center gap-1"
-												role="group"
-												aria-label={materi.judul}
-											>
-												{#each PREDIKAT_UNGGULAN_OPTIONS as opt (opt)}
-													<button
-														type="button"
-														disabled={!data.canEdit}
-														onclick={() => togglePredikat(peserta.muridId, materi.id, opt)}
-														title="{opt} ({PREDIKAT_UNGGULAN_LABEL[opt]})"
-														class="inline-flex h-7 w-7 items-center justify-center rounded-lg border text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-60 {predikatButtonClass(
-															opt,
-															activePred === opt
-														)}"
-													>
-														{opt}
-													</button>
-												{/each}
-											</div>
+											{#if data.canEdit}
+												<input type="number" min="0" max="100" step="any" inputmode="decimal"
+													aria-label={'Nilai ' + materi.judul + ' untuk ' + peserta.nama}
+													value={skor ?? ''} oninput={(e) => setNilai(peserta.muridId, materi.id, e.currentTarget)}
+													class="min-h-11 w-20 rounded-lg border border-slate-300 bg-white px-2 text-center text-base dark:border-zinc-700 dark:bg-zinc-950" />
+											{:else}
+												<span>{skor ?? '—'}</span>
+											{/if}
+											{#if predikat}<span class="ml-1" title={PREDIKAT_UNGGULAN_LABEL[predikat]}>{predikat}</span>{/if}
 										</td>
 									{/each}
 									<td class="px-2.5 py-2 text-center">
 										{#if summary.predikat}
 											<div class="inline-flex flex-col items-center gap-0.5">
+												<strong class="text-sm tabular-nums">{summary.rataRata}</strong>
 												<span
 													class="inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-bold {predikatBadgeClass(
 														summary.predikat
@@ -735,7 +695,7 @@
 											value={draftDeskripsi[peserta.muridId] ?? ''}
 											oninput={(e) => setDeskripsi(peserta.muridId, e.currentTarget.value)}
 											placeholder={summary.deskripsiOtomatis ||
-												'Pilih predikat materi terlebih dahulu untuk deskripsi otomatis...'}
+												'Isi nilai materi untuk membuat deskripsi otomatis.'}
 											class="w-full rounded-lg border border-slate-300 bg-white p-2 text-[11px] leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:disabled:bg-zinc-800"
 										></textarea>
 									</td>

@@ -76,6 +76,7 @@ export interface RaporPrintData {
 	} | null;
 	ekstrakurikuler: Array<{
 		nama: string;
+		nilai?: string;
 		deskripsi: string;
 	}>;
 	ketidakhadiran: {
@@ -111,6 +112,7 @@ export interface RaporPrintData {
 
 export function renderRaporHTML(data: RaporPrintData): string {
 	const custom = customDoc(data);
+	const tampilNilaiEkskul = data.ekstrakurikuler?.some((ekstra) => Boolean(ekstra.nilai));
 	const bgLogoSrc =
 		data.showBgLogo && custom.tampilkanWatermark
 			? data.sekolah.bgLogoSrc || getTutwuriBwDataUri()
@@ -506,7 +508,7 @@ ${
 }
 
 ${
-	data.ekstrakurikuler?.length
+		data.ekstrakurikuler?.length
 		? `
 <!-- Ekstrakurikuler -->
 <table class="pdf-table breakable" data-ref="ekstrakurikuler" style="margin-top:12pt;">
@@ -514,7 +516,8 @@ ${
 		<tr>
 			<th style="width:6%;">No</th>
 			<th style="width:30%;">Ekstrakurikuler</th>
-			<th style="width:64%;">Keterangan</th>
+			${tampilNilaiEkskul ? '<th style="width:15%;">Nilai</th>' : ''}
+			<th>Keterangan</th>
 		</tr>
 	</thead>
 	<tbody>
@@ -523,6 +526,7 @@ ${data.ekstrakurikuler
 		(e, i) => `		<tr>
 			<td class="text-center align-top">${i + 1}</td>
 			<td class="align-top">${formatValue(e.nama)}</td>
+			${tampilNilaiEkskul ? `<td class="text-center align-top">${formatValue(e.nilai)}</td>` : ''}
 			<td class="align-top text-justify">${renderDeskripsi(e.deskripsi)}</td>
 		</tr>`
 	)

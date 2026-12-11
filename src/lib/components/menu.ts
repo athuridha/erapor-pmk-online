@@ -386,6 +386,22 @@ export const menuModulGuru: MenuItem[] = [
 		]
 	},
 	{
+		title: 'Ekstrakurikuler Binaan',
+		icon: 'users',
+		subMenu: [
+			{
+				title: 'Anggota Ekstrakurikuler',
+				path: '/ekstrakurikuler',
+				tags: ['ekstrakurikuler', 'ekskul', 'anggota', 'pembina']
+			},
+			{
+				title: 'Nilai Ekstrakurikuler',
+				path: '/nilai-ekstrakurikuler',
+				tags: ['ekstrakurikuler', 'ekskul', 'nilai', 'pembina']
+			}
+		]
+	},
+	{
 		title: 'Pengajaran & Kehadiran',
 		icon: 'check',
 		subMenu: [

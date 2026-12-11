@@ -1,4 +1,4 @@
-import { escHtml, formatUpper, formatValue, sharedStyles } from './shared';
+import { customDoc, escHtml, formatUpper, formatValue, sharedStyles } from './shared';
 import { formatNiyNip, parseSubMateriLines } from '$lib/program-unggulan';
 
 export interface RaporProgramUnggulanPrintData {
@@ -13,6 +13,7 @@ export interface RaporProgramUnggulanPrintData {
 		bgLogoSrc?: string | null;
 	};
 	showBgLogo?: boolean;
+	custom?: Record<string, unknown>;
 	program: {
 		nama: string;
 		judul: string;
@@ -33,9 +34,11 @@ export interface RaporProgramUnggulanPrintData {
 	materi: Array<{
 		judul: string;
 		subMateri: string;
+		nilai: number | null;
 		predikat: string;
 	}>;
 	nilaiKompetensi: {
+		nilai: number | null;
 		predikat: string;
 		deskripsi: string;
 	};
@@ -69,10 +72,15 @@ function resolveKepalaJabatan(sekolahNama: string, status?: string | null): stri
 	return `${prefix} ${sekolahNama}`;
 }
 
-function renderKopHTML(sekolah: RaporProgramUnggulanPrintData['sekolah']): string {
+function renderKopHTML(
+	sekolah: RaporProgramUnggulanPrintData['sekolah'],
+	custom: ReturnType<typeof customDoc>
+): string {
 	const yayasan = (sekolah.namaYayasan ?? '').trim();
+	const lines = custom.kopBaris.length ? custom.kopBaris : yayasan ? [yayasan] : [];
+	const logo = custom.tampilkanLogo ? sekolah.logoSrc : null;
 	const alamatParts = [
-		sekolah.alamat.trim(),
+		custom.kopAlamat || sekolah.alamat.trim(),
 		sekolah.telepon?.trim() ? `Telp. ${sekolah.telepon.trim()}` : ''
 	]
 		.filter(Boolean)
@@ -90,21 +98,23 @@ function renderKopHTML(sekolah: RaporProgramUnggulanPrintData['sekolah']): strin
 		<div class="kop-accent-left-top"></div>
 		<div class="kop-accent-left-bottom"></div>
 		<div class="kop-inner">
-			${sekolah.logoSrc ? `<div class="kop-logo-col"><img class="pu-kop-logo" src="${escHtml(sekolah.logoSrc)}" alt="Logo" /></div>` : ''}
+			${logo ? `<div class="kop-logo-col"><img class="pu-kop-logo" src="${escHtml(logo)}" alt="Logo" /></div>` : ''}
 			<div class="kop-text-col">
-				${yayasan ? `<div class="kop-yayasan">${formatUpper(yayasan)}</div>` : ''}
-				<div class="kop-sekolah">${formatUpper(sekolah.nama)}</div>
+				${lines.map((line) => `<div class="kop-yayasan">${formatUpper(line)}</div>`).join('')}
+				<div class="kop-sekolah">${formatUpper(custom.kopNama || sekolah.nama)}</div>
 				${alamatParts ? `<div class="kop-meta">${escHtml(alamatParts)}</div>` : ''}
 				${kontakParts ? `<div class="kop-meta">${escHtml(kontakParts)}</div>` : ''}
 			</div>
-			${sekolah.logoSrc ? '<div class="kop-logo-spacer" aria-hidden="true"></div>' : ''}
+			${logo ? '<div class="kop-logo-spacer" aria-hidden="true"></div>' : ''}
 		</div>
 	</div>`;
 }
 
+const angka = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+
 function renderMateriRowsHTML(materi: RaporProgramUnggulanPrintData['materi']): string {
 	if (!materi.length) {
-		return `<tr><td colspan="4" class="text-center" style="padding:12px;">Belum ada materi pokok</td></tr>`;
+		return `<tr><td colspan="5" class="text-center" style="padding:12px;">Belum ada materi pokok</td></tr>`;
 	}
 	return materi
 		.map((item, idx) => {
@@ -117,6 +127,7 @@ function renderMateriRowsHTML(materi: RaporProgramUnggulanPrintData['materi']): 
 				<td class="text-center col-no">${idx + 1}</td>
 				<td class="col-materi">${escHtml(item.judul)}</td>
 				<td class="col-sub">${subHtml}</td>
+				<td class="text-center">${item.nilai == null ? '-' : angka.format(item.nilai)}</td>
 				<td class="text-center col-predikat">${escHtml(item.predikat || '-')}</td>
 			</tr>`;
 		})
@@ -124,6 +135,7 @@ function renderMateriRowsHTML(materi: RaporProgramUnggulanPrintData['materi']): 
 }
 
 function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: boolean): string {
+	const custom = customDoc(item);
 	const kepalaJabatan = resolveKepalaJabatan(
 		item.sekolah.nama,
 		item.kepalaSekolah.statusKepalaSekolah
@@ -133,7 +145,7 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 	const kepalaNiy = formatNiyNip(item.kepalaSekolah.nip);
 	const guruNiy = formatNiyNip(item.guru.nip);
 	const watermark =
-		item.showBgLogo && item.sekolah.bgLogoSrc
+		(item.showBgLogo ?? true) && custom.tampilkanWatermark && item.sekolah.bgLogoSrc
 			? `<img class="watermark" src="${escHtml(item.sekolah.bgLogoSrc)}" alt="" />`
 			: '';
 
@@ -141,11 +153,11 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 	<div class="pu-page${pageBreak ? ' page-break' : ''}">
 		${watermark}
 		<div class="pu-main">
-			${renderKopHTML(item.sekolah)}
+			${renderKopHTML(item.sekolah, custom)}
 
 			<div class="doc-title">
-				<div>PROGRAM UNGGULAN</div>
-				<div>${formatUpper(item.program.judul)}</div>
+				<div>${formatUpper(custom.judul || 'PROGRAM UNGGULAN')}</div>
+				<div>${formatUpper(custom.subjudul || item.program.judul)}</div>
 				<div>TAHUN PELAJARAN ${escHtml(item.periode.tahunPelajaran || '-')}</div>
 			</div>
 
@@ -183,8 +195,9 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 					<tr>
 						<th style="width: 7%;">No</th>
 						<th style="width: 24%;">${escHtml(item.program.labelKolomMateri || 'Materi Pokok')}</th>
-						<th style="width: 56%;">Sub Materi</th>
-						<th style="width: 13%;">Predikat</th>
+						<th style="width: 47%;">Sub Materi</th>
+						<th style="width: 10%;">Nilai</th>
+						<th style="width: 12%;">Predikat</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -196,12 +209,14 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 			<table class="data-table nilai-table">
 				<thead>
 					<tr>
-						<th style="width: 18%;">Predikat</th>
-						<th style="width: 82%;">Deskripsi</th>
+						<th style="width: 16%;">Rata-rata</th>
+						<th style="width: 16%;">Predikat</th>
+						<th>Deskripsi</th>
 					</tr>
 				</thead>
 				<tbody>
 					<tr>
+						<td class="text-center font-bold">${item.nilaiKompetensi.nilai == null ? '-' : angka.format(item.nilaiKompetensi.nilai)}</td>
 						<td class="text-center font-bold" style="font-size: 11pt;">${escHtml(item.nilaiKompetensi.predikat || '-')}</td>
 						<td class="desc-cell">${escHtml(item.nilaiKompetensi.deskripsi || '-')}</td>
 					</tr>
@@ -221,7 +236,7 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 				<tr>
 					<td class="ttd-col-left">
 						<div class="ttd-date-spacer">&nbsp;</div>
-						<div>Mengetahui,</div>
+						<div>${escHtml(custom.labelMengetahui)},</div>
 						<div>${escHtml(kepalaJabatan)}</div>
 						<div class="ttd-space">
 							${item.kepalaSekolah.tandaTangan ? `<img class="ttd-img" src="${escHtml(item.kepalaSekolah.tandaTangan)}" alt="" />` : ''}
@@ -241,6 +256,7 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 					</td>
 				</tr>
 			</table>
+			${custom.catatan ? `<p class="custom-note">${escHtml(custom.catatan)}</p>` : ''}
 		</div>
 
 		<div class="pu-footer">

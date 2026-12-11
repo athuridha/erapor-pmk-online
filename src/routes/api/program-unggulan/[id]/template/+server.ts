@@ -9,7 +9,6 @@ import {
 	tableProgramUnggulanNilai
 } from '$lib/server/db/schema';
 import { safeExcelFilename } from '$lib/server/excel-helpers';
-import { nilaiKePredikat } from '$lib/program-unggulan';
 import { canManageProgramUnggulan } from '$lib/server/program-unggulan';
 
 function jsonError(message: string, status: number) {
@@ -89,9 +88,9 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 		'Deskripsi (Opsional)'
 	];
 
-	ws.addRow([`Template Predikat Program Unggulan: ${program.nama} (${program.judul})`]);
+	ws.addRow([`Nilai Program Unggulan: ${program.nama} (${program.judul})`]);
 	ws.addRow([
-		'Isi predikat A (Sangat Baik), B (Baik), atau C (Cukup) pada setiap kolom materi. Predikat akhir dan deskripsi dihitung otomatis.'
+		'Isi angka 0 sampai 100 pada setiap kolom materi. Predikat akhir dihitung dari rata-rata.'
 	]);
 	const headerRow = ws.addRow(headers);
 
@@ -117,7 +116,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 		const m = peserta.murid!;
 		const scoreCells = program.materi.map((mat) => {
 			const val = nilaiMap.get(`${m.id}:${mat.id}`);
-			return val !== undefined ? (nilaiKePredikat(val, program.batasA, program.batasB) ?? '') : '';
+			return val ?? '';
 		});
 		const row = ws.addRow([
 			idx + 1,
@@ -138,14 +137,17 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 			if (colNumber === 1 || (colNumber >= 6 && colNumber < headers.length)) {
 				cell.alignment = { horizontal: 'center', vertical: 'middle' };
 			}
-			if (colNumber >= 6 && colNumber < headers.length) {
-				cell.dataValidation = {
-					type: 'list',
-					allowBlank: true,
-					formulae: ['"A,B,C"']
-				};
-			}
 		});
+		for (let col = 6; col < headers.length; col += 1) {
+			row.getCell(col).dataValidation = {
+				type: 'decimal',
+				operator: 'between',
+				allowBlank: true,
+				formulae: [0, 100],
+				showErrorMessage: true,
+				error: 'Masukkan angka antara 0 dan 100.'
+			};
+		}
 	});
 
 	ws.getColumn(1).width = 6;
@@ -160,10 +162,9 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 	ws.views = [{ state: 'frozen', ySplit: 3 }];
 
 	const guide = workbook.addWorksheet('Petunjuk');
-	guide.addRow(['Petunjuk Pengisian Template Predikat Program Unggulan']);
+	guide.addRow(['Petunjuk Pengisian Nilai Program Unggulan']);
 	guide.addRow(['1. Jangan mengubah urutan/header kolom M1, M2, dst.']);
-	guide.addRow(['2. Pilih atau ketik predikat A, B, atau C pada kolom materi untuk tiap peserta.']);
-	guide.addRow(['   Keterangan: A = Sangat Baik, B = Baik, C = Cukup.']);
+	guide.addRow(['2. Isi nilai 0 sampai 100 pada kolom materi. Pecahan desimal diperbolehkan.']);
 	guide.addRow([
 		'3. Kolom Deskripsi (Opsional) boleh dikosongkan agar aplikasi membuat deskripsi otomatis dari capaian materi.'
 	]);

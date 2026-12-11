@@ -14,6 +14,8 @@ import { getPiagamPreviewPayload } from '../../piagam/preview-data';
 import { getRaporPreviewPayload } from '../../rapor/preview-data';
 import { getBukuIndukPreviewPayload } from '../../buku-induk/preview-data';
 import { getTranskripNilaiPreviewPayload } from '../../transkrip-nilai/preview-data';
+import { loadRaporProgramUnggulan } from '../../rapor-program-unggulan.pdf/preview-data';
+import { loadDaftarHadirRapor } from '../../daftar-hadir-rapor.pdf/preview-data';
 import { isAdminUser } from '../../../pengguna/permissions';
 
 type PreviewContext = { locals: App.Locals; url: URL };
@@ -26,7 +28,12 @@ const loadDocument = {
 	'buku-induk': async (context: PreviewContext) =>
 		(await getBukuIndukPreviewPayload(context)).bukuIndukData,
 	'transkrip-nilai': async (context: PreviewContext) =>
-		(await getTranskripNilaiPreviewPayload(context)).transkripData
+		(await getTranskripNilaiPreviewPayload(context)).transkripData,
+	'daftar-hadir-rapor': async (context: PreviewContext) =>
+		(await loadDaftarHadirRapor(context)).data,
+	'rapor-program-unggulan': async (context: PreviewContext) => ({
+		items: (await loadRaporProgramUnggulan({ ...context, previewOne: true })).items
+	})
 };
 
 export const POST: RequestHandler = async ({ request, locals, url }) => {
@@ -36,6 +43,8 @@ export const POST: RequestHandler = async ({ request, locals, url }) => {
 	const body = (await request.json().catch(() => null)) as {
 		doc?: DokumenCetak;
 		muridId?: number;
+		programId?: number;
+		kelasId?: number;
 		template?: '1' | '2';
 		raporPeriode?: 'ras' | 'rts';
 		watermark?: boolean;
@@ -43,16 +52,24 @@ export const POST: RequestHandler = async ({ request, locals, url }) => {
 	} | null;
 	const doc = body?.doc;
 	if (!doc || !DOKUMEN_CETAK.includes(doc)) error(400, 'Pilih dokumen untuk pratinjau.');
-	const muridId = body?.muridId;
-	if (typeof muridId !== 'number' || !Number.isInteger(muridId) || muridId <= 0) {
-		error(400, 'Pilih murid untuk pratinjau.');
-	}
-
 	const previewUrl = new URL(url.origin);
-	previewUrl.searchParams.set('murid_id', String(muridId));
 	previewUrl.searchParams.set('bg_logo', body?.watermark === false ? '0' : '1');
 	previewUrl.searchParams.set('rapor_periode', body?.raporPeriode === 'rts' ? 'rts' : 'ras');
-	await assertCanPreviewMuridPdf(locals, previewUrl);
+	if (doc === 'rapor-program-unggulan') {
+		const id = body?.programId;
+		if (!id || !Number.isInteger(id) || id < 0) error(400, 'Pilih program untuk pratinjau.');
+		previewUrl.searchParams.set('program', String(id));
+	} else if (doc === 'daftar-hadir-rapor') {
+		const id = body?.kelasId;
+		if (!id || !Number.isInteger(id) || id < 0) error(400, 'Pilih kelas untuk pratinjau.');
+		previewUrl.searchParams.set('kelas_id', String(id));
+		previewUrl.searchParams.set('periode', body?.raporPeriode === 'rts' ? 'rts' : 'ras');
+	} else {
+		const id = body?.muridId;
+		if (!id || !Number.isInteger(id) || id < 0) error(400, 'Pilih murid untuk pratinjau.');
+		previewUrl.searchParams.set('murid_id', String(id));
+		await assertCanPreviewMuridPdf(locals, previewUrl);
+	}
 
 	const [data, saved] = await Promise.all([
 		loadDocument[doc]({ locals, url: previewUrl }),

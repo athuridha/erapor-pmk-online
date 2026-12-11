@@ -61,8 +61,8 @@
 					>
 						<th style="width: 50px; min-width: 40px;" class="px-3 py-2.5">No</th>
 						<th class="w-full px-3 py-2.5" style="min-width: 200px;">Ekstrakurikuler</th>
-						<th style="min-width: 120px;" class="px-3 py-2.5">Nilai Akhir</th>
-						<th style="min-width: 200px;" class="px-3 py-2.5">Kriteria</th>
+						<th style="min-width: 120px;" class="px-3 py-2.5">Nilai</th>
+						<th style="min-width: 200px;" class="px-3 py-2.5">Deskripsi</th>
 					</tr>
 				</thead>
 				<tbody class="divide-y divide-slate-100 dark:divide-zinc-800/80">
@@ -75,16 +75,11 @@
 									<div class="font-semibold text-slate-900 dark:text-zinc-100">
 										{item.nama ?? '-'}
 									</div>
-									<div class="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
-										{item.tujuanCount ?? 0} tujuan
-									</div>
-								</td>
-								<td
-									class="px-3 py-2.5 font-semibold tabular-nums {item.sudahDinilai
-										? 'text-slate-900 dark:text-zinc-100'
-										: 'italic text-slate-500 dark:text-zinc-400'}"
-								>
-									{@html formatScore(item.nilaiAkhir)}
+									{#if item.tujuanCount}
+										<div class="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
+											{item.tujuanCount} tujuan · {@html formatScore(item.nilaiAkhir)}
+										</div>
+									{/if}
 								</td>
 								<td class="px-3 py-2.5">
 									{#if item.kriteria}
@@ -97,6 +92,7 @@
 										<span class="italic text-slate-400 dark:text-zinc-500">Belum dinilai</span>
 									{/if}
 								</td>
+								<td class="px-3 py-2.5 whitespace-pre-wrap">{item.deskripsi || '—'}</td>
 							</tr>
 						{/each}
 					{:else}

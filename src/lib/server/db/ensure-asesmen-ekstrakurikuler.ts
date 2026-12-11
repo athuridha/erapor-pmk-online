@@ -20,4 +20,16 @@ export async function ensureAsesmenEkstrakurikulerSchema() {
 		`CREATE INDEX IF NOT EXISTS "asesmen_ekstrakurikuler_ekstrak_idx" ON "asesmen_ekstrakurikuler" ("ekstrakurikuler_id")`,
 		`CREATE INDEX IF NOT EXISTS "asesmen_ekstrakurikuler_tujuan_idx" ON "asesmen_ekstrakurikuler" ("tujuan_id")`
 	]);
+	await ensureSchema('nilai_ekstrakurikuler', [
+		`CREATE TABLE IF NOT EXISTS "nilai_ekstrakurikuler" (
+			"murid_id" integer NOT NULL REFERENCES "murid" ("id") ON DELETE CASCADE,
+			"ekstrakurikuler_id" integer NOT NULL REFERENCES "ekstrakurikuler" ("id") ON DELETE CASCADE,
+			"kategori" text NOT NULL,
+			"deskripsi" text NOT NULL DEFAULT '',
+			"created_at" text NOT NULL,
+			"updated_at" text,
+			UNIQUE ("murid_id", "ekstrakurikuler_id")
+		)`,
+		`CREATE INDEX IF NOT EXISTS "nilai_ekstrakurikuler_kegiatan_idx" ON "nilai_ekstrakurikuler" ("ekstrakurikuler_id")`
+	]);
 }

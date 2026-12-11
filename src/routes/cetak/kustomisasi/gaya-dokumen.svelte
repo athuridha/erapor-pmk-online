@@ -6,13 +6,17 @@
 		defaults,
 		doc,
 		baseMargin,
-		baseWatermarkWidth
+		baseWatermarkWidth,
+		baseWatermarkOpacity,
+		onEditWatermark
 	}: {
 		settings: CustomDocumentStyle;
 		defaults: CustomDocumentStyle;
 		doc: DokumenCetak;
 		baseMargin: string;
 		baseWatermarkWidth: string;
+		baseWatermarkOpacity: number;
+		onEditWatermark: () => void;
 	} = $props();
 
 	const margins = [
@@ -25,7 +29,7 @@
 		{ key: 'tableHeaderColor', label: 'Latar kepala tabel', fallback: '#e2e8f0' },
 		{ key: 'tableHeaderText', label: 'Teks kepala tabel', fallback: '#0f172a' }
 	] as const;
-	const hasTables = $derived(['rapor', 'buku-induk', 'transkrip-nilai'].includes(doc));
+	const hasTables = $derived(['rapor', 'buku-induk', 'transkrip-nilai', 'rapor-program-unggulan', 'daftar-hadir-rapor'].includes(doc));
 	const isCustom = $derived(
 		Object.keys(defaults).some((key) => {
 			const field = key as keyof CustomDocumentStyle;
@@ -149,9 +153,24 @@
 		</fieldset>
 	{/if}
 
-	{#if doc !== 'piagam'}
 		<fieldset class="rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
-			<legend class="px-1.5 text-sm font-semibold">Ukuran dan posisi watermark</legend>
+			<legend class="px-1.5 text-sm font-semibold">Watermark</legend>
+			<label class="mb-3 flex flex-col gap-1.5 text-sm font-medium">
+				Sumber watermark
+				<select class={controlClass} bind:value={settings.watermarkSource}>
+					<option value="global">Ikuti watermark umum</option>
+					<option value="custom">Atur untuk dokumen ini</option>
+					<option value="none">Tanpa watermark</option>
+				</select>
+			</label>
+			{#if settings.watermarkSource === 'custom'}
+				<button type="button" class="mb-3 min-h-11 cursor-pointer text-sm font-semibold text-blue-700 underline dark:text-blue-300" onclick={onEditWatermark}>Pilih gambar dokumen</button>
+			{/if}
+			{#if settings.watermarkSource !== 'none'}
+			<label class="mb-3 flex flex-col gap-1.5 text-sm font-medium">
+				Opasitas (%)
+				<input type="number" min="0" max="100" class={controlClass} placeholder={String(Math.round(baseWatermarkOpacity * 100))} bind:value={settings.watermarkOpacity} />
+			</label>
 			<label class="flex flex-col gap-1.5 text-sm font-medium">
 				Ukuran watermark
 				<select class={controlClass} bind:value={settings.watermarkMode}>
@@ -211,6 +230,6 @@
 					</label>
 				</div>
 			{/if}
+			{/if}
 		</fieldset>
-	{/if}
 </div>

@@ -1,3 +1,4 @@
+import { loadNilaiEkstraRingkas } from '$lib/server/penilaian-ekstrakurikuler';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
@@ -789,13 +790,17 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 					// ignore
 				}
 
-				const asesmenRecords = await db.query.tableAsesmenEkstrakurikuler.findMany({
+				const [nilaiRingkas, asesmenRecords] = await Promise.all([
+					loadNilaiEkstraRingkas(muridIds),
+					db.query.tableAsesmenEkstrakurikuler.findMany({
 					columns: { ekstrakurikulerId: true, tujuanId: true, muridId: true, kategori: true },
 					where: and(
 						inArray(tableAsesmenEkstrakurikuler.muridId, muridIds),
 						inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, ekstrIds)
 					)
-				});
+					})
+				]);
+				const ringkasByKey = new Map(nilaiRingkas.map((n) => [`${n.muridId}:${n.ekstrakurikulerId}`, n.kategori]));
 
 				const asesmenByMurid = new Map<number, Map<number, Map<number, string>>>();
 				for (const r of asesmenRecords) {
@@ -827,6 +832,12 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 					let countedEks = 0;
 
 					for (const e of ekstrakRows) {
+						const kategoriRingkas = ringkasByKey.get(`${muridId}:${e.id}`);
+						if (kategoriRingkas) {
+							ekstrValues.push(kategoriToNumber[kategoriRingkas]);
+							countedEks += 1;
+							continue;
+						}
 						const tujuanIds = (e.tujuan ?? []).map((t: { id: number }) => t.id);
 						const eksMap = murMap.get(e.id) ?? new Map<number, string>();
 
@@ -853,7 +864,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 						if (avgFixed >= 3.51) row.kriteriaEkstrakurikuler = 'Sangat Baik';
 						else if (avgFixed >= 2.51) row.kriteriaEkstrakurikuler = 'Baik';
 						else if (avgFixed >= 1.51) row.kriteriaEkstrakurikuler = 'Cukup';
-						else row.kriteriaEkstrakurikuler = 'Perlu bimbingan';
+						else row.kriteriaEkstrakurikuler = 'Kurang';
 					} else {
 						row.nilaiRataRataEkstrakurikuler = null;
 						row.kriteriaEkstrakurikuler = null;

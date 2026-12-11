@@ -15,6 +15,7 @@
 	type EkstrakurikulerRow = Ekstrakurikuler & {
 		pembinaLabel?: string | null;
 		anggotaCount?: number;
+		canManagePeserta?: boolean;
 	};
 	type PembinaOption = { id: number; label: string };
 
@@ -71,7 +72,8 @@
 		return kelas.fase ? `${kelas.nama} - ${kelas.fase}` : kelas.nama;
 	});
 	const canDeleteItem = (item: EkstrakurikulerRow) =>
-		data.tableReady && canManage && canEdit && (item.semuaKelas !== 1 || bolehUmum);
+		data.tableReady && canManage && canEdit &&
+		(bolehUmum || (item.semuaKelas !== 1 && item.pembinaUserId == null));
 	const deletableItems = $derived(data.ekstrakurikuler.filter(canDeleteItem));
 	const anySelected = $derived.by(() => selectedIds.length > 0);
 	const allSelected = $derived.by(
@@ -103,7 +105,6 @@
 		}
 		return true;
 	});
-	const canEditTp = $derived(data.tableReady && (pembinaMode || (canManage && canEdit)));
 	const addSaveDisabled = $derived.by(
 		() =>
 			addSubmitting ||
@@ -242,16 +243,11 @@
 		deleteDialogState = { source: 'single', ids: [item.id], item };
 	}
 
-	const canManagePeserta = $derived(
-		data.tableReady && (pembinaMode || bolehUmum || (canManage && canEdit))
-	);
-
 	async function openAnggotaModal(item: EkstrakurikulerRow) {
-		if (!canManagePeserta || loadingAnggotaId === item.id) return;
+		if (!item.canManagePeserta || loadingAnggotaId === item.id) return;
 		loadingAnggotaId = item.id;
 		try {
-			const query = !pembinaMode && data.kelasId ? `?kelas_id=${data.kelasId}` : '';
-			const res = await fetch(`/api/ekstrakurikuler/${item.id}/anggota${query}`, {
+			const res = await fetch(`/api/ekstrakurikuler/${item.id}/anggota`, {
 				credentials: 'same-origin'
 			});
 			const payload = await res.json().catch(() => null);
@@ -339,7 +335,7 @@
 			</h1>
 			{#if pembinaMode}
 				<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
-					Mode Pembina Eskul: kelola Tujuan Pembelajaran (TP) ekstrakurikuler binaan Anda.
+					Atur anggota dan nilai ekstrakurikuler yang menjadi binaan Anda.
 				</p>
 			{:else if data.lingkupUmum}
 				<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
@@ -525,7 +521,7 @@
 					<th style="width: 56px;" class="px-3 py-2.5">No</th>
 					<th class="w-full px-3 py-2.5" style="min-width: 260px;">Ekstrakurikuler</th>
 					<th class="px-3 py-2.5 whitespace-nowrap">Peserta Didik</th>
-					<th class="px-3 py-2.5 whitespace-nowrap">Tujuan Pembelajaran</th>
+					<th class="px-3 py-2.5 whitespace-nowrap">Penilaian</th>
 					<th style="width: 140px; min-width: 120px;" class="px-3 py-2.5 text-right">Aksi</th>
 				</tr>
 			</thead>
@@ -598,6 +594,7 @@
 											required
 											aria-invalid={invalid}
 										/>
+										{#if bolehUmum}
 										<div class="grid gap-2 sm:grid-cols-2">
 											<div class="relative flex items-center">
 												<select
@@ -627,6 +624,7 @@
 												disabled={submitting}
 											/>
 										</div>
+										{/if}
 									</div>
 								{/snippet}
 							</FormEnhance>
@@ -718,6 +716,7 @@
 												required
 												aria-invalid={invalid}
 											/>
+											{#if bolehUmum}
 											<div class="grid gap-2 sm:grid-cols-2">
 												<div class="relative flex items-center">
 													<select
@@ -747,6 +746,7 @@
 													disabled={submitting}
 												/>
 											</div>
+											{/if}
 										</div>
 									{/snippet}
 								</FormEnhance>
@@ -774,11 +774,9 @@
 							<button
 								type="button"
 								class="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-								disabled={!canManagePeserta || loadingAnggotaId === item.id}
-								aria-disabled={!canManagePeserta}
-								title={!canManagePeserta
-									? 'Anda tidak memiliki izin mengatur peserta'
-									: 'Keluar masuk peserta didik ekstrakurikuler'}
+								disabled={!item.canManagePeserta || loadingAnggotaId === item.id}
+								aria-disabled={!item.canManagePeserta}
+								title={!item.canManagePeserta ? 'Peserta diatur oleh pembina' : 'Atur anggota ekstrakurikuler'}
 								onclick={() => openAnggotaModal(item)}
 							>
 								{#if loadingAnggotaId === item.id}
@@ -790,20 +788,13 @@
 							</button>
 						</td>
 						<td class="px-3 py-2.5">
-							<a
-								href={`ekstrakurikuler/tp-ekstra?ekstrakurikulerId=${item.id}`}
-								class="inline-flex h-8 items-center gap-1 rounded-xl border border-[#7e8b9b] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-slate-800 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 {!canEditTp
-									? 'pointer-events-none opacity-50'
-									: ''}"
-								title={!canEditTp
-									? 'Anda tidak memiliki izin untuk mengedit'
-									: 'Atur tujuan ekstrakurikuler'}
-								aria-disabled={!canEditTp}
-								tabindex={canEditTp ? undefined : -1}
-							>
+							{#if item.canManagePeserta}
+							<a href={`/nilai-ekstrakurikuler?ekstrakurikuler_id=${item.id}`}
+								class="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-medium whitespace-nowrap text-slate-800 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800">
 								<Icon name="book" class="h-3.5 w-3.5" />
-								Edit TP
+								Isi Nilai
 							</a>
+							{/if}
 						</td>
 						<td class="px-3 py-2.5 text-right">
 							<div class="inline-flex items-center gap-1.5">

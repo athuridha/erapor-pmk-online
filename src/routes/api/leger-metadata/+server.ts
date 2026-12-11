@@ -1,3 +1,5 @@
+import { loadNilaiEkstraRingkas } from '$lib/server/penilaian-ekstrakurikuler';
+import { ekstrakurikulerNilaiLabelByValue } from '$lib/ekstrakurikuler';
 import type { RequestHandler } from '@sveltejs/kit';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
@@ -361,13 +363,17 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			const muridIds = muridList.map((m) => m.id);
 			if (eksIds.length && muridIds.length) {
 				try {
-					const asesmenEks = await db.query.tableAsesmenEkstrakurikuler.findMany({
+					const [nilaiRingkas, asesmenEks] = await Promise.all([
+						loadNilaiEkstraRingkas(muridIds),
+						db.query.tableAsesmenEkstrakurikuler.findMany({
 						columns: { muridId: true, ekstrakurikulerId: true, kategori: true },
 						where: and(
 							inArray(tableAsesmenEkstrakurikuler.muridId, muridIds),
 							inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, eksIds)
 						)
-					});
+						})
+					]);
+					const ringkasByKey = new Map(nilaiRingkas.map((n) => [`${n.muridId}:${n.ekstrakurikulerId}`, n.kategori]));
 					// build map muridId -> ekstrakId -> kategori[]
 					const asesmenByMuridEks = new Map<number, Map<number, string[]>>();
 					for (const a of asesmenEks) {
@@ -391,6 +397,11 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 					for (const m of muridList) {
 						const valsForMurid: Record<string, string | null> = {};
 						for (const e of ekstrakRows) {
+							const kategoriRingkas = ringkasByKey.get(`${m.id}:${e.id}`);
+							if (kategoriRingkas) {
+								valsForMurid[`eks_${e.id}`] = ekstrakurikulerNilaiLabelByValue[kategoriRingkas];
+								continue;
+							}
 							const arr = asesmenByMuridEks.get(m.id)?.get(e.id) ?? [];
 							const nums: number[] = [];
 							for (const cat of arr) {
@@ -404,7 +415,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 								if (avgFixed >= 3.51) kriteria = 'Sangat Baik';
 								else if (avgFixed >= 2.51) kriteria = 'Baik';
 								else if (avgFixed >= 1.51) kriteria = 'Cukup';
-								else kriteria = 'Perlu bimbingan';
+								else kriteria = 'Kurang';
 								valsForMurid[`eks_${e.id}`] = kriteria;
 							} else {
 								valsForMurid[`eks_${e.id}`] = null;

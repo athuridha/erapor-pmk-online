@@ -35,6 +35,7 @@ import {
 	isEkstrakurikulerNilaiKategori,
 	type EkstrakurikulerNilaiKategori
 } from '$lib/ekstrakurikuler';
+import { loadNilaiEkstraRingkas } from '$lib/server/penilaian-ekstrakurikuler';
 import { getKopSuratLines, jenisKelamin } from '$lib/statics';
 import {
 	isGraduatingFase,
@@ -422,7 +423,8 @@ export async function loadRiwayatMuridForCetak({
 		semesters.map((s, idx) => [s.semesterId, idx])
 	);
 
-	const [sumatifRows, ekskulRows, pklMuridRows, pklNilaiRows] = await Promise.all([
+	const [nilaiEkskulRingkas, sumatifRows, ekskulRows, pklMuridRows, pklNilaiRows] = await Promise.all([
+		loadNilaiEkstraRingkas(allMuridIds),
 		allMuridIds.length
 			? queryInChunks(allMuridIds, (ids) =>
 					db.query.tableAsesmenSumatif.findMany({
@@ -586,7 +588,9 @@ export async function loadRiwayatMuridForCetak({
 		number,
 		Map<string, { nama: string; bestRank: number; bestKategori: EkstrakurikulerNilaiKategori }>
 	>();
+	const dinilaiLangsung = new Set(nilaiEkskulRingkas.map((item) => `${item.muridId}:${item.ekstrakurikulerId}`));
 	for (const item of ekskulRows) {
+		if (dinilaiLangsung.has(`${item.muridId}:${item.ekstrakurikulerId}`)) continue;
 		const semesterId = muridIdToSemesterId.get(item.muridId);
 		const nama = item.ekstrakurikuler?.nama?.trim();
 		if (semesterId == null || !nama || !isEkstrakurikulerNilaiKategori(item.kategori)) continue;
@@ -601,6 +605,14 @@ export async function loadRiwayatMuridForCetak({
 		if (!existing || rank > existing.bestRank) {
 			map.set(key, { nama, bestRank: rank, bestKategori: item.kategori });
 		}
+	}
+	for (const item of nilaiEkskulRingkas) {
+		const semesterId = muridIdToSemesterId.get(item.muridId);
+		const nama = item.nama.trim();
+		if (!semesterId || !nama) continue;
+		const map = ekskulBySemester.get(semesterId) ?? new Map();
+		map.set(normalizeText(nama), { nama, bestRank: EKSKUL_RANK[item.kategori], bestKategori: item.kategori });
+		ekskulBySemester.set(semesterId, map);
 	}
 
 	// Group PKL per muridId -> semesterId.

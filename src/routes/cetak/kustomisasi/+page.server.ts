@@ -4,15 +4,18 @@ import { fail, error } from '@sveltejs/kit';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { tableAlamat, tableMurid, tableSekolah } from '$lib/server/db/schema';
+import { tableAlamat, tableKelas, tableMurid, tableProgramUnggulan, tableSekolah } from '$lib/server/db/schema';
 import {
 	clearSchoolSyncCustomFields,
 	DEFAULT_CUSTOM_CETAK,
+	DOKUMEN_CETAK,
+	LABEL_DOKUMEN,
 	loadCustomCetak,
 	normalisasiCustomCetak,
 	simpanCustomCetak,
 	simpanGambarCetak,
-	type CustomCetak
+	type CustomCetak,
+	type DokumenCetak
 } from '$lib/server/cetak/customization';
 import {
 	composeAlamat,
@@ -43,11 +46,10 @@ function kopSekarang(loci: App.Locals) {
 		rapor: ['', ''],
 		piagam: ['', ''],
 		'buku-induk': ['', ''],
-		'transkrip-nilai': ['', '']
-	} as Record<
-		'cover' | 'biodata' | 'rapor' | 'piagam' | 'buku-induk' | 'transkrip-nilai',
-		[string, string]
-	>;
+		'transkrip-nilai': ['', ''],
+		'rapor-program-unggulan': [],
+		'daftar-hadir-rapor': []
+	};
 }
 
 /** Nilai sekolah yang dipakai dokumen cetak saat ini (sebagai teks bawaan form). */
@@ -93,7 +95,7 @@ export const load = async ({ locals }) => {
 	const academicContext = sekolahId ? await resolveSekolahAcademicContext(sekolahId) : null;
 	const activeSemesterId = academicContext?.activeSemesterId ?? null;
 
-	const [custom, sekolahSekarang, muridRows, hasBg1, hasBg2] = await Promise.all([
+	const [custom, sekolahSekarang, muridRows, hasBg1, hasBg2, daftarKelas, daftarProgram] = await Promise.all([
 		loadCustomCetak(),
 		ambilSekolahSekarang(locals),
 		sekolahId
@@ -112,7 +114,17 @@ export const load = async ({ locals }) => {
 					.limit(60)
 			: Promise.resolve([]),
 		sekolahId ? hasCustomPiagamBg(sekolahId, '1') : Promise.resolve(false),
-		sekolahId ? hasCustomPiagamBg(sekolahId, '2') : Promise.resolve(false)
+		sekolahId ? hasCustomPiagamBg(sekolahId, '2') : Promise.resolve(false),
+		sekolahId && activeSemesterId ? db.query.tableKelas.findMany({
+			columns: { id: true, nama: true },
+			where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId)),
+			orderBy: asc(tableKelas.nama)
+		}) : Promise.resolve([]),
+		sekolahId && activeSemesterId ? db.query.tableProgramUnggulan.findMany({
+			columns: { id: true, nama: true },
+			where: and(eq(tableProgramUnggulan.sekolahId, sekolahId), eq(tableProgramUnggulan.semesterId, activeSemesterId)),
+			orderBy: asc(tableProgramUnggulan.nama)
+		}) : Promise.resolve([])
 	]);
 
 	return {
@@ -122,6 +134,9 @@ export const load = async ({ locals }) => {
 		sekolahSekarang,
 		kopSekarang: kopSekarang(locals),
 		daftarMurid: muridRows,
+		daftarKelas,
+		daftarProgram,
+		dokumenCetak: DOKUMEN_CETAK.map((value) => ({ value, label: LABEL_DOKUMEN[value] })),
 		piagamBgStatus: { '1': hasBg1, '2': hasBg2 }
 	};
 };
@@ -230,6 +245,10 @@ export const actions = {
 		if (jenis !== 'logo' && jenis !== 'watermark') {
 			return fail(400, { fail: 'Jenis gambar tidak valid.' });
 		}
+		const doc = String(formData.get('dokumen') ?? '') as DokumenCetak;
+		if (doc && (jenis !== 'watermark' || !DOKUMEN_CETAK.includes(doc))) {
+			return fail(400, { fail: 'Pilih dokumen yang menggunakan watermark.' });
+		}
 
 		const file = formData.get('file');
 		if (!(file instanceof File) || file.size === 0) {
@@ -269,7 +288,8 @@ export const actions = {
 			}
 			await simpanGambarCetak(
 				jenis,
-				uploadedUrl ?? `data:${safeMime};base64,${buffer.toString('base64')}`
+				uploadedUrl ?? `data:${safeMime};base64,${buffer.toString('base64')}`,
+				doc || undefined
 			);
 		} catch (cause) {
 			await deleteBlobFile(uploadedUrl);
@@ -277,7 +297,7 @@ export const actions = {
 			return fail(502, { fail: 'Gambar gagal disimpan. Coba unggah lagi.' });
 		}
 
-		return { message: 'Gambar berhasil diunggah.' };
+		return { message: 'Gambar berhasil diunggah.', watermarkDokumen: doc || null };
 	},
 
 	async hapusGambar({ request, locals }) {
@@ -289,7 +309,11 @@ export const actions = {
 			return fail(400, { fail: 'Jenis gambar tidak valid.' });
 		}
 
-		await simpanGambarCetak(jenis, null);
+		const doc = String(formData.get('dokumen') ?? '') as DokumenCetak;
+		if (doc && (jenis !== 'watermark' || !DOKUMEN_CETAK.includes(doc))) {
+			return fail(400, { fail: 'Pilih dokumen yang menggunakan watermark.' });
+		}
+		await simpanGambarCetak(jenis, null, doc || undefined);
 
 		return { message: 'Gambar dihapus.' };
 	}

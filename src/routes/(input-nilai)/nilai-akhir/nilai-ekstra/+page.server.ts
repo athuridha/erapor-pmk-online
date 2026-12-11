@@ -1,3 +1,5 @@
+import { loadNilaiEkstraRingkas } from '$lib/server/penilaian-ekstrakurikuler';
+import { ekstrakurikulerNilaiLabelByValue } from '$lib/ekstrakurikuler';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenEkstrakurikulerSchema } from '$lib/server/db/ensure-asesmen-ekstrakurikuler';
@@ -71,6 +73,7 @@ export async function load({ parent, url, locals, depends }) {
 		: [];
 
 	const ekstrIds = ekstrakRows.map((e) => e.id);
+	const ringkasById = new Map((await loadNilaiEkstraRingkas([murid.id])).map((n) => [n.ekstrakurikulerId, n]));
 
 	let asesmenRecords: Array<{ ekstrakurikulerId: number; tujuanId: number; kategori: string }> = [];
 	if (ekstrIds.length) {
@@ -103,6 +106,13 @@ export async function load({ parent, url, locals, depends }) {
 	};
 
 	const daftarEkstrakurikuler = ekstrakRows.map((e, idx) => {
+		const ringkas = ringkasById.get(e.id);
+		if (ringkas) {
+			return {
+				no: idx + 1, id: e.id, nama: e.nama, tujuanCount: null, nilaiAkhir: null,
+				kriteria: ekstrakurikulerNilaiLabelByValue[ringkas.kategori], deskripsi: ringkas.deskripsi, sudahDinilai: true
+			};
+		}
 		const tujuanIds = (e.tujuan ?? []).map((t: { id: number }) => t.id);
 		const m = asesmenMap.get(e.id) ?? new Map<number, string>();
 
@@ -126,7 +136,7 @@ export async function load({ parent, url, locals, depends }) {
 			if (nilaiAkhir >= 3.51) kriteria = 'Sangat Baik';
 			else if (nilaiAkhir >= 2.51) kriteria = 'Baik';
 			else if (nilaiAkhir >= 1.51) kriteria = 'Cukup';
-			else kriteria = 'Perlu bimbingan';
+			else kriteria = 'Kurang';
 		}
 
 		return {
@@ -136,6 +146,7 @@ export async function load({ parent, url, locals, depends }) {
 			tujuanCount: (e.tujuan ?? []).length,
 			nilaiAkhir,
 			kriteria,
+			deskripsi: '',
 			sudahDinilai
 		};
 	});

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { uploadsDir } from '$lib/server/data-dirs';
 import { getKopSuratLines } from '$lib/statics';
 import { sharedStyles, formatUpper, formatValue, escHtml, customDoc, FALLBACK } from './shared';
+import type { CustomCetak } from '$lib/server/cetak/customization';
 import {
 	kumerLogoDataUri as bundledKumerLogo,
 	bgCertificateDataUri as bundledBgCertificate,
@@ -29,10 +30,13 @@ export interface PiagamPrintData {
 		website?: string | null;
 		email?: string | null;
 		logoUrl?: string | null;
+		bgLogoSrc?: string | null;
 		logoDinasUrl?: string | null;
 		customBg1DataUri?: string | null;
 		customBg2DataUri?: string | null;
 	};
+	showBgLogo?: boolean;
+	custom?: Pick<CustomCetak, 'perDokumen'>;
 	murid: { nama: string };
 	penghargaan: {
 		rataRata: number | null;
@@ -190,6 +194,11 @@ function piagamStyles(hasBg = true): string {
 	opacity: 0.6;
 	z-index: 0;
 	pointer-events: none;
+}
+
+.piagam-page img.watermark {
+	position: absolute;
+	z-index: 0;
 }
 
 .piagam-inner {
@@ -409,6 +418,11 @@ function piagamStyles(hasBg = true): string {
 
 export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): string {
 	const custom = customDoc(data);
+	const watermark = data.showBgLogo !== false && custom.tampilkanWatermark && data.sekolah.bgLogoSrc
+		? `<img class="watermark" src="${escHtml(data.sekolah.bgLogoSrc)}" alt="" />`
+		: '';
+	const perDokumen = data.custom?.perDokumen as CustomCetak['perDokumen'] | undefined;
+	const pageWatermark = Boolean(watermark) && perDokumen?.piagam?.watermarkMode === 'page';
 	const logoUrl = data.sekolah.logoUrl || null;
 	const logoDinasUrl = data.sekolah.logoDinasUrl || null;
 	const kumerLogo = getKumerLogoDataUri();
@@ -514,6 +528,7 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 		const bgCert = custom.piagamTampilkanBg
 			? data.sekolah.customBg1DataUri || getBgCertificateDataUri(sekolahId)
 			: null;
+		const fullPage = Boolean(bgCert) || pageWatermark;
 
 		return `<!DOCTYPE html>
 <html lang="id">
@@ -521,12 +536,13 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 <meta charset="UTF-8">
 <style>
 ${sharedStyles()}
-${piagamStyles(Boolean(bgCert))}
+${piagamStyles(fullPage)}
 </style>
 </head>
 <body class="font-palatino">
-<div class="piagam-page${bgCert ? ' has-bg' : ''}">
+<div class="piagam-page${fullPage ? ' has-bg' : ''}">
 	${bgCert ? `<img class="piagam-bg" src="${bgCert}" alt="" />` : ''}
+	${watermark}
 	<div class="piagam-inner">
 		${
 			custom.piagamTampilkanKop
@@ -569,6 +585,7 @@ ${piagamStyles(Boolean(bgCert))}
 	const bgCert2 = custom.piagamTampilkanBg
 		? data.sekolah.customBg2DataUri || getBgCertificate2DataUri(sekolahId)
 		: null;
+	const fullPage = Boolean(bgCert2) || pageWatermark;
 
 	return `<!DOCTYPE html>
 <html lang="id">
@@ -576,12 +593,13 @@ ${piagamStyles(Boolean(bgCert))}
 <meta charset="UTF-8">
 <style>
 ${sharedStyles()}
-${piagamStyles(Boolean(bgCert2))}
+${piagamStyles(fullPage)}
 </style>
 </head>
 <body class="font-garamond">
-<div class="piagam-page${bgCert2 ? ' has-bg' : ''}">
+<div class="piagam-page${fullPage ? ' has-bg' : ''}">
 	${bgCert2 ? `<img class="piagam-bg" src="${bgCert2}" alt="" />` : ''}
+	${watermark}
 	<div class="piagam-inner">
 		<div>
 			<div class="t2-header-row">

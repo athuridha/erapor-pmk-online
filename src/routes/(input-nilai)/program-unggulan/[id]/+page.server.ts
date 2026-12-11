@@ -13,7 +13,7 @@ import {
 	tableProgramUnggulanPeserta
 } from '$lib/server/db/schema';
 import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
-import { parsePredikatInput, predikatKeNilai } from '$lib/program-unggulan';
+import { parseNilaiProgramUnggulan } from '$lib/program-unggulan';
 import { canManageProgramUnggulan } from '$lib/server/program-unggulan';
 
 function parseId(raw: unknown): number | null {
@@ -540,9 +540,8 @@ export const actions: Actions = {
 				const materiId = Number(mIdStr);
 				if (!validMateriSet.has(materiId)) continue;
 				if (rawVal === '' || rawVal == null) continue;
-				const pred = parsePredikatInput(rawVal, program.batasA, program.batasB);
-				if (!pred) {
-					return fail(400, { fail: 'Setiap predikat materi harus A, B, atau C.' });
+				if (parseNilaiProgramUnggulan(rawVal) === null) {
+					return fail(400, { fail: 'Isi nilai materi dengan angka antara 0 dan 100.' });
 				}
 			}
 		}
@@ -575,9 +574,8 @@ export const actions: Actions = {
 								)
 							);
 					} else {
-						const pred = parsePredikatInput(rawVal, program.batasA, program.batasB);
-						if (!pred) continue;
-						const num = predikatKeNilai(pred);
+						const num = parseNilaiProgramUnggulan(rawVal);
+						if (num === null) continue;
 						await tx
 							.insert(tableProgramUnggulanNilai)
 							.values({
@@ -602,6 +600,6 @@ export const actions: Actions = {
 			}
 		});
 
-		return { ok: true, message: 'Seluruh predikat Program Unggulan berhasil disimpan.' };
+		return { ok: true, message: 'Nilai Program Unggulan disimpan.' };
 	}
 };

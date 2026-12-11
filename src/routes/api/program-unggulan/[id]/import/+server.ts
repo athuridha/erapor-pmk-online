@@ -9,7 +9,7 @@ import {
 	tableProgramUnggulanNilai,
 	tableProgramUnggulanPeserta
 } from '$lib/server/db/schema';
-import { parsePredikatInput, predikatKeNilai } from '$lib/program-unggulan';
+import { parseNilaiProgramUnggulan } from '$lib/program-unggulan';
 import { canManageProgramUnggulan } from '$lib/server/program-unggulan';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 
@@ -187,9 +187,9 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 
 		const scores: Array<{ materiId: number; nilai: number }> = [];
 		for (const pair of materiColPairs) {
-			const pred = parsePredikatInput(row[pair.colIdx], program.batasA, program.batasB);
-			if (pred != null) {
-				scores.push({ materiId: pair.materiId, nilai: predikatKeNilai(pred) });
+			const nilai = parseNilaiProgramUnggulan(row[pair.colIdx]);
+			if (nilai !== null) {
+				scores.push({ materiId: pair.materiId, nilai });
 			}
 		}
 
@@ -210,7 +210,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		return json(
 			{
 				message:
-					'Tidak ada predikat valid (A, B, atau C) yang cocok dengan peserta terdaftar di program ini.'
+					'Tidak ada nilai antara 0 dan 100 yang cocok dengan peserta terdaftar.'
 			},
 			{ status: 400 }
 		);

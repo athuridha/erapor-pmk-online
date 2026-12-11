@@ -12,10 +12,12 @@ import { renderBukuTamuHTML } from './templates/buku-tamu';
 import { renderBukuIndukHTML } from './templates/buku-induk';
 import { renderDaftarHadirRaporHTML } from './templates/daftar-hadir-rapor';
 import { renderTranskripNilaiHTML } from './templates/transkrip-nilai';
+import { renderRaporProgramUnggulanHTML, type RaporProgramUnggulanPrintData } from './templates/rapor-program-unggulan';
 import {
 	customCss,
 	DOKUMEN_CETAK,
 	loadCustomCetak,
+	resolveWatermark,
 	terapkanCustom,
 	type CustomCetak,
 	type DokumenCetak
@@ -30,7 +32,8 @@ export type DocumentType =
 	| 'jurnal-mengajar'
 	| 'buku-tamu'
 	| 'buku-induk'
-	| 'transkrip-nilai';
+	| 'transkrip-nilai'
+	| 'rapor-program-unggulan';
 
 export function renderHTML(
 	docType: DocumentType,
@@ -56,6 +59,8 @@ export function renderHTML(
 			return renderDaftarHadirRaporHTML(data as never);
 		case 'transkrip-nilai':
 			return renderTranskripNilaiHTML(data as never);
+		case 'rapor-program-unggulan':
+			return renderRaporProgramUnggulanHTML(data.items as RaporProgramUnggulanPrintData[]);
 		default:
 			throw new Error(`Unknown document type: ${docType}`);
 	}
@@ -85,6 +90,12 @@ export function renderHTMLWithCustom(
 	custom: CustomCetak,
 	options: { explicitDraft?: boolean } = {}
 ): string {
+	if (docType === 'rapor-program-unggulan') {
+		const items = (data.items as Array<Record<string, unknown>>).map((item) =>
+			terapkanCustom(item, custom, docType, options)
+		);
+		return suntikCustomCss(renderHTML(docType, { items }, template), custom, docType);
+	}
 	const dokumen = (DOKUMEN_CETAK as readonly string[]).includes(docType)
 		? (docType as DokumenCetak)
 		: null;
@@ -107,14 +118,8 @@ export function renderHTMLWithCustom(
 					if (custom.gambar.logo) {
 						overrideSekolah.logoSrc = custom.gambar.logo;
 						overrideSekolah.logoUrl = custom.gambar.logo;
-						overrideSekolah.bgLogoSrc = custom.gambar.logo;
 					}
-					if (custom.gambar.watermark) {
-						overrideSekolah.bgLogoSrc = custom.gambar.watermark;
-					}
-					if (custom.teks.tampilkanWatermark === false) {
-						overrideSekolah.bgLogoSrc = null;
-					}
+					overrideSekolah.bgLogoSrc = resolveWatermark(custom, overrideSekolah);
 					hasil.sekolah = overrideSekolah;
 				}
 				if (custom.teks.tampilkanWatermark === false) {

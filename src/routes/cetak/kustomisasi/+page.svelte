@@ -13,14 +13,7 @@
 
 	type Tab = 'teks' | 'gambar' | 'gaya' | 'jarak';
 
-	const DOKUMEN: Array<{ value: DokumenCetak; label: string }> = [
-		{ value: 'cover', label: 'Cover' },
-		{ value: 'biodata', label: 'Biodata' },
-		{ value: 'rapor', label: 'Rapor' },
-		{ value: 'piagam', label: 'Piagam' },
-		{ value: 'buku-induk', label: 'Buku Induk' },
-		{ value: 'transkrip-nilai', label: 'Transkrip Nilai' }
-	];
+	const DOKUMEN = $derived(data.dokumenCetak);
 
 	const tabs: Array<{ key: Tab; label: string }> = [
 		{ key: 'gaya', label: 'Per dokumen' },
@@ -30,6 +23,7 @@
 	];
 	let tab = $state<Tab>('gaya');
 	let dokumen = $state<DokumenCetak>('cover');
+	let cakupanGambar = $state<'global' | 'dokumen'>('global');
 	let mobilePanel = $state<'settings' | 'preview'>('settings');
 	let savingDraft = $state(false);
 	const documentLabel = $derived(DOKUMEN.find((item) => item.value === dokumen)?.label ?? '');
@@ -80,6 +74,9 @@
 	}
 
 	let form = $state<CustomCetak>(untrack(() => buildInitialForm()));
+	const watermarkGambar = $derived(cakupanGambar === 'global'
+		? form.gambar.watermark
+		: form.gambar.watermarkDokumen[dokumen]);
 	let alamatSingleLineTouched = $state(false);
 
 	function syncSingleLineAlamat() {
@@ -182,13 +179,16 @@
 	const daftarMurid = $derived(data.daftarMurid ?? []);
 	// svelte-ignore state_referenced_locally
 	let muridId = $state<number>(data.daftarMurid?.[0]?.id ?? 0);
+	let programId = $state(untrack(() => data.daftarProgram[0]?.id ?? 0));
+	let kelasId = $state(untrack(() => data.daftarKelas[0]?.id ?? 0));
 	let templatePiagam = $state<'1' | '2'>('1');
 	let raporPeriode = $state<'ras' | 'rts'>('ras');
 	let previewWatermark = $state(true);
 	let previewRetry = $state(0);
+	const previewId = $derived(dokumen === 'rapor-program-unggulan' ? programId : dokumen === 'daftar-hadir-rapor' ? kelasId : muridId);
 	const previewBody = $derived(
-		muridId
-			? JSON.stringify({ doc: dokumen, muridId, template: templatePiagam, raporPeriode,
+		previewId
+			? JSON.stringify({ doc: dokumen, muridId, kelasId, programId, template: templatePiagam, raporPeriode,
 					watermark: previewWatermark, custom: formTanpaGambar })
 			: ''
 	);
@@ -197,10 +197,7 @@
 	$effect(() => {
 		const gambar = data.custom?.gambar;
 		if (!gambar) return;
-		if (gambar.logo !== form.gambar.logo || gambar.watermark !== form.gambar.watermark) {
-			form.gambar.logo = gambar.logo;
-			form.gambar.watermark = gambar.watermark;
-		}
+		form.gambar = structuredClone(gambar);
 	});
 
 	async function processPreview() {
@@ -242,6 +239,7 @@
 		const body = previewBody;
 		void form.gambar.logo;
 		void form.gambar.watermark;
+		void form.gambar.watermarkDokumen[dokumen];
 		void piagamBgNonce;
 		void previewRetry;
 		const version = ++previewVersion;
@@ -476,20 +474,33 @@
 						<h3 class="mb-2 text-xs font-semibold text-slate-900 dark:text-zinc-100">
 							Gambar watermark
 						</h3>
+						<label class="mb-2 flex flex-col gap-1 text-sm font-medium">
+							Pilih berkas untuk
+							<select class={fieldClass} bind:value={cakupanGambar}>
+								<option value="global">Semua dokumen yang memakai watermark umum</option>
+								<option value="dokumen">{documentLabel} saja</option>
+							</select>
+						</label>
 						<div
 							class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
 						>
-							{#if form.gambar.watermark}
-								<img src={form.gambar.watermark} alt="Watermark" class="max-h-full max-w-full" />
+							{#if watermarkGambar}
+								<img src={watermarkGambar} alt="Watermark" class="max-h-full max-w-full" />
 							{:else}
 								<span class="px-3 text-center text-xs text-slate-500 dark:text-zinc-400">
-									Kosong = pakai logo sekolah sebagai watermark
+									Belum ada gambar watermark yang diunggah.
 								</span>
 							{/if}
 						</div>
-						<FormEnhance action="?/uploadGambar" enctype="multipart/form-data">
+						{#key cakupanGambar === 'global' ? 'global' : dokumen}
+						<FormEnhance action="?/uploadGambar" enctype="multipart/form-data"
+							onsuccess={({ data: hasil }) => {
+								const target = hasil?.watermarkDokumen as DokumenCetak | undefined;
+								if (target && Object.hasOwn(form.perDokumen, target)) form.perDokumen[target].watermarkSource = 'custom';
+							}}>
 							{#snippet children({ submitting })}
 								<input type="hidden" name="jenis" value="watermark" />
+								<input type="hidden" name="dokumen" value={cakupanGambar === 'dokumen' ? dokumen : ''} />
 								<input
 									type="file"
 									name="file"
@@ -507,10 +518,11 @@
 								</button>
 							{/snippet}
 						</FormEnhance>
-						{#if form.gambar.watermark}
+						{#if watermarkGambar}
 							<FormEnhance action="?/hapusGambar">
 								{#snippet children({ submitting })}
 									<input type="hidden" name="jenis" value="watermark" />
+									<input type="hidden" name="dokumen" value={cakupanGambar === 'dokumen' ? dokumen : ''} />
 									<button
 										type="submit"
 										class="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
@@ -522,6 +534,8 @@
 								{/snippet}
 							</FormEnhance>
 						{/if}
+						{/key}
+						<p class="mt-2 text-sm text-slate-600 dark:text-zinc-400">Pilih sumber gambar dan atur tampilannya di tab Per dokumen.</p>
 					</div>
 				</div>
 
@@ -591,7 +605,8 @@
 
 				{#if tab === 'gaya'}
 					<GayaDokumen bind:settings={form.perDokumen[dokumen]} defaults={data.defaults.perDokumen[dokumen]}
-							doc={dokumen} baseMargin={form.layout.margin} baseWatermarkWidth={form.layout.watermarkWidth} />
+							doc={dokumen} baseMargin={form.layout.margin} baseWatermarkWidth={form.layout.watermarkWidth}
+							baseWatermarkOpacity={form.layout.watermarkOpacity} onEditWatermark={() => { cakupanGambar = 'dokumen'; tab = 'gambar'; }} />
 				{:else if tab === 'teks'}
 					{#if dokumen === 'rapor'}
 					<div
@@ -965,6 +980,16 @@
 					<h2 class="mb-3 text-base font-semibold">Teks {documentLabel}</h2>
 
 					<div class="grid gap-3 sm:grid-cols-2">
+						{#if dokumen === 'daftar-hadir-rapor' || dokumen === 'rapor-program-unggulan'}
+							<label class="flex flex-col gap-1 text-sm font-medium">
+								Nama sekolah pada kop
+								<input class={fieldClass} bind:value={form.perDokumen[dokumen].kopNama} placeholder={form.teks.namaSekolah} />
+							</label>
+							<label class="flex flex-col gap-1 text-sm font-medium">
+								Alamat pada kop
+								<input class={fieldClass} bind:value={form.perDokumen[dokumen].kopAlamat} placeholder={form.teks.alamat} />
+							</label>
+						{/if}
 						<label class="flex flex-col gap-1">
 							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Judul</span>
 							<input
@@ -1179,7 +1204,7 @@
 									bind:checked={form.teks.tampilkanWatermark}
 								/>
 								<span class="text-xs font-medium text-slate-700 dark:text-zinc-300"
-									>Tampilkan watermark</span
+									>Tampilkan watermark umum</span
 								>
 							</label>
 							<label class="flex cursor-pointer items-center gap-2">
@@ -1617,6 +1642,23 @@
 		<aside aria-label="Pratinjau cetak" class="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-5 xl:sticky xl:top-17 xl:block dark:border-zinc-800 dark:bg-zinc-900" class:hidden={mobilePanel !== 'preview'}>
 			<h2 class="text-base font-semibold text-slate-900 dark:text-zinc-100">Pratinjau PDF</h2>
 			<div class="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+				{#if dokumen === 'rapor-program-unggulan'}
+					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
+						Program
+						<select class={fieldClass} bind:value={programId} disabled={!data.daftarProgram.length}>
+							{#if !data.daftarProgram.length}<option value={0}>Belum ada program</option>{/if}
+							{#each data.daftarProgram as program (program.id)}<option value={program.id}>{program.nama}</option>{/each}
+						</select>
+					</label>
+				{:else if dokumen === 'daftar-hadir-rapor'}
+					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
+						Kelas
+						<select class={fieldClass} bind:value={kelasId} disabled={!data.daftarKelas.length}>
+							{#if !data.daftarKelas.length}<option value={0}>Belum ada kelas</option>{/if}
+							{#each data.daftarKelas as kelas (kelas.id)}<option value={kelas.id}>{kelas.nama}</option>{/each}
+						</select>
+					</label>
+				{:else}
 				<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
 					Murid
 					<select class={fieldClass} bind:value={muridId} disabled={!daftarMurid.length}>
@@ -1628,6 +1670,7 @@
 						{/each}
 					</select>
 				</label>
+				{/if}
 				{#if dokumen === 'piagam'}
 					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
 						Template Piagam
@@ -1636,7 +1679,7 @@
 							<option value="2">Template 2</option>
 						</select>
 					</label>
-				{:else if dokumen === 'rapor'}
+				{:else if dokumen === 'rapor' || dokumen === 'daftar-hadir-rapor'}
 					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
 						Periode
 						<select class={fieldClass} bind:value={raporPeriode}>
@@ -1663,11 +1706,11 @@
 			{/if}
 
 			<div class="mt-3">
-				{#if daftarMurid.length}
+				{#if previewId}
 					<PratinjauPdf file={previewPdf} busy={previewLoading} filename={`Pratinjau-${dokumen}.pdf`}
-						documentKey={`${dokumen}:${muridId}:${dokumen === 'piagam' ? templatePiagam : raporPeriode}`} />
+						documentKey={`${dokumen}:${previewId}:${dokumen === 'piagam' ? templatePiagam : raporPeriode}`} />
 				{:else}
-					<p class="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-600 dark:border-zinc-700 dark:text-zinc-400">Tambahkan murid pada semester aktif untuk melihat PDF.</p>
+					<p class="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-600 dark:border-zinc-700 dark:text-zinc-400">Belum ada data semester aktif untuk pratinjau dokumen ini.</p>
 				{/if}
 			</div>
 		</aside>
