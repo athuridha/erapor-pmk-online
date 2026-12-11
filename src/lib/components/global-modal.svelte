@@ -33,6 +33,14 @@
 		});
 	}
 
+	export function showModalIfIdle<BodyProps extends Record<string, unknown>>(
+		props: ModalProps<BodyProps>
+	) {
+		if (modalShown) return false;
+		showModal(props);
+		return true;
+	}
+
 	export function updateModal<BodyProps extends Record<string, unknown>>(
 		props: Partial<ModalProps<BodyProps>>
 	) {
@@ -143,6 +151,7 @@
 {#if modalShown}
 	<dialog
 		bind:this={modal}
+		aria-label={modalProps.title || undefined}
 		class="modal modal-bottom bg-slate-950/45 backdrop-blur-[2px] sm:modal-middle"
 		onkeydowncapture={handleDialogKeydown}
 		oncancel={handleDialogCancel}

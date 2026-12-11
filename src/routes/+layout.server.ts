@@ -25,6 +25,7 @@ import {
 import { kelasDiampuSet, type KelasLite } from '$lib/server/kelas-akses';
 import {
 	buildWaliReminderSummary,
+	jakartaTodayYmd,
 	resolveWaliSignatureRequirement
 } from '$lib/server/wali-onboarding';
 
@@ -591,6 +592,10 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 		canAccessWaliKelas,
 		setupNeeded,
 		signatureSetup,
+		profileReminder:
+			user && sekolah && locals.missingProfileFields?.length
+				? { userId: user.id, fields: locals.missingProfileFields, today: jakartaTodayYmd() }
+				: null,
 		waliReminder,
 		appVersion: getAppVersion(),
 		isCloudD1: isD1Runtime() || isVercel()

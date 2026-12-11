@@ -1,3 +1,4 @@
+import { invalidateSessionCache } from '$lib/server/auth';
 import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import { tableAuthUser, tablePegawai } from '$lib/server/db/schema';
@@ -197,6 +198,7 @@ export const actions: Actions = {
 		}
 
 		invalidatePegawaiMasterCache();
+		invalidateSessionCache(locals.user.id);
 		return { message: 'Profil berhasil diperbarui.' };
 	}
 };

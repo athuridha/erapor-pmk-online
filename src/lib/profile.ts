@@ -57,6 +57,44 @@ export const pangkatByGolongan: Record<string, string> = {
 	'IV/e': 'Pembina Utama'
 };
 
+export function missingTeacherProfileFields(
+	profile: Pick<
+		AuthUser,
+		| 'type'
+		| 'mustChangePassword'
+		| 'namaLengkap'
+		| 'pegawaiId'
+		| 'tempatLahir'
+		| 'tanggalLahir'
+		| 'jenisKelamin'
+		| 'ijazah'
+		| 'tahunIjazah'
+		| 'statusKepegawaian'
+	>
+): string[] {
+	if (profile.mustChangePassword || (profile.type !== 'user' && profile.type !== 'wali_kelas')) {
+		return [];
+	}
+
+	const hasValue = (value: string | null) => Boolean(value?.trim() && value.trim() !== '-');
+	const fields: Array<[boolean, string]> = [
+		[Boolean(profile.pegawaiId) || hasValue(profile.namaLengkap), 'Nama lengkap'],
+		[hasValue(profile.tempatLahir), 'Tempat lahir'],
+		[hasValue(profile.tanggalLahir), 'Tanggal lahir'],
+		[profile.jenisKelamin === 'L' || profile.jenisKelamin === 'P', 'Jenis kelamin'],
+		[hasValue(profile.ijazah), 'Ijazah'],
+		[
+			profile.tahunIjazah != null && profile.tahunIjazah >= 1900 && profile.tahunIjazah <= 3000,
+			'Tahun lulus ijazah'
+		],
+		[
+			statusKepegawaianOptions.some((status) => status === profile.statusKepegawaian),
+			'Status kepegawaian'
+		]
+	];
+	return fields.filter(([filled]) => !filled).map(([, label]) => label);
+}
+
 export function resolveProfileFields(input: {
 	statusKepegawaian: string;
 	golongan: string;

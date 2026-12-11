@@ -2,9 +2,14 @@
 	import { page } from '$app/state';
 	import { dev } from '$app/environment';
 	import { goto, invalidate, invalidateAll, onNavigate } from '$app/navigation';
-	import GlobalModal, { showModal, hideModal } from '$lib/components/global-modal.svelte';
+	import GlobalModal, {
+		showModal,
+		showModalIfIdle,
+		hideModal
+	} from '$lib/components/global-modal.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import ForcedPasswordChangeBody from '$lib/components/settings/forced-password-change-body.svelte';
+	import ProfileReminderModal from '$lib/components/modals/profile-reminder-modal.svelte';
 	import WaliReminderModal from '$lib/components/modals/wali-reminder-modal.svelte';
 	import Menu from '$lib/components/menu.svelte';
 	import KelasPickerLokal from '$lib/components/kelas-picker-lokal.svelte';
@@ -183,7 +188,7 @@
 		});
 	});
 
-	const waliReminderEligible = $derived(
+	const remindersEligible = $derived(
 		!forcedPasswordModalShown &&
 			!isLoginPage &&
 			!isTamuPage &&
@@ -191,8 +196,44 @@
 			!isVerifikasiRapor &&
 			!isLimitPage &&
 			!isUnauthenticatedError &&
-			data.waliReminder?.eligible === true
+			page.url.pathname !== '/pengaturan/profil'
 	);
+
+	let lastProfileReminder: string | undefined;
+
+	function showProfileReminder(info: NonNullable<typeof data.profileReminder>): boolean {
+		const storageKey = `erapor-pmk-profile-reminder:${info.userId}`;
+		const reminderKey = `${storageKey}:${info.today}`;
+		if (lastProfileReminder === reminderKey) return false;
+		try {
+			if (window.localStorage.getItem(storageKey) === info.today) return false;
+		} catch {
+			// The in-memory key also covers browsers with blocked storage.
+		}
+
+		const shown = showModalIfIdle({
+			title: 'Profil belum lengkap',
+			body: ProfileReminderModal,
+			bodyProps: { fields: info.fields },
+			onNegative: { label: 'Nanti' },
+			onPositive: {
+				label: 'Lengkapi profil',
+				action: ({ close }) => {
+					close();
+					void goto('/pengaturan/profil');
+				}
+			}
+		});
+		if (!shown) return false;
+
+		lastProfileReminder = reminderKey;
+		try {
+			window.localStorage.setItem(storageKey, info.today);
+		} catch {
+			// Keep the reminder dismissed for this page load.
+		}
+		return true;
+	}
 
 	function reminderStorageKeys(info: NonNullable<typeof data.waliReminder>) {
 		const scope = `${info.sekolahId}:${info.userId}:${info.semesterId ?? 'none'}`;
@@ -233,13 +274,16 @@
 	}
 
 	$effect(() => {
-		if (!waliReminderEligible || !data.waliReminder) return;
+		if (!remindersEligible) return;
+		const profile = data.profileReminder;
 		const info = data.waliReminder;
-		if (isReminderDismissed(info)) return;
+		if (!profile && (!info?.eligible || isReminderDismissed(info))) return;
 
 		const timer = window.setTimeout(() => {
-			if (!waliReminderEligible || isReminderDismissed(info)) return;
-			showModal({
+			if (!remindersEligible) return;
+			if (profile && showProfileReminder(profile)) return;
+			if (!info?.eligible || isReminderDismissed(info)) return;
+			showModalIfIdle({
 				body: WaliReminderModal,
 				bodyProps: {
 					info,

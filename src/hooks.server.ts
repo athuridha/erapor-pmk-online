@@ -2,6 +2,7 @@ import '$lib/server/load-env';
 import { building, dev } from '$app/environment';
 import { timingSafeEqual } from 'node:crypto';
 import { env } from '$env/dynamic/private';
+import { missingTeacherProfileFields } from '$lib/profile';
 import { applySessionCookie, resolveSession } from '$lib/server/auth';
 import db from '$lib/server/db';
 import { loadSekolahProfile } from '$lib/server/sekolah-profile';
@@ -252,6 +253,9 @@ const authGuard: Handle = async ({ event, resolve }) => {
 				} else {
 					event.cookies.delete(cookieNames.IMPERSONATOR_SESSION, { path: '/', secure });
 				}
+			}
+			if (!event.locals.impersonator) {
+				event.locals.missingProfileFields = missingTeacherProfileFields(resolved.user);
 			}
 		} else {
 			console.warn('[auth guard] Provided session token invalid or expired', {

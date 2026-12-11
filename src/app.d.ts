@@ -17,6 +17,7 @@ declare global {
 			sekolahDirty?: boolean;
 			activeSemesterId?: number | null;
 			activeTahunAjaranId?: number | null;
+			missingProfileFields?: string[];
 			user?: Pick<
 				AuthUser,
 				| 'id'
