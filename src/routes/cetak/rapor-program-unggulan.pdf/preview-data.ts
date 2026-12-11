@@ -35,15 +35,7 @@ function parseIdList(raw: string | null): number[] {
 	return ids;
 }
 
-export async function loadRaporProgramUnggulan({
-	locals,
-	url,
-	previewOne = false
-}: {
-	locals: App.Locals;
-	url: URL;
-	previewOne?: boolean;
-}) {
+export async function loadRaporProgramUnggulan({ locals, url }: { locals: App.Locals; url: URL }) {
 	if (!locals.user) {
 		throw error(401, 'Silakan login terlebih dahulu.');
 	}
@@ -269,9 +261,7 @@ export async function loadRaporProgramUnggulan({
 					tandaTangan: prog.guruPegawaiId ? (guruTtdMap.get(prog.guruPegawaiId) ?? null) : null
 				}
 			});
-			if (previewOne) break;
 		}
-		if (previewOne && printItems.length) break;
 	}
 
 	if (!printItems.length) {

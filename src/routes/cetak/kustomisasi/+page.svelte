@@ -229,26 +229,21 @@
 		perDokumen: form.perDokumen
 	});
 
-	const daftarMurid = $derived(data.daftarMurid ?? []);
-	// svelte-ignore state_referenced_locally
-	let muridId = $state<number>(data.daftarMurid?.[0]?.id ?? 0);
-	let programId = $state(untrack(() => data.daftarProgram[0]?.id ?? 0));
-	$effect(() => {
-		const list = data.daftarProgram;
-		const selected = untrack(() => programId);
-		if (!list.some((program) => program.id === selected)) programId = list[0]?.id ?? 0;
-	});
-	let kelasId = $state(untrack(() => data.daftarKelas[0]?.id ?? 0));
 	let templatePiagam = $state<'1' | '2'>('1');
 	let raporPeriode = $state<'ras' | 'rts'>('ras');
 	let previewWatermark = $state(true);
 	let previewRetry = $state(0);
-	const previewId = $derived(dokumen === 'rapor-program-unggulan' ? programId : dokumen === 'daftar-hadir-rapor' ? kelasId : muridId);
+	const previewHasPeriode = $derived(dokumen === 'rapor' || dokumen === 'daftar-hadir-rapor');
+	const previewTemplate = $derived(dokumen === 'piagam' ? templatePiagam : undefined);
+	const previewPeriode = $derived(previewHasPeriode ? raporPeriode : undefined);
 	const previewBody = $derived(
-		previewId
-			? JSON.stringify({ doc: dokumen, muridId, kelasId, programId, template: templatePiagam, raporPeriode,
-					watermark: previewWatermark, custom: formTanpaGambar })
-			: ''
+		JSON.stringify({
+			doc: dokumen,
+			template: previewTemplate,
+			raporPeriode: previewPeriode,
+			watermark: dokumen === 'cover' || dokumen === 'piagam' || previewWatermark,
+			custom: formTanpaGambar
+		})
 	);
 
 	// Sinkronkan gambar dari server setiap kali unggahan/hapus selesai.
@@ -304,12 +299,8 @@
 		void previewRetry;
 		const version = ++previewVersion;
 		queuedPreview = null;
-		previewLoading = Boolean(body);
+		previewLoading = true;
 		previewError = '';
-		if (!body) {
-			previewPdf = null;
-			return;
-		}
 
 		const timer = setTimeout(() => {
 			queuedPreview = { body, version };
@@ -1688,54 +1679,24 @@
 
 		<aside aria-label="Pratinjau cetak" class="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-5 xl:sticky xl:top-17 xl:block dark:border-zinc-800 dark:bg-zinc-900" class:hidden={mobilePanel !== 'preview'}>
 			<h2 class="text-base font-semibold text-slate-900 dark:text-zinc-100">Pratinjau PDF</h2>
-			<div class="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-				{#if dokumen === 'rapor-program-unggulan'}
-					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
-						Program
-						<select class={fieldClass} bind:value={programId} disabled={!data.daftarProgram.length}>
-							{#if !data.daftarProgram.length}<option value={0}>Belum ada program</option>{/if}
-							{#each data.daftarProgram as program (program.id)}<option value={program.id}>{program.nama}</option>{/each}
-						</select>
-					</label>
-				{:else if dokumen === 'daftar-hadir-rapor'}
-					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
-						Kelas
-						<select class={fieldClass} bind:value={kelasId} disabled={!data.daftarKelas.length}>
-							{#if !data.daftarKelas.length}<option value={0}>Belum ada kelas</option>{/if}
-							{#each data.daftarKelas as kelas (kelas.id)}<option value={kelas.id}>{kelas.nama}</option>{/each}
-						</select>
-					</label>
-				{:else}
-				<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
-					Murid
-					<select class={fieldClass} bind:value={muridId} disabled={!daftarMurid.length}>
-						{#if !daftarMurid.length}
-							<option value={0}>Belum ada murid</option>
-						{/if}
-						{#each daftarMurid as murid (murid.id)}
-							<option value={murid.id}>{murid.nama}</option>
-						{/each}
+			<p class="mt-1 text-sm text-slate-600 dark:text-zinc-400">Pratinjau memakai satu murid fiktif.</p>
+			{#if dokumen === 'piagam'}
+				<label class="mt-3 flex min-w-0 flex-col gap-1 text-sm font-medium sm:w-fit">
+					Template Piagam
+					<select class={fieldClass} bind:value={templatePiagam}>
+						<option value="1">Template 1</option>
+						<option value="2">Template 2</option>
 					</select>
 				</label>
-				{/if}
-				{#if dokumen === 'piagam'}
-					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
-						Template Piagam
-						<select class={fieldClass} bind:value={templatePiagam}>
-							<option value="1">Template 1</option>
-							<option value="2">Template 2</option>
-						</select>
-					</label>
-				{:else if dokumen === 'rapor' || dokumen === 'daftar-hadir-rapor'}
-					<label class="flex min-w-0 flex-col gap-1 text-sm font-medium">
-						Periode
-						<select class={fieldClass} bind:value={raporPeriode}>
-							<option value="ras">Akhir semester</option>
-							<option value="rts">Tengah semester</option>
-						</select>
-					</label>
-				{/if}
-			</div>
+			{:else if previewHasPeriode}
+				<label class="mt-3 flex min-w-0 flex-col gap-1 text-sm font-medium sm:w-fit">
+					Periode
+					<select class={fieldClass} bind:value={raporPeriode}>
+						<option value="ras">Akhir semester</option>
+						<option value="rts">Tengah semester</option>
+					</select>
+				</label>
+			{/if}
 			{#if dokumen !== 'cover' && dokumen !== 'piagam'}
 				<label class="mt-2 flex min-h-10 items-center gap-2 text-sm">
 					<input type="checkbox" class="checkbox checkbox-primary checkbox-sm" bind:checked={previewWatermark} />
@@ -1753,16 +1714,8 @@
 			{/if}
 
 			<div class="mt-3">
-				{#if previewId}
-					<PratinjauPdf file={previewPdf} busy={previewLoading} filename={`Pratinjau-${dokumen}.pdf`}
-						documentKey={`${dokumen}:${previewId}:${dokumen === 'piagam' ? templatePiagam : raporPeriode}`} />
-				{:else}
-					<p class="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-600 dark:border-zinc-700 dark:text-zinc-400">
-						{data.personal && dokumen === 'daftar-hadir-rapor'
-							? 'Pratinjau daftar hadir tersedia untuk kelas perwalianmu.'
-							: 'Belum ada data semester aktif untuk pratinjau dokumen ini.'}
-					</p>
-				{/if}
+				<PratinjauPdf file={previewPdf} busy={previewLoading} filename={`Pratinjau-${dokumen}.pdf`}
+					documentKey={`${dokumen}:${previewTemplate ?? previewPeriode ?? ''}`} />
 			</div>
 		</aside>
 	</div>

@@ -1,17 +1,10 @@
 import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
 import { deleteBlobFile, shouldStoreInBlob, uploadBlobFile } from '$lib/server/blob-storage';
 import { fail } from '@sveltejs/kit';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import {
-	tableAlamat,
-	tableAuthUserKelas,
-	tableKelas,
-	tableMurid,
-	tableProgramUnggulan,
-	tableSekolah
-} from '$lib/server/db/schema';
+import { tableAlamat, tableSekolah } from '$lib/server/db/schema';
 import {
 	clearSchoolSyncCustomFields,
 	DEFAULT_CUSTOM_CETAK,
@@ -31,8 +24,6 @@ import {
 } from '$lib/server/pdf/preview-utils';
 import { resolveJenjangInfo, resolveJenjangLabel, resolveNaunganHeaderLines } from '$lib/statics';
 import { hasCustomPiagamBg } from '$lib/components/piagam-bg.server';
-import { kelasDiampuSet, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
-import { loadAccessibleProgramUnggulan } from '$lib/server/program-unggulan';
 import {
 	applyPersonalPrint,
 	loadPersonalPrint,
@@ -70,17 +61,8 @@ function kopSekarang(loci: App.Locals) {
 
 /** Nilai sekolah yang dipakai dokumen cetak saat ini (sebagai teks bawaan form). */
 async function ambilSekolahSekarang(loci: App.Locals) {
-	const sekolahId = loci.sekolah?.id ?? 0;
-	const [sekolahFresh, academicContext] = await Promise.all([
-		sekolahId
-			? db.query.tableSekolah.findFirst({
-					where: eq(tableSekolah.id, sekolahId),
-					with: { alamat: true }
-				})
-			: Promise.resolve(undefined),
-		sekolahId ? resolveSekolahAcademicContext(sekolahId) : Promise.resolve(null)
-	]);
-	const sekolah = (sekolahFresh ?? loci.sekolah) as NonNullable<App.Locals['sekolah']> | undefined;
+	const sekolah = loci.sekolah;
+	const academicContext = sekolah ? await resolveSekolahAcademicContext(sekolah.id) : null;
 	const activeTa = academicContext?.tahunAjaranList.find(
 		(ta) => ta.id === academicContext.activeTahunAjaranId
 	);
@@ -110,89 +92,12 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 	setHeaders({ 'cache-control': 'private, no-store' });
 	const dokumenAktif = printDocument(url.searchParams.get('dokumen')) ?? 'cover';
 	const sekolahId = locals.sekolah?.id ?? 0;
-	const activeSemesterId =
-		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
-	const user = locals.user!;
-	const isGuru = user.type === 'user' || user.type === 'wali_kelas';
-	const [waliKelas, kelasAmpu, aksesEksplisit] =
-		owner && isGuru
-			? await Promise.all([
-					managedWaliKelasIdSet(user, sekolahId, activeSemesterId),
-					kelasDiampuSet(user, sekolahId, activeSemesterId),
-					user.type === 'user' || user.permissions?.includes('kelas_pindah')
-						? db.query.tableAuthUserKelas.findMany({
-								columns: { kelasId: true },
-								where: eq(tableAuthUserKelas.authUserId, user.id)
-							})
-						: []
-				])
-			: [new Set<number>(), new Set<number>(), []];
-	const kelasMurid = [
-		...new Set([
-			...waliKelas,
-			...kelasAmpu,
-			...aksesEksplisit.map(({ kelasId }) => kelasId),
-			...(owner && user.type === 'user' && user.kelasId ? [user.kelasId] : [])
-		])
-	];
-	const batasMurid = owner ? inArray(tableMurid.kelasId, kelasMurid) : undefined;
-
-	const [
-		customSekolah,
-		pribadi,
-		sekolahSekarang,
-		muridRows,
-		hasBg1,
-		hasBg2,
-		daftarKelas,
-		daftarProgram
-	] = await Promise.all([
+	const [customSekolah, pribadi, sekolahSekarang, hasBg1, hasBg2] = await Promise.all([
 		loadCustomCetak(),
 		owner ? loadPersonalPrint(owner, dokumenAktif) : undefined,
 		ambilSekolahSekarang(locals),
-		sekolahId && (!owner || kelasMurid.length)
-			? db
-					.select({ id: tableMurid.id, nama: tableMurid.nama, kelasId: tableMurid.kelasId })
-					.from(tableMurid)
-					.where(
-						and(
-							eq(tableMurid.sekolahId, sekolahId),
-							activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
-							batasMurid
-						)
-					)
-					.orderBy(asc(tableMurid.nama))
-					.limit(60)
-			: Promise.resolve([]),
 		!owner ? hasCustomPiagamBg(sekolahId, '1') : false,
-		!owner ? hasCustomPiagamBg(sekolahId, '2') : false,
-		sekolahId && activeSemesterId && (!owner || waliKelas.size)
-			? db.query.tableKelas.findMany({
-					columns: { id: true, nama: true },
-					where: and(
-						eq(tableKelas.sekolahId, sekolahId),
-						eq(tableKelas.semesterId, activeSemesterId),
-						owner ? inArray(tableKelas.id, [...waliKelas]) : undefined
-					),
-					orderBy: asc(tableKelas.nama)
-				})
-			: Promise.resolve([]),
-		owner
-			? activeSemesterId && dokumenAktif === 'rapor-program-unggulan'
-				? loadAccessibleProgramUnggulan({ sekolahId, semesterId: activeSemesterId, user }).then(
-						(list) => list.map(({ id, nama }) => ({ id, nama }))
-					)
-				: []
-			: activeSemesterId
-				? db.query.tableProgramUnggulan.findMany({
-						columns: { id: true, nama: true },
-						where: and(
-							eq(tableProgramUnggulan.sekolahId, sekolahId),
-							eq(tableProgramUnggulan.semesterId, activeSemesterId)
-						),
-						orderBy: asc(tableProgramUnggulan.nama)
-					})
-				: Promise.resolve([])
+		!owner ? hasCustomPiagamBg(sekolahId, '2') : false
 	]);
 
 	return {
@@ -207,9 +112,6 @@ export const load: PageServerLoad = async ({ locals, url, setHeaders }) => {
 		),
 		sekolahSekarang,
 		kopSekarang: kopSekarang(locals),
-		daftarMurid: muridRows,
-		daftarKelas,
-		daftarProgram,
 		dokumenCetak: DOKUMEN_CETAK.map((value) => ({ value, label: LABEL_DOKUMEN[value] })),
 		piagamBgStatus: { '1': hasBg1, '2': hasBg2 }
 	};
