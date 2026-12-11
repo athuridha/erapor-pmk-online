@@ -2,7 +2,7 @@ import { invalidateSessionCache } from '$lib/server/auth';
 import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import { tableAuthUser, tablePegawai } from '$lib/server/db/schema';
-import { resolveProfileFields } from '$lib/profile';
+import { statusKepegawaianOptions } from '$lib/profile';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -19,35 +19,24 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 	const profile = await db.query.tableAuthUser.findFirst({
 		columns: {
-			id: true,
-			username: true,
 			namaLengkap: true,
 			tempatLahir: true,
 			tanggalLahir: true,
 			jenisKelamin: true,
 			ijazah: true,
 			tahunIjazah: true,
-			statusKepegawaian: true,
-			golongan: true,
-			jabatan: true,
-			pangkat: true,
-			tanggalPangkat: true,
-			tanggalDiangkat: true,
-			tanggalBekerja: true,
-			tanggalGajiBerkala: true,
-			pegawaiId: true
+			statusKepegawaian: true
 		},
 		with: {
 			// nama & NIP terintegrasi dengan data pegawai (diset di halaman /pengguna dan /kelas)
-			pegawai: { columns: { id: true, nama: true, nip: true } }
+			pegawai: { columns: { nama: true, nip: true } }
 		},
 		where: eq(tableAuthUser.id, user.id)
 	});
 
 	return {
 		meta: {
-			title: 'Edit Profil',
-			description: 'Edit Profil Pengguna'
+			title: 'Profil Saya'
 		},
 		profile
 	};
@@ -66,10 +55,9 @@ export const actions: Actions = {
 		const jenisKelamin = toNullableString(formData.get('jenisKelamin'));
 		const ijazah = toNullableString(formData.get('ijazah'));
 		const tahunIjazahRaw = toNullableString(formData.get('tahunIjazah'));
-		const tanggalDiangkat = toNullableString(formData.get('tanggalDiangkat'));
-		const tanggalBekerja = toNullableString(formData.get('tanggalBekerja'));
-		const tanggalGajiBerkala = toNullableString(formData.get('tanggalGajiBerkala'));
-		const tanggalPangkat = toNullableString(formData.get('tanggalPangkat'));
+		const statusRaw = toNullableString(formData.get('statusKepegawaian'));
+		const statusKepegawaian =
+			statusKepegawaianOptions.find((status) => status === statusRaw) ?? null;
 
 		if (!namaLengkap) {
 			return fail(400, { message: 'Nama lengkap wajib diisi.' });
@@ -88,18 +76,6 @@ export const actions: Actions = {
 			}
 			tahunIjazah = year;
 		}
-
-		const resolved = resolveProfileFields({
-			statusKepegawaian: String(formData.get('statusKepegawaian') ?? ''),
-			golongan: String(formData.get('golongan') ?? ''),
-			jabatan: String(formData.get('jabatan') ?? '')
-		});
-
-		const isHonor =
-			resolved.statusKepegawaian === 'Honor Pemda' ||
-			resolved.statusKepegawaian === 'Honorer Sekolah';
-		const isPppk = resolved.statusKepegawaian === 'PPPK';
-		const isGajiBerkalaLocked = isHonor || isPppk;
 
 		const timestamp = new Date().toISOString();
 
@@ -180,14 +156,7 @@ export const actions: Actions = {
 						jenisKelamin: (jenisKelamin as 'L' | 'P') ?? null,
 						ijazah,
 						tahunIjazah,
-						statusKepegawaian: resolved.statusKepegawaian,
-						golongan: resolved.golongan,
-						jabatan: resolved.jabatan,
-						pangkat: isGajiBerkalaLocked ? '-' : resolved.pangkat,
-						tanggalPangkat: isGajiBerkalaLocked ? '-' : tanggalPangkat,
-						tanggalDiangkat,
-						tanggalBekerja,
-						tanggalGajiBerkala: isGajiBerkalaLocked ? '-' : tanggalGajiBerkala,
+						statusKepegawaian,
 						updatedAt: timestamp
 					})
 					.where(eq(tableAuthUser.id, locals.user!.id));
