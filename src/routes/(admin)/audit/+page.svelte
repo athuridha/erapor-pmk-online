@@ -2,8 +2,9 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
+	import type { PageData } from './$types';
 
-	let { data } = $props();
+	let { data } = $props<{ data: PageData }>();
 
 	const daftar = $derived(data.daftar ?? []);
 	const aksi = $derived(data.filter?.aksi ?? null);
@@ -98,7 +99,7 @@
 					class="border-b border-slate-200 bg-slate-50 text-left font-semibold text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300"
 				>
 					<th class="px-3 py-2.5" style="min-width: 160px;">Waktu</th>
-					<th class="px-3 py-2.5" style="min-width: 140px;">Aktor</th>
+					<th class="px-3 py-2.5" style="min-width: 200px;">Pengguna</th>
 					<th class="px-3 py-2.5" style="min-width: 140px;">Jenis</th>
 					<th class="px-3 py-2.5">Keterangan</th>
 					<th class="px-3 py-2.5" style="min-width: 140px;">Perubahan</th>
@@ -110,9 +111,20 @@
 						<td class="px-3 py-2.5 whitespace-nowrap text-slate-600 tabular-nums dark:text-zinc-400"
 							>{formatWaktu(item.createdAt)}</td
 						>
-						<td class="px-3 py-2.5 font-medium text-slate-900 dark:text-zinc-100"
-							>{item.aktor ?? '-'}</td
-						>
+						<td class="px-3 py-2.5">
+							<div class="max-w-64">
+								<p class="font-medium break-words text-slate-900 dark:text-zinc-100">
+									{item.namaAktor ?? 'Nama lengkap tidak tersedia'}
+								</p>
+								<p class="mt-0.5 text-[11px] break-words text-slate-500 dark:text-zinc-400">
+									{#if item.usernameAktor}
+										Username: <span class="font-mono">{item.usernameAktor}</span>
+									{:else}
+										Akun tidak tercatat
+									{/if}
+								</p>
+							</div>
+						</td>
 						<td class="px-3 py-2.5">
 							<span
 								class="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-zinc-800 dark:text-zinc-300"
@@ -126,7 +138,9 @@
 				{:else}
 					<tr>
 						<td class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400" colspan="5">
-							{aksi ? 'Belum ada catatan untuk jenis ini.' : 'Belum ada aktivitas nilai yang tercatat.'}
+							{aksi
+								? 'Belum ada catatan untuk jenis ini.'
+								: 'Belum ada aktivitas nilai yang tercatat.'}
 						</td>
 					</tr>
 				{/each}

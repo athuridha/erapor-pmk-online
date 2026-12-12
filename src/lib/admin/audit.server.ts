@@ -1,6 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
-import { tableAuditLog } from '$lib/server/db/schema';
+import { tableAuditLog, tableAuthUser, tablePegawai } from '$lib/server/db/schema';
 
 export interface CatatanAudit {
 	sekolahId: number;
@@ -42,7 +42,7 @@ export async function loadAuditLog(
 	opsi: { limit?: number; aksi?: string | null } = {}
 ) {
 	const batas = Math.min(opsi.limit ?? 100, 500);
-	return db
+	const rows = await db
 		.select({
 			id: tableAuditLog.id,
 			aksi: tableAuditLog.aksi,
@@ -51,9 +51,14 @@ export async function loadAuditLog(
 			ringkasan: tableAuditLog.ringkasan,
 			detail: tableAuditLog.detail,
 			aktor: tableAuditLog.aktor,
+			namaLengkap: tableAuthUser.namaLengkap,
+			namaPegawai: tablePegawai.nama,
+			username: tableAuthUser.username,
 			createdAt: tableAuditLog.createdAt
 		})
 		.from(tableAuditLog)
+		.leftJoin(tableAuthUser, eq(tableAuditLog.userId, tableAuthUser.id))
+		.leftJoin(tablePegawai, eq(tableAuthUser.pegawaiId, tablePegawai.id))
 		.where(
 			opsi.aksi
 				? and(eq(tableAuditLog.sekolahId, sekolahId), eq(tableAuditLog.aksi, opsi.aksi))
@@ -61,4 +66,10 @@ export async function loadAuditLog(
 		)
 		.orderBy(desc(tableAuditLog.id))
 		.limit(batas);
+
+	return rows.map(({ namaLengkap, namaPegawai, username, ...catatan }) => ({
+		...catatan,
+		namaAktor: namaLengkap?.trim() || namaPegawai?.trim() || null,
+		usernameAktor: username?.trim() || catatan.aktor?.trim() || null
+	}));
 }
