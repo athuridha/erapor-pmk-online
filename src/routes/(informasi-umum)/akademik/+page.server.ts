@@ -52,6 +52,13 @@ type CopySummary = {
 };
 
 const DEFAULT_DATE = '1970-01-01';
+const MAX_STUDENT_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
+const STUDENT_IMPORT_WORKBOOK_LIMITS = {
+	maxRows: 10_000,
+	maxColumns: 100,
+	maxCells: 250_000,
+	maxUncompressedBytes: 40 * 1024 * 1024
+};
 
 function normalize(value: unknown): string {
 	if (typeof value === 'string') return value.trim();
@@ -99,11 +106,20 @@ async function importKelasDanMuridFromExcel(
 	if (!opts.tahunAjaranId || !opts.semesterId) {
 		throw new ImportValidationError('Pilih tahun ajaran dan semester sebelum mengimpor data.');
 	}
-	const buffer = await file.arrayBuffer();
+	if (file.size <= 0 || file.size > MAX_STUDENT_IMPORT_FILE_BYTES) {
+		throw new ImportValidationError('Ukuran file Excel maksimal 10 MB.');
+	}
+	let buffer: ArrayBuffer;
 	let rows: (string | number)[][];
 	try {
-		rows = await readBufferToAoA(buffer as ArrayBuffer);
-	} catch {
+		buffer = await file.arrayBuffer();
+		rows = await readBufferToAoA(buffer, STUDENT_IMPORT_WORKBOOK_LIMITS);
+	} catch (error) {
+		if (error instanceof Error && error.name === 'WorkbookLimitError') {
+			throw new ImportValidationError(
+				`Data Excel maksimal ${STUDENT_IMPORT_WORKBOOK_LIMITS.maxRows.toLocaleString('id-ID')} baris, ${STUDENT_IMPORT_WORKBOOK_LIMITS.maxColumns} kolom, dan ${STUDENT_IMPORT_WORKBOOK_LIMITS.maxCells.toLocaleString('id-ID')} sel.`
+			);
+		}
 		throw new ImportValidationError('File Excel tidak valid atau rusak.');
 	}
 
@@ -593,10 +609,17 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 	let tanggalMasuk: AcademicContext['tanggalMasuk'] = {};
 
 	const [sekolahList, academicContext] = await Promise.all([
-		db.query.tableSekolah.findMany({
-			columns: { logo: false },
-			orderBy: [desc(tableSekolah.id)]
-		}),
+		isFullAdmin(locals.user)
+			? db.query.tableSekolah.findMany({
+					columns: { logo: false },
+					orderBy: [desc(tableSekolah.id)]
+				})
+			: activeSekolahId
+				? db.query.tableSekolah.findMany({
+						columns: { logo: false },
+						where: eq(tableSekolah.id, activeSekolahId)
+					})
+				: Promise.resolve([]),
 		activeSekolahId ? resolveSekolahAcademicContext(activeSekolahId) : null
 	]);
 

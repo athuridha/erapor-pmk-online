@@ -28,6 +28,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { authority } from '../../pengguna/utils.server';
 import { isFullAdmin } from '../../pengguna/permissions';
+import { deleteMuridFiles } from '$lib/server/murid-files';
 
 // ponytail: short in-process cache for the two full-table COUNTs so repeated visits
 // don't re-scan the entire kelas/murid tables. Relies on TTL expiry only.
@@ -184,6 +185,20 @@ export const actions: Actions = {
 			} murid. Centang opsi "Hapus semua data sekolah beserta isinya" untuk menghapus permanen.`;
 			return fail(400, { fail: message });
 		}
+		if (forceDelete && muridMasihAda) {
+			const studentsToDelete = await db.query.tableMurid.findMany({
+				columns: { id: true, foto: true },
+				where: eq(tableMurid.sekolahId, sekolahId)
+			});
+			try {
+				await deleteMuridFiles(studentsToDelete);
+			} catch (cause) {
+				console.error('[sekolah] gagal menghapus berkas fisik murid', cause);
+				return fail(502, {
+					fail: 'Berkas murid belum dapat dihapus. Data sekolah tetap disimpan.'
+				});
+			}
+		}
 
 		try {
 			await db.transaction(async (tx) => {
@@ -317,7 +332,9 @@ export const actions: Actions = {
 								.where(inArray(tableAsesmenSumatifTujuan.mataPelajaranId, ids))
 						);
 						await runInChunks(mapelIds, (ids) =>
-							tx.delete(tableAsesmenSumatif).where(inArray(tableAsesmenSumatif.mataPelajaranId, ids))
+							tx
+								.delete(tableAsesmenSumatif)
+								.where(inArray(tableAsesmenSumatif.mataPelajaranId, ids))
 						);
 					}
 

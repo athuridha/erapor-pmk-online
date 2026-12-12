@@ -12,6 +12,44 @@ import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { deletePersonSignature, hasPersonSignature, savePersonSignature } from '$lib/server/ttd';
 import { isAdminUser } from '../../pengguna/permissions';
 
+const MAX_REQUEST_BYTES = 1_400_000;
+const MAX_SIGNATURE_DATA_URL_CHARS = 'data:image/png;base64,'.length + 4 * Math.ceil(1_000_000 / 3);
+
+class RequestTooLargeError extends Error {}
+
+async function readBoundedJson(request: Request): Promise<unknown> {
+	const contentLength = request.headers.get('content-length');
+	if (contentLength && Number(contentLength) > MAX_REQUEST_BYTES) {
+		throw new RequestTooLargeError();
+	}
+	const reader = request.body?.getReader();
+	if (!reader) throw new Error('Isi permintaan kosong.');
+	const chunks: Uint8Array[] = [];
+	let totalBytes = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			totalBytes += value.byteLength;
+			if (totalBytes > MAX_REQUEST_BYTES) throw new RequestTooLargeError();
+			chunks.push(value);
+		}
+	} catch (cause) {
+		await reader.cancel().catch(() => {});
+		throw cause;
+	} finally {
+		reader.releaseLock();
+	}
+
+	const bytes = new Uint8Array(totalBytes);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+}
+
 /**
  * Unggah tanda tangan kepala sekolah & wali kelas.
  *
@@ -33,11 +71,24 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		return json({ message: 'Data sekolah aktif tidak ditemukan.' }, { status: 400 });
 	}
 
-	let payload: { pegawaiId?: number; tandaTangan?: string | null };
+	let body: unknown;
 	try {
-		payload = await request.json();
-	} catch {
+		body = await readBoundedJson(request);
+	} catch (cause) {
+		if (cause instanceof RequestTooLargeError) {
+			return json({ message: 'Ukuran tanda tangan melebihi batas 1 MB.' }, { status: 413 });
+		}
 		return json({ message: 'Format permintaan tidak dikenali.' }, { status: 400 });
+	}
+	if (!body || typeof body !== 'object' || Array.isArray(body)) {
+		return json({ message: 'Format permintaan tidak dikenali.' }, { status: 400 });
+	}
+	const payload = body as { pegawaiId?: number; tandaTangan?: string | null };
+	if (
+		typeof payload.tandaTangan === 'string' &&
+		payload.tandaTangan.length > MAX_SIGNATURE_DATA_URL_CHARS
+	) {
+		return json({ message: 'Ukuran tanda tangan melebihi batas 1 MB.' }, { status: 413 });
 	}
 
 	const pegawaiId = Number(payload.pegawaiId);

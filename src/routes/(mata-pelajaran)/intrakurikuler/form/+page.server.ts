@@ -233,17 +233,21 @@ export const actions = {
 			);
 		}
 
-		await propagateMapelToOtherSemesters(sekolahId, targetKelasIds, [
-			{
-				nama,
-				namaLokal: namaLokal || null,
-				kode: kode || null,
-				kkm,
-				jenis,
-				kategori: 'intrakurikuler',
-				kelompokRapor
-			}
-		]);
+		// Cross-semester propagation can write to parallel classes the caller
+		// does not manage. Keep that school-wide operation for administrators.
+		if (isAdminUser(locals.user)) {
+			await propagateMapelToOtherSemesters(sekolahId, targetKelasIds, [
+				{
+					nama,
+					namaLokal: namaLokal || null,
+					kode: kode || null,
+					kkm,
+					jenis,
+					kategori: 'intrakurikuler',
+					kelompokRapor
+				}
+			]);
+		}
 
 		if (insertedKelasIds.length > 0) {
 			const kelasRows = await queryInChunks(insertedKelasIds, (ids) =>

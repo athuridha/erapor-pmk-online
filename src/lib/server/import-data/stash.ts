@@ -17,7 +17,8 @@ type Simpanan = {
 };
 
 const TTL_MS = 30 * 60 * 1000;
-const MAKS = 20;
+const MAKS_TOTAL = 20;
+const MAKS_PER_PENGGUNA = 4;
 
 const simpanan = new Map<string, Simpanan>();
 
@@ -25,16 +26,21 @@ function bersihkan(now = Date.now()) {
 	for (const [token, entry] of simpanan) {
 		if (entry.expiresAt <= now) simpanan.delete(token);
 	}
-	// Batasi jumlah supaya unggahan berulang tidak menumpuk di memori.
-	while (simpanan.size > MAKS) {
-		const tertua = simpanan.keys().next().value;
-		if (tertua == null) break;
-		simpanan.delete(tertua);
-	}
 }
 
-export function simpanBerkas(input: Omit<Simpanan, 'expiresAt'>): string {
+/** Simpan pratinjau tanpa mengusir token milik pengguna lain. */
+export function simpanBerkas(input: Omit<Simpanan, 'expiresAt'>): string | null {
 	bersihkan();
+	const milikPengguna = [...simpanan.entries()].filter(
+		([, entry]) => entry.sekolahId === input.sekolahId && entry.userId === input.userId
+	);
+	if (milikPengguna.length >= MAKS_PER_PENGGUNA) {
+		// If this user exceeded their own quota, only their oldest preview is evicted.
+		const [tokenTertua] = milikPengguna[0];
+		simpanan.delete(tokenTertua);
+	}
+	if (simpanan.size >= MAKS_TOTAL) return null;
+
 	const token = randomBytes(16).toString('hex');
 	simpanan.set(token, { ...input, expiresAt: Date.now() + TTL_MS });
 	return token;
@@ -46,6 +52,9 @@ export function ambilBerkas(token: string, sekolahId: number, userId: number): S
 	const entry = simpanan.get(token);
 	if (!entry) return null;
 	if (entry.sekolahId !== sekolahId || entry.userId !== userId) return null;
+	// Consume synchronously before the caller reaches its next await. Parallel
+	// submissions using the same preview token can therefore apply it only once.
+	simpanan.delete(token);
 	return entry;
 }
 

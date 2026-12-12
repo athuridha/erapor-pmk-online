@@ -227,8 +227,15 @@ async function computePersentaseHarian(params: {
 	}
 
 	if (simHari && simJam) {
-		const cacheKetidakhadiran = simGetKetidakhadiran(sekolahId, kelasId, tanggal, simHari, simJam);
-		const cacheAbsensi = simGetAbsensi(sekolahId, kelasId, tanggal, simHari, simJam);
+		const cacheKetidakhadiran = simGetKetidakhadiran(
+			user.id,
+			sekolahId,
+			kelasId,
+			tanggal,
+			simHari,
+			simJam
+		);
+		const cacheAbsensi = simGetAbsensi(user.id, sekolahId, kelasId, tanggal, simHari, simJam);
 		for (const kh of cacheKetidakhadiran) {
 			if (kh.mataPelajaranId == null) {
 				khGlobal.set(kh.muridId, kh.keterangan);
@@ -647,8 +654,15 @@ export async function loadHarian(params: {
 	});
 
 	if (simHari && simJam) {
-		const cacheKetidakhadiran = simGetKetidakhadiran(sekolahId, kelasId, tanggal, simHari, simJam);
-		const cacheAbsensi = simGetAbsensi(sekolahId, kelasId, tanggal, simHari, simJam);
+		const cacheKetidakhadiran = simGetKetidakhadiran(
+			user.id,
+			sekolahId,
+			kelasId,
+			tanggal,
+			simHari,
+			simJam
+		);
+		const cacheAbsensi = simGetAbsensi(user.id, sekolahId, kelasId, tanggal, simHari, simJam);
 		const cacheKhGlobal = new Map<
 			number,
 			{ keterangan: string | null; keteranganPulang: string | null; updatedAt: string }
@@ -723,7 +737,14 @@ export async function loadHarian(params: {
 	}
 
 	if (simHari && simJam) {
-		const cacheKetidakhadiran = simGetKetidakhadiran(sekolahId, kelasId, tanggal, simHari, simJam);
+		const cacheKetidakhadiran = simGetKetidakhadiran(
+			user.id,
+			sekolahId,
+			kelasId,
+			tanggal,
+			simHari,
+			simJam
+		);
 		const cacheKhGlobal = new Map<number, string | null>();
 		for (const kh of cacheKetidakhadiran) {
 			const matches =

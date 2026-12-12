@@ -7,6 +7,7 @@ import * as schema from './schema';
 import { createD1HttpClient } from './d1-client';
 
 function loadDotEnvIfPresent() {
+	if (process.env.VERCEL === '1') return;
 	try {
 		const envPath = path.resolve(process.cwd(), '.env');
 		if (!fs.existsSync(envPath)) return;

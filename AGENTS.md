@@ -58,7 +58,7 @@ strix -n -t ./ --scan-mode quick   # AI pentest (install & usage: docs/SKILLS.md
 - Custom session auth (not Lucia). Session TTL 12h, refresh threshold 2h.
 - Login: admin memakai `auth_user.username`; guru/kepala sekolah bisa memakai NIK (`pegawai.nik`) atau NIP. Akun guru lama tetap bisa memakai username agar tidak terkunci saat migrasi. Isi NIK di form pengguna.
 - Cookie names from `$lib/utils.ts` `cookieNames`: `erapor-pmk-session`, `active-sekolah-id`, `active-kelas-id`.
-- Default admin: `Admin` / `Admin123` (created by `ensureDefaultAdmin()` on first start).
+- Default admin account `Admin` is created only when `INITIAL_ADMIN_PASSWORD` is configured; the first login requires a password change.
 - User types: `admin`, `kepala_sekolah`, `wali_kelas`, `wali_asuh`, `user`. Permissions stored as JSON array on `auth_user.permissions`. The type only picks the **template** (`defaultPermissionsByType` in `src/routes/pengguna/permissions.ts`), applied at account creation and on "Terapkan template" in `/pengguna`; admin can then toggle any permission per account. `ensure-permission-migration.ts` retires dead keys but **never overwrites** an account that already has permissions.
 - Three hooks composed via `sequence(csrfGuard, authGuard, cookieParser)` in `src/hooks.server.ts`.
 - CSRF: SvelteKit's built-in disabled (`csrf.trustedOrigins: ['*']`). Custom guard checks origin/referer.

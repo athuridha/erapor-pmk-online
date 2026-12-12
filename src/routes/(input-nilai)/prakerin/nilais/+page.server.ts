@@ -13,6 +13,9 @@ import { insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 
+const MAX_PKL_DESCRIPTION_LENGTH = 2000;
+const MAX_PKL_NOTE_LENGTH = 4000;
+
 // The PKL tables ship via ensure-ekspansi-modul; pnpm db:push may be pending.
 function isTableMissingError(error: unknown) {
 	return error instanceof Error && error.message.includes('no such table');
@@ -212,6 +215,11 @@ export const actions = {
 			const pairKey = `${muridId}_${tujuanId}`;
 			renderedPairs.add(pairKey);
 			const trimmed = value.trim();
+			if (Array.from(trimmed).length > MAX_PKL_DESCRIPTION_LENGTH) {
+				return fail(400, {
+					fail: `Deskripsi kompetensi maksimal ${MAX_PKL_DESCRIPTION_LENGTH} karakter.`
+				});
+			}
 			deskripsiMap.set(pairKey, trimmed ? trimmed : null);
 		}
 
@@ -258,6 +266,9 @@ export const actions = {
 			if (!memberIds.has(muridId)) continue;
 			if (typeof value !== 'string') continue;
 			const trimmed = value.trim();
+			if (Array.from(trimmed).length > MAX_PKL_NOTE_LENGTH) {
+				return fail(400, { fail: `Catatan PKL maksimal ${MAX_PKL_NOTE_LENGTH} karakter.` });
+			}
 			catatanRows.push({ muridId, catatan: trimmed ? trimmed : null });
 		}
 

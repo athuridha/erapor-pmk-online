@@ -1,9 +1,10 @@
 import { ensureDinasLuarSchema } from '$lib/server/db/ensure-dinas-luar';
-import { tableSppd } from '$lib/server/db/schema';
+import { tableSppd, tableSppdPegawai } from '$lib/server/db/schema';
 import db from '$lib/server/db';
 import { readBuktiFile } from '$lib/server/dinas-luar';
+import { isAdminUser, isFullAdmin } from '../../../../pengguna/permissions';
 import { error } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
@@ -23,16 +24,28 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 		throw error(404, { message: 'File tidak ditemukan' });
 	}
 
-	// Only serve bukti that belong to an SPPD in the active sekolah. The stored
-	// filenames are predictable (<userId>_<timestamp>_fotoN.ext), so without
-	// this check any logged-in account could fetch other schools' bukti.
+	// Resolve the SPPD first: matching the active school alone is not enough to
+	// grant every logged-in user access to private travel evidence.
 	const sppd = await db.query.tableSppd.findFirst({
 		where: eq(tableSppd.id, sppdId),
-		columns: { sekolahId: true }
+		columns: { id: true, sekolahId: true }
 	});
 	if (!sppd) throw error(404, { message: 'File tidak ditemukan' });
-	if (locals.sekolah?.id && sppd.sekolahId !== locals.sekolah.id) {
+
+	const fullAdmin = isFullAdmin(locals.user);
+	const sameSchool = Boolean(locals.sekolah?.id && sppd.sekolahId === locals.sekolah.id);
+	if (!fullAdmin && !sameSchool) {
 		throw error(403, { message: 'Tidak dapat mengakses bukti sekolah lain' });
+	}
+	if (!isAdminUser(locals.user) && !fullAdmin) {
+		const participant = await db.query.tableSppdPegawai.findFirst({
+			columns: { id: true },
+			where: and(
+				eq(tableSppdPegawai.sppdId, sppd.id),
+				eq(tableSppdPegawai.authUserId, locals.user.id)
+			)
+		});
+		if (!participant) throw error(403, { message: 'Anda bukan pelaksana perjalanan dinas ini' });
 	}
 
 	const buf = await readBuktiFile(rel);
@@ -50,7 +63,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 	return new Response(new Uint8Array(buf), {
 		headers: {
 			'Content-Type': contentType,
-			'Cache-Control': 'public, max-age=31536000, immutable',
+			'Cache-Control': 'private, no-store',
 			'X-Content-Type-Options': 'nosniff'
 		}
 	});

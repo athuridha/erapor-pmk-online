@@ -11,6 +11,8 @@ import { getTranskripNilaiPreviewPayload } from '../../../cetak/transkrip-nilai/
 
 import type { RequestHandler } from './$types';
 
+const MAX_MURID_PER_PDF = 50;
+
 type BulkRequest = {
 	docType: DocumentType;
 	muridIds: number[];
@@ -93,8 +95,17 @@ export const POST = (async ({ locals, request, url }) => {
 
 	const body: BulkRequest = await request.json();
 
-	if (!body.docType || !body.muridIds?.length) {
+	if (!body.docType || !Array.isArray(body.muridIds) || body.muridIds.length === 0) {
 		throw error(400, 'Parameter docType dan muridIds wajib diisi.');
+	}
+	if (body.muridIds.length > MAX_MURID_PER_PDF) {
+		throw error(
+			400,
+			`Maksimal ${MAX_MURID_PER_PDF} murid untuk satu file PDF. Pilih satu kelas atau cetak per bagian.`
+		);
+	}
+	if (!body.muridIds.every((id) => Number.isSafeInteger(id) && id > 0)) {
+		throw error(400, 'Daftar murid tidak valid.');
 	}
 
 	const allData = await Promise.all(

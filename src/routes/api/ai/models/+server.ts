@@ -1,22 +1,9 @@
 import { json } from '@sveltejs/kit';
-import { getAiSettings } from '$lib/server/ai';
+import { getAiSettings, resolveBaseUrl } from '$lib/server/ai';
 import { readAiResponseJson } from '$lib/server/ai-http';
 import { isFullAdmin } from '../../../pengguna/permissions';
 
 const TIMEOUT_MS = 20_000;
-
-function normalisasiBaseUrl(raw: string): string | null {
-	let value = raw.trim();
-	if (!value) return null;
-	if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
-	try {
-		const url = new URL(value);
-		if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-		return url.toString();
-	} catch {
-		return null;
-	}
-}
 
 export const POST = async ({ request, locals }) => {
 	if (!isFullAdmin(locals.user)) {
@@ -30,7 +17,12 @@ export const POST = async ({ request, locals }) => {
 	const stored = await getAiSettings();
 	const apiKey = (body.apiKey ?? '').trim() || stored?.apiKey || '';
 	const rawBase = (body.baseUrl ?? '').trim() || stored?.baseUrl || '';
-	const baseUrl = normalisasiBaseUrl(rawBase);
+	let baseUrl: string;
+	try {
+		baseUrl = resolveBaseUrl(rawBase);
+	} catch {
+		baseUrl = '';
+	}
 
 	if (!apiKey) {
 		return json({ message: 'Kunci API belum diisi.' }, { status: 400 });
@@ -39,7 +31,7 @@ export const POST = async ({ request, locals }) => {
 		return json({ message: 'Base URL tidak valid.' }, { status: 400 });
 	}
 
-	const isGemini = /generativelanguage\.googleapis\.com/i.test(baseUrl);
+	const isGemini = new URL(baseUrl).hostname.toLowerCase() === 'generativelanguage.googleapis.com';
 	const headers: Record<string, string> = { accept: 'application/json' };
 
 	let endpoint: string;

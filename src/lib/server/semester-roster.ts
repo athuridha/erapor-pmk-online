@@ -9,7 +9,7 @@ import {
 	tableSemester,
 	tableTahunAjaran
 } from '$lib/server/db/schema';
-import { and, asc, eq, inArray, ne, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 
 type DbExecutor = Pick<typeof db, 'select' | 'insert' | 'update' | 'delete' | 'query'>;
 
@@ -761,30 +761,37 @@ export async function syncStudentProfileAcrossSemesters(
 	if (fields.anakKe !== undefined) bioSet.anakKe = fields.anakKe;
 	if (fields.foto !== undefined) bioSet.foto = fields.foto;
 
+	// Use both identifiers together when available. Matching either one alone
+	// can update a different student's profile when NIS/NISN values collide.
 	const identityCond =
 		cleanOldNis && cleanOldNisn
-			? or(eq(tableMurid.nis, cleanOldNis), eq(tableMurid.nisn, cleanOldNisn))
+			? and(eq(tableMurid.nis, cleanOldNis), eq(tableMurid.nisn, cleanOldNisn))
 			: cleanOldNis
 				? eq(tableMurid.nis, cleanOldNis)
 				: eq(tableMurid.nisn, cleanOldNisn);
+	const matchingRows = await db
+		.select({ id: tableMurid.id })
+		.from(tableMurid)
+		.where(and(eq(tableMurid.sekolahId, sekolahId), identityCond));
+	const matchingIds = matchingRows.map((row) => row.id);
 
-	if (Object.keys(bioSet).length > 1) {
+	if (Object.keys(bioSet).length > 1 && matchingIds.length) {
 		try {
 			await db
 				.update(tableMurid)
 				.set(bioSet)
-				.where(and(eq(tableMurid.sekolahId, sekolahId), identityCond));
+				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, matchingIds)));
 		} catch (err) {
 			console.warn('[semester-roster] Cross-semester bio sync warning:', err);
 		}
 	}
 
-	if (cleanOldNis && fields.nis !== undefined && fields.nis !== cleanOldNis) {
+	if (cleanOldNis && fields.nis !== undefined && fields.nis !== cleanOldNis && matchingIds.length) {
 		try {
 			await db
 				.update(tableMurid)
 				.set({ nis: fields.nis, updatedAt: now })
-				.where(and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.nis, cleanOldNis)));
+				.where(and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, matchingIds)));
 		} catch (err) {
 			// Ignore cross-semester unique NIS conflict during NIS rename.
 			console.warn('[semester-roster] Cross-semester NIS rename sync warning:', err);

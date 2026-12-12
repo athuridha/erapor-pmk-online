@@ -631,6 +631,23 @@ export const actions = {
 		const toDeleteIds = entries
 			.filter((entry) => entry.id && entry.deskripsi.length === 0)
 			.map((entry) => entry.id as number);
+		const targetIds = [
+			...new Set([...toUpdate.map((entry) => entry.id as number), ...toDeleteIds])
+		];
+		if (targetIds.length > 0) {
+			const ownedTargets = await db.query.tableTujuanPembelajaran.findMany({
+				columns: { id: true },
+				where: and(
+					inArray(tableTujuanPembelajaran.id, targetIds),
+					eq(tableTujuanPembelajaran.mataPelajaranId, mataPelajaranId)
+				)
+			});
+			if (ownedTargets.length !== targetIds.length) {
+				return fail(404, {
+					fail: 'Data tujuan pembelajaran tidak ditemukan pada mata pelajaran ini.'
+				});
+			}
+		}
 
 		const hasDeskripsi = entries.some((entry) => entry.deskripsi.length > 0);
 
@@ -705,7 +722,12 @@ export const actions = {
 						teknikPenilaianId: entry.teknikPenilaianId ?? null,
 						mataPelajaranId
 					})
-					.where(eq(tableTujuanPembelajaran.id, entry.id));
+					.where(
+						and(
+							eq(tableTujuanPembelajaran.id, entry.id),
+							eq(tableTujuanPembelajaran.mataPelajaranId, mataPelajaranId)
+						)
+					);
 			}
 
 			if (toInsert.length > 0) {
@@ -723,7 +745,14 @@ export const actions = {
 
 			if (toDeleteIds.length > 0) {
 				await runInChunks(toDeleteIds, (part) =>
-					tx.delete(tableTujuanPembelajaran).where(inArray(tableTujuanPembelajaran.id, part))
+					tx
+						.delete(tableTujuanPembelajaran)
+						.where(
+							and(
+								inArray(tableTujuanPembelajaran.id, part),
+								eq(tableTujuanPembelajaran.mataPelajaranId, mataPelajaranId)
+							)
+						)
 				);
 			}
 		});

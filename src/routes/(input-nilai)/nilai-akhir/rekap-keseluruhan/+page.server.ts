@@ -4,6 +4,7 @@ import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKelas } from '$lib/server/db/schema';
 import { pindahkanMuridKelas } from '$lib/server/murid-pindah-kelas';
 import { canAccessKelas, kelasDiampuSet, ownedKelasIdSet } from '$lib/server/kelas-akses';
+import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { fail } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
@@ -115,9 +116,23 @@ export const load = async ({ parent, locals, url, depends }) => {
 	const requestedPage = Number(url.searchParams.get('page')) || 1;
 	const pageNumber =
 		Number.isFinite(requestedPage) && requestedPage > 0 ? Math.floor(requestedPage) : 1;
+	let assignedMapelIds: number[] | undefined;
+	if (!adminScope && activeModul !== 'wali_kelas' && user && kelasId) {
+		const access = await getAksesMapelUser(
+			{
+				id: user.id,
+				pegawaiId: user.pegawaiId,
+				mataPelajaranId: user.mataPelajaranId
+			},
+			kelasId,
+			{ sekolahId, semesterId: activeSemesterId }
+		);
+		assignedMapelIds = [...access.ids];
+	}
 
 	const rekap = await buildRekapKeseluruhan(sekolahId, {
 		kelasId,
+		assignedMapelIds,
 		filterMapel,
 		pengampuId,
 		semesterId: activeSemesterId

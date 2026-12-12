@@ -586,7 +586,9 @@ export const actions = {
 						.where(
 							and(
 								eq(tableMurid.sekolahId, sekolahId),
+								eq(tableMurid.kelasId, kelompok.kelasId),
 								targetSemesterId ? eq(tableMurid.semesterId, targetSemesterId) : undefined,
+								eq(tableMurid.status, 'aktif'),
 								inArray(tableMurid.id, ids)
 							)
 						)
@@ -743,6 +745,11 @@ export const actions = {
 					)
 				)
 			: [];
+		if (deskripsiList.length > 100 || deskripsiList.some((text) => text.length > 2000)) {
+			return fail(400, {
+				fail: 'Maksimal 100 tujuan pembelajaran per permintaan, dengan deskripsi maksimal 2.000 karakter.'
+			});
+		}
 
 		if (!deskripsiList.length) {
 			return fail(400, { fail: 'Pilih minimal satu tujuan pembelajaran untuk disimpan.' });

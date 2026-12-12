@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { assertXlsxExpandedSize } from './xlsx-archive.ts';
 
 /**
  * Read an XLSX buffer and return array-of-arrays (rows) similar to xlsx.utils.sheet_to_json(..., {header:1})
@@ -6,15 +7,31 @@ import ExcelJS from 'exceljs';
  * - blank rows are removed (mimic blankrows: false)
  * Returns only strings and numbers (dates are converted to ISO strings).
  */
-async function readBufferToAoA(buffer) {
+async function readBufferToAoA(buffer, limits) {
 	const wb = new ExcelJS.Workbook();
 	// Accept Buffer or ArrayBuffer-like
 	const nodeBuf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+	if (limits?.maxUncompressedBytes != null) {
+		assertXlsxExpandedSize(nodeBuf, limits.maxUncompressedBytes);
+	}
 	await wb.xlsx.load(nodeBuf);
 	const ws =
 		wb.worksheets.find((sheet) => sheet.name.trim().toLowerCase() !== 'petunjuk') ??
 		wb.worksheets[0];
 	if (!ws) return [];
+	if (limits) {
+		const rowCount = ws.rowCount || 0;
+		const columnCount = ws.columnCount || 0;
+		if (
+			(limits.maxRows != null && rowCount > limits.maxRows) ||
+			(limits.maxColumns != null && columnCount > limits.maxColumns) ||
+			(limits.maxCells != null && rowCount * columnCount > limits.maxCells)
+		) {
+			const limitError = new Error('Workbook dimensions exceed the configured import limits.');
+			limitError.name = 'WorkbookLimitError';
+			throw limitError;
+		}
+	}
 
 	const rows = [];
 	ws.eachRow({ includeEmpty: true }, (row) => {
@@ -66,7 +83,15 @@ async function readBufferToAoA(buffer) {
 async function writeAoaToBuffer(rows) {
 	const wb = new ExcelJS.Workbook();
 	const ws = wb.addWorksheet('Sheet1');
-	ws.addRows(rows);
+	ws.addRows(
+		rows.map((row) =>
+			Array.isArray(row)
+				? row.map((value) =>
+						typeof value === 'string' && /^\s*[=+\-@]/u.test(value) ? `'${value}` : value
+					)
+				: row
+		)
+	);
 	const buf = await wb.xlsx.writeBuffer();
 	return Buffer.from(buf);
 }

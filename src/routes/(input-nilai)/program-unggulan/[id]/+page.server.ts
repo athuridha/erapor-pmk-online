@@ -220,6 +220,11 @@ export const actions: Actions = {
 		if (!judul) {
 			return fail(400, { fail: 'Judul materi pokok wajib diisi.' });
 		}
+		if (judul.length > 150 || subMateri.length > 2000) {
+			return fail(400, {
+				fail: 'Judul materi maksimal 150 karakter dan submateri maksimal 2.000 karakter.'
+			});
+		}
 
 		const now = new Date().toISOString();
 		if (materiId) {
@@ -267,6 +272,9 @@ export const actions: Actions = {
 			items = parsed;
 		} catch {
 			return fail(400, { fail: 'Data materi tidak valid.' });
+		}
+		if (items.length > 100) {
+			return fail(400, { fail: 'Simpan maksimal 100 materi dalam satu permintaan.' });
 		}
 
 		const clean = items
@@ -429,17 +437,26 @@ export const actions: Actions = {
 			return fail(400, { fail: 'Pilih minimal satu siswa.' });
 		}
 
-		const validMurids = await db.query.tableMurid.findMany({
-			columns: { id: true },
-			where: and(
-				eq(tableMurid.sekolahId, program.sekolahId),
-				eq(tableMurid.semesterId, program.semesterId),
-				inArray(tableMurid.id, muridIds)
-			)
-		});
+		const validMurids = await db
+			.select({ id: tableMurid.id })
+			.from(tableMurid)
+			.innerJoin(tableKelas, eq(tableMurid.kelasId, tableKelas.id))
+			.where(
+				and(
+					eq(tableMurid.sekolahId, program.sekolahId),
+					eq(tableMurid.semesterId, program.semesterId),
+					eq(tableMurid.status, 'aktif'),
+					eq(tableMurid.belumAdaKelas, false),
+					eq(tableKelas.sekolahId, program.sekolahId),
+					eq(tableKelas.semesterId, program.semesterId),
+					inArray(tableMurid.id, muridIds)
+				)
+			);
 
-		if (!validMurids.length) {
-			return fail(400, { fail: 'Siswa yang dipilih tidak valid pada semester ini.' });
+		if (validMurids.length !== muridIds.length) {
+			return fail(400, {
+				fail: 'Semua siswa harus aktif, memiliki kelas, dan berasal dari semester program.'
+			});
 		}
 
 		const now = new Date().toISOString();

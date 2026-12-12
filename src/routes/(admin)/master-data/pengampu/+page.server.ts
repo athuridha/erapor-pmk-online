@@ -191,6 +191,59 @@ async function applyPengampuChanges(
 		);
 	}
 
+	// auth_user_kelas is also granted when a teacher gets a mapel assignment.
+	// Remove that derived class grant when their last assigned mapel in the class
+	// is removed, while keeping classes where they still teach or are the wali.
+	for (const [pegawaiId] of revokeByPegawai) {
+		const authUserId = authUserByPegawai.get(pegawaiId);
+		if (!authUserId) continue;
+		const affectedKelasIds = Array.from(
+			new Set(
+				changes.filter((change) => change.pengampuId === pegawaiId).map((change) => change.kelasId)
+			)
+		);
+		if (!affectedKelasIds.length) continue;
+
+		const [remainingMapelRows, waliRows] = await Promise.all([
+			db
+				.select({ kelasId: tableMataPelajaran.kelasId })
+				.from(tableMataPelajaran)
+				.where(
+					and(
+						eq(tableMataPelajaran.pengampuId, pegawaiId),
+						inArray(tableMataPelajaran.kelasId, affectedKelasIds)
+					)
+				),
+			db
+				.select({ id: tableKelas.id })
+				.from(tableKelas)
+				.where(
+					and(
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.waliKelasId, pegawaiId),
+						inArray(tableKelas.id, affectedKelasIds)
+					)
+				)
+		]);
+		const stillAssigned = new Set([
+			...remainingMapelRows.map((row) => row.kelasId),
+			...waliRows.map((row) => row.id)
+		]);
+		const kelasToRevoke = affectedKelasIds.filter((kelasId) => !stillAssigned.has(kelasId));
+		if (kelasToRevoke.length) {
+			await runInChunks(kelasToRevoke, (ids) =>
+				db
+					.delete(tableAuthUserKelas)
+					.where(
+						and(
+							eq(tableAuthUserKelas.authUserId, authUserId),
+							inArray(tableAuthUserKelas.kelasId, ids)
+						)
+					)
+			);
+		}
+	}
+
 	const affectedKelasIds = [...new Set(changes.map((c) => c.kelasId))];
 	if (affectedKelasIds.length) {
 		const kelasRows = await queryInChunks(affectedKelasIds, (ids) =>
@@ -578,8 +631,17 @@ export const actions: Actions = {
 		}
 
 		const targetPengampuId = aksi === 'hapus' ? null : guruId;
-		if (aksi !== 'hapus' && !targetPengampuId) {
+		if (
+			aksi !== 'hapus' &&
+			(targetPengampuId == null || !Number.isInteger(targetPengampuId) || targetPengampuId <= 0)
+		) {
 			return fail(400, { fail: 'Guru pengampu wajib dipilih.' });
+		}
+		if (targetPengampuId != null) {
+			const guru = (await loadGuruSekolah(sekolahId, [targetPengampuId])).get(targetPengampuId);
+			if (!guru) {
+				return fail(404, { fail: 'Guru pengampu tidak ditemukan di sekolah ini.' });
+			}
 		}
 
 		const academic = await resolveSekolahAcademicContext(sekolahId);

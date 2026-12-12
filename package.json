@@ -9,6 +9,7 @@
 		"url": "https://athuridha.space"
 	},
 	"type": "module",
+	"packageManager": "pnpm@11.28.5",
 	"scripts": {
 		"db:push": "node scripts/migrate-installed-db.mjs",
 		"seed:walis": "node scripts/seed-wali-users.mjs",

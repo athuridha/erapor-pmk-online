@@ -184,6 +184,9 @@ export const actions = {
 		if (!deskripsi) {
 			return fail(400, { fail: 'Tujuan pembelajaran ekstrakurikuler wajib diisi' });
 		}
+		if (deskripsi.length > 2000) {
+			return fail(400, { fail: 'Deskripsi maksimal 2.000 karakter.' });
+		}
 
 		try {
 			await db.insert(tableEkstrakurikulerTujuan).values({ ekstrakurikulerId, deskripsi });
@@ -239,6 +242,9 @@ export const actions = {
 
 		if (!deskripsi) {
 			return fail(400, { fail: 'Tujuan pembelajaran ekstrakurikuler wajib diisi' });
+		}
+		if (deskripsi.length > 2000) {
+			return fail(400, { fail: 'Deskripsi maksimal 2.000 karakter.' });
 		}
 
 		try {
@@ -392,6 +398,11 @@ export const actions = {
 					)
 				)
 			: [];
+		if (deskripsiList.length > 100 || deskripsiList.some((text) => text.length > 2000)) {
+			return fail(400, {
+				fail: 'Maksimal 100 tujuan per permintaan, dengan deskripsi maksimal 2.000 karakter.'
+			});
+		}
 
 		if (!deskripsiList.length) {
 			return fail(400, { fail: 'Pilih minimal satu tujuan pembelajaran untuk disimpan.' });

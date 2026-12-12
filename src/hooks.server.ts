@@ -149,6 +149,8 @@ const PUBLIC_ROUTE_IDS = new Set([
 	'/jadwal-pelajaran',
 	'/api/buku-tamu',
 	'/api/cron/backup-db',
+	'/api/cron/backup-db/turso',
+	'/api/cron/backup-db/d1',
 	'/(informasi-umum)/sekolah/logo',
 	// Verifikasi rapor (publik) — orang tua memindai QR code pada rapor.
 	'/rapor/verifikasi',
@@ -241,7 +243,7 @@ const authGuard: Handle = async ({ event, resolve }) => {
 			const impersonatorToken = event.cookies.get(cookieNames.IMPERSONATOR_SESSION);
 			if (impersonatorToken) {
 				const original = await resolveSession(impersonatorToken);
-				if (original) {
+				if (original && isFullAdmin(original.user) && original.user.id !== resolved.user.id) {
 					event.locals.impersonator = {
 						id: original.user.id,
 						username: original.user.username,
@@ -387,10 +389,12 @@ const authGuard: Handle = async ({ event, resolve }) => {
 				}
 				const allowPembinaEkstrakurikuler =
 					(pathname === '/ekstrakurikuler' || pathname === '/nilai-ekstrakurikuler') &&
-					Boolean(await db.query.tableEkstrakurikuler.findFirst({
-						columns: { id: true },
-						where: eq(tableEkstrakurikuler.pembinaUserId, event.locals.user.id)
-					}));
+					Boolean(
+						await db.query.tableEkstrakurikuler.findFirst({
+							columns: { id: true },
+							where: eq(tableEkstrakurikuler.pembinaUserId, event.locals.user.id)
+						})
+					);
 				if (!allowPembinaKokurikuler && !allowPembinaEkstrakurikuler) {
 					throw redirect(303, `/forbidden?required=${required}`);
 				}
@@ -416,13 +420,20 @@ const cookieParser: Handle = async ({ event, resolve }) => {
 		operatorLevel?: string | null;
 		sekolahId?: number | null;
 	} | null;
-	if (activeUser && !isFullAdmin(activeUser) && activeUser.sekolahId) {
-		if (sekolahId !== activeUser.sekolahId) {
-			event.cookies.set(cookieNames.ACTIVE_SEKOLAH_ID, String(activeUser.sekolahId), {
-				path: '/',
-				secure
-			});
-			sekolahId = activeUser.sekolahId;
+	if (activeUser && !isFullAdmin(activeUser)) {
+		if (activeUser.sekolahId && activeUser.sekolahId > 0) {
+			if (sekolahId !== activeUser.sekolahId) {
+				event.cookies.set(cookieNames.ACTIVE_SEKOLAH_ID, String(activeUser.sekolahId), {
+					path: '/',
+					secure
+				});
+				sekolahId = activeUser.sekolahId;
+			}
+		} else {
+			// A school-scoped account without a school assignment must never gain
+			// tenant access by choosing an arbitrary active-sekolah-id cookie.
+			event.cookies.delete(cookieNames.ACTIVE_SEKOLAH_ID, { path: '/', secure });
+			sekolahId = 0;
 		}
 	}
 
@@ -515,7 +526,6 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	// Mode Server Limit (Quota Exceeded / Please Upgrade)
 	// Dinonaktifkan secara default. Aktifkan bila perlu via env SERVER_LIMIT_ENABLED=true.
-	// Untuk bypass darurat: sertakan ?bypass=pmk2026 pada URL.
 	const isServerLimitActive = process.env.SERVER_LIMIT_ENABLED === 'true';
 	const pathname = event.url.pathname;
 	const isStaticAsset =
@@ -530,15 +540,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 		pathname.endsWith('.woff2');
 
 	const isLimitRoute = pathname === '/server-limit' || pathname === '/limit';
-	const bypassQuery = event.url.searchParams.get('bypass');
-	const bypassCookie = event.cookies.get('bypass_limit');
-	const hasBypass = bypassQuery === 'pmk2026' || bypassCookie === 'pmk2026';
 
-	if (bypassQuery === 'pmk2026') {
-		event.cookies.set('bypass_limit', 'pmk2026', { path: '/', httpOnly: true, maxAge: 86400 });
-	}
-
-	if (isServerLimitActive && !hasBypass) {
+	if (isServerLimitActive) {
 		if (!isStaticAsset && !isLimitRoute) {
 			if (pathname.startsWith('/api/')) {
 				return new Response(

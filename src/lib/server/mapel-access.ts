@@ -127,7 +127,9 @@ export async function getAksesMapelUser(
 	// tableMataPelajaran strictly to the active school/semester so IDs and names
 	// from other semesters do not leak.
 	const intiConditions = [inArray(tableMataPelajaran.id, Array.from(ids))];
-	if (!targetKelasId) {
+	if (targetKelasId != null) {
+		intiConditions.push(eq(tableMataPelajaran.kelasId, targetKelasId));
+	} else {
 		if (effectiveSekolahId) intiConditions.push(eq(tableKelas.sekolahId, effectiveSekolahId));
 		if (effectiveSemesterId) intiConditions.push(eq(tableKelas.semesterId, effectiveSemesterId));
 	}
@@ -142,8 +144,8 @@ export async function getAksesMapelUser(
 		.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
 		.where(and(...intiConditions));
 
-	// Keep ids aligned with scoped intiRows when targetKelasId is absent.
-	if (!targetKelasId && effectiveSemesterId) {
+	// Keep assignment IDs and names scoped to the requested class or academic context.
+	if (targetKelasId != null || effectiveSemesterId) {
 		ids.clear();
 		for (const row of intiRows) ids.add(row.id);
 	}
@@ -160,9 +162,10 @@ export async function getAksesMapelUser(
 	// Sub pembelajaran: child terikat ke pembelajaran induk milik guru.
 	// When targetKelasId is given, only expand sub-mapel for that kelas so
 	// names from other kelas don't leak into the filter.
-	const subParents = targetKelasId
-		? intiRows.filter((row) => row.dapodikPembelajaranId && row.kelasId === targetKelasId)
-		: intiRows.filter((row) => row.dapodikPembelajaranId);
+	const subParents =
+		targetKelasId != null
+			? intiRows.filter((row) => row.dapodikPembelajaranId && row.kelasId === targetKelasId)
+			: intiRows.filter((row) => row.dapodikPembelajaranId);
 	const pasangan = subParents.map((row): SQL =>
 		and(
 			eq(tableMataPelajaran.kelasId, row.kelasId),
@@ -189,6 +192,7 @@ export async function bolehAksesMapel(
 	mapel: Pick<MapelInti, 'id' | 'nama'> & { kelasId?: number },
 	opts?: { sekolahId?: number | null; semesterId?: number | null }
 ): Promise<boolean> {
+	if (mapel.kelasId == null) return false;
 	const akses = await getAksesMapelUser(user, mapel.kelasId ?? null, opts);
 	return akses.ids.has(mapel.id) || akses.names.has(norm(mapel.nama));
 }

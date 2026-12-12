@@ -7,6 +7,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import { cookieNames } from '$lib/utils';
 import { pksVariantNames } from '$lib/statics';
 import { canAccessKelas } from '$lib/server/kelas-akses';
+import { getAksesMapelUser } from '$lib/server/mapel-access';
 import { isAdminUser } from '../../../pengguna/permissions';
 
 const HIDDEN_VARIANT_NAMES = new Set<string>([...pksVariantNames]);
@@ -93,6 +94,17 @@ export async function GET({ cookies, locals, url }) {
 		),
 		orderBy: [asc(tableMataPelajaran.jenis), asc(tableMataPelajaran.nama)]
 	});
+	const aksesMapel = !isAdminUser(locals.user)
+		? await getAksesMapelUser(
+				{
+					id: locals.user.id,
+					pegawaiId: locals.user.pegawaiId,
+					mataPelajaranId: locals.user.mataPelajaranId
+				},
+				null,
+				{ sekolahId }
+			)
+		: null;
 
 	// Deduplicate across parallel classes while preferring the first class in the group.
 	const primaryKelasId = targetKelasIds[0];
@@ -104,6 +116,13 @@ export async function GET({ cookies, locals, url }) {
 	const seenNames = new Set<string>();
 	const mapelRows: typeof rawMapelRows = [];
 	for (const row of rawMapelRows) {
+		if (
+			aksesMapel &&
+			!aksesMapel.ids.has(row.id) &&
+			!aksesMapel.names.has((row.nama ?? '').trim().toLowerCase())
+		) {
+			continue;
+		}
 		if (HIDDEN_VARIANT_NAMES.has(row.nama)) continue;
 		const key = normMapelName(row.nama);
 		if (seenNames.has(key)) continue;

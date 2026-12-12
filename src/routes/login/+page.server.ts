@@ -5,6 +5,16 @@ import { cookieNames } from '$lib/utils';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKelas, tableMataPelajaran, tableSekolah } from '$lib/server/db/schema';
+import {
+	checkLoginBlocked,
+	completeLoginAttempt,
+	clearLoginAttempts,
+	computeDelayMs,
+	pruneLoginAttempts,
+	reserveLoginAttempt,
+	recentFailureCount,
+	sleep
+} from '$lib/server/login-guard';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -21,13 +31,10 @@ function resolveRedirectTarget(value: string | null) {
 	}
 }
 
-export const load: PageServerLoad = async ({ locals, url, cookies }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
 	const isServerLimitActive = process.env.SERVER_LIMIT_ENABLED === 'true';
-	const bypassQuery = url.searchParams.get('bypass');
-	const bypassCookie = cookies.get('bypass_limit');
-	const hasBypass = bypassQuery === 'pmk2026' || bypassCookie === 'pmk2026';
 
-	if (isServerLimitActive && !hasBypass) {
+	if (isServerLimitActive) {
 		throw redirect(307, '/server-limit');
 	}
 
@@ -69,11 +76,8 @@ function logLoginEvent(message: string, details?: Record<string, unknown>) {
 export const actions: Actions = {
 	login: async ({ request, cookies, getClientAddress, url }) => {
 		const isServerLimitActive = process.env.SERVER_LIMIT_ENABLED === 'true';
-		const bypassQuery = url.searchParams.get('bypass');
-		const bypassCookie = cookies.get('bypass_limit');
-		const hasBypass = bypassQuery === 'pmk2026' || bypassCookie === 'pmk2026';
 
-		if (isServerLimitActive && !hasBypass) {
+		if (isServerLimitActive) {
 			throw redirect(307, '/server-limit');
 		}
 
@@ -96,14 +100,32 @@ export const actions: Actions = {
 				message: 'Nama pengguna / NIK dan kata sandi wajib diisi.'
 			});
 		}
+		if (usernameRaw.length > 128 || password.length > 256) {
+			return fail(400, { message: 'Nama pengguna atau kata sandi terlalu panjang.' });
+		}
+
+		const attemptId = await reserveLoginAttempt(username, client);
+		if (attemptId == null) {
+			const blocked = await checkLoginBlocked(username, client, { silent: true });
+			return fail(429, {
+				message: `Terlalu banyak percobaan masuk. Coba lagi dalam ${blocked.retryAfterSeconds || 30} detik.`
+			});
+		}
+		const priorFailures = Math.max(0, (await recentFailureCount(username, client)) - 1);
+		await sleep(computeDelayMs(priorFailures));
 
 		const user = await authenticateUser(username, password);
 		if (!user) {
+			await completeLoginAttempt(attemptId, false);
+			await pruneLoginAttempts();
 			logLoginEvent('Invalid credentials', { username, client });
 			return fail(401, {
 				message: 'Nama pengguna / NIK atau kata sandi tidak valid.'
 			});
 		}
+		await completeLoginAttempt(attemptId, true);
+		await pruneLoginAttempts();
+		await clearLoginAttempts(username);
 
 		const session = await createSession(user.id, {
 			userAgent: request.headers.get('user-agent'),
@@ -126,6 +148,9 @@ export const actions: Actions = {
 			forwarded: request.headers.get('forwarded') ?? undefined,
 			host: url.host
 		});
+		// A fresh login is a new principal. Never carry an administrator's
+		// impersonation token into the next account using this browser.
+		cookies.delete(cookieNames.IMPERSONATOR_SESSION, { path: '/', secure });
 		applySessionCookie(cookies, session.token, session.expiresAt, secure);
 		cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
 
@@ -165,6 +190,10 @@ export const actions: Actions = {
 						err
 					);
 				}
+			}
+
+			if (!resolvedSekolahId) {
+				cookies.delete(cookieNames.ACTIVE_SEKOLAH_ID, { path: '/', secure });
 			}
 
 			const academic = resolvedSekolahId

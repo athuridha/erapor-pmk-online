@@ -27,7 +27,7 @@ export const tableAuthUser = sqliteTable(
 		passwordHash: text().notNull(),
 		passwordSalt: text().notNull(),
 		passwordUpdatedAt: text(),
-		// Sementara true saat akun masih memakai kata sandi default (mis. Admin/Admin123).
+		// Forced password change for temporary credentials and first-time accounts.
 		// Login dipaksa untuk mengganti sandi lewat /pengaturan sebelum akses lain.
 		mustChangePassword: int({ mode: 'boolean' }).default(false).notNull(),
 		permissions: text({ mode: 'json' }).notNull().default('[]').$type<UserPermission[]>(),
@@ -358,6 +358,9 @@ export const tableLoginAttempt = sqliteTable(
 		username: text(),
 		ipAddress: text().notNull(),
 		succeeded: int({ mode: 'boolean' }).default(false).notNull(),
+		// A reserved login slot counts immediately; only completed failures are
+		// cleared after a successful login so concurrent guesses remain counted.
+		completed: int({ mode: 'boolean' }).default(true).notNull(),
 		...audit
 	},
 	(table) => [
@@ -922,8 +925,12 @@ export const tableMuridEkstrakurikuler = sqliteTable(
 export const tableNilaiEkstrakurikuler = sqliteTable(
 	'nilai_ekstrakurikuler',
 	{
-		muridId: int().notNull().references(() => tableMurid.id, { onDelete: 'cascade' }),
-		ekstrakurikulerId: int().notNull().references(() => tableEkstrakurikuler.id, { onDelete: 'cascade' }),
+		muridId: int()
+			.notNull()
+			.references(() => tableMurid.id, { onDelete: 'cascade' }),
+		ekstrakurikulerId: int()
+			.notNull()
+			.references(() => tableEkstrakurikuler.id, { onDelete: 'cascade' }),
 		kategori: text({ enum: ['sangat-baik', 'baik', 'cukup', 'perlu-bimbingan'] }).notNull(),
 		deskripsi: text().notNull().default(''),
 		...audit
@@ -1419,6 +1426,23 @@ export const tableBukuTamuSettings = sqliteTable(
 	(table) => [unique().on(table.sekolahId)]
 );
 
+export const tableBukuTamuUnlockSession = sqliteTable(
+	'buku_tamu_unlock_session',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		tokenHash: text().notNull(),
+		expiresAt: text().notNull(),
+		...audit
+	},
+	(table) => [
+		uniqueIndex('buku_tamu_unlock_session_token_idx').on(table.tokenHash),
+		index('buku_tamu_unlock_session_school_expiry_idx').on(table.sekolahId, table.expiresAt)
+	]
+);
+
 // Global AI settings (single row, not per-sekolah). Admin/kepala_sekolah set the
 // Gemini API key via /pengaturan; the key is read server-side only, never sent to the client.
 export const tableAiSettings = sqliteTable('ai_settings', {
@@ -1682,6 +1706,7 @@ export const tablePortalOrangtua = sqliteTable(
 		isActive: int({ mode: 'boolean' }).default(true).notNull(),
 		forcePasswordSync: int({ mode: 'boolean' }).default(true).notNull(),
 		lastPublishedAt: text(),
+		deletedAt: text(),
 		...audit
 	},
 	(table) => [uniqueIndex('portal_orangtua_sekolah_telepon_idx').on(table.sekolahId, table.telepon)]

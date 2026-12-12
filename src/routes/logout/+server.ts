@@ -4,10 +4,14 @@ import { redirect, type RequestHandler } from '@sveltejs/kit';
 
 export const POST: RequestHandler = async ({ cookies, locals }) => {
 	const token = cookies.get(cookieNames.AUTH_SESSION);
+	const impersonatorToken = cookies.get(cookieNames.IMPERSONATOR_SESSION);
 	const secure = locals.requestIsSecure ?? false;
 	if (token) {
 		await deleteSessionByToken(token);
 		cookies.delete(cookieNames.AUTH_SESSION, { path: '/', secure });
+	}
+	if (impersonatorToken && impersonatorToken !== token) {
+		await deleteSessionByToken(impersonatorToken);
 	}
 
 	// Hapus sesi impersonasi bila sedang dalam mode switch akun

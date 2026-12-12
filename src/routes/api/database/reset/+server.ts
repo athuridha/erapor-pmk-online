@@ -7,7 +7,7 @@ import { invalidateAllMasterCache } from '$lib/server/cache';
 import { resolveDatabasePath } from '$lib/server/db-url';
 import { runStartupEnsures, resetStartupEnsures } from '$lib/server/db/ensure-bootstrap';
 import { cookieNames } from '$lib/utils';
-import { resolveSession, verifyUserPassword } from '$lib/server/auth';
+import { invalidateSessionCache, resolveSession, verifyUserPassword } from '$lib/server/auth';
 import { isFullAdmin } from '../../../pengguna/permissions';
 import { isVercel } from '$lib/server/vercel-env';
 
@@ -174,6 +174,7 @@ export async function POST({ request, cookies }) {
 	} catch (e) {
 		console.warn('[database-reset] failed to re-apply schema ensures (non-fatal):', e);
 	} finally {
+		invalidateSessionCache();
 		invalidateAcademicCache();
 		invalidateAllMasterCache();
 	}

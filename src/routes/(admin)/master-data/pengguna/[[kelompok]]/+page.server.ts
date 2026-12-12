@@ -19,7 +19,12 @@ import { ensureEkstrakurikulerSchema } from '$lib/server/db/ensure-ekstrakurikul
 import { tableAuthUser, tableKelas, tableMataPelajaran, tablePegawai } from '$lib/server/db/schema';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { hapusMasterData } from '$lib/admin/master-data.server';
-import { deleteSessionsForUser, hashPassword, invalidateSessionCache } from '$lib/server/auth';
+import {
+	deleteSessionsForUser,
+	generateTemporaryPassword,
+	hashPassword,
+	invalidateSessionCache
+} from '$lib/server/auth';
 import { validatePasswordStrength } from '$lib/server/password-policy';
 import {
 	defaultPermissionsByType,
@@ -324,7 +329,6 @@ export const actions = {
 
 		const pakaiSandiUsername = formData.get('sandi') !== 'tetap';
 		const sandiTetap = String(formData.get('sandi_tetap') ?? '').trim();
-		const wajibGantiSandi = formData.get('wajib_ganti') !== 'tidak';
 		const perbaruiNama = formData.get('perbarui_nama') === 'ya';
 
 		if (!pakaiSandiUsername) {
@@ -351,6 +355,7 @@ export const actions = {
 		let dibuat = 0;
 		let diperbarui = 0;
 		const dilewati: string[] = [];
+		const kredensialSementara: Array<{ username: string; password: string }> = [];
 
 		for (const row of hasilBaca.rows) {
 			const { username, nama } = row;
@@ -478,11 +483,18 @@ export const actions = {
 				}
 			}
 
-			const sandi = row.kataSandi || (pakaiSandiUsername ? username : sandiTetap);
+			const sandi =
+				row.kataSandi || (pakaiSandiUsername ? generateTemporaryPassword() : sandiTetap);
 			if (row.kataSandi) {
 				const errSandi = validatePasswordStrength(row.kataSandi);
 				if (errSandi) {
 					dilewati.push(`Baris ${row.barisNo} (${username}): ${errSandi}`);
+					continue;
+				}
+				if (row.kataSandi.toLowerCase() === username.toLowerCase()) {
+					dilewati.push(
+						`Baris ${row.barisNo} (${username}): kata sandi tidak boleh sama dengan username`
+					);
 					continue;
 				}
 			}
@@ -523,7 +535,7 @@ export const actions = {
 				namaLengkap: isPembinaEksternal ? nama : undefined,
 				passwordHash: hash,
 				passwordSalt: salt,
-				mustChangePassword: wajibGantiSandi,
+				mustChangePassword: true,
 				permissions: defaultPermissionsByType[row.role] ?? defaultPermissionsByType.user,
 				type: row.role,
 				sekolahId,
@@ -531,6 +543,9 @@ export const actions = {
 				createdAt: timestamp,
 				updatedAt: timestamp
 			});
+			if (!row.kataSandi && pakaiSandiUsername) {
+				kredensialSementara.push({ username, password: sandi });
+			}
 			dibuat += 1;
 		}
 
@@ -541,7 +556,13 @@ export const actions = {
 			bagian.join(', ') +
 			(dilewati.length ? `. Contoh dilewati: ${dilewati.slice(0, 3).join('; ')}` : '.');
 
-		return { message: pesan, dibuat, diperbarui, dilewati: dilewati.length };
+		return {
+			message: pesan,
+			dibuat,
+			diperbarui,
+			dilewati: dilewati.length,
+			kredensialSementara
+		};
 	},
 
 	async tambah({ request, locals, params }) {
@@ -612,11 +633,11 @@ export const actions = {
 			key === 'semua'
 				? fullAdmin
 					? ['user', 'wali_kelas', 'pembina_eskul', 'admin', 'kepala_sekolah']
-					: ['user', 'wali_kelas', 'pembina_eskul', 'kepala_sekolah']
+					: ['user', 'wali_kelas', 'pembina_eskul']
 				: key === 'operator'
 					? fullAdmin
 						? ['admin', 'kepala_sekolah']
-						: ['kepala_sekolah']
+						: []
 					: key === 'pembina-eskul'
 						? ['pembina_eskul']
 						: ['user', 'wali_kelas', 'pembina_eskul'];
@@ -631,7 +652,7 @@ export const actions = {
 		}
 
 		// Level operator opsional (multi-role guru): hanya untuk guru/wali kelas.
-		const opsiLevel = fullAdmin ? ['', 'admin', 'kepala_sekolah'] : ['', 'kepala_sekolah'];
+		const opsiLevel = fullAdmin ? ['', 'admin', 'kepala_sekolah'] : [''];
 		const opLevelRaw = String(formData.get('operator_level') ?? '');
 		const operatorLevel =
 			isEducatorRole && opsiLevel.includes(opLevelRaw) && opLevelRaw
@@ -676,6 +697,7 @@ export const actions = {
 				passwordHash: hash,
 				passwordSalt: salt,
 				passwordUpdatedAt: timestamp,
+				mustChangePassword: true,
 				permissions: permissionsAwal,
 				type: role as 'admin' | 'kepala_sekolah' | 'wali_kelas' | 'pembina_eskul' | 'user',
 				operatorLevel,
@@ -701,9 +723,12 @@ export const actions = {
 		if (!Number.isInteger(id) || id <= 0) {
 			return fail(400, { fail: 'Akun pengguna tidak valid.' });
 		}
+		if (id === locals.user?.id) {
+			return fail(400, { fail: 'Anda tidak dapat menghapus akun yang sedang dipakai login.' });
+		}
 		if (!isFullAdmin(locals.user)) {
 			const target = await db.query.tableAuthUser.findFirst({
-				columns: { id: true, type: true, operatorLevel: true, roles: true },
+				columns: { id: true, type: true, operatorLevel: true, roles: true, sekolahId: true },
 				where: eq(tableAuthUser.id, id)
 			});
 			const targetRoles = Array.isArray(target?.roles) ? target.roles : [];
@@ -714,6 +739,17 @@ export const actions = {
 					targetRoles.includes('admin'))
 			) {
 				return fail(403, { fail: 'Hanya Admin global yang dapat menghapus akun Admin.' });
+			}
+			if (
+				target &&
+				(target.type === 'kepala_sekolah' ||
+					target.operatorLevel === 'kepala_sekolah' ||
+					targetRoles.includes('kepala_sekolah'))
+			) {
+				return fail(403, { fail: 'Hanya Admin global yang dapat menghapus akun kepala sekolah.' });
+			}
+			if (target && target.sekolahId !== sekolahId) {
+				return fail(403, { fail: 'Anda tidak berwenang menghapus akun sekolah lain.' });
 			}
 		}
 		const hasil = await hapusMasterData(sekolahId, 'pengguna', id);
@@ -740,13 +776,19 @@ export const actions = {
 		if (!ids.length) {
 			return fail(400, { fail: 'Tidak ada akun yang dipilih.' });
 		}
+		if (ids.length > 100)
+			return fail(400, { fail: 'Hapus massal dibatasi 100 akun per permintaan.' });
 
 		let terhapus = 0;
 		const gagal: string[] = [];
 		for (const id of ids) {
+			if (id === locals.user?.id) {
+				gagal.push('Akun yang sedang dipakai login tidak dapat dihapus.');
+				continue;
+			}
 			if (!fullAdmin) {
 				const target = await db.query.tableAuthUser.findFirst({
-					columns: { id: true, type: true, operatorLevel: true, roles: true },
+					columns: { id: true, type: true, operatorLevel: true, roles: true, sekolahId: true },
 					where: eq(tableAuthUser.id, id)
 				});
 				const targetRoles = Array.isArray(target?.roles) ? target.roles : [];
@@ -757,6 +799,19 @@ export const actions = {
 						targetRoles.includes('admin'))
 				) {
 					gagal.push('Hanya Admin global yang dapat menghapus akun Admin.');
+					continue;
+				}
+				if (
+					target &&
+					(target.type === 'kepala_sekolah' ||
+						target.operatorLevel === 'kepala_sekolah' ||
+						targetRoles.includes('kepala_sekolah'))
+				) {
+					gagal.push('Hanya Admin global yang dapat menghapus akun kepala sekolah.');
+					continue;
+				}
+				if (target && target.sekolahId !== sekolahId) {
+					gagal.push('Akun berasal dari sekolah lain.');
 					continue;
 				}
 			}
@@ -811,23 +866,32 @@ export const actions = {
 			) {
 				return fail(403, { fail: 'Hanya Admin global yang dapat mereset akun Admin.' });
 			}
+			if (
+				target.type === 'kepala_sekolah' ||
+				target.operatorLevel === 'kepala_sekolah' ||
+				targetRoles.includes('kepala_sekolah')
+			) {
+				return fail(403, { fail: 'Hanya Admin global yang dapat mereset akun kepala sekolah.' });
+			}
 			if (target.sekolahId !== sekolahId) {
 				return fail(403, { fail: 'Anda tidak berwenang mereset akun sekolah lain.' });
 			}
 		}
 
-		const mode = String(formData.get('mode') ?? 'username') === 'custom' ? 'custom' : 'username';
+		const mode = String(formData.get('mode') ?? 'random') === 'custom' ? 'custom' : 'random';
 		const passwordBaru = String(formData.get('password_baru') ?? '').trim();
-		const wajibGanti = formData.get('wajib_ganti') !== 'tidak';
 		const resetIzin = formData.get('reset_izin') === 'ya';
 
-		let sandiSementara = target.username;
+		let sandiSementara = generateTemporaryPassword();
 		if (mode === 'custom') {
 			if (!passwordBaru) {
 				return fail(400, { fail: 'Kata sandi baru wajib diisi.' });
 			}
 			const passwordError = validatePasswordStrength(passwordBaru);
 			if (passwordError) return fail(400, { fail: passwordError });
+			if (passwordBaru.toLowerCase() === target.username.toLowerCase()) {
+				return fail(400, { fail: 'Kata sandi tidak boleh sama dengan username.' });
+			}
 			sandiSementara = passwordBaru;
 		}
 
@@ -838,7 +902,7 @@ export const actions = {
 			passwordHash: hash,
 			passwordSalt: salt,
 			passwordUpdatedAt: nowIso,
-			mustChangePassword: wajibGanti,
+			mustChangePassword: true,
 			updatedAt: nowIso
 		};
 
@@ -859,7 +923,8 @@ export const actions = {
 
 		const namaLabel = target.namaLengkap || target.username;
 		return {
-			message: `Akun ${namaLabel} (@${target.username}) berhasil direset. Kata sandi sementara: ${sandiSementara}${wajibGanti ? ' (wajib ganti saat login berikutnya)' : ''}${resetIzin ? ', hak akses dikembalikan ke bawaan' : ''}.`
+			message: `Akun ${namaLabel} (@${target.username}) berhasil direset. Kata sandi sementara ditampilkan sekali pada daftar ini; pengguna wajib menggantinya saat login.${resetIzin ? ' Hak akses dikembalikan ke bawaan.' : ''}`,
+			kredensialSementara: [{ username: target.username, password: sandiSementara }]
 		};
 	},
 
@@ -883,7 +948,6 @@ export const actions = {
 			return fail(400, { fail: 'Tidak ada akun yang dipilih.' });
 		}
 
-		const wajibGanti = formData.get('wajib_ganti') !== 'tidak';
 		const resetIzin = formData.get('reset_izin') === 'ya';
 		const nowIso = new Date().toISOString();
 
@@ -901,6 +965,7 @@ export const actions = {
 
 		let direset = 0;
 		const gagal: string[] = [];
+		const kredensialSementara: Array<{ username: string; password: string }> = [];
 
 		for (const target of targets) {
 			if (target.id === locals.user?.id) {
@@ -917,18 +982,27 @@ export const actions = {
 					gagal.push(`@${target.username}: hanya Admin global yang dapat mereset Admin`);
 					continue;
 				}
+				if (
+					target.type === 'kepala_sekolah' ||
+					target.operatorLevel === 'kepala_sekolah' ||
+					targetRoles.includes('kepala_sekolah')
+				) {
+					gagal.push(`@${target.username}: hanya Admin global yang dapat mereset kepala sekolah`);
+					continue;
+				}
 				if (target.sekolahId !== sekolahId) {
 					gagal.push(`@${target.username}: milik sekolah lain`);
 					continue;
 				}
 			}
 
-			const { hash, salt } = hashPassword(target.username);
+			const passwordSementara = generateTemporaryPassword();
+			const { hash, salt } = hashPassword(passwordSementara);
 			const patch: Partial<typeof tableAuthUser.$inferInsert> = {
 				passwordHash: hash,
 				passwordSalt: salt,
 				passwordUpdatedAt: nowIso,
-				mustChangePassword: wajibGanti,
+				mustChangePassword: true,
 				updatedAt: nowIso
 			};
 			if (resetIzin) {
@@ -945,6 +1019,7 @@ export const actions = {
 			await db.update(tableAuthUser).set(patch).where(eq(tableAuthUser.id, target.id));
 			await deleteSessionsForUser(target.id);
 			invalidateSessionCache(target.id);
+			kredensialSementara.push({ username: target.username, password: passwordSementara });
 			direset += 1;
 		}
 
@@ -953,7 +1028,8 @@ export const actions = {
 		}
 
 		return {
-			message: `${direset} akun berhasil direset (kata sandi = username masing-masing${wajibGanti ? ', wajib ganti saat login' : ''})${gagal.length ? `. ${gagal.length} dilewati: ${gagal[0]}` : '.'}`
+			message: `${direset} akun berhasil direset dengan kata sandi acak sementara dan wajib diganti saat login${gagal.length ? `. ${gagal.length} akun dilewati: ${gagal[0]}` : '.'}`,
+			kredensialSementara
 		};
 	}
 };

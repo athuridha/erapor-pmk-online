@@ -1,10 +1,10 @@
 import { error } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import db from '$lib/server/db';
-import { tablePegawai } from '$lib/server/db/schema';
+import { tableBukuTamu, tablePegawai } from '$lib/server/db/schema';
 import { personSignatureDataUrl, readSignatureFile } from '$lib/server/ttd';
-import { isFullAdmin } from '../../../pengguna/permissions';
+import { isAdminUser, isFullAdmin } from '../../../pengguna/permissions';
 
 const PERSON_REL = /^pegawai\/(\d+)\.png$/;
 const GURU_REL = /^guru\/(\d+)_[A-Za-z0-9._-]+\.png$/;
@@ -40,7 +40,20 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 			if (!pegawai || !sekolahId || pegawai.sekolahId !== sekolahId) {
 				throw error(403, 'Forbidden');
 			}
+			if (!isAdminUser(locals.user) && locals.user.pegawaiId !== pegawaiId) {
+				throw error(403, 'Forbidden');
+			}
 		}
+	}
+	if (tamu) {
+		if (!locals.user || !isAdminUser(locals.user)) throw error(403, 'Forbidden');
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) throw error(403, 'Forbidden');
+		const record = await db.query.tableBukuTamu.findFirst({
+			columns: { id: true },
+			where: and(eq(tableBukuTamu.tandaTangan, rel), eq(tableBukuTamu.sekolahId, sekolahId))
+		});
+		if (!record) throw error(404, 'Not found');
 	}
 
 	// Tanda tangan kepala sekolah/wali kelas/guru disimpan di database; berkas

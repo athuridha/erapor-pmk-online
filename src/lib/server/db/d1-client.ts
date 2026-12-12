@@ -189,6 +189,10 @@ function buildResultSetFromCache(
  * LibSQL-compatible Client implementation that dispatches SQL to Cloudflare D1 HTTP endpoint.
  */
 export function createD1HttpClient(config: D1HttpConfig): Client {
+	// The client may point at a restored or different D1 database. Never reuse
+	// module-global SELECT results across a client recreation.
+	d1SelectCache.clear();
+
 	async function executeQuery(stmt: InStatement): Promise<ResultSet> {
 		let sql: string;
 		let args: Value[] = [];
@@ -264,7 +268,7 @@ export function createD1HttpClient(config: D1HttpConfig): Client {
 		const isSelect = trimmedSql.startsWith('SELECT');
 		let cacheKey = '';
 		if (isSelect) {
-			cacheKey = sql + '::' + JSON.stringify(params);
+			cacheKey = config.url + '::' + sql + '::' + JSON.stringify(params);
 			const cached = d1SelectCache.get(cacheKey);
 			if (cached && cached.expiresAt > Date.now()) {
 				return buildResultSetFromCache(cached.columns, cached.rawResults, cached.meta);

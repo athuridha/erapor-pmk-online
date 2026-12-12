@@ -22,6 +22,28 @@ const DATA_DIR = path.join(dataRoot(), 'ttd');
 const SAFE_REL = /^[a-z]+\/[A-Za-z0-9._-]+$/;
 const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
 const DATA_URL_PREFIX = 'data:image/png;base64,';
+const MAX_SIGNATURE_BYTES = 1_000_000;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function parsePngDataUrl(dataUrl: string): Buffer | null {
+	if (!dataUrl.startsWith(DATA_URL_PREFIX)) return null;
+	const encoded = dataUrl.slice(DATA_URL_PREFIX.length);
+	if (
+		!encoded ||
+		!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)
+	) {
+		return null;
+	}
+	const buffer = Buffer.from(encoded, 'base64');
+	if (
+		buffer.length < PNG_SIGNATURE.length ||
+		buffer.length > MAX_SIGNATURE_BYTES ||
+		!buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+	) {
+		return null;
+	}
+	return buffer;
+}
 
 export function isDataUrlSignature(value: string): boolean {
 	return value.startsWith('data:image/');
@@ -45,13 +67,8 @@ export async function saveSignatureFile(
 	if (!SAFE_NAME.test(filename)) {
 		throw new Error('Nama file tanda tangan tidak valid.');
 	}
-	if (!dataUrl.startsWith(DATA_URL_PREFIX)) {
-		throw new Error('Format tanda tangan tidak valid.');
-	}
-	const buf = Buffer.from(dataUrl.slice(DATA_URL_PREFIX.length), 'base64');
-	if (!buf.length) {
-		throw new Error('Tanda tangan kosong.');
-	}
+	const buf = parsePngDataUrl(dataUrl);
+	if (!buf) throw new Error('Format tanda tangan PNG tidak valid atau melebihi batas ukuran.');
 	const relPath = `${kategori}/${filename}`;
 	if (shouldStoreInBlob('private')) {
 		await uploadBlobFile(`ttd/${relPath}`, buf, 'image/png', {
@@ -108,9 +125,14 @@ export async function deleteSignatureFile(relPath: string): Promise<void> {
 /** Resolve a stored value (rel path or legacy data URL) into a data URL for PDF embedding. */
 export async function signatureToDataUrl(value: string | null | undefined): Promise<string | null> {
 	if (!value) return null;
-	if (isDataUrlSignature(value)) return value;
+	if (isDataUrlSignature(value)) {
+		const data = parsePngDataUrl(value);
+		return data ? `${DATA_URL_PREFIX}${data.toString('base64')}` : null;
+	}
 	const buf = await readSignatureFile(value);
-	return buf ? `${DATA_URL_PREFIX}${buf.toString('base64')}` : null;
+	return buf && buf.length <= MAX_SIGNATURE_BYTES
+		? `${DATA_URL_PREFIX}${buf.toString('base64')}`
+		: null;
 }
 
 /**
@@ -127,13 +149,8 @@ export function personSignatureRelPath(pegawaiId: number): string {
 
 /** Simpan tanda tangan pegawai (PNG transparan) ke database. */
 export async function savePersonSignature(pegawaiId: number, dataUrl: string): Promise<string> {
-	if (!dataUrl.startsWith(DATA_URL_PREFIX)) {
-		throw new Error('Format tanda tangan tidak valid.');
-	}
-	const buffer = Buffer.from(dataUrl.slice(DATA_URL_PREFIX.length), 'base64');
-	if (!buffer.length) {
-		throw new Error('Tanda tangan kosong.');
-	}
+	const buffer = parsePngDataUrl(dataUrl);
+	if (!buffer) throw new Error('Format tanda tangan PNG tidak valid atau melebihi batas ukuran.');
 
 	const previous = await readPersonSignature(pegawaiId);
 	const source = shouldStoreInBlob('private')
@@ -142,7 +159,7 @@ export async function savePersonSignature(pegawaiId: number, dataUrl: string): P
 					access: 'private'
 				})
 			).url
-		: dataUrl;
+		: `${DATA_URL_PREFIX}${buffer.toString('base64')}`;
 	try {
 		await db
 			.update(tablePegawai)

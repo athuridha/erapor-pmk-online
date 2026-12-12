@@ -8,7 +8,9 @@ import { resolveDatabasePath } from '$lib/server/db-url';
 import { runStartupEnsures, resetStartupEnsures } from '$lib/server/db/ensure-bootstrap';
 import { execFile } from 'node:child_process';
 import { cookieNames } from '$lib/utils';
-import { resolveSession } from '$lib/server/auth';
+import { invalidateSessionCache, resolveSession } from '$lib/server/auth';
+import db from '$lib/server/db';
+import { tableAuthSession } from '$lib/server/db/schema';
 import { isFullAdmin } from '../../../pengguna/permissions';
 import { isVercel } from '$lib/server/vercel-env';
 
@@ -38,14 +40,11 @@ function runScript(script: string, options: { env?: NodeJS.ProcessEnv; maxBuffer
 }
 
 export async function POST({ request, cookies }) {
-	const formData = await request.formData();
-	const file = formData.get('database');
-	console.log('[database-import] menerima permintaan import');
-
 	// Preserve admin access across the DB swap: verify the caller is an admin
 	// using the currently-open DB before we overwrite it. After the import we
-	// will create a fresh session in the newly-imported DB so the client stays
-	// authenticated.
+	// create a fresh session in the newly-imported DB so the client stays
+	// authenticated. Do this before parsing the multipart body to avoid buffering
+	// a large upload from an unauthenticated or low-privilege caller.
 	const existingToken = cookies?.get?.(cookieNames.AUTH_SESSION);
 	if (!existingToken) {
 		console.warn('[database-import] tidak ada cookie sesi pada permintaan');
@@ -66,6 +65,10 @@ export async function POST({ request, cookies }) {
 			'Fitur backup/impor/reset SQLite lokal dinonaktifkan saat menggunakan database Cloudflare D1. Kelola cadangan melalui Cloudflare D1.'
 		);
 	}
+	console.log('[database-import] menerima permintaan import');
+
+	const formData = await request.formData();
+	const file = formData.get('database');
 
 	if (!(file instanceof File)) {
 		console.warn('[database-import] gagal: field database tidak ditemukan dalam formData');
@@ -221,8 +224,14 @@ export async function POST({ request, cookies }) {
 	} catch (e) {
 		console.warn('[database-import] failed to re-apply schema ensures (non-fatal):', e);
 	} finally {
+		invalidateSessionCache();
 		invalidateAcademicCache();
 		invalidateAllMasterCache();
+	}
+	try {
+		await db.delete(tableAuthSession);
+	} catch (e) {
+		console.warn('[database-import] failed to revoke imported sessions', e);
 	}
 
 	return json({

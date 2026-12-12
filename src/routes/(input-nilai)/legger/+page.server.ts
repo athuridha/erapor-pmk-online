@@ -87,10 +87,6 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 			allowedSet = await kelasKontenSet(user, sekolahId, semesterId);
 		}
 	}
-	if (allowedSet && kelasAktif?.id) {
-		allowedSet.add(kelasAktif.id);
-	}
-
 	const daftarKelas = await listOpsiKelasLegger(sekolahId, semesterId, allowedSet);
 
 	// Resolve selected class without touching global kelas-aktif cookie

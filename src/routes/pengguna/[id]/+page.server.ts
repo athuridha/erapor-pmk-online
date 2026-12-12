@@ -11,6 +11,7 @@ const VALID_PERMISSION_KEYS = new Set<string>(userPermissions);
 
 function assertCanManageTargetUser(
 	actor: App.Locals['user'] | undefined,
+	targetId: number,
 	target: {
 		type: string;
 		operatorLevel?: string | null;
@@ -19,13 +20,19 @@ function assertCanManageTargetUser(
 	}
 ) {
 	if (isFullAdmin(actor)) return;
+	if (actor?.id === targetId) {
+		error(403, 'Anda tidak dapat mengubah hak akses akun sendiri.');
+	}
 	const targetRoles = Array.isArray(target.roles) ? target.roles : [];
 	if (
 		target.type === 'admin' ||
 		target.operatorLevel === 'admin' ||
-		targetRoles.includes('admin')
+		targetRoles.includes('admin') ||
+		target.type === 'kepala_sekolah' ||
+		target.operatorLevel === 'kepala_sekolah' ||
+		targetRoles.includes('kepala_sekolah')
 	) {
-		error(403, 'Anda tidak berwenang mengelola akun admin global.');
+		error(403, 'Anda tidak berwenang mengelola akun operator.');
 	}
 	if (!actor?.sekolahId || target.sekolahId !== actor.sekolahId) {
 		error(403, 'Anda tidak berwenang mengelola pengguna sekolah lain.');
@@ -52,7 +59,7 @@ export async function load({ params, locals }) {
 		.from(u)
 		.where(eq(u.id, targetId));
 	if (!userDetail) error(404, `Data pengguna tidak ditemukan`);
-	assertCanManageTargetUser(locals.user, userDetail);
+	assertCanManageTargetUser(locals.user, targetId, userDetail);
 
 	return { meta: { title: 'Pengaturan Izin Pengguna' }, userDetail };
 }
@@ -75,13 +82,17 @@ export const actions = {
 			.from(u)
 			.where(eq(u.id, targetId));
 		if (!target) error(404, `Data pengguna tidak ditemukan`);
-		assertCanManageTargetUser(locals.user, target);
+		assertCanManageTargetUser(locals.user, targetId, target);
 
 		const permissions = <UserPermission[]>(
-			Array.from((await request.formData()).keys()).filter((key) =>
-				VALID_PERMISSION_KEYS.has(key)
-			)
+			Array.from((await request.formData()).keys()).filter((key) => VALID_PERMISSION_KEYS.has(key))
 		);
+		if (!isFullAdmin(locals.user)) {
+			const actorPermissions = new Set(locals.user?.permissions ?? []);
+			if (permissions.some((permission) => !actorPermissions.has(permission))) {
+				error(403, 'Anda hanya dapat memberikan izin yang Anda miliki sendiri.');
+			}
+		}
 		await db.update(u).set({ permissions }).where(eq(u.id, targetId));
 		invalidateSessionCache(targetId);
 		// Return the updated permissions so the client can update UI without a full reload
@@ -104,11 +115,14 @@ export const actions = {
 			.from(u)
 			.where(eq(u.id, targetId));
 		if (!target) error(404, `Data pengguna tidak ditemukan`);
-		assertCanManageTargetUser(locals.user, target);
+		assertCanManageTargetUser(locals.user, targetId, target);
 
 		// Admin tidak punya default — izinnya tidak relevan (selalu full akses).
 		// Untuk non-admin, kembalikan ke set default sesuai tipe akun.
-		const permissions = defaultPermissionsByType[target.type] ?? [];
+		const defaults = defaultPermissionsByType[target.type] ?? [];
+		const permissions = isFullAdmin(locals.user)
+			? defaults
+			: defaults.filter((permission) => locals.user?.permissions?.includes(permission));
 		await db.update(u).set({ permissions }).where(eq(u.id, target.id));
 		invalidateSessionCache(target.id);
 		return {

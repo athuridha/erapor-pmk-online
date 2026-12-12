@@ -1126,9 +1126,10 @@
 						</div>
 						{#if sandiMode === 'tetap'}
 							<input
-								type="text"
+								type="password"
 								bind:value={sandiTetap}
 								placeholder="Kata sandi bersama, minimal 8 karakter"
+								autocomplete="new-password"
 								disabled={isBusy}
 								class="mt-2 min-h-[44px] w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none sm:h-9 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
 							/>

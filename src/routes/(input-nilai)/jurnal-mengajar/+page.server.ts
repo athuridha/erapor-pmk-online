@@ -13,11 +13,26 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { buildKelasContext } from '$lib/server/route-utils';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { agamaMapelNames } from '$lib/statics';
-import { getAksesMapelUser } from '$lib/server/mapel-access';
-import { canAccessKelas, isWaliOfKelas } from '$lib/server/kelas-akses';
+import { bolehAksesMapel, getAksesMapelUser } from '$lib/server/mapel-access';
+import { canAccessKelas, isWaliOfKelas, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { isAdminUser } from '../../pengguna/permissions';
 
 const PER_PAGE = 20;
+
+async function isWaliForJournalClass(
+	user: { type?: string; pegawaiId?: number | null; kelasId?: number | null },
+	kelasId: number,
+	sekolahId: number,
+	semesterId: number | null
+) {
+	if (user.type === 'wali_kelas') {
+		return (await managedWaliKelasIdSet(user, sekolahId, semesterId)).has(kelasId);
+	}
+	if (user.type === 'user' && user.pegawaiId) {
+		return isWaliOfKelas(user, kelasId, semesterId);
+	}
+	return false;
+}
 
 function isValidDate(s: string): boolean {
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -410,7 +425,12 @@ export const actions = {
 			return fail(401, { fail: 'Sekolah tidak ditemukan' });
 		}
 
-		const user = locals.user as { id?: number; type?: string; pegawaiId?: number | null } | null;
+		const user = locals.user as {
+			id?: number;
+			type?: string;
+			pegawaiId?: number | null;
+			mataPelajaranId?: number | null;
+		} | null;
 		if (!locals.user || !user?.id) {
 			return fail(401, { fail: 'Anda harus login terlebih dahulu' });
 		}
@@ -468,6 +488,27 @@ export const actions = {
 		if (!isAdminUser(locals.user) && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
 			return fail(403, { fail: 'Anda tidak berwenang mengelola jurnal pada kelas ini' });
 		}
+		const waliMengampuTarget = await isWaliForJournalClass(
+			user,
+			kelasId,
+			sekolahId,
+			activeSemesterId
+		);
+		if (
+			!isAdminUser(locals.user) &&
+			!waliMengampuTarget &&
+			!(await bolehAksesMapel(
+				{
+					id: user.id,
+					pegawaiId: user.pegawaiId,
+					mataPelajaranId: user.mataPelajaranId
+				},
+				mpTarget,
+				{ sekolahId, semesterId: activeSemesterId }
+			))
+		) {
+			return fail(403, { fail: 'Anda tidak mengampu mata pelajaran yang dipilih' });
+		}
 
 		const now = new Date().toISOString();
 		const id = idRaw ? Number(idRaw) : null;
@@ -492,17 +533,10 @@ export const actions = {
 			) {
 				return fail(404, { fail: 'Jurnal tidak ditemukan' });
 			}
-			let waliMengampuJurnal = false;
-			if (existing.kelasId && user.type === 'user' && user.pegawaiId) {
-				// Guru merangkap wali kelas: boleh mengedit jurnal lain di kelas diwali-nya.
-				waliMengampuJurnal = await isWaliOfKelas(user, existing.kelasId);
-			}
-			if (
-				existing.authUserId !== user.id &&
-				!isAdminUser(user) &&
-				user.type !== 'wali_kelas' &&
-				!waliMengampuJurnal
-			) {
+			const waliMengampuJurnal = existing.kelasId
+				? await isWaliForJournalClass(user, existing.kelasId, sekolahId, activeSemesterId)
+				: false;
+			if (existing.authUserId !== user.id && !isAdminUser(user) && !waliMengampuJurnal) {
 				return fail(404, { fail: 'Jurnal tidak ditemukan' });
 			}
 
@@ -607,23 +641,18 @@ export const actions = {
 			columns: { id: true, authUserId: true, kelasId: true },
 			where: eq(tableJurnalMengajar.id, id)
 		});
-		let waliMengampuJurnal = false;
-		if (existing?.kelasId && user.type === 'user' && user.pegawaiId) {
-			// Guru merangkap wali kelas: boleh menghapus jurnal lain di kelas diwali-nya.
-			waliMengampuJurnal = await isWaliOfKelas(user, existing.kelasId);
-		}
+		const academicContext = await resolveSekolahAcademicContext(sekolahId);
+		const activeSemesterId = academicContext.activeSemesterId;
+		const waliMengampuJurnal =
+			existing?.kelasId != null
+				? await isWaliForJournalClass(user, existing.kelasId, sekolahId, activeSemesterId)
+				: false;
 		if (
 			!existing ||
-			(existing.authUserId !== user.id &&
-				!isAdminUser(user) &&
-				user.type !== 'wali_kelas' &&
-				!waliMengampuJurnal)
+			(existing.authUserId !== user.id && !isAdminUser(user) && !waliMengampuJurnal)
 		) {
 			return fail(404, { fail: 'Jurnal tidak ditemukan' });
 		}
-
-		const academicContext = await resolveSekolahAcademicContext(sekolahId);
-		const activeSemesterId = academicContext.activeSemesterId;
 
 		const kelasCheck = await db.query.tableKelas.findFirst({
 			columns: { id: true, sekolahId: true, semesterId: true },

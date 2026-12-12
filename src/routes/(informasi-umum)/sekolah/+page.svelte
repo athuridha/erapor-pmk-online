@@ -16,6 +16,18 @@
 	let { data } = $props();
 	const sekolahList = $derived((data.sekolahList ?? []) as SekolahCard[]);
 	const activeSekolahId = $derived(data.sekolah?.id ?? null);
+	const websiteHref = $derived.by(() => {
+		const raw = data.sekolah?.website?.trim();
+		if (!raw) return null;
+		const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(raw);
+		try {
+			const url = new URL(hasScheme ? raw : `https://${raw}`);
+			if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+			return url.toString();
+		} catch {
+			return null;
+		}
+	});
 	const sortedSekolahList = $derived.by(() => {
 		const list = sekolahList;
 		const aktifId = activeSekolahId;
@@ -219,9 +231,9 @@
 								Website Sekolah
 							</dt>
 							<dd class="md:col-span-2">
-								{#if sekolah.website}
+								{#if websiteHref}
 									<a
-										href={sekolah.website}
+										href={websiteHref}
 										target="_blank"
 										rel="noopener noreferrer"
 										class="font-medium text-blue-600 break-all underline hover:text-blue-700 dark:text-blue-400"

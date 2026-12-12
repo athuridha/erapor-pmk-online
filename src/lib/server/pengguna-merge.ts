@@ -1,13 +1,8 @@
 import { CACHE_TAGS, invalidateCache, invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
-import {
-	tableAuthSession,
-	tableAuthUser,
-	tableKelas,
-	tablePegawai,
-	tableSekolah
-} from '$lib/server/db/schema';
+import { tableAuthUser, tableKelas, tablePegawai, tableSekolah } from '$lib/server/db/schema';
 import { and, eq, inArray, ne } from 'drizzle-orm';
+import { deleteSessionsForUser } from '$lib/server/auth';
 
 /**
  * Shared helpers for merging duplicate person records / auth accounts.
@@ -90,27 +85,14 @@ export async function findGuruPegawaiForKepalaSekolah(
 	return nameMatches.length === 1 ? nameMatches[0] : null;
 }
 
-/** Repoint active sessions from one account to another (best-effort). */
-export async function migrateSessions(fromUserId: number, toUserId: number): Promise<void> {
-	if (fromUserId === toUserId) return;
-	try {
-		await db
-			.update(tableAuthSession)
-			.set({ userId: toUserId })
-			.where(eq(tableAuthSession.userId, fromUserId));
-	} catch (err) {
-		console.warn('[pengguna-merge] Failed to migrate sessions:', err);
-	}
-}
-
 /**
- * Merge `deleteUserId` into `keepUserId`: move sessions, then remove
- * the deleted account.
+ * Merge `deleteUserId` into `keepUserId`: revoke sessions before removing the
+ * account. Repointing a session could silently elevate its privileges.
  */
 export async function mergeAccountInto(keepUserId: number, deleteUserId: number): Promise<void> {
 	if (keepUserId === deleteUserId) return;
 	console.info(`[pengguna-merge] Merging account ${deleteUserId} into ${keepUserId}`);
-	await migrateSessions(deleteUserId, keepUserId);
+	await deleteSessionsForUser(deleteUserId);
 	await db.delete(tableAuthUser).where(eq(tableAuthUser.id, deleteUserId));
 }
 

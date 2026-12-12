@@ -10,7 +10,15 @@ export async function load({ locals, parent }) {
 	adminOnly();
 
 	const sekolahId = locals.sekolah?.id ?? null;
-	const settings = sekolahId ? await getDapodikSettings(sekolahId) : null;
+	const storedSettings = sekolahId ? await getDapodikSettings(sekolahId) : null;
+	const settings = storedSettings
+		? {
+				url: storedSettings.url,
+				npsn: storedSettings.npsn,
+				lastSyncAt: storedSettings.lastSyncAt,
+				tokenConfigured: Boolean(storedSettings.token)
+			}
+		: null;
 	const { kelasAktif } = await parent();
 
 	return {

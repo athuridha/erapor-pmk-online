@@ -261,7 +261,8 @@ export async function ensureCoreSchema() {
 				ORDER BY ds.id LIMIT 1
 			)
 			WHERE pegawai.sekolah_id IS NULL AND pegawai.dapodik_ptk_id IS NOT NULL
-			  AND EXISTS (SELECT 1 FROM dapodik_settings ds WHERE ds.sekolah_id IS NOT NULL)`
+			  AND (SELECT COUNT(*) FROM sekolah) = 1
+			  AND (SELECT COUNT(*) FROM dapodik_settings ds WHERE ds.sekolah_id IS NOT NULL) = 1`
 		);
 	} catch {
 		// dapodik_settings belum ada — abaikan

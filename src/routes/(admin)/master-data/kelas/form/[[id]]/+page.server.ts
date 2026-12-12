@@ -576,6 +576,9 @@ export const actions = {
 
 	/** Reset wali kelas: lepas pegawai lama, ganti dengan guru (find-or-create by nama). */
 	async reset_walas({ request, params, locals }) {
+		if (!locals.user || !isAdminUser(locals.user)) {
+			error(403, 'Hanya admin/kepala sekolah yang dapat mengganti wali kelas.');
+		}
 		authority('informasi_umum_kelas');
 
 		if (!locals.sekolah?.id) error(400, `Sekolah aktif tidak ditemukan`);
@@ -607,7 +610,10 @@ export const actions = {
 			// Find-or-create pegawai berdasarkan nama (hindari duplikat person).
 			const existing = await tx.query.tablePegawai.findFirst({
 				columns: { id: true, sekolahId: true },
-				where: sql`LOWER(trim(${tablePegawai.nama})) = ${namaGuru.toLowerCase()}`
+				where: and(
+					sql`LOWER(trim(${tablePegawai.nama})) = ${namaGuru.toLowerCase()}`,
+					eq(tablePegawai.sekolahId, sekolahId)
+				)
 			});
 			if (existing) {
 				newWaliPegawaiId = existing.id;

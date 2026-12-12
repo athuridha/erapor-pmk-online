@@ -7,6 +7,7 @@ import { generateLampiran } from '$lib/server/ai-lampiran';
 import db from '$lib/server/db';
 import { tableKelas, tableMurid } from '$lib/server/db/schema';
 import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { and, asc, eq } from 'drizzle-orm';
 
 const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas'];
@@ -39,6 +40,7 @@ export const POST = async ({ request, locals }) => {
 	const tujuanPembelajaran = strArray(body.tujuanPembelajaran);
 	const asesmen = strArray(body.asesmen);
 	const kelasId = Number(body.kelasId);
+	const sekolahId = locals.sekolah?.id;
 
 	if (!mapelNama || !kelasLabel || !tujuanPembelajaran.length) {
 		return json(
@@ -46,14 +48,20 @@ export const POST = async ({ request, locals }) => {
 			{ status: 400 }
 		);
 	}
+	if (!sekolahId || !Number.isInteger(kelasId) || kelasId <= 0) {
+		return json({ message: 'Pilih kelas yang valid.' }, { status: 400 });
+	}
+	if (!(await canAccessKelas(user, sekolahId, kelasId))) {
+		return json({ message: 'Anda tidak berwenang mengakses kelas ini.' }, { status: 403 });
+	}
 
 	let resolvedJurusan: string | null = strOrNull(body.jurusan);
-	if (Number.isFinite(kelasId) && kelasId > 0 && locals.sekolah?.id) {
+	if (Number.isFinite(kelasId) && kelasId > 0 && sekolahId) {
 		await ensureJurusanSchema();
 		const kelasRow = await db.query.tableKelas.findFirst({
 			columns: { id: true, nama: true },
 			with: { jurusan: { columns: { kode: true, nama: true } } },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, locals.sekolah.id))
+			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.sekolahId, sekolahId))
 		});
 		if (kelasRow) {
 			const parsed = parseKelasKelompok(kelasRow.nama);
@@ -72,14 +80,11 @@ export const POST = async ({ request, locals }) => {
 	}
 
 	const muridNames =
-		Number.isFinite(kelasId) && kelasId > 0 && locals.sekolah?.id
+		Number.isFinite(kelasId) && kelasId > 0 && sekolahId
 			? (
 					await db.query.tableMurid.findMany({
 						columns: { nama: true },
-						where: and(
-							eq(tableMurid.kelasId, kelasId),
-							eq(tableMurid.sekolahId, locals.sekolah.id)
-						),
+						where: and(eq(tableMurid.kelasId, kelasId), eq(tableMurid.sekolahId, sekolahId)),
 						orderBy: asc(tableMurid.nama)
 					})
 				).map((m) => m.nama)

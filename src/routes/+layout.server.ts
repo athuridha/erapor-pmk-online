@@ -98,12 +98,9 @@ function loadDaftarKelas(sekolahId: number, semesterId: number | null) {
 
 export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	const isServerLimitActive = process.env.SERVER_LIMIT_ENABLED === 'true';
-	const bypassQuery = url.searchParams.get('bypass');
-	const bypassCookie = cookies.get('bypass_limit');
-	const hasBypass = bypassQuery === 'pmk2026' || bypassCookie === 'pmk2026';
 	const isLimitRoute = url.pathname === '/server-limit' || url.pathname === '/limit';
 
-	if (isServerLimitActive && !hasBypass && !isLimitRoute) {
+	if (isServerLimitActive && !isLimitRoute) {
 		throw redirect(307, '/server-limit');
 	}
 
@@ -395,39 +392,40 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	let userForClient = user;
 	const hasMataPelajaran = user?.type === 'user' && Boolean(user.mataPelajaranId || hasMapelRecord);
 	const pegawaiId = user?.pegawaiId;
-	const [pegawaiRecord, signatureReq, assignedKokurikuler, assignedEkstrakurikuler] = await Promise.all([
-		pegawaiId
-			? cached(`${CACHE_TAGS.pegawai}:layout:${pegawaiId}`, () =>
-					db.query.tablePegawai.findFirst({
-						columns: { nama: true },
-						where: eq(tablePegawai.id, pegawaiId)
-					})
-				)
-			: undefined,
-		resolveWaliSignatureRequirement({
-			user,
-			impersonator: locals.impersonator ?? null,
-			sekolahId,
-			activeSemesterId: semesterId,
-			ownKelasIds: resolvedWaliOwnKelasIds
-		}),
-		user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
-			? db
-					.select({ id: tableKokurikuler.id })
-					.from(tableKokurikuler)
-					.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
-					.where(and(scopeKelas, eq(tableKokurikuler.pembinaUserId, user.id)))
-					.limit(1)
-			: [],
-		user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
-			? db
-					.select({ id: tableEkstrakurikuler.id })
-					.from(tableEkstrakurikuler)
-					.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-					.where(and(scopeKelas, eq(tableEkstrakurikuler.pembinaUserId, user.id)))
-					.limit(1)
-			: []
-	]);
+	const [pegawaiRecord, signatureReq, assignedKokurikuler, assignedEkstrakurikuler] =
+		await Promise.all([
+			pegawaiId
+				? cached(`${CACHE_TAGS.pegawai}:layout:${pegawaiId}`, () =>
+						db.query.tablePegawai.findFirst({
+							columns: { nama: true },
+							where: eq(tablePegawai.id, pegawaiId)
+						})
+					)
+				: undefined,
+			resolveWaliSignatureRequirement({
+				user,
+				impersonator: locals.impersonator ?? null,
+				sekolahId,
+				activeSemesterId: semesterId,
+				ownKelasIds: resolvedWaliOwnKelasIds
+			}),
+			user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
+				? db
+						.select({ id: tableKokurikuler.id })
+						.from(tableKokurikuler)
+						.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
+						.where(and(scopeKelas, eq(tableKokurikuler.pembinaUserId, user.id)))
+						.limit(1)
+				: [],
+			user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
+				? db
+						.select({ id: tableEkstrakurikuler.id })
+						.from(tableEkstrakurikuler)
+						.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+						.where(and(scopeKelas, eq(tableEkstrakurikuler.pembinaUserId, user.id)))
+						.limit(1)
+				: []
+		]);
 
 	if (user) {
 		const userType = (user as { type?: string }).type;

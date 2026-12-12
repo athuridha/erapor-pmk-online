@@ -994,7 +994,13 @@ async function ensureGuruAccounts(
 	semesterId?: number
 ) {
 	try {
-		const pegawaiRows = await db.select().from(tablePegawai);
+		// Only create accounts for employees owned by the school being synced.
+		// Unassigned legacy employees are ambiguous in multi-school databases and
+		// must not be claimed by whichever school happens to run this sync first.
+		const pegawaiRows = await db
+			.select()
+			.from(tablePegawai)
+			.where(eq(tablePegawai.sekolahId, sekolahId));
 		const accounts = await db.query.tableAuthUser.findMany({
 			columns: { id: true, pegawaiId: true }
 		});

@@ -4,6 +4,10 @@
 
 export type MuridRow = { nama: string };
 
+function safeExcelText(value: string): string {
+	return /^\s*[=+\-@]/u.test(value) ? `'${value}` : value;
+}
+
 export async function downloadTemplateXLSX(options: {
 	mapelName?: string;
 	daftarMurid: MuridRow[];
@@ -53,12 +57,12 @@ export async function downloadTemplateXLSX(options: {
 
 	// Row 0: merged subject title across all columns
 	const firstRow: Array<string | null> = Array(totalCols).fill(null);
-	firstRow[0] = mapelName;
+	firstRow[0] = safeExcelText(mapelName);
 	ws_data.push(firstRow);
 
 	// Row 1: class name (merged across)
 	const classRow: Array<string | null> = Array(totalCols).fill(null);
-	classRow[0] = kelasName;
+	classRow[0] = safeExcelText(kelasName);
 	ws_data.push(classRow);
 
 	// Row 2: Nama Murid + Lingkup Materi headings
@@ -93,7 +97,7 @@ export async function downloadTemplateXLSX(options: {
 	// Student rows
 	for (const murid of daftarMurid) {
 		const row: Array<string | null> = Array(totalCols).fill(null);
-		row[0] = murid.nama;
+		row[0] = safeExcelText(murid.nama);
 		for (let c = 1; c < totalCols; c++) row[c] = '';
 		ws_data.push(row);
 	}

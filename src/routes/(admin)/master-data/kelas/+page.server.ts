@@ -1,13 +1,7 @@
 import db from '$lib/server/db';
 import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
-import {
-	tableAuthUser,
-	tableJurusan,
-	tableKelas,
-	tableMurid,
-	tableMataPelajaran
-} from '$lib/server/db/schema';
+import { tableJurusan, tableKelas, tableMurid, tableMataPelajaran } from '$lib/server/db/schema';
 import { hapusMasterData } from '$lib/admin/master-data.server';
 import { deletePegawaiIfOrphaned } from '$lib/server/pengguna-merge';
 import { getRingkasanKelas } from '$lib/server/statistik-kelas';
@@ -190,11 +184,6 @@ export const actions: Actions = {
 				fail: `Kelas ${kelas.nama} masih memiliki ${nMapel} mata pelajaran. Hapus mata pelajarannya terlebih dahulu.`
 			});
 		}
-
-		await db
-			.update(tableAuthUser)
-			.set({ kelasId: null, updatedAt: new Date().toISOString() })
-			.where(eq(tableAuthUser.kelasId, id));
 
 		const hasil = await hapusMasterData(sekolahId, 'kelas', id);
 		if (hasil.fail) {

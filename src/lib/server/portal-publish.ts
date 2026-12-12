@@ -802,7 +802,7 @@ export async function publishPortal(
 		})
 	);
 
-	const activeAccounts = accountRows.filter((row) => row.isActive);
+	const activeAccounts = accountRows.filter((row) => row.isActive && !row.deletedAt);
 	let publishedLinks: number;
 	if (shared) {
 		const studentSet = new Set(
@@ -858,6 +858,7 @@ export async function publishPortal(
 		);
 
 		const localAccountPhone = new Map(accountRows.map((row) => [row.id, row.telepon]));
+		const localAccountPhones = new Set(accountRows.map((row) => row.telepon));
 		const linkedMuridIds = new Set<number>();
 		const linkPayload: Row[] = [];
 		for (const row of linkRows) {
@@ -876,9 +877,14 @@ export async function publishPortal(
 		for (const student of enrolledStudents) {
 			if (student.semesterId !== activeSemester.id) continue;
 			if (linkedMuridIds.has(student.id)) continue;
+			const nis = student.nis?.trim() ?? '';
+			const nisn = student.nisn?.trim() ?? '';
+			// A local account (including a deactivated or deleted tombstone) owns
+			// this identifier. Never revive it through the NIS fallback.
+			if ((nis && localAccountPhones.has(nis)) || (nisn && localAccountPhones.has(nisn))) continue;
 			const matched =
-				(student.nis ? portalAccountByKey.get(student.nis.trim()) : undefined) ??
-				(student.nisn ? portalAccountByKey.get(student.nisn.trim()) : undefined);
+				(nis ? portalAccountByKey.get(nis) : undefined) ??
+				(nisn ? portalAccountByKey.get(nisn) : undefined);
 			if (!matched) continue;
 			if (!matched.active) reactivateIds.push(matched.id);
 			linkPayload.push({

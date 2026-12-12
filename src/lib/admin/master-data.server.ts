@@ -26,7 +26,7 @@ import {
 	tableTujuanPembelajaran,
 	tableWaliMurid
 } from '$lib/server/db/schema';
-import { and, asc, count, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { chunk, insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { isD1Runtime } from '$lib/server/db';
 import { propagateMapelToOtherSemesters } from '$lib/server/semester-roster';
@@ -878,6 +878,13 @@ export async function simpanMasterData(
 			}
 
 			const waliKelasId = Number(teks(formData, 'wali_kelas_id')) || null;
+			if (waliKelasId) {
+				const wali = await db.query.tablePegawai.findFirst({
+					columns: { id: true },
+					where: and(eq(tablePegawai.id, waliKelasId), eq(tablePegawai.sekolahId, sekolahId))
+				});
+				if (!wali) return { fail: 'Wali kelas tidak ditemukan di sekolah ini.' };
+			}
 			const values = {
 				nama: teks(formData, 'nama'),
 				tahunAjaranId,
@@ -915,6 +922,13 @@ export async function simpanMasterData(
 
 			const hasPengampu = formData.has('pengampu_id');
 			const pengampuId = hasPengampu ? Number(teks(formData, 'pengampu_id')) || null : undefined;
+			if (pengampuId) {
+				const pengampu = await db.query.tablePegawai.findFirst({
+					columns: { id: true },
+					where: and(eq(tablePegawai.id, pengampuId), eq(tablePegawai.sekolahId, sekolahId))
+				});
+				if (!pengampu) return { fail: 'Guru pengampu tidak ditemukan di sekolah ini.' };
+			}
 			const jenis = (teks(formData, 'jenis') || 'wajib') as
 				'belum_dipetakan' | 'wajib' | 'pilihan' | 'mulok' | 'kejuruan' | 'pemberdayaan';
 			const kelompokRapor = normalizeKelompokRaporInput(teks(formData, 'kelompok_rapor'));
@@ -1126,7 +1140,11 @@ export async function simpanMasterData(
 				}
 				const foundPembina = await db.query.tableAuthUser.findFirst({
 					columns: { id: true },
-					where: eq(tableAuthUser.id, parsedPembina)
+					where: and(
+						eq(tableAuthUser.id, parsedPembina),
+						inArray(tableAuthUser.type, ['pembina_eskul', 'user', 'wali_kelas', 'kepala_sekolah']),
+						or(eq(tableAuthUser.sekolahId, sekolahId), isNull(tableAuthUser.sekolahId))
+					)
 				});
 				if (!foundPembina) return { fail: 'Akun pembina tidak ditemukan.' };
 				pembinaUserId = foundPembina.id;
@@ -1485,6 +1503,13 @@ export async function simpanMasterDataMassal(
 	await ensureMataPelajaranKategoriSchema();
 	const now = new Date().toISOString();
 	const pengampuId = Number(teks(formData, 'pengampu_id')) || null;
+	if (pengampuId) {
+		const pengampu = await db.query.tablePegawai.findFirst({
+			columns: { id: true },
+			where: and(eq(tablePegawai.id, pengampuId), eq(tablePegawai.sekolahId, sekolahId))
+		});
+		if (!pengampu) return { fail: 'Guru pengampu tidak ditemukan di sekolah ini.' };
+	}
 	const jenis = (teks(formData, 'jenis') || 'wajib') as
 		'belum_dipetakan' | 'wajib' | 'pilihan' | 'mulok' | 'kejuruan' | 'pemberdayaan';
 	const kelompokRapor = normalizeKelompokRaporInput(teks(formData, 'kelompok_rapor'));
@@ -1650,6 +1675,11 @@ export async function hapusMasterData(
 					.set({ kelasId: pengganti.id })
 					.where(and(eq(tableEkstrakurikuler.kelasId, id), eq(tableEkstrakurikuler.semuaKelas, 1)));
 			}
+			// Clear the legacy account link only after every class-delete guard passed.
+			await db
+				.update(tableAuthUser)
+				.set({ kelasId: null, updatedAt: new Date().toISOString() })
+				.where(and(eq(tableAuthUser.sekolahId, sekolahId), eq(tableAuthUser.kelasId, id)));
 			await db
 				.delete(tableKelas)
 				.where(and(eq(tableKelas.id, id), eq(tableKelas.sekolahId, sekolahId)));
@@ -1812,7 +1842,9 @@ export async function hapusMasterData(
 				const kepalaSekolah = await db
 					.select({ id: tableSekolah.id })
 					.from(tableSekolah)
-					.where(eq(tableSekolah.kepalaSekolahId, akun.pegawaiId))
+					.where(
+						and(eq(tableSekolah.id, sekolahId), eq(tableSekolah.kepalaSekolahId, akun.pegawaiId))
+					)
 					.limit(1);
 				if (kepalaSekolah.length) {
 					return {
@@ -1822,7 +1854,9 @@ export async function hapusMasterData(
 				const waliKelas = await db
 					.select({ id: tableKelas.id })
 					.from(tableKelas)
-					.where(eq(tableKelas.waliKelasId, akun.pegawaiId))
+					.where(
+						and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.waliKelasId, akun.pegawaiId))
+					)
 					.limit(1);
 				if (waliKelas.length) {
 					return {
@@ -1832,7 +1866,13 @@ export async function hapusMasterData(
 				const [{ n: nPengampu } = { n: 0 }] = await db
 					.select({ n: count() })
 					.from(tableMataPelajaran)
-					.where(eq(tableMataPelajaran.pengampuId, akun.pegawaiId));
+					.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+					.where(
+						and(
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableMataPelajaran.pengampuId, akun.pegawaiId)
+						)
+					);
 				if (nPengampu > 0) {
 					return {
 						fail: `Akun masih mengampu ${nPengampu} mata pelajaran. Ganti pengampunya lebih dulu.`
@@ -1865,7 +1905,7 @@ export async function hapusMasterData(
 			const dipakaiKepala = await db
 				.select({ id: tableSekolah.id })
 				.from(tableSekolah)
-				.where(eq(tableSekolah.kepalaSekolahId, id))
+				.where(and(eq(tableSekolah.id, sekolahId), eq(tableSekolah.kepalaSekolahId, id)))
 				.limit(1);
 			if (dipakaiKepala.length) {
 				return { fail: 'Guru ini adalah kepala sekolah. Ganti kepala sekolahnya lebih dulu.' };
@@ -1873,7 +1913,7 @@ export async function hapusMasterData(
 			const dipakaiKelas = await db
 				.select({ id: tableKelas.id })
 				.from(tableKelas)
-				.where(eq(tableKelas.waliKelasId, id))
+				.where(and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.waliKelasId, id)))
 				.limit(1);
 			if (dipakaiKelas.length) {
 				return { fail: 'Guru masih menjadi wali kelas. Ganti wali kelasnya lebih dulu.' };
@@ -1881,7 +1921,8 @@ export async function hapusMasterData(
 			const dipakaiMapel = await db
 				.select({ id: tableMataPelajaran.id })
 				.from(tableMataPelajaran)
-				.where(eq(tableMataPelajaran.pengampuId, id))
+				.innerJoin(tableKelas, eq(tableMataPelajaran.kelasId, tableKelas.id))
+				.where(and(eq(tableKelas.sekolahId, sekolahId), eq(tableMataPelajaran.pengampuId, id)))
 				.limit(1);
 			if (dipakaiMapel.length) {
 				return { fail: 'Guru masih mengampu mata pelajaran. Ganti pengampunya lebih dulu.' };
@@ -1889,7 +1930,7 @@ export async function hapusMasterData(
 			const dipakaiAkun = await db
 				.select({ id: tableAuthUser.id })
 				.from(tableAuthUser)
-				.where(eq(tableAuthUser.pegawaiId, id))
+				.where(and(eq(tableAuthUser.sekolahId, sekolahId), eq(tableAuthUser.pegawaiId, id)))
 				.limit(1);
 			if (dipakaiAkun.length) {
 				return { fail: 'Guru ini punya akun pengguna. Hapus atau ganti akunnya lebih dulu.' };

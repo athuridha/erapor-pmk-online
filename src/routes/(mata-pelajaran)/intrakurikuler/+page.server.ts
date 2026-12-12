@@ -163,9 +163,12 @@ export async function load({ depends, url, parent }) {
 						(m.pengampuId != null && u.pegawaiId != null && m.pengampuId === u.pegawaiId)
 				);
 			} catch (err) {
-				// on error, don't block page — fallback to existing mapel list
+				// Subject access must fail closed; never reveal the unfiltered class list.
 				console.warn('[intrakurikuler] Failed to resolve assigned mapel', err);
+				mapel = [];
 			}
+		} else {
+			mapel = [];
 		}
 	}
 
@@ -688,13 +691,30 @@ export const actions = {
 		}
 
 		// fetch mapel and their tujuan (hanya intrakurikuler; kokurikuler dikelola terpisah)
-		const mapelRows = await db.query.tableMataPelajaran.findMany({
+		let mapelRows = await db.query.tableMataPelajaran.findMany({
 			where: and(
 				eq(tableMataPelajaran.kelasId, kelasId),
 				eq(tableMataPelajaran.kategori, 'intrakurikuler')
 			),
 			orderBy: [asc(tableMataPelajaran.jenis), asc(tableMataPelajaran.nama)]
 		});
+		if (needsMapelFilter(locals.user, kelasId)) {
+			const user = locals.user;
+			const access = await getAksesMapelUser(
+				{
+					id: user.id,
+					pegawaiId: user.pegawaiId,
+					mataPelajaranId: user.mataPelajaranId
+				},
+				kelasId,
+				{ sekolahId, semesterId: academic.activeSemesterId }
+			);
+			mapelRows = mapelRows.filter(
+				(mapel) =>
+					access.ids.has(mapel.id) ||
+					(locals.user?.pegawaiId != null && mapel.pengampuId === locals.user.pegawaiId)
+			);
+		}
 
 		const tpRows = mapelRows.length
 			? await db.query.tableTujuanPembelajaran.findMany({

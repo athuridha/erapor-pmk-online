@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
@@ -11,7 +11,7 @@ import {
 	tablePortalOrangtua,
 	tablePortalOrangtuaMurid
 } from '$lib/server/db/schema';
-import { csvCell, defaultPortalPassword } from '$lib/server/portal-auth';
+import { csvCell } from '$lib/server/portal-auth';
 import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { authority } from '../../pengguna/utils.server';
 import type { RequestHandler } from './$types';
@@ -26,7 +26,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 	const activeSemesterId = academicContext.activeSemesterId;
 
 	const accounts = await db.query.tablePortalOrangtua.findMany({
-		where: eq(tablePortalOrangtua.sekolahId, sekolahId),
+		where: and(eq(tablePortalOrangtua.sekolahId, sekolahId), isNull(tablePortalOrangtua.deletedAt)),
 		orderBy: (table, { asc }) => [asc(table.nama)]
 	});
 	const accountIds = accounts.map((account) => account.id);
@@ -80,15 +80,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 	}
 
 	const lines = [
-		[
-			'Nama',
-			'ID Masuk (No HP / NIS)',
-			'Siswa',
-			'Kelas / Jurusan',
-			'Kata Sandi Awal',
-			'Wajib Ganti Sandi',
-			'Status'
-		]
+		['Nama', 'ID Masuk (No HP / NIS)', 'Siswa', 'Kelas / Jurusan', 'Wajib Ganti Sandi', 'Status']
 			.map(csvCell)
 			.join(','),
 		...accounts.map((account) =>
@@ -97,7 +89,6 @@ export const GET: RequestHandler = async ({ locals }) => {
 				account.telepon,
 				(children.get(account.id) ?? []).join('; '),
 				(kelasJurusan.get(account.id) ?? []).join('; '),
-				defaultPortalPassword(account.telepon),
 				account.mustChangePassword ? 'Ya' : 'Tidak',
 				account.isActive ? 'Aktif' : 'Nonaktif'
 			]
@@ -109,7 +100,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 	return new Response('\uFEFF' + lines.join('\r\n'), {
 		headers: {
 			'Content-Type': 'text/csv; charset=utf-8',
-			'Content-Disposition': 'attachment; filename="kredensial-portal-orang-tua.csv"',
+			'Content-Disposition': 'attachment; filename="akun-portal-orang-tua.csv"',
 			'Cache-Control': 'no-store'
 		}
 	});

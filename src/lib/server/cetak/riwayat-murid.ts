@@ -1,6 +1,4 @@
 import { error } from '@sveltejs/kit';
-import fs from 'node:fs';
-import path from 'node:path';
 import { and, eq, inArray, or, type SQL } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
@@ -14,8 +12,7 @@ import {
 	tablePklMurid,
 	tablePklNilai
 } from '$lib/server/db/schema';
-import { uploadsDir } from '$lib/server/data-dirs';
-import { isBlobUrl, readBlobDataUri } from '$lib/server/blob-storage';
+import { readMuridPhotoDataUri } from '$lib/server/murid-photo';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { konfigurasiNilaiDariSekolah, nilaiSumatifEfektif } from '$lib/server/nilai-sumatif';
 import { computeRaporAttendance } from '$lib/server/pdf/attendance-utils';
@@ -178,19 +175,7 @@ export interface RiwayatMuridCetakData {
 }
 
 export async function readFotoDataUri(filename: string | null | undefined): Promise<string | null> {
-	if (!filename) return null;
-	if (isBlobUrl(filename)) {
-		return readBlobDataUri(filename, 'image/jpeg');
-	}
-	try {
-		const filePath = path.join(uploadsDir(), filename);
-		const buffer = fs.readFileSync(filePath);
-		const ext = path.extname(filename).toLowerCase();
-		const mime = ext === '.png' ? 'image/png' : 'image/jpeg';
-		return `data:${mime};base64,${buffer.toString('base64')}`;
-	} catch {
-		return null;
-	}
+	return readMuridPhotoDataUri(filename);
 }
 
 function mapJenisKelamin(value: string | null | undefined): string {
@@ -423,48 +408,52 @@ export async function loadRiwayatMuridForCetak({
 		semesters.map((s, idx) => [s.semesterId, idx])
 	);
 
-	const [nilaiEkskulRingkas, sumatifRows, ekskulRows, pklMuridRows, pklNilaiRows] = await Promise.all([
-		loadNilaiEkstraRingkas(allMuridIds),
-		allMuridIds.length
-			? queryInChunks(allMuridIds, (ids) =>
-					db.query.tableAsesmenSumatif.findMany({
-						where: inArray(tableAsesmenSumatif.muridId, ids),
-						with: { mataPelajaran: true }
-					})
-				)
-			: Promise.resolve([]),
-		allMuridIds.length
-			? queryInChunks(allMuridIds, (ids) =>
-					db.query.tableAsesmenEkstrakurikuler.findMany({
-						where: inArray(tableAsesmenEkstrakurikuler.muridId, ids),
-						with: { ekstrakurikuler: true }
-					})
-				)
-			: Promise.resolve([]),
-		allMuridIds.length
-			? queryInChunks(allMuridIds, (ids) =>
-					db.query.tablePklMurid.findMany({
-						where: and(
-							inArray(tablePklMurid.muridId, ids),
-							eq(tablePklMurid.sekolahId, sekolah.id)
-						),
-						with: {
-							kelompok: {
-								with: { perusahaan: { columns: { nama: true } } }
+	const [nilaiEkskulRingkas, sumatifRows, ekskulRows, pklMuridRows, pklNilaiRows] =
+		await Promise.all([
+			loadNilaiEkstraRingkas(allMuridIds),
+			allMuridIds.length
+				? queryInChunks(allMuridIds, (ids) =>
+						db.query.tableAsesmenSumatif.findMany({
+							where: inArray(tableAsesmenSumatif.muridId, ids),
+							with: { mataPelajaran: true }
+						})
+					)
+				: Promise.resolve([]),
+			allMuridIds.length
+				? queryInChunks(allMuridIds, (ids) =>
+						db.query.tableAsesmenEkstrakurikuler.findMany({
+							where: inArray(tableAsesmenEkstrakurikuler.muridId, ids),
+							with: { ekstrakurikuler: true }
+						})
+					)
+				: Promise.resolve([]),
+			allMuridIds.length
+				? queryInChunks(allMuridIds, (ids) =>
+						db.query.tablePklMurid.findMany({
+							where: and(
+								inArray(tablePklMurid.muridId, ids),
+								eq(tablePklMurid.sekolahId, sekolah.id)
+							),
+							with: {
+								kelompok: {
+									with: { perusahaan: { columns: { nama: true } } }
+								}
 							}
-						}
-					})
-				)
-			: Promise.resolve([]),
-		allMuridIds.length
-			? queryInChunks(allMuridIds, (ids) =>
-					db.query.tablePklNilai.findMany({
-						columns: { muridId: true, nilais: true, catatan: true },
-						where: and(inArray(tablePklNilai.muridId, ids), eq(tablePklNilai.sekolahId, sekolah.id))
-					})
-				)
-			: Promise.resolve([])
-	]);
+						})
+					)
+				: Promise.resolve([]),
+			allMuridIds.length
+				? queryInChunks(allMuridIds, (ids) =>
+						db.query.tablePklNilai.findMany({
+							columns: { muridId: true, nilais: true, catatan: true },
+							where: and(
+								inArray(tablePklNilai.muridId, ids),
+								eq(tablePklNilai.sekolahId, sekolah.id)
+							)
+						})
+					)
+				: Promise.resolve([])
+		]);
 
 	const konfigurasiSekolah = konfigurasiNilaiDariSekolah(sekolah);
 	const isSmk = isSmkJenjang(sekolah.jenjangVariant, sekolah.jenjangPendidikan);
@@ -588,7 +577,9 @@ export async function loadRiwayatMuridForCetak({
 		number,
 		Map<string, { nama: string; bestRank: number; bestKategori: EkstrakurikulerNilaiKategori }>
 	>();
-	const dinilaiLangsung = new Set(nilaiEkskulRingkas.map((item) => `${item.muridId}:${item.ekstrakurikulerId}`));
+	const dinilaiLangsung = new Set(
+		nilaiEkskulRingkas.map((item) => `${item.muridId}:${item.ekstrakurikulerId}`)
+	);
 	for (const item of ekskulRows) {
 		if (dinilaiLangsung.has(`${item.muridId}:${item.ekstrakurikulerId}`)) continue;
 		const semesterId = muridIdToSemesterId.get(item.muridId);
@@ -611,7 +602,11 @@ export async function loadRiwayatMuridForCetak({
 		const nama = item.nama.trim();
 		if (!semesterId || !nama) continue;
 		const map = ekskulBySemester.get(semesterId) ?? new Map();
-		map.set(normalizeText(nama), { nama, bestRank: EKSKUL_RANK[item.kategori], bestKategori: item.kategori });
+		map.set(normalizeText(nama), {
+			nama,
+			bestRank: EKSKUL_RANK[item.kategori],
+			bestKategori: item.kategori
+		});
 		ekskulBySemester.set(semesterId, map);
 	}
 

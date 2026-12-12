@@ -737,6 +737,9 @@ export const actions = {
 		if (!kelasIds.length) {
 			return fail(400, { fail: 'Pilih minimal satu kelas tujuan.' });
 		}
+		if (kelasIds.length > 100) {
+			return fail(400, { fail: 'Pilih maksimal 100 kelas per permintaan.' });
+		}
 		if (typeof itemsRaw !== 'string') {
 			return fail(400, { fail: 'Daftar kegiatan kokurikuler tidak valid.' });
 		}
@@ -771,6 +774,15 @@ export const actions = {
 		if (!validEntries.length) {
 			return fail(400, {
 				fail: 'Pastikan minimal satu kegiatan memiliki kode, dimensi, dan deskripsi.'
+			});
+		}
+		if (
+			validEntries.length > 100 ||
+			validEntries.some((entry) => entry.tujuan.length > 2000) ||
+			kelasIds.length * validEntries.length > 5000
+		) {
+			return fail(400, {
+				fail: 'Batas penambahan adalah 100 kegiatan, 2.000 karakter per tujuan, dan 5.000 baris.'
 			});
 		}
 

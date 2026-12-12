@@ -16,8 +16,10 @@ import {
 	type RaporP5PrintData
 } from '$lib/server/pdf/templates/rapor-p5';
 import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
-import { isAuthorizedUser } from '../../pengguna/permissions';
+import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
+import { ownedKelasIdSet } from '$lib/server/kelas-akses';
 import { buildUrl } from '$lib/server/pdf/request-params';
+import { contentDispositionForFilename } from '$lib/server/http';
 
 const REQUIRED_PERMISSION = 'input_nilai_p5';
 
@@ -55,7 +57,14 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 	const activeSemesterId = academicContext.activeSemesterId;
 
 	const projekRows = await db.query.tableP5Projek.findMany({
-		columns: { id: true, tema: true, judul: true, catatan: true, pembinaPegawaiId: true },
+		columns: {
+			id: true,
+			kelasId: true,
+			tema: true,
+			judul: true,
+			catatan: true,
+			pembinaPegawaiId: true
+		},
 		with: {
 			kelas: { columns: { nama: true, semesterId: true } },
 			pembina: { columns: { id: true, nama: true, nip: true } },
@@ -66,6 +75,12 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 	});
 	if (!projekRows.length) {
 		throw error(404, 'Projek P5 tidak ditemukan di sekolah aktif.');
+	}
+	if (!isAdminUser(locals.user)) {
+		const allowedKelas = await ownedKelasIdSet(locals.user, sekolah.id, activeSemesterId);
+		if (projekRows.some((projek) => !allowedKelas.has(projek.kelasId))) {
+			throw error(403, 'Anda tidak berwenang mencetak projek P5 dari kelas ini.');
+		}
 	}
 	if (activeSemesterId && projekRows.some((p) => p.kelas?.semesterId !== activeSemesterId)) {
 		throw error(403, 'Projek P5 tidak berada pada semester aktif.');
@@ -204,11 +219,11 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 
 	const namaFile =
 		muridFilter && printData.length === 1 ? printData[0].murid.nama : 'Semua-Anggota';
-	const filename = `Laporan_P5_${namaFile.replace(/\s+/g, '_')}.pdf`;
+	const filename = `Laporan_P5_${namaFile}.pdf`;
 
 	return new Response(new Blob([pdfBuffer as BlobPart], { type: 'application/pdf' }), {
 		headers: {
-			'Content-Disposition': `inline; filename="${filename}"`,
+			'Content-Disposition': contentDispositionForFilename(filename),
 			'Cache-Control': 'no-store, no-cache, must-revalidate'
 		}
 	});

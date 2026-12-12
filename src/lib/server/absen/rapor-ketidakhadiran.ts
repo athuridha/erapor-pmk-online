@@ -15,7 +15,7 @@ import { chunk, queryInChunks } from '$lib/server/db/chunk';
 import { buildRangeLiburDates, buildRangeRedDays } from './libur';
 import { getUniqueSubjectKodes } from './first-mapel';
 import { waktuToLocalDate } from './utils';
-import { isWaliKelasAccount, isWaliOfKelas } from '../kelas-akses';
+import { managedWaliKelasIdSet } from '../kelas-akses';
 import { isAdminUser, isAuthorizedUser } from '../../../routes/pengguna/permissions';
 
 export type AttendanceSummary = {
@@ -51,18 +51,9 @@ export async function canUserManageManualAbsen(
 	if (isAdminUser(user)) return true;
 	if (!isAuthorizedUser(['administrasi_absen'], user)) return false;
 
-	if (user.type === 'wali_kelas') {
-		if (kelasId == null) return true;
-		if (user.pegawaiId) return isWaliOfKelas(user, kelasId);
-		return user.kelasId == null || Number(user.kelasId) === kelasId;
-	}
-
-	if (user.type === 'user') {
-		if (kelasId != null) return isWaliOfKelas(user, kelasId);
-		return isWaliKelasAccount(user);
-	}
-
-	return false;
+	if (user.type !== 'wali_kelas' && user.type !== 'user') return false;
+	const managedKelas = await managedWaliKelasIdSet(user, _sekolahId);
+	return kelasId == null ? managedKelas.size > 0 : managedKelas.has(kelasId);
 }
 
 /**

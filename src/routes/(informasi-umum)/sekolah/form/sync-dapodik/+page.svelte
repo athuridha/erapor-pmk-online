@@ -117,14 +117,17 @@
 				<label class="flex flex-col gap-1.5">
 					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">Token</span>
 					<input
-						required
-						type="text"
+						type="password"
 						name="token"
-						placeholder="Masukkan token web service dapodik"
+						placeholder={data.settings?.tokenConfigured
+							? 'Kosongkan untuk menggunakan token tersimpan'
+							: 'Masukkan token web service Dapodik'}
 						class="validator h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
 					/>
 					<span class="text-xs text-slate-500 dark:text-zinc-400"
-						>Token didapat dari menu Web Service pada aplikasi Dapodik.</span
+						>{data.settings?.tokenConfigured
+							? 'Token tersimpan di server; kolom kosong tetap memakai token tersebut.'
+							: 'Token didapat dari menu Web Service pada aplikasi Dapodik.'}</span
 					>
 				</label>
 

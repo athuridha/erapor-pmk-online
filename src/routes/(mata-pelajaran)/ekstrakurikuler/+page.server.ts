@@ -17,13 +17,38 @@ import {
 	tablePegawai
 } from '$lib/server/db/schema';
 import { fail } from '@sveltejs/kit';
-import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 import { cookieNames } from '$lib/utils';
 import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 
 const TABLE_MISSING_MESSAGE =
 	'Tabel ekstrakurikuler belum tersedia. Jalankan "pnpm db:push" untuk menerapkan migrasi terbaru.';
+const EXTRA_IMPORT_WORKBOOK_LIMITS = {
+	maxRows: 5000,
+	maxColumns: 50,
+	maxCells: 100_000,
+	maxUncompressedBytes: 24 * 1024 * 1024
+};
+
+function parseNullableId(value: FormDataEntryValue | null): number | null | undefined {
+	const raw = String(value ?? '').trim();
+	if (!raw || raw === '0') return null;
+	const id = Number(raw);
+	return Number.isInteger(id) && id > 0 ? id : undefined;
+}
+
+async function isPembinaForSchool(sekolahId: number, userId: number): Promise<boolean> {
+	const user = await db.query.tableAuthUser.findFirst({
+		columns: { id: true },
+		where: and(
+			eq(tableAuthUser.id, userId),
+			inArray(tableAuthUser.type, ['pembina_eskul', 'user', 'wali_kelas', 'kepala_sekolah']),
+			or(eq(tableAuthUser.sekolahId, sekolahId), isNull(tableAuthUser.sekolahId))
+		)
+	});
+	return Boolean(user);
+}
 
 function isDuplicateNameError(error: unknown) {
 	return (
@@ -62,7 +87,8 @@ export async function load({ depends, parent, locals }) {
 	const activeSemesterId = sekolahId
 		? (locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId)
 		: null;
-	const assigned = user && !isAdminUser(user) ? await listEkstrakurikulerBinaan(locals, undefined, true) : [];
+	const assigned =
+		user && !isAdminUser(user) ? await listEkstrakurikulerBinaan(locals, undefined, true) : [];
 	const pembinaMode = user?.type === 'pembina_eskul' || assigned.length > 0;
 
 	// Mode "Semua Kelas" (admin/kepala sekolah): kelola ekstrakurikuler umum
@@ -217,14 +243,24 @@ export const actions = {
 		const kelasIdRaw = formData.get('kelasId');
 		const lingkupUmum = formData.get('lingkup')?.toString() === 'umum';
 		const nama = formData.get('nama')?.toString().trim() ?? '';
-		const pembinaUserIdRaw = Number(formData.get('pembinaUserId') ?? 0) || null;
+		const pembinaUserIdRaw = parseNullableId(formData.get('pembinaUserId'));
 		const pembinaNama = formData.get('pembinaNama')?.toString().trim() || null;
+		if (pembinaUserIdRaw === undefined) {
+			return fail(400, { fail: 'Akun pembina tidak valid.' });
+		}
 		if ((pembinaUserIdRaw || pembinaNama) && !isAdminUser(locals.user)) {
 			return fail(403, { fail: 'Hubungi admin atau kepala sekolah untuk menetapkan pembina.' });
 		}
 
 		if (!nama) {
 			return fail(400, { fail: 'Nama ekstrakurikuler wajib diisi' });
+		}
+		const sekolahId = locals.sekolah?.id;
+		if (!sekolahId) {
+			return fail(401, { fail: 'Sekolah aktif tidak ditemukan' });
+		}
+		if (pembinaUserIdRaw != null && !(await isPembinaForSchool(sekolahId, pembinaUserIdRaw))) {
+			return fail(404, { fail: 'Akun pembina tidak ditemukan di sekolah ini.' });
 		}
 
 		// Lingkup umum: berlaku untuk semua kelas, hanya admin/kepala sekolah.
@@ -233,10 +269,6 @@ export const actions = {
 				return fail(403, {
 					fail: 'Hanya admin/kepala sekolah yang bisa menambah ekstrakurikuler umum.'
 				});
-			}
-			const sekolahId = locals.sekolah?.id;
-			if (!sekolahId) {
-				return fail(400, { fail: 'Sekolah aktif tidak ditemukan' });
 			}
 			const activeSemesterId =
 				locals.activeSemesterId ??
@@ -301,10 +333,6 @@ export const actions = {
 			return fail(400, { fail: 'Kelas tidak valid' });
 		}
 
-		const sekolahId = locals.sekolah?.id;
-		if (!sekolahId) {
-			return fail(401, { fail: 'Sekolah aktif tidak ditemukan' });
-		}
 		const activeSemesterId =
 			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 		const kelasOwned = await db.query.tableKelas.findFirst({
@@ -371,8 +399,11 @@ export const actions = {
 		const nama = formData.get('nama')?.toString().trim() ?? '';
 		const hasPembinaUser = formData.has('pembinaUserId');
 		const pembinaUserIdRaw = hasPembinaUser
-			? Number(formData.get('pembinaUserId') ?? 0) || null
+			? parseNullableId(formData.get('pembinaUserId'))
 			: undefined;
+		if (hasPembinaUser && pembinaUserIdRaw === undefined) {
+			return fail(400, { fail: 'Akun pembina tidak valid.' });
+		}
 		const hasPembinaNama = formData.has('pembinaNama');
 		if ((hasPembinaUser || hasPembinaNama) && !isAdminUser(locals.user)) {
 			return fail(403, { fail: 'Hubungi admin atau kepala sekolah untuk menetapkan pembina.' });
@@ -403,6 +434,9 @@ export const actions = {
 		}
 		const activeSemesterId =
 			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
+		if (pembinaUserIdRaw != null && !(await isPembinaForSchool(sekolahId, pembinaUserIdRaw))) {
+			return fail(404, { fail: 'Akun pembina tidak ditemukan di sekolah ini.' });
+		}
 
 		// Tanpa kelasId (mode Semua Kelas): hanya admin/kepala sekolah, dan hanya
 		// baris ekstrakurikuler umum milik sekolah + semester aktif yang boleh diubah.
@@ -469,6 +503,17 @@ export const actions = {
 		const adminUpdate = isAdminUser(locals.user ?? undefined);
 		if (!adminUpdate && !(await canAccessKelas(locals.user, sekolahId, kelasId))) {
 			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah di kelas ini.' });
+		}
+		if (!adminUpdate) {
+			const current = await db.query.tableEkstrakurikuler.findFirst({
+				columns: { nama: true },
+				where: and(eq(tableEkstrakurikuler.id, id), eq(tableEkstrakurikuler.kelasId, kelasId))
+			});
+			if (!current || current.nama !== nama) {
+				return fail(403, {
+					fail: 'Hanya admin/kepala sekolah yang dapat mengganti nama ekstrakurikuler.'
+				});
+			}
 		}
 
 		if (!nama) {
@@ -590,7 +635,9 @@ export const actions = {
 				const rowsOwned = rows.filter((row) => bolehHapus.includes(row.id));
 				for (const r of rowsOwned) {
 					if (r.pembinaUserId != null) {
-						return fail(403, { fail: 'Hubungi admin atau kepala sekolah untuk menghapus kegiatan yang sudah memiliki pembina.' });
+						return fail(403, {
+							fail: 'Hubungi admin atau kepala sekolah untuk menghapus kegiatan yang sudah memiliki pembina.'
+						});
 					}
 					if (!sekolahId || !(await canAccessKelas(locals.user, sekolahId, r.kelasId))) {
 						return fail(403, {
@@ -689,8 +736,13 @@ export const actions = {
 		let rawRows;
 		try {
 			const buffer = Buffer.from(await file.arrayBuffer());
-			rawRows = await readBufferToAoA(buffer);
+			rawRows = await readBufferToAoA(buffer, EXTRA_IMPORT_WORKBOOK_LIMITS);
 		} catch (error) {
+			if (error instanceof Error && error.name === 'WorkbookLimitError') {
+				return fail(400, {
+					fail: `File maksimal ${EXTRA_IMPORT_WORKBOOK_LIMITS.maxRows} baris, ${EXTRA_IMPORT_WORKBOOK_LIMITS.maxColumns} kolom, dan ${EXTRA_IMPORT_WORKBOOK_LIMITS.maxCells.toLocaleString('id-ID')} sel.`
+				});
+			}
 			console.error('Gagal membaca file Excel', error);
 			return fail(400, { fail: 'Gagal membaca file Excel. Pastikan format sesuai.' });
 		}
@@ -921,7 +973,7 @@ export const actions = {
 			return fail(403, { fail: 'Peserta hanya dapat diatur oleh pembina yang ditugaskan.' });
 		}
 
-		let ids: number[] = [];
+		let ids: number[];
 		try {
 			const parsed = JSON.parse(String(formData.get('anggota') ?? 'null'));
 			if (!Array.isArray(parsed) || parsed.some((id) => !Number.isInteger(id) || id <= 0)) {

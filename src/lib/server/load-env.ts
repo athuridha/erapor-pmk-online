@@ -5,6 +5,7 @@ import path from 'node:path';
 // This runs at module evaluation time when imported early (e.g. from hooks.server.ts)
 // so modules loaded afterwards see the values.
 function loadDotEnv() {
+	if (process.env.VERCEL === '1') return;
 	try {
 		const envPath = path.resolve(process.cwd(), '.env');
 		if (!fs.existsSync(envPath)) return;

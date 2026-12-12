@@ -22,10 +22,8 @@ export function normalizePortalIdentifier(value: string | null | undefined): str
 	return digits;
 }
 
-export function defaultPortalPassword(identifier: string): string {
-	const digits = identifier.replace(/[^\d]/g, '');
-	if (digits.length >= 6) return digits.slice(-6);
-	return identifier.trim().slice(-6);
+export function generatePortalTemporaryPassword(): string {
+	return `${crypto.randomBytes(24).toString('base64url')}A1`;
 }
 
 export function hashPortalPassword(

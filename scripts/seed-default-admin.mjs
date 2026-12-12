@@ -41,7 +41,6 @@ const REQUIRED_PERMISSIONS = [
 
 const DEFAULT_ADMIN = {
 	username: 'Admin',
-	password: 'Admin123',
 	permissions: REQUIRED_PERMISSIONS
 };
 
@@ -104,8 +103,21 @@ async function main() {
 	}
 
 	// No admin found -> create a default admin account (idempotent)
-	console.info('[seed-default-admin] No admin account found. Creating default Admin user.');
-	const { hash, salt } = hashPassword(DEFAULT_ADMIN.password);
+	const initialPassword = process.env.INITIAL_ADMIN_PASSWORD;
+	if (
+		!initialPassword ||
+		initialPassword.length < 16 ||
+		!/[A-Za-z]/.test(initialPassword) ||
+		!/\d/.test(initialPassword)
+	) {
+		throw new Error(
+			'Set INITIAL_ADMIN_PASSWORD (at least 16 characters with letters and digits) before creating the first admin.'
+		);
+	}
+	console.info(
+		'[seed-default-admin] No admin account found. Creating an admin with a one-time password.'
+	);
+	const { hash, salt } = hashPassword(initialPassword);
 	const ts = nowIso();
 	// must_change_password=1 so the very first login forces a password change.
 	// Only set it when the column exists: on an older DB that has not been

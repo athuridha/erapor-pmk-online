@@ -8,9 +8,10 @@ import {
 	tablePoinSiswa
 } from '$lib/server/db/schema';
 import { insertInChunks, queryInChunks } from '$lib/server/db/chunk';
+import { canAccessKelas } from '$lib/server/kelas-akses';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
-import { isAuthorizedUser } from '../../pengguna/permissions';
+import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 
 const REQUIRED_PERMISSION = 'administrasi_poin_siswa';
 
@@ -41,12 +42,92 @@ type RiwayatRow = {
 	pelaporNama: string | null;
 };
 
+function validTanggalPoin(
+	raw: string,
+	context: Awaited<ReturnType<typeof resolveSekolahAcademicContext>>
+): string | null {
+	const value = raw || new Date().toISOString().slice(0, 10);
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+	if (!match) return null;
+	const [, year, month, day] = match;
+	const monthNumber = Number(month);
+	const dayNumber = Number(day);
+	if (
+		monthNumber < 1 ||
+		monthNumber > 12 ||
+		dayNumber < 1 ||
+		dayNumber > new Date(Date.UTC(Number(year), monthNumber, 0)).getUTCDate()
+	) {
+		return null;
+	}
+	if (value > new Date().toISOString().slice(0, 10)) return null;
+
+	const semester = context.tahunAjaranList
+		.flatMap((tahunAjaran) => tahunAjaran.semester)
+		.find((item) => item.id === context.activeSemesterId);
+	if (semester?.tanggalMulai && value < semester.tanggalMulai) return null;
+	if (semester?.tanggalSelesai && value > semester.tanggalSelesai) return null;
+	return value;
+}
+
 function isDuplicateNamaError(error: unknown) {
 	return (
 		error instanceof Error &&
 		error.message.includes('UNIQUE constraint failed') &&
 		error.message.includes('poin_pelanggaran')
 	);
+}
+
+function parseKelasAktifId(formData: FormData): number | null | undefined {
+	const raw = String(formData.get('kelasAktifId') ?? '').trim();
+	if (!raw) return null;
+	const id = Number(raw);
+	return Number.isInteger(id) && id > 0 ? id : undefined;
+}
+
+async function loadMuridTargets(
+	sekolahId: number,
+	activeSemesterId: number | null,
+	muridIds: number[]
+) {
+	return queryInChunks(muridIds, async (ids) =>
+		db
+			.select({ id: tableMurid.id, kelasId: tableMurid.kelasId })
+			.from(tableMurid)
+			.where(
+				activeSemesterId
+					? and(
+							eq(tableMurid.sekolahId, sekolahId),
+							eq(tableMurid.semesterId, activeSemesterId),
+							inArray(tableMurid.id, ids)
+						)
+					: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids))
+			)
+	);
+}
+
+async function validasiScopeMuridPoin(
+	user: App.Locals['user'],
+	sekolahId: number,
+	activeSemesterId: number | null,
+	activeKelasId: number | null | undefined,
+	murid: Array<{ id: number; kelasId: number | null }>
+): Promise<{ status: number; fail: string } | null> {
+	if (activeKelasId === undefined) return { status: 400, fail: 'Kelas aktif tidak valid.' };
+	if (!murid.length) return { status: 404, fail: 'Murid tidak ditemukan.' };
+
+	if (activeKelasId != null && murid.some((row) => row.kelasId !== activeKelasId)) {
+		return { status: 403, fail: 'Murid tidak berada di kelas aktif.' };
+	}
+
+	if (isAdminUser(user)) return null;
+	if (activeKelasId == null) {
+		return { status: 403, fail: 'Pilih kelas yang menjadi tanggung jawab Anda.' };
+	}
+	if (!(await canAccessKelas(user, sekolahId, activeKelasId, { semesterId: activeSemesterId }))) {
+		return { status: 403, fail: 'Anda tidak berwenang mengelola poin di kelas ini.' };
+	}
+	return null;
 }
 
 /** Murid scope: kelas aktif bila ada, semua kelas semester aktif bila mode admin (kelasAktif null). */
@@ -291,6 +372,7 @@ export const actions = {
 		const pelanggaranId = Number(formData.get('pelanggaranId'));
 		const tanggalRaw = formData.get('tanggal')?.toString().trim() ?? '';
 		const catatan = formData.get('catatan')?.toString().trim() ?? '';
+		const activeKelasId = parseKelasAktifId(formData);
 
 		if (!Number.isInteger(muridId) || muridId <= 0) {
 			return fail(400, { fail: 'Murid tidak valid' });
@@ -302,19 +384,16 @@ export const actions = {
 		const academicContext = await resolveSekolahAcademicContext(sekolahId);
 		const activeSemesterId = academicContext.activeSemesterId;
 
-		const murid = await db.query.tableMurid.findFirst({
-			columns: { id: true },
-			where: activeSemesterId
-				? and(
-						eq(tableMurid.id, muridId),
-						eq(tableMurid.sekolahId, sekolahId),
-						eq(tableMurid.semesterId, activeSemesterId)
-					)
-				: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
-		});
-		if (!murid) {
-			return fail(404, { fail: 'Murid tidak ditemukan' });
-		}
+		const murid = await loadMuridTargets(sekolahId, activeSemesterId, [muridId]);
+		if (murid.length !== 1) return fail(404, { fail: 'Murid tidak ditemukan' });
+		const scopeError = await validasiScopeMuridPoin(
+			locals.user,
+			sekolahId,
+			activeSemesterId,
+			activeKelasId,
+			murid
+		);
+		if (scopeError) return fail(scopeError.status, { fail: scopeError.fail });
 
 		const pelanggaran = await db.query.tablePoinPelanggaran.findFirst({
 			columns: { id: true },
@@ -327,7 +406,12 @@ export const actions = {
 			return fail(404, { fail: 'Pelanggaran tidak ditemukan' });
 		}
 
-		const tanggal = tanggalRaw || new Date().toISOString().slice(0, 10);
+		const tanggal = validTanggalPoin(tanggalRaw, academicContext);
+		if (!tanggal) {
+			return fail(400, {
+				fail: 'Tanggal harus valid, tidak di masa depan, dan berada dalam semester aktif.'
+			});
+		}
 
 		// Reporter = pegawai linked to the logged-in account; admins without a
 		// pegawai record are saved as null (column is nullable).
@@ -360,6 +444,7 @@ export const actions = {
 		const pelanggaranId = Number(formData.get('pelanggaranId'));
 		const tanggalRaw = formData.get('tanggal')?.toString().trim() ?? '';
 		const catatan = formData.get('catatan')?.toString().trim() ?? '';
+		const activeKelasId = parseKelasAktifId(formData);
 
 		let muridIds: number[] = [];
 		try {
@@ -402,28 +487,26 @@ export const actions = {
 		const activeSemesterId = academicContext.activeSemesterId;
 
 		// D1 menolak inArray >100 parameter — validasi murid per potongan.
-		const validMuridIds = await queryInChunks(muridIds, async (ids) => {
-			const rows = await db
-				.select({ id: tableMurid.id })
-				.from(tableMurid)
-				.where(
-					activeSemesterId
-						? and(
-								eq(tableMurid.sekolahId, sekolahId),
-								eq(tableMurid.semesterId, activeSemesterId),
-								inArray(tableMurid.id, ids)
-							)
-						: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids))
-				);
-			return rows;
-		});
-		const validSet = new Set(validMuridIds.map((row) => row.id));
-		const targetIds = muridIds.filter((id) => validSet.has(id));
-		if (!targetIds.length) {
-			return fail(404, { fail: 'Tidak ada murid valid pada pilihan ini.' });
+		const validMurid = await loadMuridTargets(sekolahId, activeSemesterId, muridIds);
+		if (validMurid.length !== muridIds.length) {
+			return fail(404, { fail: 'Sebagian murid tidak ditemukan pada semester aktif.' });
 		}
+		const scopeError = await validasiScopeMuridPoin(
+			locals.user,
+			sekolahId,
+			activeSemesterId,
+			activeKelasId,
+			validMurid
+		);
+		if (scopeError) return fail(scopeError.status, { fail: scopeError.fail });
+		const targetIds = validMurid.map((row) => row.id);
 
-		const tanggal = tanggalRaw || new Date().toISOString().slice(0, 10);
+		const tanggal = validTanggalPoin(tanggalRaw, academicContext);
+		if (!tanggal) {
+			return fail(400, {
+				fail: 'Tanggal harus valid, tidak di masa depan, dan berada dalam semester aktif.'
+			});
+		}
 		const pelaporPegawaiId =
 			(locals.user as { pegawaiId?: number | null } | null)?.pegawaiId ?? null;
 

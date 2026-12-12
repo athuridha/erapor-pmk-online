@@ -2,6 +2,7 @@ import { getRaporPreviewPayload } from '../rapor/preview-data';
 import { assertCanPreviewMuridPdf } from '$lib/server/route-utils';
 import { generatePDF } from '$lib/server/pdf/generate';
 import { buildUrl } from '$lib/server/pdf/request-params';
+import { contentDispositionForFilename } from '$lib/server/http';
 import type { RequestHandler } from './$types';
 
 async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
@@ -19,7 +20,7 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 
 	return new Response(new Blob([pdfBuffer as BlobPart], { type: 'application/pdf' }), {
 		headers: {
-			'Content-Disposition': `inline; filename="${filename}"`,
+			'Content-Disposition': contentDispositionForFilename(filename),
 			'Cache-Control': 'no-store, no-cache, must-revalidate'
 		}
 	});

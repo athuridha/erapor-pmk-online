@@ -439,7 +439,8 @@ export const actions = {
 			where: and(
 				eq(tableMurid.id, muridId),
 				eq(tableMurid.sekolahId, sekolahId),
-				activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined
+				activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+				muridAktifDiKelas()
 			)
 		});
 		if (!muridRecord) {

@@ -8,6 +8,8 @@ import { eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { isAdminUser } from '../../pengguna/permissions';
 
+const MAX_UNDANGAN_BYTES = 10 * 1024 * 1024;
+
 function isAdminUserType(user: Pick<AuthUser, 'type'> | null | undefined): boolean {
 	return isAdminUser(user);
 }
@@ -39,6 +41,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	if (file && typeof file !== 'string') {
 		const upload = file as File;
 		if (upload.size > 0) {
+			if (upload.size > MAX_UNDANGAN_BYTES) {
+				throw error(413, { message: 'Ukuran file undangan maksimal 10 MB.' });
+			}
 			const isPdf = upload.type === 'application/pdf' || upload.name.toLowerCase().endsWith('.pdf');
 			if (!isPdf) {
 				throw error(400, { message: 'File undangan harus berupa PDF' });

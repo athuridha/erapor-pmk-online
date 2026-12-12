@@ -13,7 +13,7 @@ import {
 	uploadBlobFile
 } from '$lib/server/blob-storage';
 import { and, eq } from 'drizzle-orm';
-import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
+import { canAccessKelas, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { isAdminUser } from '../../../pengguna/permissions';
 
 async function bolehUbahFoto(
@@ -73,6 +73,7 @@ export async function GET({
 	params: Record<string, string>;
 	locals: App.Locals;
 }) {
+	if (!locals.user) throw error(401, 'Unauthorized');
 	const id = +params.id;
 	if (!id) throw error(400, 'Invalid id');
 
@@ -81,9 +82,15 @@ export async function GET({
 
 	const murid = await db.query.tableMurid.findFirst({
 		where: and(eq(tableMurid.id, id), eq(tableMurid.sekolahId, sekolahId)),
-		columns: { foto: true }
+		columns: { foto: true, kelasId: true }
 	});
 	if (!murid || !murid.foto) throw error(404, 'Not found');
+	if (
+		!isAdminUser(locals.user) &&
+		(!murid.kelasId || !(await canAccessKelas(locals.user, sekolahId, murid.kelasId)))
+	) {
+		throw error(404, 'Not found');
+	}
 
 	if (isBlobUrl(murid.foto)) {
 		const blob = await readBlobFile(murid.foto);
@@ -97,15 +104,25 @@ export async function GET({
 		});
 	}
 
-	const dir = path.resolve(uploadsDir());
-	const filePath = path.resolve(dir, murid.foto);
-	// Containment check: prevent path traversal if murid.foto contains '../'
-	if (!filePath.startsWith(dir + path.sep)) throw error(403, 'Invalid path');
-
 	try {
+		const dir = await fs.realpath(uploadsDir());
+		const filePath = await fs.realpath(path.resolve(dir, murid.foto));
+		const relative = path.relative(dir, filePath);
+		if (
+			!relative ||
+			relative === '..' ||
+			relative.startsWith(`..${path.sep}`) ||
+			path.isAbsolute(relative)
+		) {
+			throw error(404, 'Not found');
+		}
 		const data = await fs.readFile(filePath);
 		return new Response(Buffer.from(data), {
-			headers: { 'Content-Type': contentTypeFor(murid.foto) }
+			headers: {
+				'Content-Type': contentTypeFor(murid.foto),
+				'Cache-Control': 'private, no-store',
+				'X-Content-Type-Options': 'nosniff'
+			}
 		});
 	} catch {
 		throw error(404, 'Not found');

@@ -13,7 +13,8 @@ import { loadActiveSchoolKelas } from '$lib/server/intrakurikuler-kelompok';
 import { buildKelompokKelasList, resolveSelectedKelompok, type KelompokKelas } from '$lib/tingkat';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
-import { isAdminUser } from '../../../pengguna/permissions';
+import { isAdminUser, isFullAdmin } from '../../../pengguna/permissions';
+import { deleteSessionsForUser } from '$lib/server/auth';
 import {
 	activateSchoolSemester,
 	activateSchoolTahunAjaran,
@@ -21,6 +22,9 @@ import {
 	deactivateSchoolTahunAjaran
 } from '$lib/server/db/academic';
 import { cookieNames } from '$lib/utils';
+import db from '$lib/server/db';
+import { tableAuthUser } from '$lib/server/db/schema';
+import { eq, inArray } from 'drizzle-orm';
 
 function parseScopeKelasIds(formData: FormData): number[] | null {
 	const raw = formData.get('scope_kelas_ids');
@@ -187,6 +191,9 @@ export const actions = {
 		try {
 			const parsed = JSON.parse(mentah);
 			if (Array.isArray(parsed)) {
+				if (parsed.length > 500) {
+					return fail(400, { fail: 'Hapus massal dibatasi 500 data per permintaan.' });
+				}
 				ids = parsed
 					.map((value) => Number(value))
 					.filter((value) => Number.isInteger(value) && value > 0);
@@ -197,13 +204,38 @@ export const actions = {
 		if (!ids.length) {
 			return fail(400, { fail: 'Tidak ada data yang dipilih.' });
 		}
+		const entitas = params.entitas ?? '';
+		if (entitas === 'pengguna' && ids.includes(user.id)) {
+			return fail(400, { fail: 'Akun yang sedang digunakan tidak dapat dihapus.' });
+		}
+		if (entitas === 'pengguna' && !isFullAdmin(user)) {
+			const targets = await db.query.tableAuthUser.findMany({
+				columns: { id: true, type: true, operatorLevel: true, roles: true, sekolahId: true },
+				where: inArray(tableAuthUser.id, ids)
+			});
+			const blocked = targets.some((target) => {
+				const roles = Array.isArray(target.roles) ? target.roles : [];
+				return (
+					target.sekolahId !== sekolahId ||
+					target.type === 'admin' ||
+					target.operatorLevel === 'admin' ||
+					roles.includes('admin')
+				);
+			});
+			if (blocked) {
+				return fail(403, { fail: 'Hanya Admin global yang dapat menghapus akun Admin.' });
+			}
+		}
 
 		let terhapus = 0;
 		const gagal: string[] = [];
 		for (const id of ids) {
-			const hasil = await hapusMasterData(sekolahId, params.entitas ?? '', id, scopeKelasIds);
+			const hasil = await hapusMasterData(sekolahId, entitas, id, scopeKelasIds);
 			if (hasil.fail) gagal.push(hasil.fail);
-			else terhapus += 1;
+			else {
+				terhapus += 1;
+				if (entitas === 'pengguna') await deleteSessionsForUser(id);
+			}
 		}
 		if (terhapus === 0 && gagal.length) {
 			return fail(400, { fail: `Tidak ada data yang terhapus. ${gagal[0]}` });
@@ -225,11 +257,31 @@ export const actions = {
 
 		const formData = await request.formData();
 		const id = Number(formData.get('id') ?? 0);
+		if (params.entitas === 'pengguna' && id === user.id) {
+			return fail(400, { fail: 'Akun yang sedang digunakan tidak dapat dihapus.' });
+		}
+		if (params.entitas === 'pengguna' && !isFullAdmin(user)) {
+			const target = await db.query.tableAuthUser.findFirst({
+				columns: { type: true, operatorLevel: true, roles: true, sekolahId: true },
+				where: eq(tableAuthUser.id, id)
+			});
+			const roles = Array.isArray(target?.roles) ? target.roles : [];
+			if (
+				!target ||
+				target.sekolahId !== sekolahId ||
+				target.type === 'admin' ||
+				target.operatorLevel === 'admin' ||
+				roles.includes('admin')
+			) {
+				return fail(403, { fail: 'Hanya Admin global yang dapat menghapus akun Admin.' });
+			}
+		}
 		const scopeKelasIds = parseScopeKelasIds(formData);
 		const hasil = await hapusMasterData(sekolahId, params.entitas ?? '', id, scopeKelasIds);
 		if (hasil.fail) {
 			return fail(400, { fail: hasil.fail });
 		}
+		if (params.entitas === 'pengguna') await deleteSessionsForUser(id);
 		return { message: hasil.message };
 	},
 

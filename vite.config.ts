@@ -42,8 +42,8 @@ function pagedjsPolyfillPlugin(): Plugin {
 				}
 				if (!polyfillPath) {
 					throw new Error(
-						'pagedjs-polyfill: dist/paged.polyfill.js tidak ditemukan di sekitar '
-							+ `entry pagedjs (${req.resolve('pagedjs')})`
+						'pagedjs-polyfill: dist/paged.polyfill.js tidak ditemukan di sekitar ' +
+							`entry pagedjs (${req.resolve('pagedjs')})`
 					);
 				}
 				cachedSource = readFileSync(polyfillPath, 'utf-8');
@@ -55,8 +55,11 @@ function pagedjsPolyfillPlugin(): Plugin {
 
 export default defineConfig(({ mode }) => {
 	const isProd = mode === 'production';
+	const isVercelBuild = process.env.VERCEL === '1' || process.env.ADAPTER === 'vercel';
 
 	return {
+		// Drop local installer paths before Vercel traces runtime dependencies.
+		define: isVercelBuild ? { 'process.env.VERCEL': JSON.stringify('1') } : undefined,
 		plugins: [tailwindcss(), sveltekit(), devtoolsJson(), pagedjsPolyfillPlugin()],
 		build: {
 			minify: isProd ? 'esbuild' : false,

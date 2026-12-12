@@ -9,6 +9,8 @@ import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { fail } from '@sveltejs/kit';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 
+const MAX_GRADE_WORKBOOK_BYTES = 2 * 1024 * 1024;
+
 export const load = async ({ locals, url, parent }) => {
 	const meta: PageMeta = { title: 'Impor Nilai dari Excel' };
 	const sekolahId = locals.sekolah?.id ?? null;
@@ -58,6 +60,9 @@ export const actions = {
 		if (!(berkas instanceof File) || berkas.size === 0) {
 			return fail(400, { fail: 'Pilih berkas .xlsx yang berisi nilai.' });
 		}
+		if (berkas.size > MAX_GRADE_WORKBOOK_BYTES) {
+			return fail(413, { fail: 'Ukuran berkas maksimal 2 MB.' });
+		}
 
 		const buffer = Buffer.from(await berkas.arrayBuffer());
 		try {
@@ -92,6 +97,9 @@ export const actions = {
 		if (!akses.ok) return fail(akses.status, { fail: akses.message });
 		if (!(berkas instanceof File) || berkas.size === 0) {
 			return fail(400, { fail: 'Pilih berkas .xlsx yang berisi nilai.' });
+		}
+		if (berkas.size > MAX_GRADE_WORKBOOK_BYTES) {
+			return fail(413, { fail: 'Ukuran berkas maksimal 2 MB.' });
 		}
 
 		const buffer = Buffer.from(await berkas.arrayBuffer());

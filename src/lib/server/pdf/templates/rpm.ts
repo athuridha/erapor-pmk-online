@@ -172,7 +172,7 @@ function stepsItem(label: string, items: string[]): string {
 
 export function renderRpmHTML(data: RpmPrintData): string {
 	const d = data;
-	const faseText = d.fase ? ` Fase ${d.fase.replace(/^Fase\s+/i, '').trim()}` : '';
+	const faseText = d.fase ? ` Fase ${escNoBr(d.fase.replace(/^Fase\s+/i, '').trim())}` : '';
 
 	// ── Daftar asesmen (jumlah = banyak TP) ──
 	const asesmenItems = (d.asesmen ?? []).map((a) => a.trim()).filter(Boolean);

@@ -1,8 +1,8 @@
 import { error, fail } from '@sveltejs/kit';
-import { and, eq, inArray, isNotNull, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
+import { chunk, queryInChunks } from '$lib/server/db/chunk';
 import {
 	tableKelas,
 	tableMurid,
@@ -14,16 +14,12 @@ import { ensurePortalOrangtuaSchema } from '$lib/server/db/ensure-portal-orangtu
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import {
-	defaultPortalPassword,
+	generatePortalTemporaryPassword,
 	hashPortalPassword,
 	normalizePhone,
 	normalizePortalIdentifier
 } from '$lib/server/portal-auth';
-import {
-	getPortalTargetMode,
-	isPortalConfigured,
-	publishPortal
-} from '$lib/server/portal-publish';
+import { getPortalTargetMode, isPortalConfigured, publishPortal } from '$lib/server/portal-publish';
 import { authority } from '../pengguna/utils.server';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -65,7 +61,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 				})
 			: Promise.resolve([]),
 		db.query.tablePortalOrangtua.findMany({
-			where: eq(tablePortalOrangtua.sekolahId, sekolahId),
+			where: and(
+				eq(tablePortalOrangtua.sekolahId, sekolahId),
+				isNull(tablePortalOrangtua.deletedAt)
+			),
 			orderBy: (table, { desc }) => [desc(table.id)]
 		})
 	]);
@@ -320,9 +319,9 @@ export const actions: Actions = {
 				existingLinks.map((row) => `${row.orangtuaId}:${row.muridId}`)
 			);
 
-			const inactiveAccountIds: number[] = [];
 			const toCreate: Array<{
 				telepon: string;
+				password: string;
 				group: ParentGroup;
 				values: typeof tablePortalOrangtua.$inferInsert;
 			}> = [];
@@ -335,10 +334,11 @@ export const actions: Actions = {
 			for (const [telepon, group] of groups) {
 				const account = existingByPhone.get(telepon);
 				if (!account) {
-					const initial = defaultPortalPassword(telepon);
+					const initial = generatePortalTemporaryPassword();
 					const hashed = hashPortalPassword(initial);
 					toCreate.push({
 						telepon,
+						password: initial,
 						group,
 						values: {
 							sekolahId,
@@ -352,7 +352,8 @@ export const actions: Actions = {
 						}
 					});
 				} else {
-					if (!account.isActive) inactiveAccountIds.push(account.id);
+					// Regenerating accounts must never undo an administrator's deactivation.
+					if (!account.isActive) continue;
 					for (const link of group.links) {
 						const key = `${account.id}:${link.muridId}`;
 						if (!existingLinkPairs.has(key)) {
@@ -367,17 +368,8 @@ export const actions: Actions = {
 				}
 			}
 
-			if (inactiveAccountIds.length > 0) {
-				const now = new Date().toISOString();
-				await runInChunks(inactiveAccountIds, (ids) =>
-					db
-						.update(tablePortalOrangtua)
-						.set({ isActive: true, updatedAt: now })
-						.where(inArray(tablePortalOrangtua.id, ids))
-				);
-			}
-
 			let created = 0;
+			const credentials: Array<{ nama: string; telepon: string; password: string }> = [];
 			for (const batch of chunk(toCreate, 8)) {
 				const inserted = await db
 					.insert(tablePortalOrangtua)
@@ -388,6 +380,11 @@ export const actions: Actions = {
 				for (const entry of batch) {
 					const id = idByPhone.get(entry.telepon);
 					if (!id) continue;
+					credentials.push({
+						nama: entry.group.nama,
+						telepon: entry.telepon,
+						password: entry.password
+					});
 					for (const link of entry.group.links) {
 						const key = `${id}:${link.muridId}`;
 						if (!existingLinkPairs.has(key)) {
@@ -409,7 +406,7 @@ export const actions: Actions = {
 			}
 
 			return {
-				generated: { accounts: created, links: linked, phones: groups.size }
+				generated: { accounts: created, links: linked, phones: groups.size, credentials }
 			};
 		} catch (err) {
 			console.error('[portal] gagal membuat akun dari data wali', err);
@@ -445,7 +442,7 @@ export const actions: Actions = {
 				eq(tablePortalOrangtua.telepon, telepon)
 			)
 		});
-		if (existing) {
+		if (existing && !existing.deletedAt) {
 			return fail(400, {
 				error: 'Nomor HP ini sudah terdaftar. Gunakan fitur Atur Ulang Sandi pada daftar akun.'
 			});
@@ -469,22 +466,31 @@ export const actions: Actions = {
 			return fail(400, { error: 'Ada murid yang tidak valid untuk sekolah ini.' });
 		}
 
-		const initial = defaultPortalPassword(telepon);
+		const initial = generatePortalTemporaryPassword();
 		const hashed = hashPortalPassword(initial);
-		const inserted = await db
-			.insert(tablePortalOrangtua)
-			.values({
-				sekolahId,
-				telepon,
-				nama,
-				passwordHash: hashed.hash,
-				passwordSalt: hashed.salt,
-				mustChangePassword: true,
-				isActive: true,
-				forcePasswordSync: true
-			})
-			.returning({ id: tablePortalOrangtua.id });
-		const id = inserted[0]?.id;
+		const accountValues = {
+			sekolahId,
+			telepon,
+			nama,
+			passwordHash: hashed.hash,
+			passwordSalt: hashed.salt,
+			mustChangePassword: true,
+			isActive: true,
+			forcePasswordSync: true
+		};
+		let id = existing?.id;
+		if (existing) {
+			await db
+				.update(tablePortalOrangtua)
+				.set({ ...accountValues, deletedAt: null, updatedAt: new Date().toISOString() })
+				.where(eq(tablePortalOrangtua.id, existing.id));
+		} else {
+			const inserted = await db
+				.insert(tablePortalOrangtua)
+				.values(accountValues)
+				.returning({ id: tablePortalOrangtua.id });
+			id = inserted[0]?.id;
+		}
 		if (!id) return fail(500, { error: 'Akun gagal dibuat.' });
 
 		for (const muridId of muridIds) {
@@ -506,8 +512,9 @@ export const actions: Actions = {
 			where: and(eq(tablePortalOrangtua.id, id), eq(tablePortalOrangtua.sekolahId, sekolahId))
 		});
 		if (!account) return fail(404, { error: 'Akun tidak ditemukan.' });
+		if (account.deletedAt) return fail(404, { error: 'Akun tidak ditemukan.' });
 
-		const initial = defaultPortalPassword(account.telepon);
+		const initial = generatePortalTemporaryPassword();
 		const hashed = hashPortalPassword(initial);
 		await db
 			.update(tablePortalOrangtua)
@@ -532,6 +539,7 @@ export const actions: Actions = {
 			where: and(eq(tablePortalOrangtua.id, id), eq(tablePortalOrangtua.sekolahId, sekolahId))
 		});
 		if (!account) return fail(404, { error: 'Akun tidak ditemukan.' });
+		if (account.deletedAt) return fail(404, { error: 'Akun tidak ditemukan.' });
 		const statusRaw = String(formData.get('status') ?? '')
 			.trim()
 			.toLowerCase();
@@ -554,8 +562,16 @@ export const actions: Actions = {
 			where: and(eq(tablePortalOrangtua.id, id), eq(tablePortalOrangtua.sekolahId, sekolahId))
 		});
 		if (!account) return fail(404, { error: 'Akun tidak ditemukan.' });
+		if (account.deletedAt) return fail(404, { error: 'Akun tidak ditemukan.' });
 		await db.delete(tablePortalOrangtuaMurid).where(eq(tablePortalOrangtuaMurid.orangtuaId, id));
-		await db.delete(tablePortalOrangtua).where(eq(tablePortalOrangtua.id, id));
+		await db
+			.update(tablePortalOrangtua)
+			.set({
+				isActive: false,
+				deletedAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString()
+			})
+			.where(eq(tablePortalOrangtua.id, id));
 		return { deleted: { nama: account.nama } };
 	},
 

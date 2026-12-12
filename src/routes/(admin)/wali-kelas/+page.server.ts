@@ -100,45 +100,48 @@ export const actions: Actions = {
 
 		const now = new Date().toISOString();
 		// Lepas penugasan lama pada semester aktif agar satu guru hanya menjadi wali satu kelas per semester.
-		await db
-			.update(tableKelas)
-			.set({ waliKelasId: null, updatedAt: now })
-			.where(
-				and(
-					eq(tableKelas.sekolahId, sekolahId),
-					eq(tableKelas.semesterId, semesterId),
-					eq(tableKelas.waliKelasId, pegawaiId)
-				)
-			);
-
-		if (kelasId) {
-			await db
+		await db.transaction(async (tx) => {
+			await tx
 				.update(tableKelas)
-				.set({ waliKelasId: pegawaiId, updatedAt: now })
+				.set({ waliKelasId: null, updatedAt: now })
 				.where(
 					and(
-						eq(tableKelas.id, kelasId),
 						eq(tableKelas.sekolahId, sekolahId),
-						eq(tableKelas.semesterId, semesterId)
+						eq(tableKelas.sekolahId, sekolahId),
+						eq(tableKelas.semesterId, semesterId),
+						eq(tableKelas.waliKelasId, pegawaiId)
 					)
 				);
 
-			// Wali kelas otomatis mendapat izin template wali kelas.
-			const akun = await db.query.tableAuthUser.findFirst({
-				columns: { id: true, permissions: true },
-				where: eq(tableAuthUser.pegawaiId, pegawaiId)
-			});
-			if (akun) {
-				const merged = new Set<string>([
-					...(akun.permissions ?? []),
-					...defaultPermissionsByType.wali_kelas
-				]);
-				await db
-					.update(tableAuthUser)
-					.set({ permissions: Array.from(merged) as UserPermission[], updatedAt: now })
-					.where(eq(tableAuthUser.id, akun.id));
+			if (kelasId) {
+				await tx
+					.update(tableKelas)
+					.set({ waliKelasId: pegawaiId, updatedAt: now })
+					.where(
+						and(
+							eq(tableKelas.id, kelasId),
+							eq(tableKelas.sekolahId, sekolahId),
+							eq(tableKelas.semesterId, semesterId)
+						)
+					);
+
+				// Wali kelas otomatis mendapat izin template wali kelas.
+				const akun = await tx.query.tableAuthUser.findFirst({
+					columns: { id: true, permissions: true },
+					where: eq(tableAuthUser.pegawaiId, pegawaiId)
+				});
+				if (akun) {
+					const merged = new Set<string>([
+						...(akun.permissions ?? []),
+						...defaultPermissionsByType.wali_kelas
+					]);
+					await tx
+						.update(tableAuthUser)
+						.set({ permissions: Array.from(merged) as UserPermission[], updatedAt: now })
+						.where(eq(tableAuthUser.id, akun.id));
+				}
 			}
-		}
+		});
 
 		invalidateAcademicCache(sekolahId);
 

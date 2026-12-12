@@ -1,4 +1,4 @@
-import { sharedStyles, formatValue } from './shared';
+import { sharedStyles, formatValue, escHtml } from './shared';
 
 export interface BukuTamuPrintData {
 	sekolah: {
@@ -35,7 +35,7 @@ export function renderBukuTamuHTML(data: BukuTamuPrintData): string {
 			<td>${formatValue(row.nip)}</td>
 			<td>${formatValue(row.keperluan)}</td>
 			<td>${formatValue(row.pesanKesan)}</td>
-			<td class="sig-cell">${row.tandaTangan ? `<img src="${row.tandaTangan}" class="sig-img" />` : ''}</td>
+			<td class="sig-cell">${row.tandaTangan ? `<img src="${escHtml(row.tandaTangan)}" class="sig-img" />` : ''}</td>
 		</tr>`
 		)
 		.join('');

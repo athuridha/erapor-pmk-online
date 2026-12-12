@@ -10,6 +10,7 @@ import { and, desc, eq, gte, lt, sql } from 'drizzle-orm';
 //   slow repeated guessing without punishing other clients of the account
 
 const MAX_FAILED_ATTEMPTS = 3;
+const MAX_USERNAME_FAILED_ATTEMPTS = 10;
 const COUNTING_WINDOW_MS = 10 * 60 * 1000; // failures in the last 10 minutes count
 const PRUNE_MS = COUNTING_WINDOW_MS * 2; // rows older than this are deleted
 const MAX_DELAY_MS = 5000;
@@ -18,7 +19,7 @@ export interface LoginBlock {
 	blocked: boolean;
 	/** Seconds until the ip may try again (0 when not blocked). */
 	retryAfterSeconds: number;
-	source: 'ip' | null;
+	source: 'ip' | 'username' | null;
 }
 
 function windowStartIso() {
@@ -64,6 +65,25 @@ async function lockoutRetrySeconds(ip: string): Promise<number> {
 	return Math.max(30, Math.ceil((t + COUNTING_WINDOW_MS - Date.now()) / 1000));
 }
 
+async function usernameLockoutRetrySeconds(username: string): Promise<number> {
+	const since = windowStartIso();
+	const rows = await db.query.tableLoginAttempt.findMany({
+		where: and(
+			eq(tableLoginAttempt.succeeded, false),
+			eq(tableLoginAttempt.username, username),
+			gte(tableLoginAttempt.createdAt, since)
+		),
+		orderBy: desc(tableLoginAttempt.createdAt),
+		limit: MAX_USERNAME_FAILED_ATTEMPTS,
+		columns: { createdAt: true }
+	});
+	const reference = rows[MAX_USERNAME_FAILED_ATTEMPTS - 1];
+	if (!reference) return 30;
+	const time = new Date(reference.createdAt).getTime();
+	if (!Number.isFinite(time)) return 30;
+	return Math.max(30, Math.ceil((time + COUNTING_WINDOW_MS - Date.now()) / 1000));
+}
+
 /**
  * Whether a login from `ip` is currently blocked. `usernameNormalized` is only
  * used for logging context. Lockout is deliberately per-IP (not per-username)
@@ -90,24 +110,81 @@ export async function checkLoginBlocked(
 		return { blocked: true, retryAfterSeconds: retry, source: 'ip' };
 	}
 
+	if (usernameNormalized) {
+		const usernameCount = await countFailed(
+			eq(tableLoginAttempt.username, usernameNormalized),
+			since
+		);
+		if (usernameCount >= MAX_USERNAME_FAILED_ATTEMPTS) {
+			const retry = await usernameLockoutRetrySeconds(usernameNormalized);
+			if (!silent) {
+				console.error(
+					`[login-guard] USERNAME LOCKED username="${usernameNormalized}" retryIn=${retry}s ` +
+						`(failed=${usernameCount} in window)`
+				);
+			}
+			return { blocked: true, retryAfterSeconds: retry, source: 'username' };
+		}
+	}
+
 	return { blocked: false, retryAfterSeconds: 0, source: null };
 }
 
-/** Persist a login attempt (success or failure). Prunes old rows opportunistically. */
-export async function recordLoginAttempt(
+/**
+ * Atomically reserve a rate-limit slot before password verification. A single
+ * INSERT ... SELECT checks and increments the counters in one SQLite statement,
+ * so simultaneous POSTs cannot all pass a separate read-then-write check.
+ */
+export async function reserveLoginAttempt(
 	usernameNormalized: string | null,
-	ip: string,
-	succeeded: boolean
-): Promise<void> {
-	const now = new Date();
-	await db.insert(tableLoginAttempt).values({
-		username: usernameNormalized || null,
-		ipAddress: ip,
-		succeeded,
-		createdAt: now.toISOString(),
-		updatedAt: now.toISOString()
+	ip: string
+): Promise<number | null> {
+	const now = new Date().toISOString();
+	const since = windowStartIso();
+	const result = await db.$client.execute({
+		sql: `INSERT INTO login_attempt
+			(username, ip_address, succeeded, completed, created_at, updated_at)
+			SELECT ?, ?, 0, 0, ?, ?
+			WHERE (
+				SELECT COUNT(*) FROM login_attempt
+				WHERE succeeded = 0 AND ip_address = ? AND created_at >= ?
+			) < ?
+			AND (
+				? IS NULL OR (
+					SELECT COUNT(*) FROM login_attempt
+					WHERE succeeded = 0 AND username = ? AND created_at >= ?
+				) < ?
+			)
+			RETURNING id`,
+		args: [
+			usernameNormalized,
+			ip,
+			now,
+			now,
+			ip,
+			since,
+			MAX_FAILED_ATTEMPTS,
+			usernameNormalized,
+			usernameNormalized,
+			since,
+			MAX_USERNAME_FAILED_ATTEMPTS
+		]
 	});
+	const id = result.rows[0]?.id;
+	if (id == null) return null;
+	return Number(id);
+}
 
+/** Mark a reserved attempt complete; unsuccessful attempts remain countable. */
+export async function completeLoginAttempt(id: number, succeeded: boolean): Promise<void> {
+	await db
+		.update(tableLoginAttempt)
+		.set({ succeeded, completed: true, updatedAt: new Date().toISOString() })
+		.where(eq(tableLoginAttempt.id, id));
+}
+
+/** Prunes old rows opportunistically. */
+export async function pruneLoginAttempts(): Promise<void> {
 	try {
 		const cutoff = new Date(Date.now() - PRUNE_MS).toISOString();
 		await db.delete(tableLoginAttempt).where(lt(tableLoginAttempt.createdAt, cutoff));
@@ -130,7 +207,8 @@ export async function clearLoginAttempts(usernameNormalized: string | null): Pro
 				.where(
 					and(
 						eq(tableLoginAttempt.username, usernameNormalized),
-						eq(tableLoginAttempt.succeeded, false)
+						eq(tableLoginAttempt.succeeded, false),
+						eq(tableLoginAttempt.completed, true)
 					)
 				);
 		}

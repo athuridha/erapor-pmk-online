@@ -103,6 +103,12 @@ export const POST = async ({ request, locals }) => {
 	if (!mode) {
 		return json({ message: 'Mode AI tidak dikenali.' }, { status: 400 });
 	}
+	if (mode === 'standar' && !isAdminUser(user)) {
+		return json(
+			{ message: 'Hanya admin atau kepala sekolah yang dapat menyiapkan standar program baru.' },
+			{ status: 403 }
+		);
+	}
 
 	if (mode === 'standar') {
 		const nama = typeof body.nama === 'string' ? body.nama.trim() : '';

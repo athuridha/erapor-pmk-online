@@ -709,6 +709,7 @@
 			<FormEnhance id="form-beri-poin" action="?/beriPoin" onsuccess={() => tutupBeriPoin()}>
 				{#snippet children({ submitting })}
 					<input type="hidden" name="muridId" value={targetMuridId} />
+					<input type="hidden" name="kelasAktifId" value={data.kelasAktif?.id ?? ''} />
 					<div class="space-y-3">
 						<div>
 							<label
@@ -851,6 +852,7 @@
 			>
 				{#snippet children({ submitting })}
 					<input type="hidden" name="muridIds" value={JSON.stringify(terpilihMurid)} />
+					<input type="hidden" name="kelasAktifId" value={data.kelasAktif?.id ?? ''} />
 					<div class="space-y-3">
 						<div>
 							<label

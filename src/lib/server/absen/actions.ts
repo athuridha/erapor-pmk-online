@@ -78,8 +78,11 @@ export async function handleUpdate({
 
 	const kelasIdRaw = formData.get('kelasId')?.toString();
 	const kelasId = kelasIdRaw ? Number(kelasIdRaw) : null;
+	if (kelasId == null || !Number.isInteger(kelasId) || kelasId <= 0) {
+		return fail(400, { fail: 'Kelas tidak ditemukan' });
+	}
 
-	if (!locals.user || !(await canUserEditAbsen(locals.user, sekolahId, kelasId))) {
+	if (!locals.user) {
 		return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data kehadiran' });
 	}
 
@@ -100,8 +103,26 @@ export async function handleUpdate({
 	if (activeSemesterId && muridRecord.semesterId !== activeSemesterId) {
 		return fail(403, { fail: 'Murid tidak berada pada semester aktif' });
 	}
-	if (kelasId != null && muridRecord.kelasId !== kelasId) {
+	if (muridRecord.kelasId !== kelasId) {
 		return fail(400, { fail: 'Murid bukan anggota kelas yang dipilih' });
+	}
+	if (mataPelajaranId != null) {
+		if (!Number.isInteger(mataPelajaranId) || mataPelajaranId <= 0) {
+			return fail(400, { fail: 'Mata pelajaran tidak valid' });
+		}
+		const mapelRecord = await db.query.tableMataPelajaran.findFirst({
+			columns: { id: true, kelasId: true },
+			where: and(
+				eq(tableMataPelajaran.id, mataPelajaranId),
+				eq(tableMataPelajaran.kelasId, kelasId)
+			)
+		});
+		if (!mapelRecord) {
+			return fail(400, { fail: 'Mata pelajaran tidak ditemukan untuk kelas ini' });
+		}
+	}
+	if (!(await canUserEditAbsen(locals.user, sekolahId, muridRecord.kelasId))) {
+		return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data kehadiran' });
 	}
 
 	if (simHari) {
@@ -109,6 +130,7 @@ export async function handleUpdate({
 			return fail(400, { fail: 'Kelas tidak ditemukan' });
 		}
 		simWriteKetidakhadiran(
+			locals.user.id,
 			sekolahId,
 			kelasId,
 			tanggal,
@@ -279,6 +301,7 @@ export async function handleSimpanMassal({
 	if (simHari) {
 		for (const muridId of muridIds) {
 			simWriteKetidakhadiran(
+				locals.user.id,
 				sekolahId,
 				kelasId,
 				tanggal,
@@ -378,9 +401,6 @@ export async function handleIsiSekaligus({
 	const kelasId = kelasIdRaw ? Number(kelasIdRaw) : null;
 
 	const hasEditPermission = await canUserEditAbsen(locals.user, sekolahId, kelasId);
-	if (!hasEditPermission && locals.user.type !== 'user') {
-		return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data kehadiran' });
-	}
 	if (!kelasId || !Number.isInteger(kelasId)) {
 		return fail(400, { fail: 'Kelas tidak ditemukan' });
 	}
@@ -423,55 +443,58 @@ export async function handleIsiSekaligus({
 	const tipePresensi = allSettings?.tipePresensi ?? 'awal_mapel';
 
 	// Guru mapel only: validate schedule match + own subject
+	let canEditAsAssignedSubjectTeacher = false;
 	if (locals.user?.type === 'user') {
 		const settings = allSettings;
 		if (settings?.jenisPresensi === 'tiap_mapel') {
 			// No time restriction for tiap_mapel — guru mapel can fill attendance anytime
-
-			if (mataPelajaranId) {
-				const agamaNameSet = new Set(agamaMapelNames);
-				const mpRecord = await db.query.tableMataPelajaran.findFirst({
-					columns: { kode: true, nama: true, kelasId: true },
-					where: eq(tableMataPelajaran.id, mataPelajaranId)
+			if (!mataPelajaranId) {
+				return fail(403, {
+					fail: 'Pilih mata pelajaran yang Anda ampu untuk melakukan presensi.'
 				});
-				if (!mpRecord || mpRecord.kelasId !== kelasId) {
-					return fail(400, { fail: 'Mata pelajaran tidak ditemukan untuk kelas ini' });
-				}
+			}
+			const agamaNameSet = new Set(agamaMapelNames);
+			const mpRecord = await db.query.tableMataPelajaran.findFirst({
+				columns: { kode: true, nama: true, kelasId: true },
+				where: eq(tableMataPelajaran.id, mataPelajaranId)
+			});
+			if (!mpRecord || mpRecord.kelasId !== kelasId) {
+				return fail(400, { fail: 'Mata pelajaran tidak ditemukan untuk kelas ini' });
+			}
 
-				const userKodeSet = new Set<string>();
-				const userMpIds = new Set<number>();
-				if (locals.user.mataPelajaranId) userMpIds.add(locals.user.mataPelajaranId);
-				const additional = await db.query.tableAuthUserMataPelajaran.findMany({
-					columns: { mataPelajaranId: true },
-					where: eq(tableAuthUserMataPelajaran.authUserId, locals.user.id)
+			const userKodeSet = new Set<string>();
+			const userMpIds = new Set<number>();
+			if (locals.user.mataPelajaranId) userMpIds.add(locals.user.mataPelajaranId);
+			const additional = await db.query.tableAuthUserMataPelajaran.findMany({
+				columns: { mataPelajaranId: true },
+				where: eq(tableAuthUserMataPelajaran.authUserId, locals.user.id)
+			});
+			for (const a of additional) {
+				if (a.mataPelajaranId) userMpIds.add(a.mataPelajaranId);
+			}
+			if (userMpIds.size > 0) {
+				const userMps = await db.query.tableMataPelajaran.findMany({
+					columns: { kode: true, nama: true },
+					where: inArray(tableMataPelajaran.id, [...userMpIds])
 				});
-				for (const a of additional) {
-					if (a.mataPelajaranId) userMpIds.add(a.mataPelajaranId);
-				}
-				if (userMpIds.size > 0) {
-					const userMps = await db.query.tableMataPelajaran.findMany({
-						columns: { kode: true, nama: true },
-						where: inArray(tableMataPelajaran.id, [...userMpIds])
-					});
-					for (const mp of userMps) {
-						if (mp.kode) userKodeSet.add(mp.kode.toUpperCase());
-						if (agamaNameSet.has(mp.nama)) userKodeSet.add('PAPB');
-					}
-				}
-				const mpKode = mpRecord?.kode?.toUpperCase();
-				const isAgama = mpRecord?.nama && agamaNameSet.has(mpRecord.nama);
-				const allowed = mpKode
-					? userKodeSet.has(mpKode)
-					: isAgama
-						? userKodeSet.has('PAPB')
-						: false;
-				if (!allowed) {
-					return fail(403, {
-						fail: 'Anda tidak memiliki izin untuk melakukan presensi pada mata pelajaran ini'
-					});
+				for (const mp of userMps) {
+					if (mp.kode) userKodeSet.add(mp.kode.toUpperCase());
+					if (agamaNameSet.has(mp.nama)) userKodeSet.add('PAPB');
 				}
 			}
+			const mpKode = mpRecord?.kode?.toUpperCase();
+			const isAgama = mpRecord?.nama && agamaNameSet.has(mpRecord.nama);
+			const allowed = mpKode ? userKodeSet.has(mpKode) : isAgama ? userKodeSet.has('PAPB') : false;
+			if (!allowed) {
+				return fail(403, {
+					fail: 'Anda tidak memiliki izin untuk melakukan presensi pada mata pelajaran ini'
+				});
+			}
+			canEditAsAssignedSubjectTeacher = true;
 		}
+	}
+	if (!hasEditPermission && !canEditAsAssignedSubjectTeacher) {
+		return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah data kehadiran' });
 	}
 
 	const now = new Date().toISOString();
@@ -496,6 +519,7 @@ export async function handleIsiSekaligus({
 				if (isDualSessionSim) {
 					const semuaMuridIds = semuaMurid.map((m) => m.id);
 					simDeleteAbsensi(
+						locals.user.id,
 						sekolahId,
 						kelasId,
 						tanggal,
@@ -508,6 +532,7 @@ export async function handleIsiSekaligus({
 					for (const murid of semuaMurid) {
 						for (let i = 0; i < targetCount; i++) {
 							simWriteAbsensi(
+								locals.user.id,
 								sekolahId,
 								kelasId,
 								tanggal,
@@ -520,7 +545,14 @@ export async function handleIsiSekaligus({
 					}
 				} else {
 					if (presensiType === 'pulang') {
-						const existingSim = simGetKetidakhadiran(sekolahId, kelasId, tanggal, simHari, simJam);
+						const existingSim = simGetKetidakhadiran(
+							locals.user.id,
+							sekolahId,
+							kelasId,
+							tanggal,
+							simHari,
+							simJam
+						);
 						const existingMasukMapSim = new Map<number, string | null>();
 						for (const e of existingSim) {
 							if (e.muridId != null) {
@@ -530,6 +562,7 @@ export async function handleIsiSekaligus({
 						for (const murid of semuaMurid) {
 							const masukKet = existingMasukMapSim.get(murid.id) ?? null;
 							simWriteKetidakhadiran(
+								locals.user.id,
 								sekolahId,
 								kelasId,
 								tanggal,
@@ -544,6 +577,7 @@ export async function handleIsiSekaligus({
 					}
 					for (const murid of semuaMurid) {
 						simWriteAbsensi(
+							locals.user.id,
 							sekolahId,
 							kelasId,
 							tanggal,
@@ -690,7 +724,7 @@ export async function handleIsiSekaligus({
 
 		if (mode === 'selected') {
 			const entriesRaw = formData.get('entries')?.toString() ?? '';
-			let entries: Array<{ muridId: number; keterangan: string }> = [];
+			let entries: Array<{ muridId: unknown; keterangan: unknown }> = [];
 			try {
 				entries = JSON.parse(entriesRaw);
 			} catch {
@@ -700,14 +734,31 @@ export async function handleIsiSekaligus({
 			if (!Array.isArray(entries) || entries.length === 0) {
 				return fail(400, { fail: 'Pilih minimal satu murid' });
 			}
+			if (entries.length > semuaMurid.length) {
+				return fail(400, { fail: 'Jumlah murid melebihi anggota kelas' });
+			}
 
 			const entryMap = new Map<number, string>();
+			const rosterIds = new Set(semuaMurid.map((murid) => murid.id));
 			for (const e of entries) {
-				const id = Number(e.muridId);
-				if (Number.isInteger(id) && id > 0) {
-					const k = ['sakit', 'izin', 'alfa'].includes(e.keterangan) ? e.keterangan : 'alfa';
-					entryMap.set(id, k);
+				if (!e || typeof e !== 'object' || Array.isArray(e)) {
+					return fail(400, { fail: 'Data murid tidak valid' });
 				}
+				const id = Number(e.muridId);
+				if (!Number.isInteger(id) || id <= 0) {
+					return fail(400, { fail: 'ID murid tidak valid' });
+				}
+				if (!rosterIds.has(id)) {
+					return fail(403, { fail: 'Murid yang dipilih bukan anggota kelas ini' });
+				}
+				if (entryMap.has(id)) {
+					return fail(400, { fail: 'Murid yang dipilih tidak boleh duplikat' });
+				}
+				const k =
+					typeof e.keterangan === 'string' && ['sakit', 'izin', 'alfa'].includes(e.keterangan)
+						? e.keterangan
+						: 'alfa';
+				entryMap.set(id, k);
 			}
 
 			const selectedIdsSet = new Set(entryMap.keys());
@@ -717,6 +768,7 @@ export async function handleIsiSekaligus({
 				for (const [muridId, keterangan] of entryMap) {
 					const isPulang = presensiType === 'pulang';
 					simWriteKetidakhadiran(
+						locals.user.id,
 						sekolahId,
 						kelasId,
 						tanggal,
@@ -736,10 +788,20 @@ export async function handleIsiSekaligus({
 					const selIds = Array.from(selectedIdsSet);
 					const nonSelIds = nonSelectedMurid.map((m) => m.id);
 					if (selIds.length > 0) {
-						simDeleteAbsensi(sekolahId, kelasId, tanggal, selIds, mataPelajaranId, simHari, simJam);
+						simDeleteAbsensi(
+							locals.user.id,
+							sekolahId,
+							kelasId,
+							tanggal,
+							selIds,
+							mataPelajaranId,
+							simHari,
+							simJam
+						);
 					}
 					if (nonSelIds.length > 0) {
 						simDeleteAbsensi(
+							locals.user.id,
 							sekolahId,
 							kelasId,
 							tanggal,
@@ -752,6 +814,7 @@ export async function handleIsiSekaligus({
 						for (const murid of nonSelectedMurid) {
 							for (let i = 0; i < targetCount; i++) {
 								simWriteAbsensi(
+									locals.user.id,
 									sekolahId,
 									kelasId,
 									tanggal,
@@ -766,6 +829,7 @@ export async function handleIsiSekaligus({
 				} else {
 					for (const murid of nonSelectedMurid) {
 						simWriteKetidakhadiran(
+							locals.user.id,
 							sekolahId,
 							kelasId,
 							tanggal,
@@ -776,6 +840,7 @@ export async function handleIsiSekaligus({
 							simJam
 						);
 						simWriteAbsensi(
+							locals.user.id,
 							sekolahId,
 							kelasId,
 							tanggal,
@@ -1066,7 +1131,7 @@ export async function handleDeletePresensi({
 	const simJam = url.searchParams.get('simJam');
 
 	if (simHari) {
-		simClear(sekolahId, kelasId, tanggal, simHari, simJam);
+		simClear(locals.user.id, sekolahId, kelasId, tanggal, simHari, simJam);
 		return { message: 'Semua data presensi berhasil dihapus (simulasi)' };
 	}
 

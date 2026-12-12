@@ -1,7 +1,7 @@
 import db from '$lib/server/db';
 import { getAcademicRequestContext, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
-import { isWaliOfKelas, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
+import { isWaliOfKelas, ownedKelasIdSet } from '$lib/server/kelas-akses';
 import { tableKelas } from '$lib/server/db/schema';
 import { buildKelompokKelasList, resolveSelectedKelompok, type KelompokKelas } from '$lib/tingkat';
 import { cookieNames } from '$lib/utils';
@@ -32,14 +32,6 @@ export async function canManageKelasMapel(
 	const effectiveSemesterId =
 		semesterId != null && semesterId > 0 ? semesterId : (reqCtx?.semesterId ?? null);
 	if (await isWaliOfKelas(user, kelasId, effectiveSemesterId)) return true;
-	if (user.type === 'wali_kelas' && Number(user.kelasId) === kelasId) {
-		if (!effectiveSemesterId) return true;
-		const kelasRow = await db.query.tableKelas.findFirst({
-			columns: { id: true },
-			where: and(eq(tableKelas.id, kelasId), eq(tableKelas.semesterId, effectiveSemesterId))
-		});
-		return Boolean(kelasRow);
-	}
 	return false;
 }
 
@@ -124,12 +116,8 @@ export async function resolveActionTargetKelas(opts: {
 				manageableKelasIds: group.kelasIds
 			};
 		}
-		const managedSet = await managedWaliKelasIdSet(opts.user, opts.sekolahId, activeSemesterId);
-		const manageableKelasIds = group.kelasIds.filter(
-			(kId) =>
-				managedSet.has(kId) ||
-				(opts.user?.type === 'wali_kelas' && Number(opts.user.kelasId) === kId)
-		);
+		const managedSet = await ownedKelasIdSet(opts.user, opts.sekolahId, activeSemesterId);
+		const manageableKelasIds = group.kelasIds.filter((kId) => managedSet.has(kId));
 		return {
 			selectedGroup: group,
 			targetKelasIds: group.kelasIds,

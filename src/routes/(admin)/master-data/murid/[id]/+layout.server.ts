@@ -40,7 +40,10 @@ export async function load({ params, locals }) {
 	) {
 		error(404, `Data murid tidak ditemukan pada semester aktif`);
 	}
-	if (!adminMode && !murid.belumAdaKelas && murid.kelasId) {
+	if (!adminMode) {
+		if (murid.belumAdaKelas || !murid.kelasId) {
+			error(404, 'Data murid tidak ditemukan pada kelas yang dapat Anda akses');
+		}
 		const allowed = await canAccessKelas(locals.user, sekolahId, murid.kelasId);
 		if (!allowed) error(403, 'Anda tidak berwenang mengakses murid dari kelas ini');
 	}

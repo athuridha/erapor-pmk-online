@@ -19,7 +19,13 @@ import path from 'node:path';
 import { fail } from '@sveltejs/kit';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { agamaMapelNames } from '$lib/statics';
+import { getHariSekolahList } from '$lib/hari-sekolah';
 import type { Actions, PageServerLoad } from './$types';
+
+const MAX_JADWAL_ENTRIES = 5000;
+const MAX_JAM_KE = 24;
+
+const MAX_DURASI_MENIT = 180;
 
 export const load: PageServerLoad = async ({ locals, depends }) => {
 	depends('app:jadwal-bell');
@@ -187,12 +193,20 @@ export const actions: Actions = {
 		const durasiUpacara = Number(formData.get('durasiUpacara'));
 		const jamMulai = formData.get('jamMulai')?.toString().trim() ?? '';
 
-		if (!jamPelajaranMenit || jamPelajaranMenit < 1)
-			return fail(400, { fail: 'Durasi jam pelajaran tidak valid' });
-		if (!durasiIstirahat || durasiIstirahat < 1)
-			return fail(400, { fail: 'Durasi istirahat tidak valid' });
-		if (!durasiUpacara || durasiUpacara < 1)
-			return fail(400, { fail: 'Durasi upacara tidak valid' });
+		if (
+			!Number.isInteger(jamPelajaranMenit) ||
+			jamPelajaranMenit < 1 ||
+			jamPelajaranMenit > MAX_DURASI_MENIT
+		)
+			return fail(400, { fail: `Durasi jam pelajaran harus 1–${MAX_DURASI_MENIT} menit.` });
+		if (
+			!Number.isInteger(durasiIstirahat) ||
+			durasiIstirahat < 1 ||
+			durasiIstirahat > MAX_DURASI_MENIT
+		)
+			return fail(400, { fail: `Durasi istirahat harus 1–${MAX_DURASI_MENIT} menit.` });
+		if (!Number.isInteger(durasiUpacara) || durasiUpacara < 1 || durasiUpacara > MAX_DURASI_MENIT)
+			return fail(400, { fail: `Durasi upacara harus 1–${MAX_DURASI_MENIT} menit.` });
 		if (!/^\d{2}:\d{2}$/.test(jamMulai)) return fail(400, { fail: 'Jam mulai tidak valid' });
 
 		await ensureJadwalBellSchema();
@@ -243,8 +257,8 @@ export const actions: Actions = {
 				fail: 'Kode hanya boleh huruf, angka, garis bawah, atau tanda hubung (maks 10 karakter)'
 			});
 		}
-		if (durasi !== null && (isNaN(durasi) || durasi < 1)) {
-			return fail(400, { fail: 'Durasi harus berupa angka positif' });
+		if (durasi !== null && (!Number.isInteger(durasi) || durasi < 1 || durasi > MAX_DURASI_MENIT)) {
+			return fail(400, { fail: `Durasi harus 1–${MAX_DURASI_MENIT} menit.` });
 		}
 
 		await ensureJadwalBellSchema();
@@ -346,8 +360,8 @@ export const actions: Actions = {
 				fail: 'Kode hanya boleh huruf, angka, garis bawah, atau tanda hubung (maks 10 karakter)'
 			});
 		}
-		if (durasi !== null && (isNaN(durasi) || durasi < 1)) {
-			return fail(400, { fail: 'Durasi harus berupa angka positif' });
+		if (durasi !== null && (!Number.isInteger(durasi) || durasi < 1 || durasi > MAX_DURASI_MENIT)) {
+			return fail(400, { fail: `Durasi harus 1–${MAX_DURASI_MENIT} menit.` });
 		}
 
 		if (kode !== kodeLama) {
@@ -430,12 +444,16 @@ export const actions: Actions = {
 		const jsonData = formData.get('data')?.toString();
 
 		if (!jsonData) return fail(400, { fail: 'Data tidak ditemukan' });
+		if (jsonData.length > 1_000_000) return fail(413, { fail: 'Data jadwal terlalu besar.' });
 
-		let entries: Array<{ hari: string; jamKe: number; kodeKegiatan: string; kelasId: number }>;
+		let entries: unknown;
 		try {
 			entries = JSON.parse(jsonData);
 		} catch {
 			return fail(400, { fail: 'Format data tidak valid' });
+		}
+		if (!Array.isArray(entries) || entries.length > MAX_JADWAL_ENTRIES) {
+			return fail(400, { fail: `Jadwal maksimal ${MAX_JADWAL_ENTRIES} entri.` });
 		}
 
 		const academicContext = await resolveSekolahAcademicContext(sekolahId);
@@ -453,14 +471,100 @@ export const actions: Actions = {
 				)
 		).map((k) => k.id);
 
-		const schoolKelasIds = new Set(activeSemesterKelasIds);
-		const safeEntries = entries.filter(
-			(e) =>
-				typeof e.hari === 'string' &&
-				Number.isInteger(e.jamKe) &&
-				typeof e.kodeKegiatan === 'string' &&
-				schoolKelasIds.has(Number(e.kelasId))
+		const [presensiSettings, customActivities, mapelRows, kokurikulerRows] = await Promise.all([
+			db.query.tablePresensiSettings.findFirst({
+				columns: { hariSekolah: true, hariSekolahCustom: true },
+				where: academicContext.activeTahunAjaranId
+					? and(
+							eq(tablePresensiSettings.sekolahId, sekolahId),
+							eq(tablePresensiSettings.tahunAjaranId, academicContext.activeTahunAjaranId)
+						)
+					: eq(tablePresensiSettings.sekolahId, sekolahId),
+				orderBy: [desc(tablePresensiSettings.id)]
+			}),
+			db.query.tableKegiatanCustom.findMany({
+				columns: { kode: true },
+				where: eq(tableKegiatanCustom.sekolahId, sekolahId)
+			}),
+			activeSemesterKelasIds.length
+				? queryInChunks(activeSemesterKelasIds, (ids) =>
+						db.query.tableMataPelajaran.findMany({
+							columns: { kode: true, nama: true },
+							where: inArray(tableMataPelajaran.kelasId, ids)
+						})
+					)
+				: Promise.resolve([]),
+			activeSemesterKelasIds.length
+				? queryInChunks(activeSemesterKelasIds, (ids) =>
+						db.query.tableKokurikuler.findMany({
+							columns: { kode: true },
+							where: inArray(tableKokurikuler.kelasId, ids)
+						})
+					)
+				: Promise.resolve([])
+		]);
+		const allowedDays = new Set<string>(
+			getHariSekolahList(
+				presensiSettings?.hariSekolah ?? 6,
+				presensiSettings?.hariSekolahCustom ?? null
+			)
 		);
+		const allowedCodes = new Set(['UPB', 'IST', 'PLG']);
+		for (const row of customActivities) allowedCodes.add(row.kode);
+		for (const row of mapelRows) {
+			const kode = agamaMapelNames.includes(row.nama) ? 'PAPB' : row.kode;
+			if (kode) allowedCodes.add(kode);
+		}
+		for (const row of kokurikulerRows) {
+			if (row.kode) allowedCodes.add(row.kode);
+		}
+		const schoolKelasIds = new Set(activeSemesterKelasIds);
+		const safeEntries: Array<{
+			hari: string;
+			jamKe: number;
+			kodeKegiatan: string;
+			kelasId: number;
+		}> = [];
+		const occupiedCells = new Set<string>();
+		for (const item of entries) {
+			if (!item || typeof item !== 'object') {
+				return fail(400, { fail: 'Entri jadwal tidak valid.' });
+			}
+			const entry = item as Record<string, unknown>;
+			const kelasId = entry.kelasId;
+			const jamKe = entry.jamKe;
+			const hari = entry.hari;
+			const kodeKegiatan = entry.kodeKegiatan;
+			if (
+				typeof hari !== 'string' ||
+				!allowedDays.has(hari) ||
+				!Number.isInteger(jamKe) ||
+				Number(jamKe) < 1 ||
+				Number(jamKe) > MAX_JAM_KE ||
+				!Number.isInteger(kelasId) ||
+				!schoolKelasIds.has(Number(kelasId)) ||
+				typeof kodeKegiatan !== 'string' ||
+				kodeKegiatan.length > 32 ||
+				(kodeKegiatan !== '' && !allowedCodes.has(kodeKegiatan))
+			) {
+				return fail(400, {
+					fail: 'Jadwal berisi hari, jam, kelas, atau kegiatan yang tidak valid.'
+				});
+			}
+			const key = `${hari}:${jamKe}:${kelasId}`;
+			if (occupiedCells.has(key)) {
+				return fail(400, { fail: 'Ada sel jadwal yang dikirim lebih dari sekali.' });
+			}
+			occupiedCells.add(key);
+			if (kodeKegiatan) {
+				safeEntries.push({
+					hari,
+					jamKe: Number(jamKe),
+					kodeKegiatan,
+					kelasId: Number(kelasId)
+				});
+			}
+		}
 
 		await ensureJadwalBellSchema();
 

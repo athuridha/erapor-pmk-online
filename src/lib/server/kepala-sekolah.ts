@@ -2,7 +2,7 @@ import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import { tableAuthUser, tablePegawai, tableSekolah } from '$lib/server/db/schema';
 import { and, eq, inArray, ne } from 'drizzle-orm';
-import { hashPassword } from '$lib/server/auth';
+import { deleteSessionsForUser, hashPassword } from '$lib/server/auth';
 import { randomBytes } from 'node:crypto';
 import { resolveUniqueUsername } from '$lib/server/usernames';
 import { userPermissions } from '../../routes/pengguna/permissions';
@@ -25,7 +25,7 @@ type KepalaSekolahAccount = {
  * Kumpulkan akun `kepala_sekolah` yang dipastikan milik orang yang sama.
  *
  * Selain akun yang sudah terikat ke sekolah atau pegawai target, ikut
- * dicakup akun "yatim": `sekolahId` null tetapi nama/NIP pegawainya sama.
+ * dicakup akun "yatim": `sekolahId` null tetapi NIP pegawainya sama.
  * Akun yatim muncul ketika kepala sekolah diganti (mis. sinkron Dapodik)
  * sehingga record pegawai lama tertinggal. Tanpa ini akun lama tidak pernah
  * digabung dan `/pengguna` menampilkan dua akun untuk satu kepala sekolah.
@@ -35,7 +35,6 @@ type KepalaSekolahAccount = {
 async function findKepalaSekolahAccounts(
 	sekolahId: number,
 	targetPegawaiId: number,
-	nama: string,
 	nip: string | null
 ): Promise<KepalaSekolahAccount[]> {
 	const all = await db.query.tableAuthUser.findMany({
@@ -49,19 +48,18 @@ async function findKepalaSekolahAccounts(
 		where: eq(tableAuthUser.type, 'kepala_sekolah')
 	});
 
-	const nameKey = (nama ?? '').trim().toLowerCase();
 	const nipKey = (nip ?? '').trim().toLowerCase();
 	const pegawaiIds = Array.from(
 		new Set(all.map((a) => a.pegawaiId).filter((value): value is number => value != null))
 	);
-	const pegawaiMap = new Map<number, { nama: string; nip: string | null }>();
+	const pegawaiMap = new Map<number, string | null>();
 	if (pegawaiIds.length) {
 		const rows = await db.query.tablePegawai.findMany({
-			columns: { id: true, nama: true, nip: true },
+			columns: { id: true, nip: true },
 			where: inArray(tablePegawai.id, pegawaiIds)
 		});
 		for (const row of rows) {
-			pegawaiMap.set(row.id, { nama: row.nama, nip: row.nip });
+			pegawaiMap.set(row.id, row.nip);
 		}
 	}
 
@@ -69,11 +67,11 @@ async function findKepalaSekolahAccounts(
 		if (account.sekolahId === sekolahId) return true;
 		if (account.pegawaiId === targetPegawaiId) return true;
 		if (account.sekolahId != null) return false;
-		const pegawai = account.pegawaiId ? pegawaiMap.get(account.pegawaiId) : null;
-		if (!pegawai) return false;
-		if (nameKey && pegawai.nama.trim().toLowerCase() === nameKey) return true;
-		if (nipKey && (pegawai.nip ?? '').trim().toLowerCase() === nipKey) return true;
-		return false;
+		const pegawaiNip = account.pegawaiId ? pegawaiMap.get(account.pegawaiId) : null;
+		if (!pegawaiNip) return false;
+		// Name matches alone are ambiguous; only adopt an orphaned account when
+		// its stable identity number matches or the pegawai row itself matches.
+		return Boolean(nipKey && pegawaiNip.trim().toLowerCase() === nipKey);
 	});
 }
 
@@ -131,7 +129,6 @@ export async function ensureKepalaSekolahUser(sekolahId: number, kepalaSekolahId
 		const existingKepala = await findKepalaSekolahAccounts(
 			sekolahId,
 			targetPegawaiId,
-			nama,
 			pegawai?.nip ?? null
 		);
 
@@ -146,15 +143,42 @@ export async function ensureKepalaSekolahUser(sekolahId: number, kepalaSekolahId
 			// ganda (mis. data Dapodik membuat pegawai baru dengan nama sama).
 			// Simpan dulu supaya bisa dibersihkan setelah akun dipindah.
 			const keptPreviousPegawaiId = kept.pegawaiId;
+			const identityChanged = keptPreviousPegawaiId !== targetPegawaiId;
+			const replacementUsername = identityChanged ? await resolveUniqueUsername(nama) : null;
+			const replacementHash = identityChanged
+				? hashPassword(randomBytes(24).toString('base64url') + 'A1')
+				: null;
+			if (identityChanged) await deleteSessionsForUser(keptUserId);
 			await db
 				.update(tableAuthUser)
 				.set({
+					...(replacementUsername
+						? {
+								username: replacementUsername,
+								usernameNormalized: replacementUsername.toLowerCase()
+							}
+						: {}),
+					...(replacementHash
+						? {
+								passwordHash: replacementHash.hash,
+								passwordSalt: replacementHash.salt,
+								passwordUpdatedAt: timestamp,
+								mustChangePassword: true
+							}
+						: {}),
 					permissions: allPermissions,
+					operatorLevel: null,
+					roles: ['kepala_sekolah'],
 					sekolahId,
 					pegawaiId: targetPegawaiId,
 					updatedAt: timestamp
 				})
 				.where(eq(tableAuthUser.id, keptUserId));
+			if (identityChanged) {
+				console.info(
+					`[kepala-sekolah] Account ownership changed for sekolahId=${sekolahId}; sessions revoked and password reset required.`
+				);
+			}
 			if (keptPreviousPegawaiId && keptPreviousPegawaiId !== targetPegawaiId) {
 				await repointPegawaiReferences(keptPreviousPegawaiId, targetPegawaiId, sekolahId);
 				await deletePegawaiIfOrphaned(keptPreviousPegawaiId);
@@ -185,13 +209,17 @@ export async function ensureKepalaSekolahUser(sekolahId: number, kepalaSekolahId
 					(a, b) => new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime()
 				);
 				keptUserId = sorted[0].id;
+				await deleteSessionsForUser(keptUserId);
 				await db
 					.update(tableAuthUser)
 					.set({
 						type: 'kepala_sekolah',
+						operatorLevel: null,
+						roles: ['kepala_sekolah'],
 						permissions: allPermissions,
 						sekolahId,
 						pegawaiId: targetPegawaiId,
+						mustChangePassword: true,
 						updatedAt: timestamp
 					})
 					.where(eq(tableAuthUser.id, keptUserId));
@@ -215,6 +243,9 @@ export async function ensureKepalaSekolahUser(sekolahId: number, kepalaSekolahId
 						passwordHash: hash,
 						passwordSalt: salt,
 						passwordUpdatedAt: timestamp,
+						mustChangePassword: true,
+						operatorLevel: null,
+						roles: ['kepala_sekolah'],
 						permissions: allPermissions,
 						type: 'kepala_sekolah',
 						sekolahId,

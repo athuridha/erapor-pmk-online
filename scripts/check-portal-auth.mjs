@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
 	csvCell,
-	defaultPortalPassword,
+	generatePortalTemporaryPassword,
 	hashPortalPassword,
 	normalizePhone,
 	normalizePortalIdentifier,
@@ -20,8 +20,8 @@ test('normalizePhone handles Indonesian mobile formats without misclassifying 9-
 });
 
 test('portal password defaults to last 6 digits for both phone and NIS', () => {
-	assert.equal(defaultPortalPassword('081299887766'), '887766');
-	assert.equal(defaultPortalPassword('242521221'), '521221');
+	assert.match(generatePortalTemporaryPassword(), /[A-Za-z]/);
+	assert.match(generatePortalTemporaryPassword(), /\d/);
 	const { hash, salt } = hashPortalPassword('521221');
 	assert.equal(verifyPortalPassword('521221', hash, salt), true);
 	assert.equal(verifyPortalPassword('000000', hash, salt), false);

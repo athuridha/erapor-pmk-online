@@ -19,6 +19,11 @@ export type SheetParse = {
 };
 export type WorkbookParse = { sheets: SheetParse[]; galat: string[] };
 
+const MAX_WORKBOOK_SHEETS = 20;
+const MAX_WORKBOOK_ROWS = 5_000;
+const MAX_WORKBOOK_COLUMNS = 100;
+const MAX_WORKBOOK_CELLS = 250_000;
+
 /** ExcelJS bisa mengembalikan teks kaya, hasil rumus, atau tanggal. Semuanya jadi teks. */
 function selKeTeks(cell: Cell): string {
 	const value: unknown = cell.value;
@@ -56,18 +61,28 @@ function teks(value: string | number | undefined): string {
 	return String(value).trim();
 }
 
+function isValidDateParts(year: number, month: number, day: number): boolean {
+	if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+	if (month < 1 || month > 12 || day < 1) return false;
+	return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
 /** Terima YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY, dan serial tanggal Excel. */
 export function keTanggalIso(input: string): string | null {
 	const nilai = input.trim();
 	if (!nilai) return null;
-	if (/^\d{4}-\d{2}-\d{2}$/.test(nilai)) return nilai;
+	const iso = nilai.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	if (iso) {
+		const [, yearRaw, monthRaw, dayRaw] = iso;
+		return isValidDateParts(Number(yearRaw), Number(monthRaw), Number(dayRaw)) ? nilai : null;
+	}
 
 	const pisah = nilai.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/);
 	if (pisah) {
 		const [, d, m, y] = pisah;
 		const bulan = Number(m);
 		const hari = Number(d);
-		if (bulan < 1 || bulan > 12 || hari < 1 || hari > 31) return null;
+		if (!isValidDateParts(Number(y), bulan, hari)) return null;
 		return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
 	}
 
@@ -95,6 +110,24 @@ export async function bacaWorkbook(buffer: Buffer): Promise<WorkbookParse> {
 	const Workbook = await muatWorkbook();
 	const wb = new Workbook();
 	await wb.xlsx.load(buffer);
+	const rowCount = wb.worksheets.reduce((total, sheet) => total + sheet.rowCount, 0);
+	const cellCount = wb.worksheets.reduce(
+		(total, sheet) => total + sheet.rowCount * sheet.columnCount,
+		0
+	);
+	if (
+		wb.worksheets.length > MAX_WORKBOOK_SHEETS ||
+		rowCount > MAX_WORKBOOK_ROWS ||
+		wb.worksheets.some((sheet) => sheet.columnCount > MAX_WORKBOOK_COLUMNS) ||
+		cellCount > MAX_WORKBOOK_CELLS
+	) {
+		return {
+			sheets: [],
+			galat: [
+				`Workbook maksimal ${MAX_WORKBOOK_SHEETS} sheet, ${MAX_WORKBOOK_ROWS.toLocaleString('id-ID')} baris, ${MAX_WORKBOOK_COLUMNS} kolom per sheet, dan ${MAX_WORKBOOK_CELLS.toLocaleString('id-ID')} sel.`
+			]
+		};
+	}
 
 	const hasil: SheetParse[] = [];
 	const galat: string[] = [];

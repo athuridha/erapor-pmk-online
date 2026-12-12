@@ -147,6 +147,9 @@ export const actions = {
 		const formData = await request.formData();
 		const uploadedFile = formData.get('foto') as File | null;
 		const formMurid = unflattenFormData<Murid>(formData);
+		// The stored photo path is server-managed. Never accept a path or URL from
+		// a text field; uploads update it only after the file has been validated.
+		delete (formMurid as Partial<Murid>).foto;
 
 		const cleanText = (val: unknown) => (val == null ? '' : String(val).trim());
 		formMurid.nis = cleanText(formMurid.nis);

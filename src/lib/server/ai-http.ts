@@ -1,5 +1,7 @@
 import { jsonrepair } from 'jsonrepair';
 
+const MAX_AI_RESPONSE_BYTES = 4 * 1024 * 1024;
+
 /**
  * Parse body HTTP dari penyedia AI OpenAI-compatible maupun Gemini.
  * Menangani gateway seperti Codzy yang menambahkan `\n\ndata: [DONE]` di akhir
@@ -74,7 +76,36 @@ export function parseAiHttpBody(rawText: string): unknown {
 }
 
 export async function readAiResponseJson(response: Response): Promise<unknown> {
-	const rawText = await response.text();
+	const contentLength = Number(response.headers.get('content-length'));
+	if (Number.isFinite(contentLength) && contentLength > MAX_AI_RESPONSE_BYTES) {
+		await response.body?.cancel().catch(() => {});
+		throw new Error('Respons layanan AI melebihi batas ukuran.');
+	}
+
+	const reader = response.body?.getReader();
+	if (!reader) return parseAiHttpBody('');
+
+	const decoder = new TextDecoder();
+	let rawText = '';
+	let totalBytes = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			totalBytes += value.byteLength;
+			if (totalBytes > MAX_AI_RESPONSE_BYTES) {
+				throw new Error('Respons layanan AI melebihi batas ukuran.');
+			}
+			rawText += decoder.decode(value, { stream: true });
+		}
+		rawText += decoder.decode();
+	} catch (error) {
+		await reader.cancel().catch(() => {});
+		throw error;
+	} finally {
+		reader.releaseLock();
+	}
+
 	return parseAiHttpBody(rawText);
 }
 

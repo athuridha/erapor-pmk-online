@@ -418,9 +418,10 @@ function piagamStyles(hasBg = true): string {
 
 export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): string {
 	const custom = customDoc(data);
-	const watermark = data.showBgLogo !== false && custom.tampilkanWatermark && data.sekolah.bgLogoSrc
-		? `<img class="watermark" src="${escHtml(data.sekolah.bgLogoSrc)}" alt="" />`
-		: '';
+	const watermark =
+		data.showBgLogo !== false && custom.tampilkanWatermark && data.sekolah.bgLogoSrc
+			? `<img class="watermark" src="${escHtml(data.sekolah.bgLogoSrc)}" alt="" />`
+			: '';
 	const perDokumen = data.custom?.perDokumen as CustomCetak['perDokumen'] | undefined;
 	const pageWatermark = Boolean(watermark) && perDokumen?.piagam?.watermarkMode === 'page';
 	const logoUrl = data.sekolah.logoUrl || null;
@@ -442,7 +443,8 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 	const contactLine = escHtml(contactParts.join(' | '));
 
 	const schoolHeadingText = escHtml(
-		custom.kopNama || schoolHeading(data.sekolah.jenjang, data.sekolah.jenjangVariant, data.sekolah.nama)
+		custom.kopNama ||
+			schoolHeading(data.sekolah.jenjang, data.sekolah.jenjangVariant, data.sekolah.nama)
 	);
 
 	const kopBawaan = custom.tampilkanNamaPemda
@@ -497,10 +499,10 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 
 	function footerHTML(): string {
 		const kepalaImg = ttd.kepalaSekolah.tandaTangan
-			? `<img class="ttd-img" src="${ttd.kepalaSekolah.tandaTangan}" alt="" />`
+			? `<img class="ttd-img" src="${escHtml(ttd.kepalaSekolah.tandaTangan)}" alt="" />`
 			: '';
 		const waliImg = ttd.waliKelas.tandaTangan
-			? `<img class="ttd-img" src="${ttd.waliKelas.tandaTangan}" alt="" />`
+			? `<img class="ttd-img" src="${escHtml(ttd.waliKelas.tandaTangan)}" alt="" />`
 			: '';
 		const kepalaNip = formatNip(ttd.kepalaSekolah.nip);
 		const waliNip = formatNip(ttd.waliKelas.nip);

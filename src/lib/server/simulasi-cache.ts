@@ -13,7 +13,8 @@ export interface SimKetidakhadiranEntry {
 	updatedAt: string;
 }
 
-const CACHE_TTL = 30 * 60 * 1000; // 30 minutes
+const CACHE_TTL = 30 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 500;
 
 interface SimCacheEntry {
 	absensi: Map<string, SimAbsensiEntry[]>;
@@ -24,30 +25,53 @@ interface SimCacheEntry {
 const cache = new Map<string, SimCacheEntry>();
 
 function cacheKey(
+	authUserId: number,
 	sekolahId: number,
 	kelasId: number,
 	tanggal: string,
 	simHari: string | null | undefined,
 	simJam: string | null | undefined
 ): string {
-	return `${sekolahId}:${kelasId}:${tanggal}:${(simHari ?? '').toLowerCase()}:${simJam ?? ''}`;
+	return `${authUserId}:${sekolahId}:${kelasId}:${tanggal}:${(simHari ?? '').toLowerCase()}:${simJam ?? ''}`;
+}
+
+function pruneCache(now: number) {
+	for (const [key, entry] of cache) {
+		if (now - entry.createdAt > CACHE_TTL) cache.delete(key);
+	}
+}
+
+function getExisting(
+	authUserId: number,
+	sekolahId: number,
+	kelasId: number,
+	tanggal: string,
+	simHari?: string | null,
+	simJam?: string | null
+): SimCacheEntry | null {
+	const now = Date.now();
+	pruneCache(now);
+	return cache.get(cacheKey(authUserId, sekolahId, kelasId, tanggal, simHari, simJam)) ?? null;
 }
 
 function getOrCreate(
+	authUserId: number,
 	sekolahId: number,
 	kelasId: number,
 	tanggal: string,
 	simHari?: string | null,
 	simJam?: string | null
 ): SimCacheEntry {
-	const key = cacheKey(sekolahId, kelasId, tanggal, simHari, simJam);
+	const now = Date.now();
+	pruneCache(now);
+	const key = cacheKey(authUserId, sekolahId, kelasId, tanggal, simHari, simJam);
 	let entry = cache.get(key);
 	if (!entry) {
-		entry = { absensi: new Map(), ketidakhadiran: new Map(), createdAt: Date.now() };
-		cache.set(key, entry);
-	} else if (Date.now() - entry.createdAt > CACHE_TTL) {
-		cache.delete(key);
-		entry = { absensi: new Map(), ketidakhadiran: new Map(), createdAt: Date.now() };
+		if (cache.size >= MAX_CACHE_ENTRIES) {
+			const oldestKey = cache.keys().next().value;
+			if (oldestKey !== undefined) cache.delete(oldestKey);
+		}
+		entry = { absensi: new Map(), ketidakhadiran: new Map(), createdAt: now };
 		cache.set(key, entry);
 	}
 	return entry;
@@ -58,6 +82,7 @@ function absKey(muridId: number, mataPelajaranId: number | null): string {
 }
 
 export function simWriteAbsensi(
+	authUserId: number,
 	sekolahId: number,
 	kelasId: number,
 	tanggal: string,
@@ -66,7 +91,7 @@ export function simWriteAbsensi(
 	simHari?: string | null,
 	simJam?: string | null
 ) {
-	const entry = getOrCreate(sekolahId, kelasId, tanggal, simHari, simJam);
+	const entry = getOrCreate(authUserId, sekolahId, kelasId, tanggal, simHari, simJam);
 	const key = absKey(muridId, mataPelajaranId);
 	const list = entry.absensi.get(key) ?? [];
 	list.push({ muridId, mataPelajaranId, waktu: new Date().toISOString() });
@@ -74,6 +99,7 @@ export function simWriteAbsensi(
 }
 
 export function simDeleteAbsensi(
+	authUserId: number,
 	sekolahId: number,
 	kelasId: number,
 	tanggal: string,
@@ -82,14 +108,15 @@ export function simDeleteAbsensi(
 	simHari?: string | null,
 	simJam?: string | null
 ) {
-	const entry = getOrCreate(sekolahId, kelasId, tanggal, simHari, simJam);
+	const entry = getExisting(authUserId, sekolahId, kelasId, tanggal, simHari, simJam);
+	if (!entry) return;
 	for (const mid of muridIds) {
-		const key = absKey(mid, mataPelajaranId ?? null);
-		entry.absensi.delete(key);
+		entry.absensi.delete(absKey(mid, mataPelajaranId ?? null));
 	}
 }
 
 export function simWriteKetidakhadiran(
+	authUserId: number,
 	sekolahId: number,
 	kelasId: number,
 	tanggal: string,
@@ -100,7 +127,7 @@ export function simWriteKetidakhadiran(
 	simJam?: string | null,
 	keteranganPulang?: string | null
 ) {
-	const entry = getOrCreate(sekolahId, kelasId, tanggal, simHari, simJam);
+	const entry = getOrCreate(authUserId, sekolahId, kelasId, tanggal, simHari, simJam);
 	const key = absKey(muridId, mataPelajaranId);
 	entry.ketidakhadiran.set(key, {
 		muridId,
@@ -113,6 +140,7 @@ export function simWriteKetidakhadiran(
 }
 
 export function simDeleteKetidakhadiran(
+	authUserId: number,
 	sekolahId: number,
 	kelasId: number,
 	tanggal: string,
@@ -121,44 +149,46 @@ export function simDeleteKetidakhadiran(
 	simHari?: string | null,
 	simJam?: string | null
 ) {
-	const entry = getOrCreate(sekolahId, kelasId, tanggal, simHari, simJam);
-	const key = absKey(muridId, mataPelajaranId ?? null);
-	entry.ketidakhadiran.delete(key);
+	const entry = getExisting(authUserId, sekolahId, kelasId, tanggal, simHari, simJam);
+	if (!entry) return;
+	entry.ketidakhadiran.delete(absKey(muridId, mataPelajaranId ?? null));
 }
 
 export function simGetAbsensi(
+	authUserId: number,
 	sekolahId: number,
 	kelasId: number,
 	tanggal: string,
 	simHari?: string | null,
 	simJam?: string | null
 ): SimAbsensiEntry[] {
-	const entry = getOrCreate(sekolahId, kelasId, tanggal, simHari, simJam);
+	const entry = getExisting(authUserId, sekolahId, kelasId, tanggal, simHari, simJam);
+	if (!entry) return [];
 	const result: SimAbsensiEntry[] = [];
-	for (const list of entry.absensi.values()) {
-		result.push(...list);
-	}
+	for (const list of entry.absensi.values()) result.push(...list);
 	return result;
 }
 
 export function simGetKetidakhadiran(
+	authUserId: number,
 	sekolahId: number,
 	kelasId: number,
 	tanggal: string,
 	simHari?: string | null,
 	simJam?: string | null
 ): SimKetidakhadiranEntry[] {
-	const entry = getOrCreate(sekolahId, kelasId, tanggal, simHari, simJam);
-	return Array.from(entry.ketidakhadiran.values());
+	const entry = getExisting(authUserId, sekolahId, kelasId, tanggal, simHari, simJam);
+	return entry ? Array.from(entry.ketidakhadiran.values()) : [];
 }
 
 export function simClear(
+	authUserId: number,
 	sekolahId: number,
 	kelasId: number,
 	tanggal: string,
 	simHari?: string | null,
 	simJam?: string | null
 ) {
-	const key = cacheKey(sekolahId, kelasId, tanggal, simHari, simJam);
+	const key = cacheKey(authUserId, sekolahId, kelasId, tanggal, simHari, simJam);
 	cache.delete(key);
 }

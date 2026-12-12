@@ -1,7 +1,19 @@
-import { sharedStyles, formatValue, formatUpper, getTutwuriBwDataUri, customDoc, escHtml } from './shared';
+import {
+	sharedStyles,
+	formatValue,
+	formatUpper,
+	getTutwuriBwDataUri,
+	customDoc,
+	escHtml
+} from './shared';
 
 interface BiodataPrintData {
-	sekolah: { nama: string; logoSrc?: string | null; bgLogoSrc?: string | null; statusKepalaSekolah?: string | null };
+	sekolah: {
+		nama: string;
+		logoSrc?: string | null;
+		bgLogoSrc?: string | null;
+		statusKepalaSekolah?: string | null;
+	};
 	murid: {
 		id?: number;
 		foto?: string | null;
@@ -245,7 +257,7 @@ ${custom.subjudul ? `<div class="document-kop-line">${escHtml(custom.subjudul)}<
 			<p>${kepalaTitle}</p>
 		</div>
 		<div class="ttd-sign">
-			${ttd.tandaTangan ? `<img class="ttd-img" src="${ttd.tandaTangan}" alt="" />` : ''}
+			${ttd.tandaTangan ? `<img class="ttd-img" src="${escHtml(ttd.tandaTangan)}" alt="" />` : ''}
 		</div>
 		<div class="ttd-bottom">
 			<p class="font-bold">${formatValue(ttd.kepalaSekolah)}</p>

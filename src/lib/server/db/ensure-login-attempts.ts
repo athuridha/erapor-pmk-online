@@ -22,6 +22,14 @@ export async function ensureLoginAttemptsSchema() {
 	// its password on next login. Added lazily so old installs get the column.
 	try {
 		await db.$client.execute(
+			`ALTER TABLE login_attempt ADD COLUMN completed INTEGER NOT NULL DEFAULT 1`
+		);
+	} catch {
+		// column already exists
+	}
+
+	try {
+		await db.$client.execute(
 			`ALTER TABLE auth_user ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`
 		);
 	} catch {

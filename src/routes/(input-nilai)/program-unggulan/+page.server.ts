@@ -114,6 +114,11 @@ export const actions: Actions = {
 		if (!standarKompetensi) {
 			return fail(400, { fail: 'Standar kompetensi wajib diisi.' });
 		}
+		if (nama.length > 150 || judulInput.length > 200 || standarKompetensi.length > 4000) {
+			return fail(400, {
+				fail: 'Nama maksimal 150 karakter, judul 200 karakter, dan standar kompetensi 4.000 karakter.'
+			});
+		}
 
 		const judul = judulInput || `PENGUATAN KOMPETENSI ${nama.toUpperCase()}`;
 		const now = new Date().toISOString();

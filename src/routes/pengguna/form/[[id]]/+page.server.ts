@@ -11,11 +11,7 @@ import { eq, desc } from 'drizzle-orm';
 import { fail, error } from '@sveltejs/kit';
 import { authority } from '../../utils.server';
 import { defaultPermissionsByType, isFullAdmin, userPermissions } from '../../permissions';
-import {
-	deleteSessionsForUser,
-	hashPassword,
-	invalidateSessionCache
-} from '$lib/server/auth';
+import { deleteSessionsForUser, hashPassword, invalidateSessionCache } from '$lib/server/auth';
 import { validatePasswordStrength } from '$lib/server/password-policy';
 
 const u = tableAuthUser;
@@ -93,6 +89,15 @@ function parsePermissions(
 	} catch {
 		return null;
 	}
+}
+
+function capPermissionsToActor(
+	permissions: UserPermission[],
+	actor: App.Locals['user'] | undefined
+): UserPermission[] {
+	if (isFullAdmin(actor)) return permissions;
+	const allowed = new Set(actor?.permissions ?? []);
+	return permissions.filter((permission) => allowed.has(permission));
 }
 
 /**
@@ -198,7 +203,11 @@ export async function load({ params, locals }) {
 			: await db
 					.select({ id: tableSekolah.id, nama: tableSekolah.nama })
 					.from(tableSekolah)
-					.where(!fullAdmin && locals.user?.sekolahId ? eq(tableSekolah.id, locals.user.sekolahId) : undefined)
+					.where(
+						!fullAdmin && locals.user?.sekolahId
+							? eq(tableSekolah.id, locals.user.sekolahId)
+							: undefined
+					)
 					.limit(1000);
 
 	return {
@@ -229,9 +238,14 @@ async function createUser(request: Request, actor: App.Locals['user']) {
 
 	if (
 		!fullAdmin &&
-		(roleValue === 'admin' || operatorLevel === 'admin' || savedRoles.includes('admin'))
+		(roleValue === 'admin' ||
+			operatorLevel === 'admin' ||
+			savedRoles.includes('admin') ||
+			roleValue === 'kepala_sekolah' ||
+			operatorLevel === 'kepala_sekolah' ||
+			savedRoles.includes('kepala_sekolah'))
 	) {
-		return fail(403, { message: 'Hanya Admin global yang dapat menetapkan peran Admin.' });
+		return fail(403, { message: 'Hanya Admin global yang dapat menetapkan peran operator.' });
 	}
 
 	const sekolahIdRaw = form.get('sekolahId');
@@ -261,10 +275,14 @@ async function createUser(request: Request, actor: App.Locals['user']) {
 			if (p && typeof p.id === 'number') pegawaiId = p.id;
 		}
 
-		const permissions: UserPermission[] = parsePermissions(form.get('permissions'), roleValue) ?? [
+		const requestedPermissions: UserPermission[] = parsePermissions(
+			form.get('permissions'),
+			roleValue
+		) ?? [
 			...(defaultPermissionsByType[roleValue as AuthUser['type']] ?? []),
 			...(operatorLevel ? (defaultPermissionsByType[operatorLevel] ?? []) : [])
 		];
+		const permissions = capPermissionsToActor(requestedPermissions, actor);
 
 		const insertData = {
 			username,
@@ -273,6 +291,7 @@ async function createUser(request: Request, actor: App.Locals['user']) {
 			passwordHash: hash,
 			passwordSalt: salt,
 			passwordUpdatedAt: timestamp,
+			mustChangePassword: true,
 			permissions,
 			type: roleValue,
 			operatorLevel,
@@ -387,6 +406,15 @@ async function updateUser(request: Request, id: number, actor: App.Locals['user'
 			) {
 				return fail(403, { message: 'Anda tidak berwenang mengubah akun admin global.' });
 			}
+			if (
+				existing.type === 'kepala_sekolah' ||
+				existing.operatorLevel === 'kepala_sekolah' ||
+				existingRoles.includes('kepala_sekolah')
+			) {
+				return fail(403, {
+					message: 'Hanya Admin global yang dapat mengubah akun kepala sekolah.'
+				});
+			}
 			if (!actor?.sekolahId || existing.sekolahId !== actor.sekolahId) {
 				return fail(403, { message: 'Anda tidak berwenang mengubah pengguna sekolah lain.' });
 			}
@@ -396,9 +424,14 @@ async function updateUser(request: Request, id: number, actor: App.Locals['user'
 		const role = parseRoleSelection(form, derived);
 		if (
 			!fullAdmin &&
-			(role.type === 'admin' || role.operatorLevel === 'admin' || role.roles.includes('admin'))
+			(role.type === 'admin' ||
+				role.operatorLevel === 'admin' ||
+				role.roles.includes('admin') ||
+				role.type === 'kepala_sekolah' ||
+				role.operatorLevel === 'kepala_sekolah' ||
+				role.roles.includes('kepala_sekolah'))
 		) {
-			return fail(403, { message: 'Hanya Admin global yang dapat menetapkan peran Admin.' });
+			return fail(403, { message: 'Hanya Admin global yang dapat menetapkan peran operator.' });
 		}
 
 		let hashedPassword: { hash: string; salt: string } | null = null;
@@ -419,6 +452,7 @@ async function updateUser(request: Request, id: number, actor: App.Locals['user'
 				updateData.passwordHash = hashedPassword.hash;
 				updateData.passwordSalt = hashedPassword.salt;
 				updateData.passwordUpdatedAt = new Date().toISOString();
+				updateData.mustChangePassword = true;
 			}
 			updateData.type = role.type;
 			updateData.operatorLevel = role.operatorLevel;
@@ -429,7 +463,8 @@ async function updateUser(request: Request, id: number, actor: App.Locals['user'
 			if (isPembinaEksternal) updateData.pegawaiId = null;
 
 			const submittedPermissions = parsePermissions(form.get('permissions'), role.type);
-			if (submittedPermissions) updateData.permissions = submittedPermissions;
+			if (submittedPermissions)
+				updateData.permissions = capPermissionsToActor(submittedPermissions, actor);
 
 			await tx.update(u).set(updateData).where(eq(u.id, id));
 
@@ -455,7 +490,12 @@ async function updateUser(request: Request, id: number, actor: App.Locals['user'
 		});
 
 		invalidatePegawaiMasterCache();
-		if (hashedPassword) {
+		const roleChanged =
+			role.type !== existing.type ||
+			role.operatorLevel !== existing.operatorLevel ||
+			JSON.stringify(role.roles) !== JSON.stringify(existing.roles ?? []) ||
+			sekolahId !== existing.sekolahId;
+		if (hashedPassword || roleChanged) {
 			await deleteSessionsForUser(id);
 		} else {
 			invalidateSessionCache(id);

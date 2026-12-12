@@ -1,13 +1,14 @@
 import { ensureDinasLuarSchema } from '$lib/server/db/ensure-dinas-luar';
-import { tableDinasLuarBukti, tableSppd } from '$lib/server/db/schema';
+import { tableDinasLuarBukti, tableSppd, tableSppdPegawai } from '$lib/server/db/schema';
 import db from '$lib/server/db';
 import { readBuktiFile } from '$lib/server/dinas-luar';
 import { renderPDF } from '$lib/server/pdf/pagedpdf';
 import { renderBuktiFotoHTML } from '$lib/server/pdf/templates/bukti-foto';
 import { error } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { PDFDocument } from 'pdf-lib';
 import type { RequestHandler } from './$types';
+import { isAdminUser, isFullAdmin } from '../../../../pengguna/permissions';
 
 function fotoMime(filename: string): string {
 	const lower = filename.toLowerCase();
@@ -32,8 +33,21 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		columns: { id: true, sekolahId: true, maksud: true }
 	});
 	if (!sppd) throw error(404, { message: 'Perjalanan dinas tidak ditemukan' });
-	if (locals.sekolah?.id && sppd.sekolahId !== locals.sekolah.id) {
+
+	const fullAdmin = isFullAdmin(locals.user);
+	const sameSchool = Boolean(locals.sekolah?.id && sppd.sekolahId === locals.sekolah.id);
+	if (!fullAdmin && !sameSchool) {
 		throw error(403, { message: 'Tidak dapat mengakses bukti sekolah lain' });
+	}
+	if (!isAdminUser(locals.user) && !fullAdmin) {
+		const participant = await db.query.tableSppdPegawai.findFirst({
+			columns: { id: true },
+			where: and(
+				eq(tableSppdPegawai.sppdId, sppd.id),
+				eq(tableSppdPegawai.authUserId, locals.user.id)
+			)
+		});
+		if (!participant) throw error(403, { message: 'Anda bukan pelaksana perjalanan dinas ini' });
 	}
 
 	const buktiRows = await db.query.tableDinasLuarBukti.findMany({
@@ -91,6 +105,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		headers: {
 			'Content-Type': 'application/pdf',
 			'Content-Disposition': `inline; filename="bukti-perjalanan-dinas-${sppdId}.pdf"`,
+			'Cache-Control': 'private, no-store',
 			'X-Content-Type-Options': 'nosniff'
 		}
 	});

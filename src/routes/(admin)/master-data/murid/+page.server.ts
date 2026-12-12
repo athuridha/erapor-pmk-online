@@ -13,6 +13,7 @@ import { isAdminUser } from '../../../pengguna/permissions';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 import { queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { loadMuridProgressionSummaries, type MuridProgresSummary } from '$lib/server/murid-riwayat';
+import { deleteMuridFiles } from '$lib/server/murid-files';
 
 /** ID unik dari form (hindari duplikat & nilai tidak valid). */
 function parseMuridIds(formData: FormData, key = 'muridIds'): number[] {
@@ -570,6 +571,22 @@ export const actions = {
 
 		const academic = await resolveSekolahAcademicContext(sekolahId);
 		const activeSemesterId = academic.activeSemesterId;
+		const studentsToDelete = await queryInChunks(muridIds, (ids) =>
+			db.query.tableMurid.findMany({
+				columns: { id: true, foto: true },
+				where: and(
+					eq(tableMurid.sekolahId, sekolahId),
+					activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+					inArray(tableMurid.id, ids)
+				)
+			})
+		);
+		try {
+			await deleteMuridFiles(studentsToDelete);
+		} catch (cause) {
+			console.error('[murid] gagal menghapus berkas fisik murid massal', cause);
+			return fail(502, { fail: 'Berkas murid belum dapat dihapus. Data murid tetap disimpan.' });
+		}
 		let terhapus = 0;
 		const affectedPairs: Array<{ kelasId: number; semesterId: number; belumAdaKelas: boolean }> =
 			[];
@@ -1067,12 +1084,24 @@ export const actions = {
 
 		const kandidatRows = await queryInChunks(muridIds, (ids) =>
 			db.query.tableMurid.findMany({
-				columns: { id: true, semesterId: true },
+				columns: {
+					id: true,
+					semesterId: true,
+					kelasId: true,
+					belumAdaKelas: true,
+					status: true
+				},
 				where: and(eq(tableMurid.sekolahId, sekolahId), inArray(tableMurid.id, ids))
 			})
 		);
 		const validIds = kandidatRows
-			.filter((r) => r.semesterId === kelasTujuan.semesterId)
+			.filter(
+				(r) =>
+					r.semesterId === kelasTujuan.semesterId &&
+					(adminMode ||
+						(r.status === 'aktif' &&
+							(r.belumAdaKelas || (r.kelasId != null && waliSet.has(r.kelasId)))))
+			)
 			.map((r) => r.id);
 
 		if (!validIds.length) {

@@ -1,6 +1,7 @@
 import type { Cell } from 'exceljs';
 import { muatWorkbook } from '$lib/server/import-data/excel';
 import { keJenisKelamin, keTanggalIso } from '$lib/server/import-data/parse';
+import { assertXlsxExpandedSize } from '$lib/utils/xlsx-archive';
 
 export type GuruImportRole = 'user' | 'wali_kelas' | 'pembina_eskul';
 
@@ -32,6 +33,12 @@ export type HasilBacaDaftarGuru = {
 	rows: BarisGuruImpor[];
 	error?: string;
 };
+
+const MAX_GURU_IMPORT_ROWS = 1000;
+const MAX_GURU_IMPORT_COLUMNS = 50;
+const MAX_GURU_IMPORT_CELLS = 50_000;
+
+class GuruImportLimitError extends Error {}
 
 type KolomGuruKey =
 	| 'username'
@@ -405,11 +412,24 @@ function parseCsv(teks: string): string[][] {
 			continue;
 		}
 		if (ch === pemisah) {
+			if (row.length >= MAX_GURU_IMPORT_COLUMNS) {
+				throw new GuruImportLimitError(
+					`File daftar guru maksimal ${MAX_GURU_IMPORT_COLUMNS} kolom.`
+				);
+			}
 			row.push(sel.trim());
 			sel = '';
 			continue;
 		}
 		if (ch === '\n') {
+			if (rows.length >= MAX_GURU_IMPORT_ROWS) {
+				throw new GuruImportLimitError(`File daftar guru maksimal ${MAX_GURU_IMPORT_ROWS} baris.`);
+			}
+			if (row.length + 1 > MAX_GURU_IMPORT_COLUMNS) {
+				throw new GuruImportLimitError(
+					`File daftar guru maksimal ${MAX_GURU_IMPORT_COLUMNS} kolom.`
+				);
+			}
 			row.push(sel.trim());
 			rows.push(row);
 			row = [];
@@ -420,10 +440,20 @@ function parseCsv(teks: string): string[][] {
 		sel += ch;
 	}
 	if (sel.length || row.length) {
+		if (rows.length >= MAX_GURU_IMPORT_ROWS) {
+			throw new GuruImportLimitError(`File daftar guru maksimal ${MAX_GURU_IMPORT_ROWS} baris.`);
+		}
+		if (row.length + 1 > MAX_GURU_IMPORT_COLUMNS) {
+			throw new GuruImportLimitError(`File daftar guru maksimal ${MAX_GURU_IMPORT_COLUMNS} kolom.`);
+		}
 		row.push(sel.trim());
 		rows.push(row);
 	}
-	return rows.filter((item) => item.some((value) => value !== ''));
+	const filtered = rows.filter((item) => item.some((value) => value !== ''));
+	if (filtered.reduce((total, item) => total + item.length, 0) > MAX_GURU_IMPORT_CELLS) {
+		throw new GuruImportLimitError('Jumlah sel pada file daftar guru melebihi batas.');
+	}
+	return filtered;
 }
 
 async function readRowsFromBuffer(
@@ -435,11 +465,28 @@ async function readRowsFromBuffer(
 	if (lower.endsWith('.csv') || mimeType === 'text/csv') {
 		return parseCsv(buffer.toString('utf8'));
 	}
+	try {
+		assertXlsxExpandedSize(buffer, 20 * 1024 * 1024);
+	} catch (error) {
+		if (error instanceof Error && error.name === 'WorkbookLimitError') {
+			throw new GuruImportLimitError('Ukuran isi hasil ekstrak file guru terlalu besar.');
+		}
+		throw error;
+	}
 	const Workbook = await muatWorkbook();
 	const wb = new Workbook();
 	await wb.xlsx.load(buffer as unknown as ArrayBuffer);
 	const sheet = wb.worksheets[0];
 	if (!sheet) return [];
+	if (
+		sheet.rowCount > MAX_GURU_IMPORT_ROWS ||
+		sheet.columnCount > MAX_GURU_IMPORT_COLUMNS ||
+		sheet.rowCount * sheet.columnCount > MAX_GURU_IMPORT_CELLS
+	) {
+		throw new GuruImportLimitError(
+			`File daftar guru maksimal ${MAX_GURU_IMPORT_ROWS} baris dan ${MAX_GURU_IMPORT_COLUMNS} kolom.`
+		);
+	}
 
 	const rows: string[][] = [];
 	for (let r = 1; r <= sheet.rowCount; r += 1) {
@@ -496,7 +543,15 @@ export async function bacaDaftarGuruDariBuffer(
 	filename: string,
 	mimeType?: string
 ): Promise<HasilBacaDaftarGuru> {
-	const matrix = await readRowsFromBuffer(buffer, filename, mimeType);
+	let matrix: string[][];
+	try {
+		matrix = await readRowsFromBuffer(buffer, filename, mimeType);
+	} catch (error) {
+		if (error instanceof GuruImportLimitError) {
+			return { rows: [], error: error.message };
+		}
+		throw error;
+	}
 	if (matrix.length < 2) {
 		return { rows: [], error: 'File kosong atau tidak memiliki baris data.' };
 	}

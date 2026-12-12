@@ -18,7 +18,6 @@ const sessionCache = new Map<string, { session: AuthSession; user: AuthUser; exp
 
 const defaultAdminAccount = {
 	username: 'Admin',
-	password: 'Admin123',
 	// Grant all known permissions to the default Admin role/account
 	permissions: <UserPermission[]>userPermissions
 };
@@ -38,15 +37,6 @@ function normalizeUsername(username: string) {
 	return username.trim().toLowerCase();
 }
 
-/**
- * Username ternormalisasi akun bawaan (Admin/Admin123).
- *
- * `ensureDefaultAdmin` sengaja tidak memaksa ganti sandi, jadi akun ini tidak bisa
- * dibedakan lewat `mustChangePassword`. Dipakai halaman penyiapan supaya instalasi
- * baru (yang cuma berisi akun bawaan) tetap dianggap kosong.
- */
-export const defaultAdminUsernameNormalized = normalizeUsername(defaultAdminAccount.username);
-
 function hashToken(token: string) {
 	return createHash('sha256').update(token).digest('hex');
 }
@@ -59,6 +49,11 @@ export function hashPassword(password: string, salt?: string) {
 	const resolvedSalt = salt ?? randomBytes(PASSWORD_SALT_BYTES).toString('hex');
 	const derived = scryptSync(password, resolvedSalt, PASSWORD_KEY_LENGTH);
 	return { hash: derived.toString('hex'), salt: resolvedSalt };
+}
+
+/** Generate an unguessable one-time credential that satisfies the shared policy. */
+export function generateTemporaryPassword() {
+	return `${randomBytes(24).toString('base64url')}A1`;
 }
 
 export function verifyPassword(password: string, hash: string, salt: string) {
@@ -78,26 +73,23 @@ export async function ensureDefaultAdmin() {
 	const existing = await db.query.tableAuthUser.findFirst({
 		where: sql`${tableAuthUser.usernameNormalized} = ${normalized} OR ${tableAuthUser.type} = ${'admin'}`
 	});
-	if (existing) {
-		// Ensure default admin permissions are present on the existing admin account.
-		const existingPermissions = Array.isArray(existing.permissions) ? existing.permissions : [];
-		const missing = defaultAdminAccount.permissions.filter((p) => !existingPermissions.includes(p));
-		if (missing.length > 0) {
-			const merged = existingPermissions.concat(missing);
-			await db
-				.update(tableAuthUser)
-				.set({ permissions: merged, updatedAt: nowIso() })
-				.where(eq(tableAuthUser.id, existing.id));
-			// Return the refreshed user record
-			const updated = await db.query.tableAuthUser.findFirst({
-				where: eq(tableAuthUser.id, existing.id)
-			});
-			return updated;
-		}
-		return existing;
+	// Respect permission changes on an existing admin; startup must not silently
+	// restore capabilities an operator deliberately removed.
+	if (existing) return existing;
+
+	const initialPassword = process.env.INITIAL_ADMIN_PASSWORD;
+	if (
+		!initialPassword ||
+		initialPassword.length < 16 ||
+		!/[A-Za-z]/.test(initialPassword) ||
+		!/\d/.test(initialPassword)
+	) {
+		throw new Error(
+			'[auth] Admin belum ada. Atur INITIAL_ADMIN_PASSWORD (minimal 16 karakter, mengandung huruf dan angka) untuk bootstrap pertama.'
+		);
 	}
 
-	const { hash, salt } = hashPassword(defaultAdminAccount.password);
+	const { hash, salt } = hashPassword(initialPassword);
 	const timestamp = nowIso();
 	const [created] = await db
 		.insert(tableAuthUser)
@@ -107,7 +99,7 @@ export async function ensureDefaultAdmin() {
 			passwordHash: hash,
 			passwordSalt: salt,
 			passwordUpdatedAt: timestamp,
-			mustChangePassword: false,
+			mustChangePassword: true,
 			permissions: defaultAdminAccount.permissions,
 			type: 'admin',
 			createdAt: timestamp,

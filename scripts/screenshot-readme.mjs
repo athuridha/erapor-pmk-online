@@ -17,7 +17,10 @@ import puppeteer from 'puppeteer-core';
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const baseUrl = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/+$/, '');
 const username = process.env.APP_USERNAME || 'Admin';
-const password = process.env.APP_PASSWORD || 'Admin123';
+const password = process.env.APP_PASSWORD;
+if (!password) {
+	throw new Error('Set APP_PASSWORD to a local test account before taking the README screenshot.');
+}
 const outputDir = path.join(projectRoot, 'static');
 
 /** Halaman yang difoto + nama file hasilnya. */

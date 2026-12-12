@@ -42,10 +42,15 @@ export async function readEnvFile(): Promise<Record<string, string>> {
 }
 
 function formatLine(key: string, value: string): string {
-	// Quote with single quotes (literal, no escape processing) when the value
-	// would otherwise be ambiguous (empty, whitespace, or comment chars).
+	if (/[\r\n\0]/.test(value)) {
+		throw new Error('Environment values cannot contain newlines or NUL characters.');
+	}
+	// Quote ambiguous values with a delimiter that is not present in the value.
 	const needsQuote = value === '' || /[#\s;]/.test(value);
-	return needsQuote ? `${key}='${value}'` : `${key}=${value}`;
+	if (!needsQuote) return `${key}=${value}`;
+	if (!value.includes("'")) return `${key}='${value}'`;
+	if (!value.includes('"')) return `${key}="${value}"`;
+	throw new Error('Quoted environment values cannot contain both quote characters.');
 }
 
 /**

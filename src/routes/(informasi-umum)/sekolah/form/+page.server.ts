@@ -21,6 +21,21 @@ import { eq } from 'drizzle-orm';
 import { authority } from '../../../pengguna/utils.server';
 import { isFullAdmin, isKepalaSekolahUser } from '../../../pengguna/permissions';
 
+function normalizeWebsite(value: unknown): string | null | undefined {
+	const raw = String(value ?? '').trim();
+	if (!raw) return null;
+	const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(raw);
+	try {
+		const url = new URL(hasScheme ? raw : `https://${raw}`);
+		if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+			return undefined;
+		}
+		return url.toString();
+	} catch {
+		return undefined;
+	}
+}
+
 export async function load({ url, locals }) {
 	authority('informasi_umum_sekolah');
 	const isInit = url.searchParams.has('init');
@@ -86,6 +101,10 @@ export const actions = {
 
 		const sekolahId = Number(formSekolah.id);
 		const nowIso = new Date().toISOString();
+		const website = normalizeWebsite(formSekolah.website);
+		if (website === undefined) {
+			error(400, 'Alamat website harus menggunakan URL HTTP atau HTTPS yang valid.');
+		}
 
 		async function validateRasterLogo(entry: FormDataEntryValue | null, label: string) {
 			if (!(entry instanceof File) || entry.size <= 0) return null;
@@ -171,6 +190,13 @@ export const actions = {
 					kpNip
 				)
 			: null;
+		if (
+			!isFullAdmin(activeUser) &&
+			matchedKepalaPegawai &&
+			matchedKepalaPegawai.id !== currentSekolah.kepalaSekolahId
+		) {
+			error(403, 'Hanya Admin global yang dapat mengganti kepala sekolah.');
+		}
 		let orphanedKepalaSekolahPegawaiId: number | null = null;
 
 		const jenjangRaw = String(
@@ -228,7 +254,7 @@ export const actions = {
 					naungan: String(formSekolah.naungan ?? '').trim() || 'kemendikbud',
 					statusKepalaSekolah: normalizeStatusKepalaValue(formSekolah.statusKepalaSekolah),
 					lokasiTandaTangan: String(formSekolah.lokasiTandaTangan ?? '').trim() || null,
-					website: String(formSekolah.website ?? '').trim() || null,
+					website,
 					email: String(formSekolah.email ?? '').trim(),
 					raporKriteriaCukup,
 					raporKriteriaBaik,

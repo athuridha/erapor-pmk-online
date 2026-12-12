@@ -1,5 +1,8 @@
-import { ownedKelasIdSet } from '../kelas-akses';
+import { managedWaliKelasIdSet, ownedKelasIdSet } from '../kelas-akses';
 import { isAdminUser } from '../../../routes/pengguna/permissions';
+import db from '../db';
+import { and, eq } from 'drizzle-orm';
+import { tableKelas } from '../db/schema';
 
 /**
  * True bila `user` boleh mengedit/menghapus data kehadiran (trigger presensi).
@@ -10,18 +13,29 @@ import { isAdminUser } from '../../../routes/pengguna/permissions';
  */
 export async function canUserEditAbsen(
 	user: NonNullable<App.Locals['user']>,
-	_sekolahId: number,
+	sekolahId: number,
 	kelasId?: number | null
 ): Promise<boolean> {
 	if (isAdminUser(user)) return true;
-	// Akun wali kelas lama: akses penuh (perilaku sebelum refactor dipertahankan).
-	if (user.type === 'wali_kelas') return true;
+	if (user.type === 'wali_kelas') {
+		const owned = await managedWaliKelasIdSet(user, sekolahId);
+		return kelasId == null ? owned.size > 0 : owned.has(kelasId);
+	}
 	if (user.type === 'user') {
-		const owned = user.pegawaiId ? await ownedKelasIdSet(user) : new Set<number>();
-		if (kelasId != null) {
-			return owned.has(kelasId) || user.kelasId === kelasId;
+		const owned = user.pegawaiId ? await ownedKelasIdSet(user, sekolahId) : new Set<number>();
+		if (kelasId != null && owned.has(kelasId)) return true;
+
+		// Older wali accounts can still carry a direct class assignment. Verify
+		// that assignment against the active school before treating it as authority.
+		const legacyKelasId = user.kelasId;
+		if (legacyKelasId && (kelasId == null || kelasId === legacyKelasId)) {
+			const assigned = await db.query.tableKelas.findFirst({
+				columns: { id: true },
+				where: and(eq(tableKelas.id, legacyKelasId), eq(tableKelas.sekolahId, sekolahId))
+			});
+			if (assigned) return true;
 		}
-		return owned.size > 0;
+		return kelasId == null && owned.size > 0;
 	}
 	return false;
 }

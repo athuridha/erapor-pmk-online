@@ -217,8 +217,8 @@ export async function readBlobDataUri(
 	return `data:${mime};base64,${file.data.toString('base64')}`;
 }
 
-/** Delete one or more blobs by full Blob URL or store pathname (best-effort). */
-export async function deleteBlobFile(
+/** Delete a blob and surface failures to operations that must not lose its reference. */
+export async function deleteBlobFileStrict(
 	urlOrPathname: string | null | undefined,
 	access: BlobAccess = 'public'
 ): Promise<void> {
@@ -227,27 +227,36 @@ export async function deleteBlobFile(
 	const targetUrl = isBlobUrl(urlOrPathname)
 		? urlOrPathname.trim()
 		: getBlobUrl(urlOrPathname, access);
-	if (!targetUrl) return;
+	if (!targetUrl) throw new Error('Konfigurasi Vercel Blob untuk berkas ini tidak tersedia.');
 
+	const targetAccess = isPrivateBlobUrl(targetUrl) ? 'private' : 'public';
+	const token = tokenForBlobUrl(targetUrl, targetAccess);
+	if (!token) throw new Error('Token Vercel Blob untuk menghapus berkas ini tidak tersedia.');
+	const storeId = getBlobStoreId(targetAccess) ?? '';
+	const requestId = `${storeId}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+	const response = await fetch(`${BLOB_API_BASE}/delete`, {
+		method: 'POST',
+		signal: AbortSignal.timeout(8_000),
+		headers: {
+			authorization: `Bearer ${token}`,
+			'x-api-version': BLOB_API_VERSION,
+			'x-api-blob-request-id': requestId,
+			'x-api-blob-request-attempt': '0',
+			...(storeId ? { 'x-vercel-blob-store-id': storeId } : {}),
+			'content-type': 'application/json'
+		},
+		body: JSON.stringify({ urls: [targetUrl] })
+	});
+	if (!response.ok) throw new Error(`Vercel Blob menolak penghapusan (${response.status}).`);
+}
+
+/** Best-effort deletion for replacement/cleanup paths where DB state is already safe. */
+export async function deleteBlobFile(
+	urlOrPathname: string | null | undefined,
+	access: BlobAccess = 'public'
+): Promise<void> {
 	try {
-		const targetAccess = isPrivateBlobUrl(targetUrl) ? 'private' : 'public';
-		const token = tokenForBlobUrl(targetUrl, targetAccess);
-		if (!token) return;
-		const storeId = getBlobStoreId(targetAccess) ?? '';
-		const requestId = `${storeId}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
-		await fetch(`${BLOB_API_BASE}/delete`, {
-			method: 'POST',
-			signal: AbortSignal.timeout(8_000),
-			headers: {
-				authorization: `Bearer ${token}`,
-				'x-api-version': BLOB_API_VERSION,
-				'x-api-blob-request-id': requestId,
-				'x-api-blob-request-attempt': '0',
-				...(storeId ? { 'x-vercel-blob-store-id': storeId } : {}),
-				'content-type': 'application/json'
-			},
-			body: JSON.stringify({ urls: [targetUrl] })
-		});
+		await deleteBlobFileStrict(urlOrPathname, access);
 	} catch {
 		// Ignore non-fatal cleanup failures.
 	}

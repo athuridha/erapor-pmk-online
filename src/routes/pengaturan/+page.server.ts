@@ -225,8 +225,8 @@ export const actions: Actions = {
 		if (passkey !== confirm) {
 			return fail(400, { message: 'Konfirmasi passkey tidak cocok.' });
 		}
-		if (passkey.length < 4 || passkey.length > 64) {
-			return fail(400, { message: 'Passkey harus 4–64 karakter.' });
+		if (passkey.length < 12 || passkey.length > 64) {
+			return fail(400, { message: 'Passkey harus 12–64 karakter.' });
 		}
 
 		await setBukuTamuPasskey(sekolahId, passkey);

@@ -51,9 +51,9 @@
 							name="passkey"
 							class="validator h-full w-full bg-transparent px-2.5 text-xs text-slate-900 placeholder:text-slate-500 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
 							required
-							minlength={4}
+							minlength={12}
 							maxlength={64}
-							placeholder="Masukkan passkey baru (4-64 karakter)"
+							placeholder="Masukkan passkey baru (12-64 karakter)"
 							autocomplete="new-password"
 						/>
 						<button

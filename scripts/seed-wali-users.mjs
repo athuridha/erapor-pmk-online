@@ -162,13 +162,16 @@ async function main() {
 
 		await client.execute({ sql: insertSql, args });
 
-		created.push({ nama, kelasId, waliId, password });
-		console.info(
-			`[seed-wali] Dibuat pengguna untuk ${nama} (kelas ${kelasId}) dengan password: ${password}`
-		);
+		created.push({ nama, kelasId, waliId });
+		console.info(`[seed-wali] Dibuat pengguna untuk ${nama} (kelas ${kelasId}).`);
 	}
 
 	console.info(`[seed-wali] Selesai. Total pengguna dibuat: ${created.length}`);
+	if (created.length) {
+		console.info(
+			'[seed-wali] Kata sandi awal tidak dicetak. Atur ulang dari menu Pengguna sebelum membagikan akun.'
+		);
+	}
 	await client.close();
 }
 

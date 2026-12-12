@@ -209,7 +209,7 @@ function renderSheet(
 					<p>${escHtml(custom.labelMengetahui)},</p>
 					<p>${escHtml(kepalaTitle)}</p>
 					<div class="ttd-sign">
-						${sekolah.kepalaSekolah.tandaTangan ? `<img src="${sekolah.kepalaSekolah.tandaTangan}" alt="" />` : ''}
+						${sekolah.kepalaSekolah.tandaTangan ? `<img src="${escHtml(sekolah.kepalaSekolah.tandaTangan)}" alt="" />` : ''}
 					</div>
 					<p class="ttd-name">${escHtml(sekolah.kepalaSekolah.nama || '.................................')}</p>
 					${sekolah.kepalaSekolah.nip ? `<p class="ttd-nip">NIP. ${escHtml(sekolah.kepalaSekolah.nip)}</p>` : ''}
@@ -218,7 +218,7 @@ function renderSheet(
 					<p>${escHtml(tempatTanggal)}</p>
 					<p>Wali Kelas ${escHtml(sheet.kelasNama)},</p>
 					<div class="ttd-sign">
-						${sheet.waliKelas.tandaTangan ? `<img src="${sheet.waliKelas.tandaTangan}" alt="" />` : ''}
+						${sheet.waliKelas.tandaTangan ? `<img src="${escHtml(sheet.waliKelas.tandaTangan)}" alt="" />` : ''}
 					</div>
 					<p class="ttd-name">${escHtml(sheet.waliKelas.nama || '.................................')}</p>
 					${sheet.waliKelas.nip ? `<p class="ttd-nip">NIP. ${escHtml(sheet.waliKelas.nip)}</p>` : ''}

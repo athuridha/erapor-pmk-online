@@ -1,12 +1,9 @@
 import { error } from '@sveltejs/kit';
-import fs from 'node:fs';
-import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableMurid } from '$lib/server/db/schema';
-import { uploadsDir } from '$lib/server/data-dirs';
-import { isBlobUrl, readBlobDataUri } from '$lib/server/blob-storage';
+import { readMuridPhotoDataUri } from '$lib/server/murid-photo';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { jenisKelamin } from '$lib/statics';
 import { isAdminUser } from '../../pengguna/permissions';
@@ -88,19 +85,7 @@ function composeOrangTuaAlamat(
 }
 
 async function readFotoDataUri(filename: string | null | undefined): Promise<string | null> {
-	if (!filename) return null;
-	if (isBlobUrl(filename)) {
-		return readBlobDataUri(filename, 'image/jpeg');
-	}
-	try {
-		const filePath = path.join(uploadsDir(), filename);
-		const buffer = fs.readFileSync(filePath);
-		const ext = path.extname(filename).toLowerCase();
-		const mime = ext === '.png' ? 'image/png' : 'image/jpeg';
-		return `data:${mime};base64,${buffer.toString('base64')}`;
-	} catch {
-		return null;
-	}
+	return readMuridPhotoDataUri(filename);
 }
 
 export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) {

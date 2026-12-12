@@ -60,7 +60,10 @@ export async function getAiSettings(_user?: {
 
 async function getGlobalAiSettings(): Promise<AiSettings | null> {
 	const row = await db.query.tableAiSettings.findFirst();
-	if (row?.apiKey) {
+	if (row) {
+		// A deliberately blank stored row is an admin revocation marker: it
+		// disables the environment fallback until a key is saved again.
+		if (!row.apiKey) return null;
 		return {
 			apiKey: row.apiKey,
 			model: row.model || DEFAULT_AI_MODEL,
@@ -97,7 +100,22 @@ export async function saveAiSettings(apiKey: string, model: string, baseUrl?: st
 }
 
 export async function clearAiSettings() {
-	await db.delete(tableAiSettings);
+	const existing = await db.query.tableAiSettings.findFirst({ columns: { id: true } });
+	const now = new Date().toISOString();
+	if (existing) {
+		await db
+			.update(tableAiSettings)
+			.set({ apiKey: '', model: DEFAULT_AI_MODEL, baseUrl: null, updatedAt: now })
+			.where(eq(tableAiSettings.id, existing.id));
+	} else {
+		await db.insert(tableAiSettings).values({
+			apiKey: '',
+			model: DEFAULT_AI_MODEL,
+			baseUrl: null,
+			createdAt: now,
+			updatedAt: now
+		});
+	}
 }
 
 /** Mask a key for display, e.g. `AIza••••••••••••••••abcd`. */

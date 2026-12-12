@@ -15,6 +15,7 @@ import {
 } from '$lib/server/blob-storage';
 import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
+import { deleteMuridArchiveFile } from '$lib/server/murid-files';
 
 const JENIS = new Set(['kk', 'akta', 'ijazah_terakhir', 'ijazah_sekolah']);
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -134,6 +135,9 @@ export async function GET({
 
 	const murid = await getMurid(muridId);
 	if (!ownedByActiveSchool(murid, locals)) return fail(404, 'Murid tidak ditemukan.');
+	if (!(await bolehUbahArsip(locals.user, murid!))) {
+		return fail(403, 'Tidak memiliki akses ke arsip murid ini.');
+	}
 
 	const row = await db.query.tableMuridLampiran.findFirst({
 		where: and(
@@ -324,16 +328,17 @@ export async function DELETE({
 	});
 	if (!row) return fail(404, 'Arsip tidak ditemukan.');
 
+	try {
+		await deleteMuridArchiveFile(row.filePath);
+	} catch (cause) {
+		console.error('[murid-arsip] gagal menghapus berkas fisik', cause);
+		return fail(502, 'Berkas belum dapat dihapus. Data arsip tetap disimpan.');
+	}
 	await db
 		.delete(tableMuridLampiran)
 		.where(
 			and(eq(tableMuridLampiran.muridId, muridId), eq(tableMuridLampiran.jenis, jenis as Jenis))
 		);
-	if (isBlobUrl(row.filePath)) {
-		await deleteBlobFile(row.filePath);
-	} else {
-		await fs.unlink(path.resolve(arsipDir(), row.filePath)).catch(() => undefined);
-	}
 
 	return json({ message: 'Arsip berhasil dihapus.' });
 }

@@ -142,6 +142,8 @@ export interface RekapKeseluruhan {
 export interface OpsiRekap {
 	/** Batasi ke satu kelas. Null = semua murid sekolah. */
 	kelasId?: number | null;
+	/** Mapel yang ditugaskan pada kelas target; undefined berarti tanpa pembatasan. */
+	assignedMapelIds?: number[];
 	/** Filter satu mata pelajaran (nama mapel kanonik). */
 	filterMapel?: string | null;
 	/** Filter mata pelajaran yang diampu guru tertentu. */
@@ -420,7 +422,7 @@ export async function buildRekapKeseluruhan(
 				? kelasInfo.filter((row) => row.semesterId === targetSemesterId).map((row) => row.id)
 				: kelasIds
 	);
-	const semuaMapel = await queryInChunks(kelasIds, (ids) =>
+	const semuaMapelRows = await queryInChunks(kelasIds, (ids) =>
 		db.query.tableMataPelajaran.findMany({
 			columns: {
 				id: true,
@@ -436,7 +438,21 @@ export async function buildRekapKeseluruhan(
 			where: inArray(tableMataPelajaran.kelasId, ids)
 		})
 	);
-	const targetMapelRows = semuaMapel.filter((row) => targetKelasIdSet.has(row.kelasId));
+	const assignedMapelIdSet =
+		opsi.assignedMapelIds === undefined ? null : new Set(opsi.assignedMapelIds);
+	const targetMapelRows = semuaMapelRows.filter(
+		(row) =>
+			targetKelasIdSet.has(row.kelasId) &&
+			(assignedMapelIdSet === null || assignedMapelIdSet.has(row.id))
+	);
+	// For a teacher-scoped report, keep historical rows for the subjects assigned
+	// in the selected class, matching by subject name across semester-specific IDs.
+	// An explicitly empty assignment set therefore returns no subject data.
+	const assignedMapelNames =
+		assignedMapelIdSet === null ? null : new Set(targetMapelRows.map((row) => row.nama ?? ''));
+	const semuaMapel = assignedMapelNames
+		? semuaMapelRows.filter((row) => assignedMapelNames.has(row.nama ?? ''))
+		: semuaMapelRows;
 
 	const pengampuIds = [
 		...new Set(semuaMapel.map((row) => row.pengampuId).filter((v) => v != null))

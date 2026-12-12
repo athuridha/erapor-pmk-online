@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestEvent } from '@sveltejs/kit';
-import { isAdminUser } from '../../../pengguna/permissions';
+import { isFullAdmin } from '../../../pengguna/permissions';
 
 const SHUTDOWN_SIGNALS: NodeJS.Signals[] = ['SIGTERM', 'SIGINT', 'SIGBREAK'];
 
@@ -26,9 +26,7 @@ export const POST = async (event: RequestEvent) => {
 	const { locals } = event;
 	// Server-side permission check: require 'server_stop', but allow admins
 	const user = locals?.user as { permissions?: string[]; type?: string } | undefined;
-	const hasPermission =
-		isAdminUser(user) ||
-		(Array.isArray(user?.permissions) && user!.permissions!.includes('server_stop'));
+	const hasPermission = isFullAdmin(user);
 	if (!hasPermission) {
 		return json(
 			{ message: 'Akses ditolak: Anda tidak memiliki izin untuk menghentikan server.' },

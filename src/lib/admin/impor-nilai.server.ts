@@ -344,7 +344,11 @@ export async function parseBerkasNilai(
 
 	let sheet: Array<Array<string | number>> = [];
 	try {
-		sheet = await readBufferToAoA(buffer);
+		sheet = await readBufferToAoA(buffer, {
+			maxRows: 5000,
+			maxColumns: 128,
+			maxCells: 100_000
+		});
 	} catch (error) {
 		console.warn('[impor-nilai] gagal membaca berkas:', error);
 		pesanUmum.push('Berkas tidak bisa dibaca. Pastikan format .xlsx.');

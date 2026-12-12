@@ -3,6 +3,7 @@ import { tableMurid } from '$lib/server/db/schema.js';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import { isAdminUser } from '../../../../../pengguna/permissions';
+import { deleteMuridFiles } from '$lib/server/murid-files';
 
 export async function load({ locals }) {
 	if (!isAdminUser(locals.user)) {
@@ -25,11 +26,17 @@ export const actions = {
 			error(400, 'ID murid tidak valid');
 		}
 		const existing = await db.query.tableMurid.findFirst({
-			columns: { id: true },
+			columns: { id: true, foto: true },
 			where: and(eq(tableMurid.id, muridId), eq(tableMurid.sekolahId, sekolahId))
 		});
 		if (!existing) {
 			error(404, 'Data murid tidak ditemukan di sekolah aktif');
+		}
+		try {
+			await deleteMuridFiles([existing]);
+		} catch (cause) {
+			console.error('[murid] gagal menghapus berkas fisik murid', cause);
+			error(502, 'Berkas murid belum dapat dihapus. Data murid tetap disimpan.');
 		}
 		await db
 			.delete(tableMurid)

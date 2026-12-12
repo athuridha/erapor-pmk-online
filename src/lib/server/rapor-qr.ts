@@ -5,14 +5,19 @@ import QRCode from 'qrcode';
  * QR verifikasi untuk rapor.
  *
  * Setiap rapor memuat QR code yang berisi tautan verifikasi bertanda tangan.
- * Payload (nama, kelas, semester, ...) disandikan HMAC-SHA256, jadi halaman
- * verifikasi bisa memastikan keaslian rapor tanpa perlu membuka database
- * sekolah.
+ * Payload identitas (nama, kelas, semester, ...) disandikan HMAC-SHA256.
+ * Halaman verifikasi hanya mengonfirmasi tanda tangan QR dan metadata itu;
+ * isi nilai pada PDF tidak ditandatangani atau dibandingkan dengan database.
  *
  * Format token: `<base64url(payload-json)>.<base64url(hmac)>`.
  */
 
-const SALT = process.env.ERAPOR_QR_SALT || 'erapor-pmk-rapor-qr-v1';
+const QR_SECRET_MIN_BYTES = 32;
+
+function getQrSecret(): string | null {
+	const secret = process.env.ERAPOR_QR_SALT?.trim();
+	return secret && Buffer.byteLength(secret, 'utf8') >= QR_SECRET_MIN_BYTES ? secret : null;
+}
 
 export interface RaporQrPayload {
 	nama: string;
@@ -27,7 +32,13 @@ export interface RaporQrPayload {
 }
 
 function sign(data: string): string {
-	return createHmac('sha256', SALT).update(data).digest('base64url');
+	const secret = getQrSecret();
+	if (!secret) {
+		throw new Error(
+			`ERAPOR_QR_SALT must be configured with at least ${QR_SECRET_MIN_BYTES} bytes to sign report QR codes.`
+		);
+	}
+	return createHmac('sha256', secret).update(data).digest('base64url');
 }
 
 /** Buat token bertanda tangan untuk payload rapor. */
@@ -47,13 +58,18 @@ export function buatUrlVerifikasiRapor(origin: string, token?: string | null): U
 
 /** Baca & verifikasi token. Mengembalikan null bila tidak valid. */
 export function bacaTokenRapor(token: string | null | undefined): RaporQrPayload | null {
-	if (!token) return null;
+	if (!token || token.length > 2048) return null;
 	const separator = token.lastIndexOf('.');
 	if (separator <= 0) return null;
 
 	const data = token.slice(0, separator);
 	const signature = token.slice(separator + 1);
-	const expected = sign(data);
+	let expected: string;
+	try {
+		expected = sign(data);
+	} catch {
+		return null;
+	}
 
 	const a = Buffer.from(signature);
 	const b = Buffer.from(expected);
@@ -62,7 +78,27 @@ export function bacaTokenRapor(token: string | null | undefined): RaporQrPayload
 	try {
 		const json = Buffer.from(data, 'base64url').toString('utf8');
 		const parsed = JSON.parse(json) as RaporQrPayload;
-		if (!parsed || typeof parsed.nama !== 'string') return null;
+		if (
+			!parsed ||
+			typeof parsed.nama !== 'string' ||
+			typeof parsed.kelas !== 'string' ||
+			typeof parsed.semester !== 'string' ||
+			typeof parsed.tahunAjaran !== 'string' ||
+			typeof parsed.sekolah !== 'string' ||
+			typeof parsed.tanggal !== 'string' ||
+			parsed.nama.length > 200 ||
+			parsed.kelas.length > 100 ||
+			parsed.semester.length > 100 ||
+			parsed.tahunAjaran.length > 20 ||
+			parsed.sekolah.length > 200 ||
+			parsed.tanggal.length > 40 ||
+			(parsed.jurusan != null &&
+				(typeof parsed.jurusan !== 'string' || parsed.jurusan.length > 120)) ||
+			(parsed.fase != null && (typeof parsed.fase !== 'string' || parsed.fase.length > 50)) ||
+			(parsed.periode != null && (typeof parsed.periode !== 'string' || parsed.periode.length > 40))
+		) {
+			return null;
+		}
 		return parsed;
 	} catch {
 		return null;

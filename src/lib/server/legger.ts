@@ -506,10 +506,9 @@ export async function buildLeggerMurid(params: {
 
 	// Riwayat X -> XI -> XII dicari lewat NIS/NISN langsung, bukan dengan
 	// menarik seluruh 712 murid sekolah lalu menyaring di memori.
-	const kunciIdentitas = [
-		(selectedMurid.nis ?? '').trim(),
-		(selectedMurid.nisn ?? '').trim()
-	].filter((value) => value !== '');
+	const nis = (selectedMurid.nis ?? '').trim();
+	const nisn = (selectedMurid.nisn ?? '').trim();
+	const kunciIdentitas = [nis, nisn].filter((value) => value !== '');
 
 	const historyRows = kunciIdentitas.length
 		? await db.query.tableMurid.findMany({
@@ -526,7 +525,10 @@ export async function buildLeggerMurid(params: {
 				},
 				where: and(
 					eq(tableMurid.sekolahId, sekolahId),
-					or(inArray(tableMurid.nis, kunciIdentitas), inArray(tableMurid.nisn, kunciIdentitas))
+					or(
+						nis ? eq(tableMurid.nis, nis) : undefined,
+						nisn ? eq(tableMurid.nisn, nisn) : undefined
+					)
 				)
 			})
 		: [

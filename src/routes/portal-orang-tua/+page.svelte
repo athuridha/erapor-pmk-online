@@ -33,7 +33,12 @@
 		error?: string;
 		created?: { nama: string; telepon: string; password: string; children: number };
 		reset?: { nama: string; telepon: string; password: string };
-		generated?: { accounts: number; links: number; phones: number };
+		generated?: {
+			accounts: number;
+			links: number;
+			phones: number;
+			credentials?: Array<{ nama: string; telepon: string; password: string }>;
+		};
 		toggled?: { nama: string; active: boolean };
 		deleted?: { nama: string };
 		publish?: {
@@ -238,6 +243,18 @@
 			toast('Kredensial berhasil disalin ke papan klip.', 'success');
 		} catch {
 			toast('Gagal menyalin otomatis. Salin teks kredensial secara manual.', 'warning');
+		}
+	}
+
+	async function salinSemuaKredensial(
+		rows: Array<{ nama: string; telepon: string; password: string }>
+	) {
+		const text = rows.map((row) => `${row.nama}\t${row.telepon}\t${row.password}`).join('\n');
+		try {
+			await navigator.clipboard.writeText(text);
+			toast('Kredensial awal disalin. Simpan dan bagikan dengan aman.', 'success');
+		} catch {
+			toast('Gagal menyalin otomatis. Salin kredensial pada daftar secara manual.', 'warning');
 		}
 	}
 
@@ -465,6 +482,42 @@
 				<p class="mt-0.5 tabular-nums">{infoAksi.isi}</p>
 			</div>
 		</div>
+	{/if}
+
+	{#if feedback?.generated?.credentials?.length}
+		<section
+			class="rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
+			aria-label="Kredensial sementara akun baru"
+		>
+			<div class="flex flex-wrap items-start justify-between gap-3">
+				<div>
+					<h2 class="font-semibold">Kata sandi sementara akun baru</h2>
+					<p class="mt-1">
+						Daftar ini hanya tampil setelah pembuatan. Salin dan bagikan secara aman.
+					</p>
+				</div>
+				<button
+					type="button"
+					class="btn btn-sm"
+					onclick={() => salinSemuaKredensial(feedback?.generated?.credentials ?? [])}
+				>
+					Salin daftar
+				</button>
+			</div>
+			<div
+				class="mt-3 max-h-64 overflow-auto rounded-xl border border-amber-200 bg-white dark:border-amber-900 dark:bg-zinc-900"
+			>
+				{#each feedback.generated.credentials as credential (credential.telepon)}
+					<div
+						class="grid gap-1 border-b border-amber-100 px-3 py-2 last:border-b-0 sm:grid-cols-[1fr_1fr_1.2fr] dark:border-amber-900/50"
+					>
+						<span>{credential.nama}</span>
+						<span class="font-mono">{credential.telepon}</span>
+						<span class="break-all font-mono">{credential.password}</span>
+					</div>
+				{/each}
+			</div>
+		</section>
 	{/if}
 
 	{#if pageData.contactCount === 0 && accounts.length === 0}

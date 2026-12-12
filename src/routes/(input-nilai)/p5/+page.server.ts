@@ -11,7 +11,7 @@ import {
 } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
-import { isAuthorizedUser } from '../../pengguna/permissions';
+import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 import { chunk, queryInChunks } from '$lib/server/db/chunk';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -81,7 +81,7 @@ export const load: PageServerLoad = async ({ depends, parent, locals }) => {
 			(await resolveSekolahAcademicContext(sekolahId)).activeSemesterId)
 		: null;
 
-	const daftarKelas =
+	const semuaKelas =
 		sekolahId && activeSemesterId
 			? await db.query.tableKelas.findMany({
 					columns: { id: true, nama: true, fase: true },
@@ -93,15 +93,19 @@ export const load: PageServerLoad = async ({ depends, parent, locals }) => {
 				})
 			: [];
 
-	const kelasAktifId = kelasAktif?.id ?? null;
-	const activeKelasIds = daftarKelas.map((kelas) => kelas.id);
+	const accessibleKelasIds = isAdminUser(locals.user)
+		? new Set(semuaKelas.map((kelas) => kelas.id))
+		: await ownedKelasIdSet(locals.user, sekolahId ?? 0, activeSemesterId);
+	const daftarKelas = semuaKelas.filter((kelas) => accessibleKelasIds.has(kelas.id));
+	const kelasAktifId = kelasAktif && accessibleKelasIds.has(kelasAktif.id) ? kelasAktif.id : null;
+	const activeKelasIds = kelasAktifId ? [kelasAktifId] : daftarKelas.map((kelas) => kelas.id);
 
 	// Query helper exists so the empty-array fallback inherits the exact
 	// findMany result shape (including with-relations) via inference.
 	const queryProjek = (sid: number) =>
 		db.query.tableP5Projek.findMany({
-			where: kelasAktif
-				? and(eq(tableP5Projek.sekolahId, sid), eq(tableP5Projek.kelasId, kelasAktif.id))
+			where: kelasAktifId
+				? and(eq(tableP5Projek.sekolahId, sid), eq(tableP5Projek.kelasId, kelasAktifId))
 				: activeKelasIds.length > 0
 					? and(eq(tableP5Projek.sekolahId, sid), inArray(tableP5Projek.kelasId, activeKelasIds))
 					: eq(tableP5Projek.id, -1),

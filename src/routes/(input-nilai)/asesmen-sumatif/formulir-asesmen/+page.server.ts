@@ -427,7 +427,7 @@ export const actions = {
 			locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolahId)).activeSemesterId;
 
 		const murid = await db.query.tableMurid.findFirst({
-			columns: { id: true, kelasId: true, nama: true },
+			columns: { id: true, kelasId: true, nama: true, agama: true },
 			where: and(
 				eq(tableMurid.id, muridId),
 				eq(tableMurid.sekolahId, sekolahId),
@@ -466,6 +466,12 @@ export const actions = {
 		});
 		if (!mapel || mapel.kelasId !== murid.kelasId) {
 			return fail(404, { fail: 'Mata pelajaran tidak ditemukan.' });
+		}
+		const targetVariant = namaVarianUntukMurid(mapel.nama, murid.agama);
+		if (targetVariant && normalize(targetVariant) !== normalize(mapel.nama)) {
+			return fail(400, {
+				fail: 'Mata pelajaran tidak sesuai dengan agama murid yang dipilih.'
+			});
 		}
 
 		// Permission check: Allow admin, kepala_sekolah unconditionally.

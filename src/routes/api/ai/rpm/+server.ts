@@ -12,6 +12,9 @@ import { json } from '@sveltejs/kit';
 import { and, eq, inArray } from 'drizzle-orm';
 
 const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas'];
+const MAX_PROMPT_FIELD_LENGTH = 3000;
+const MAX_TUJUAN_IDS = 100;
+const MAX_PROFIL_LULUSAN = 24;
 
 export const POST = async ({ request, locals }) => {
 	const user = locals.user;
@@ -42,6 +45,20 @@ export const POST = async ({ request, locals }) => {
 	const profilLulusan = Array.isArray(body.profilLulusan)
 		? body.profilLulusan.map(String).filter(Boolean)
 		: [];
+	const promptFields = [
+		capaianPembelajaran,
+		lingkupMateri,
+		inputCustom,
+		karakteristik,
+		...profilLulusan
+	];
+	if (
+		promptFields.some((field) => Array.from(field).length > MAX_PROMPT_FIELD_LENGTH) ||
+		tujuanPembelajaranIds.length > MAX_TUJUAN_IDS ||
+		profilLulusan.length > MAX_PROFIL_LULUSAN
+	) {
+		return json({ message: 'Isi prompt RPM melebihi batas yang diizinkan.' }, { status: 400 });
+	}
 
 	if (!Number.isFinite(mapelId)) {
 		return json({ message: 'Mata pelajaran tidak valid.' }, { status: 400 });

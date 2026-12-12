@@ -24,6 +24,7 @@ const ALLOWED_USER_TYPES = ['admin', 'kepala_sekolah', 'user', 'wali_kelas'];
 
 const MAX_LINGKUP_MATERI = 20;
 const MAX_TUJUAN_PEMBELAJARAN = 20;
+const MAX_CAPAIAN_PEMBELAJARAN_LENGTH = 12_000;
 
 export const POST = async ({ request, locals }) => {
 	const user = locals.user;
@@ -47,6 +48,12 @@ export const POST = async ({ request, locals }) => {
 		typeof body.capaianPembelajaran === 'string' ? body.capaianPembelajaran.trim() : '';
 	const maxLingkupMateri = Number(body.maxLingkupMateri);
 	const maxTujuanPembelajaran = Number(body.maxTujuanPembelajaran);
+	if (capaianPembelajaran.length > MAX_CAPAIAN_PEMBELAJARAN_LENGTH) {
+		return json(
+			{ message: `Capaian pembelajaran maksimal ${MAX_CAPAIAN_PEMBELAJARAN_LENGTH} karakter.` },
+			{ status: 400 }
+		);
+	}
 
 	if (!Number.isFinite(mapelId)) {
 		return json({ message: 'Mata pelajaran tidak valid.' }, { status: 400 });

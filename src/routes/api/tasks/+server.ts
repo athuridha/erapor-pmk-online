@@ -7,6 +7,7 @@ import { json, type RequestHandler } from '@sveltejs/kit';
 import { isAdminUser } from '../../pengguna/permissions';
 
 const TASK_STATUSES = ['active', 'completed'] as const;
+const MAX_TASK_TITLE_LENGTH = 160;
 
 type TaskStatus = (typeof TASK_STATUSES)[number];
 
@@ -130,11 +131,17 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 	const sekolahId = locals.sekolah!.id;
 
 	const { title, kelasId } = await parseBody(request);
-	const normalizedTitle = (title ?? '').trim();
+	const normalizedTitle = typeof title === 'string' ? title.trim() : '';
 	const normalizedKelasId = parsePositiveInteger(kelasId);
 
 	if (!normalizedTitle) {
 		return json({ message: 'Judul tugas wajib diisi.' }, { status: 400 });
+	}
+	if (Array.from(normalizedTitle).length > MAX_TASK_TITLE_LENGTH) {
+		return json(
+			{ message: `Judul tugas maksimal ${MAX_TASK_TITLE_LENGTH} karakter.` },
+			{ status: 400 }
+		);
 	}
 
 	if (!normalizedKelasId && !isAdminUser(locals.user)) {

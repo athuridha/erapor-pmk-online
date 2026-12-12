@@ -110,14 +110,17 @@
 					</label>
 					<input
 						id="dapodik-token"
-						required
-						type="text"
+						type="password"
 						name="token"
-						placeholder="Masukkan token web service dapodik"
+						placeholder={data.settings?.tokenConfigured
+							? 'Kosongkan untuk menggunakan token tersimpan'
+							: 'Masukkan token web service Dapodik'}
 						class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
 					/>
 					<p class="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
-						Token didapat dari menu Web Service pada aplikasi Dapodik.
+						{data.settings?.tokenConfigured
+							? 'Token tersimpan di server; kolom kosong tetap memakai token tersebut.'
+							: 'Token didapat dari menu Web Service pada aplikasi Dapodik.'}
 					</p>
 				</div>
 

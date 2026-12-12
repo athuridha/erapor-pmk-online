@@ -1,4 +1,5 @@
 import type { Worksheet } from 'exceljs';
+import { assertXlsxExpandedSize } from '$lib/utils/xlsx-archive';
 
 const fields = {
 	mapelNama: 'Mata pelajaran',
@@ -48,7 +49,8 @@ function writeRows(sheet: Worksheet, headers: string[], widths: number[], rows: 
 				'Ada isian yang melebihi 32.767 karakter. Pendekkan isian sebelum mengunduh Excel.'
 			);
 		}
-		sheet.addRow(values).eachCell((cell) => {
+		const safeValues = values.map((value) => (/^\s*[=+\-@]/u.test(value) ? `'${value}` : value));
+		sheet.addRow(safeValues).eachCell((cell) => {
 			cell.alignment = { vertical: 'top', wrapText: true };
 		});
 	}
@@ -108,7 +110,25 @@ export async function readRpmWorkbook(file: File): Promise<RpmWorkbook> {
 	}
 	const { Workbook } = await import('exceljs');
 	const workbook = new Workbook();
-	await workbook.xlsx.load(await file.arrayBuffer());
+	const buffer = await file.arrayBuffer();
+	assertXlsxExpandedSize(buffer, 16 * 1024 * 1024);
+	await workbook.xlsx.load(buffer);
+	const maxRows = 10_000;
+	const maxColumns = 64;
+	const maxCells = 250_000;
+	let totalCells = 0;
+	for (const sheet of workbook.worksheets) {
+		const rows = sheet.rowCount || 0;
+		const columns = sheet.columnCount || 0;
+		const cells = rows * columns;
+		if (rows > maxRows || columns > maxColumns || cells > maxCells) {
+			throw new Error('Isi workbook RPM melewati batas 10.000 baris, 64 kolom, atau 250.000 sel.');
+		}
+		totalCells += cells;
+		if (totalCells > maxCells) {
+			throw new Error('Jumlah sel seluruh workbook RPM maksimal 250.000.');
+		}
+	}
 	const rpm = workbook.getWorksheet('RPM');
 	if (!rpm || rpm.getCell('A1').text !== 'Bagian' || rpm.getCell('B1').text !== 'Isi') {
 		throw new Error(

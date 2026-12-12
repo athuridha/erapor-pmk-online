@@ -3,7 +3,7 @@ import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import { tableAuthUser, tablePegawai } from '$lib/server/db/schema';
 import { statusKepegawaianOptions } from '$lib/profile';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -89,50 +89,22 @@ export const actions: Actions = {
 				});
 
 				let pegawaiId = current?.pegawaiId ?? null;
-				let pegawaiNip = nip ?? '';
+				const pegawaiNip = nip ?? '';
 
 				if (!pegawaiId) {
-					// Find-or-create pegawai by name within active sekolah so profile saves
-					// never adopt an unlinked pegawai row belonging to another school.
-					const activeSekolahId = locals.sekolah?.id ?? null;
-					const candidate = activeSekolahId
-						? await tx.query.tablePegawai.findFirst({
-								columns: { id: true, nama: true, nip: true },
-								where: and(
-									sql`LOWER(trim(${tablePegawai.nama})) = ${nama.toLowerCase()}`,
-									eq(tablePegawai.sekolahId, activeSekolahId)
-								)
-							})
-						: null;
-					if (candidate) {
-						// Only link if the matched row isn't already attached to another account.
-						const linked = await tx.query.tableAuthUser.findFirst({
-							columns: { id: true },
-							where: and(
-								eq(tableAuthUser.pegawaiId, candidate.id),
-								ne(tableAuthUser.id, locals.user!.id)
-							)
-						});
-						if (!linked) {
-							pegawaiId = candidate.id;
-							// Adopted row: keep its existing NIP when the form value is empty,
-							// since the form couldn't have pre-filled it (wasn't linked before).
-							if (!nip && candidate.nip) pegawaiNip = candidate.nip;
-						}
-					}
-					if (!pegawaiId) {
-						const [p] = await tx
-							.insert(tablePegawai)
-							.values({
-								nama,
-								nip: pegawaiNip,
-								sekolahId: locals.sekolah?.id ?? undefined,
-								createdAt: timestamp,
-								updatedAt: timestamp
-							})
-							.returning({ id: tablePegawai.id });
-						pegawaiId = p?.id ?? null;
-					}
+					// A name match is not proof of identity. Create a separate pegawai row
+					// until an admin links this account to the correct employee record.
+					const [p] = await tx
+						.insert(tablePegawai)
+						.values({
+							nama,
+							nip: pegawaiNip,
+							sekolahId: locals.sekolah?.id ?? undefined,
+							createdAt: timestamp,
+							updatedAt: timestamp
+						})
+						.returning({ id: tablePegawai.id });
+					pegawaiId = p?.id ?? null;
 				}
 
 				if (pegawaiId) {

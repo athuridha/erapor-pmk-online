@@ -1,10 +1,14 @@
 import db from '$lib/server/db';
 import { tableAuthUser } from '$lib/server/db/schema';
 import { eq } from 'drizzle-orm';
+import { isAuthorizedUser } from '../../../pengguna/permissions';
 
 export async function GET({ url, locals }: { url: URL; locals: App.Locals }) {
 	if (!locals.user) {
 		return new Response(JSON.stringify({ error: 'Authentication required' }), { status: 401 });
+	}
+	if (!isAuthorizedUser(['user_list'], locals.user)) {
+		return new Response(JSON.stringify({ error: 'Not authorized' }), { status: 403 });
 	}
 	const username = url.searchParams.get('username')?.trim();
 	if (!username)

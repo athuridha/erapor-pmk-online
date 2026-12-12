@@ -224,7 +224,7 @@ async function assertCanEditMapels(locals: ActionLocals, mapelIds: number[]) {
 			}
 			const allowed = await bolehAksesMapel(
 				{ id: user.id, mataPelajaranId: user.mataPelajaranId ?? null },
-				{ id: mapel.id, nama: mapel.nama }
+				{ id: mapel.id, nama: mapel.nama, kelasId: mapel.kelasId }
 			);
 			if (!allowed) {
 				return {
@@ -872,6 +872,8 @@ function parseBulkItems(raw: FormDataEntryValue | null): BulkNilaiItem[] {
 	return items;
 }
 
+const BULK_LOCK_CHECK_INTERVAL = 10;
+
 const BULK_KOMPONEN_LABEL: Record<'lingkup' | 'sts' | 'sas', string> = {
 	lingkup: 'Formatif (F)',
 	sts: 'Sumatif (S)',
@@ -908,6 +910,9 @@ export const actions = {
 
 		if (!Array.isArray(rows) || !rows.length) {
 			return fail(400, { fail: 'Pilih minimal satu murid untuk disimpan.' });
+		}
+		if (rows.length > 300) {
+			return fail(400, { fail: 'Simpan matriks dibatasi 300 baris per permintaan.' });
 		}
 
 		const uniqueMapelIds = [...new Set(rows.map((r) => r.mapelId).filter(Boolean))];
@@ -981,7 +986,29 @@ export const actions = {
 		const touchedKelasIds = new Set<number>();
 		let tersimpan = 0;
 
-		for (const row of rows) {
+		for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+			if (rowIndex % BULK_LOCK_CHECK_INTERVAL === 0) {
+				const batchMapelIds = [
+					...new Set(
+						rows
+							.slice(rowIndex, rowIndex + BULK_LOCK_CHECK_INTERVAL)
+							.map((item) => Number(item.mapelId))
+							.filter((id) => Number.isInteger(id) && id > 0)
+					)
+				];
+				const currentLocks = await loadKunciNilai(batchMapelIds);
+				const lockedId = currentLocks.keys().next().value;
+				if (lockedId != null) {
+					const lockedMapel = auth.mapelById.get(lockedId);
+					const progress = tersimpan ? `${tersimpan} baris sebelumnya sudah tersimpan. ` : '';
+					return fail(403, {
+						fail:
+							`${progress}Nilai ${lockedMapel?.nama ?? 'mata pelajaran'} dikunci saat penyimpanan. ` +
+							'Periksa nilai yang tersimpan lalu lanjutkan setelah operator membuka kunci.'
+					});
+				}
+			}
+			const row = rows[rowIndex];
 			const muridId = Number(row.muridId);
 			const mapelId = Number(row.mapelId);
 			if (
@@ -1177,6 +1204,16 @@ export const actions = {
 
 		const auth = await assertCanEditMapels(locals as ActionLocals, [mapelId]);
 		if (auth.error) return auth.error;
+		if (teknikPenilaianId != null) {
+			const teknik = await db.query.tableTeknikPenilaian.findFirst({
+				columns: { id: true },
+				where: and(
+					eq(tableTeknikPenilaian.id, teknikPenilaianId),
+					eq(tableTeknikPenilaian.sekolahId, locals.sekolah!.id)
+				)
+			});
+			if (!teknik) return fail(400, { fail: 'Teknik penilaian tidak ditemukan di sekolah ini.' });
+		}
 
 		const defaultLabel =
 			jenisAsesmen === 'sumatif' ? 'Sumatif' : jenisAsesmen === 'as' ? 'AS' : 'Formatif';
@@ -1401,6 +1438,16 @@ export const actions = {
 					? Number(teknikRaw)
 					: null
 				: existing.teknikPenilaianId;
+		if (teknikPenilaianId != null) {
+			const teknik = await db.query.tableTeknikPenilaian.findFirst({
+				columns: { id: true },
+				where: and(
+					eq(tableTeknikPenilaian.id, teknikPenilaianId),
+					eq(tableTeknikPenilaian.sekolahId, locals.sekolah!.id)
+				)
+			});
+			if (!teknik) return fail(400, { fail: 'Teknik penilaian tidak ditemukan di sekolah ini.' });
+		}
 
 		const nowIso = new Date().toISOString();
 

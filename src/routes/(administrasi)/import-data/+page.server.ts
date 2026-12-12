@@ -160,6 +160,11 @@ export const actions = {
 			namaBerkas: berkas.name,
 			parse: hasil
 		});
+		if (!token) {
+			return fail(429, {
+				fail: 'Penyimpanan pratinjau sedang penuh. Selesaikan atau tunggu pratinjau sebelumnya kedaluwarsa.'
+			});
+		}
 
 		return {
 			message: pratinjau.akanDitulis

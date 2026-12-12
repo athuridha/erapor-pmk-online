@@ -28,11 +28,11 @@
 			</div>
 			<div>
 				<h1 class="text-lg font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-					{valid ? 'Rapor ini sah' : 'Rapor tidak dapat diverifikasi'}
+					{valid ? 'QR terverifikasi' : 'Rapor tidak dapat diverifikasi'}
 				</h1>
 				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
 					{valid
-						? 'Tanda tangan digital pada QR cocok dengan data rapor.'
+						? 'Tanda tangan QR cocok dengan metadata identitas yang tercantum.'
 						: 'QR code tidak dikenali atau sudah diubah.'}
 				</p>
 			</div>
@@ -95,8 +95,8 @@
 		{/if}
 
 		<p class="text-[11px] leading-relaxed text-slate-500 dark:text-zinc-400">
-			Verifikasi dilakukan secara offline dari tanda tangan digital pada QR code. Data yang
-			ditampilkan berasal dari rapor itu sendiri, bukan dari database sekolah.
+			Verifikasi ini memeriksa tanda tangan QR dan metadata identitas saja. Keaslian isi PDF, nilai,
+			kehadiran, dan keputusan kelulusan tidak diperiksa.
 		</p>
 	</div>
 </div>

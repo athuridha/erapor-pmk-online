@@ -9,6 +9,8 @@ import { insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk
 import { isWaliKelasAccount } from '$lib/server/kelas-akses';
 import { normalisasiBarisPerHalaman } from '$lib/utils/pagination';
 
+const MAX_CATATAN_LENGTH = 1000;
+
 export async function load({ locals, url, depends, parent }) {
 	depends('app:catatan-wali-kelas');
 	await ensureCatatanWaliSchema();
@@ -235,6 +237,9 @@ export const actions = {
 		}
 
 		const catatanValue = typeof catatanRaw === 'string' ? catatanRaw : '';
+		if (catatanValue.length > MAX_CATATAN_LENGTH) {
+			return fail(400, { fail: `Catatan maksimal ${MAX_CATATAN_LENGTH} karakter.` });
+		}
 		const trimmed = catatanValue.trim();
 		const now = new Date().toISOString();
 
@@ -361,6 +366,9 @@ export const actions = {
 		}
 
 		const catatanValue = typeof catatanRaw === 'string' ? catatanRaw : '';
+		if (catatanValue.length > MAX_CATATAN_LENGTH) {
+			return fail(400, { fail: `Catatan maksimal ${MAX_CATATAN_LENGTH} karakter.` });
+		}
 		const trimmed = catatanValue.trim();
 		const now = new Date().toISOString();
 
@@ -430,6 +438,9 @@ export const actions = {
 			const id = Number(obj.muridId);
 			const text = typeof obj.catatan === 'string' ? obj.catatan.trim() : '';
 			if (!Number.isInteger(id) || id <= 0 || !text) continue;
+			if (text.length > MAX_CATATAN_LENGTH) {
+				return fail(400, { fail: `Catatan maksimal ${MAX_CATATAN_LENGTH} karakter.` });
+			}
 			byMuridId.set(id, text);
 		}
 
