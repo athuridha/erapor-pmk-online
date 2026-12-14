@@ -27,6 +27,7 @@ import { ensurePegawaiNikSchema } from './ensure-pegawai-nik';
 import { ensureMuridArsipSchema } from './ensure-murid-arsip';
 import { ensureSppdSchema } from './ensure-sppd';
 import { ensurePortalOrangtuaSchema } from './ensure-portal-orangtua';
+import { ensurePortalRaporSchema } from './ensure-portal-rapor';
 import { ensureAuditLogSchema } from './ensure-audit-log';
 import { ensurePerformaIndexSchema } from './ensure-performa-index';
 import { ensureRekapSchema } from './ensure-rekap';
@@ -197,6 +198,7 @@ async function applyStartupEnsures() {
 	await ensureKetidakhadiranRaporSchema();
 	await ensureSppdSchema();
 	await ensurePortalOrangtuaSchema();
+	await ensurePortalRaporSchema();
 	await ensureAuditLogSchema();
 	await ensureRekapSchema();
 	await ensurePerformaIndexSchema();

@@ -15,6 +15,7 @@ import {
 } from '$lib/server/db/schema';
 import { buildKelasContext, fetchMuridList } from '$lib/server/route-utils';
 import { loadAccessibleProgramUnggulan } from '$lib/server/program-unggulan';
+import { getPortalTargetMode } from '$lib/server/portal-publish';
 import { isAdminUser } from '../pengguna/permissions';
 
 export type MapelJurnalCetakOption = {
@@ -106,6 +107,7 @@ export async function load({ locals, url, depends, parent }) {
 	if (!sekolahId || !kelasIds.length) {
 		return {
 			academicContext,
+			canPublishReports: false,
 			kelasId,
 			daftarMurid: [],
 			muridCount: 0,
@@ -316,6 +318,15 @@ export async function load({ locals, url, depends, parent }) {
 
 	return {
 		academicContext,
+		canPublishReports:
+			getPortalTargetMode() === 'libsql' &&
+			(isAdminUser(locals.user) ||
+				Boolean(
+					locals.user?.pegawaiId &&
+					parentData.daftarKelas?.some(
+						(item) => item.id === Number(kelasId) && item.waliKelas?.id === locals.user?.pegawaiId
+					)
+				)),
 		kelasId,
 		daftarMurid,
 		muridCount: daftarMurid.length,

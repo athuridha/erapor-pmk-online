@@ -149,6 +149,8 @@ const PUBLIC_ROUTE_IDS = new Set([
 	'/tamu',
 	'/jadwal-pelajaran',
 	'/api/buku-tamu',
+	// Uses the portal account session instead of a staff cookie.
+	'/api/portal/rapor',
 	'/api/cron/backup-db',
 	'/api/cron/backup-db/turso',
 	'/api/cron/backup-db/d1',

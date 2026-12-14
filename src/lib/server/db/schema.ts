@@ -1732,6 +1732,51 @@ export const tablePortalOrangtuaMurid = sqliteTable(
 	]
 );
 
+export const tablePortalSesi = sqliteTable('portal_sesi', {
+	id: text().primaryKey(),
+	orangtuaId: int().notNull(),
+	expiresAt: text().notNull(),
+	createdAt: text().notNull(),
+	userAgent: text()
+});
+
+/** The published PDF is immutable until a staff member explicitly replaces it. */
+export const tablePortalRaporPdf = sqliteTable(
+	'portal_rapor_pdf',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		muridId: int()
+			.references(() => tableMurid.id, { onDelete: 'cascade' })
+			.notNull(),
+		semesterId: int()
+			.references(() => tableSemester.id, { onDelete: 'cascade' })
+			.notNull(),
+		periode: text({ enum: ['rts', 'ras'] }).notNull(),
+		muridNama: text().notNull(),
+		nis: text(),
+		nisn: text(),
+		tanggalLahir: text(),
+		blobUrl: text().notNull(),
+		namaFile: text().notNull(),
+		ukuran: int().notNull(),
+		sha256: text().notNull(),
+		publishedBy: int().references(() => tableAuthUser.id, { onDelete: 'set null' }),
+		publishedAt: text().notNull(),
+		...audit
+	},
+	(table) => [
+		uniqueIndex('portal_rapor_pdf_publikasi_idx').on(
+			table.sekolahId,
+			table.muridId,
+			table.semesterId,
+			table.periode
+		)
+	]
+);
+
 /**
  * Jejak audit: mencatat siapa mengubah apa dan kapan.
  * Dipakai untuk perubahan nilai (import massal maupun manual) agar nilai rapor

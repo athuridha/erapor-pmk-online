@@ -5,6 +5,7 @@
 	import { searchQueryMarker } from '$lib/utils';
 	import { buildPageNumbers } from '$lib/utils/pagination';
 	import PreviewFooter from './PreviewFooter.svelte';
+	import PublishPortalReport from './PublishPortalReport.svelte';
 
 	type DocumentType =
 		| 'cover'
@@ -79,6 +80,7 @@
 		bukuTamuTanggalSelesai = $bindable(''),
 		downloadDisabled = false,
 		downloadLoading = false,
+		canPublishReports = false,
 		jurnalTanggalMulai = $bindable(''),
 		jurnalTanggalSelesai = $bindable(''),
 		jurnalMapelId = $bindable(''),
@@ -128,6 +130,7 @@
 		bukuTamuTanggalSelesai?: string;
 		downloadDisabled?: boolean;
 		downloadLoading?: boolean;
+		canPublishReports?: boolean;
 		jurnalTanggalMulai?: string;
 		jurnalTanggalSelesai?: string;
 		jurnalMapelId?: string;
@@ -804,6 +807,16 @@
 		{isBukuTamu}
 		{isDaftarHadirRapor}
 	/>
+
+	{#if canPublishReports && isRaporSelected && selectedRaporPeriode && hasMurid}
+		{#key String(kelasId) + '-' + selectedRaporPeriode}
+			<PublishPortalReport
+				students={daftarMurid}
+				options={raporOptions}
+				disabled={downloadLoading}
+			/>
+		{/key}
+	{/if}
 
 	{#if showMuridTable}
 		<form

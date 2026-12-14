@@ -3,7 +3,7 @@ import path from 'node:path';
 import db from '$lib/server/db';
 import { arsipDir, uploadsDir } from '$lib/server/data-dirs';
 import { deleteBlobFileStrict, isBlobUrl } from '$lib/server/blob-storage';
-import { tableMurid, tableMuridLampiran } from '$lib/server/db/schema';
+import { tableMurid, tableMuridLampiran, tablePortalRaporPdf } from '$lib/server/db/schema';
 import { inArray } from 'drizzle-orm';
 import { queryInChunks } from '$lib/server/db/chunk';
 
@@ -81,6 +81,15 @@ export async function deleteMuridFiles(
 			.filter((value): value is string => Boolean(value))
 	);
 
+	const reports = await queryInChunks(ids, (part) =>
+		db.query.tablePortalRaporPdf.findMany({
+			columns: { blobUrl: true },
+			where: inArray(tablePortalRaporPdf.muridId, part)
+		})
+	);
+	for (const report of reports) {
+		await deleteBlobFileStrict(report.blobUrl, 'private');
+	}
 	const archivePaths = new Set(attachments.map((attachment) => attachment.filePath));
 	for (const filePath of archivePaths) {
 		await removeStoredFile(arsipDir(), filePath);

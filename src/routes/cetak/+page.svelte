@@ -456,6 +456,7 @@
 	<PreviewHeader {headingTitle} {kelasAktifLabel} {academicContext} />
 
 	<DocumentMuridSelector
+		canPublishReports={data.canPublishReports}
 		bind:selectedDocument
 		bind:selectedTemplate
 		bind:selectedRaporPeriode

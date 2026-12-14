@@ -10,6 +10,7 @@
 	const aksi = $derived(data.filter?.aksi ?? null);
 
 	const labelAksi: Record<string, string> = {
+		terbitkan_rapor: 'Terbitkan Rapor',
 		import_nilai: 'Impor Nilai',
 		update_nilai: 'Ubah Nilai',
 		kunci_nilai: 'Kunci Nilai',
