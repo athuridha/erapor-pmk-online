@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
@@ -334,7 +335,7 @@
 												/>
 												<div class="min-w-0">
 													<div class="truncate font-semibold text-slate-900 dark:text-zinc-100">
-														{item.nama}
+														{formatNamaPeserta(item.nama)}
 													</div>
 													<div class="text-[11px] text-slate-500 dark:text-zinc-400">
 														NIS: {item.nis || '-'} · NISN: {item.nisn || '-'}

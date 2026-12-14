@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 
 	type MuridRekap = {
@@ -130,7 +131,7 @@
 											{murid.nisn ?? '-'}
 										</td>
 										<td class="px-3.5 py-2.5 font-medium text-slate-900 dark:text-zinc-100">
-											{murid.nama}
+											{formatNamaPeserta(murid.nama)}
 										</td>
 										<td class="px-3.5 py-2.5 text-center text-slate-700 dark:text-zinc-300">
 											{murid.count}

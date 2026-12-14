@@ -1,3 +1,4 @@
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import db from '$lib/server/db';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
@@ -124,7 +125,7 @@ export async function GET({ locals, url }) {
 		});
 		const totalCols = 3 + semesterCols.length + 1;
 
-		worksheet.addRow([`LEGER NILAI MURID - ${detail.murid.nama.toUpperCase()}`]);
+		worksheet.addRow([`LEGER NILAI MURID - ${formatNamaPeserta(detail.murid.nama)}`]);
 		worksheet.addRow([
 			`NIS / NISN: ${detail.murid.nis || '-'} / ${detail.murid.nisn || '-'}   |   Kelas Acuan: ${detail.murid.kelasNama}${detail.murid.jurusanNama ? `   |   Jurusan: ${detail.murid.jurusanNama}` : ''}`
 		]);
@@ -220,7 +221,13 @@ export async function GET({ locals, url }) {
 
 	for (const [index, row] of baris.entries()) {
 		const cells = row.sel.map((v) => v ?? '');
-		worksheet.addRow([index + 1, row.nisn, row.nama, ...cells, row.rataRata ?? '']);
+		worksheet.addRow([
+			index + 1,
+			row.nisn,
+			formatNamaPeserta(row.nama),
+			...cells,
+			row.rataRata ?? ''
+		]);
 	}
 
 	const ws = worksheet as unknown as StyledWorksheet;

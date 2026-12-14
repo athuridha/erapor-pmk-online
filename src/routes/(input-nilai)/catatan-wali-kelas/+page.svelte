@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import BulkFillModal from '$lib/components/catatan-wali/bulk-fill-modal.svelte';
@@ -471,6 +472,7 @@
 
 		<div class="divide-y divide-slate-100 dark:divide-zinc-800/80">
 			{#each data.daftarCatatan as item (item.id)}
+				{@const namaPeserta = formatNamaPeserta(item.nama)}
 				{@const formId = `edit-catatan-form-${item.id}`}
 				<div
 					class="flex flex-col gap-2.5 p-3.5 transition-colors md:grid md:grid-cols-[3.5rem_14rem_1fr_8.5rem] md:items-start md:gap-3 md:px-3 md:py-2.5 {editingRowId ===
@@ -489,7 +491,7 @@
 						>
 							{item.no}.
 						</span>
-						{@html searchQueryMarker(data.page.search, item.nama)}
+						{@html searchQueryMarker(data.page.search, namaPeserta)}
 					</div>
 					<div class="min-w-0 text-xs">
 						{#if editingRowId === item.id}
@@ -510,7 +512,7 @@
 											name="catatan"
 											rows="4"
 											bind:value={editingCatatan}
-											placeholder={`Tuliskan catatan untuk ${item.nama}`}
+											placeholder={`Tuliskan catatan untuk ${namaPeserta}`}
 											spellcheck="false"
 											aria-invalid={invalid}></textarea>
 										<div class="flex flex-wrap items-center justify-between gap-2">

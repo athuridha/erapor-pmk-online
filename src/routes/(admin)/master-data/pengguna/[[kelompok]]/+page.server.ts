@@ -1,3 +1,5 @@
+import { menurutNamaKelas } from '$lib/tingkat';
+import { urutanNamaAkun } from '$lib/server/urutan-nama';
 import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import { error, fail } from '@sveltejs/kit';
 import {
@@ -222,7 +224,7 @@ export const load = async ({ params, locals, url }) => {
 		.from(tableAuthUser)
 		.leftJoin(tablePegawai, eq(tableAuthUser.pegawaiId, tablePegawai.id))
 		.where(whereClause)
-		.orderBy(asc(tableAuthUser.username))
+		.orderBy(...urutanNamaAkun())
 		.limit(perHalaman)
 		.offset(offset);
 
@@ -266,8 +268,7 @@ export const load = async ({ params, locals, url }) => {
 				activeSemesterId
 					? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
 					: eq(tableKelas.sekolahId, sekolahId)
-			)
-			.orderBy(asc(tableKelas.nama)),
+			),
 		db
 			.select({
 				id: tableMataPelajaran.id,
@@ -293,7 +294,7 @@ export const load = async ({ params, locals, url }) => {
 		total,
 		totalHalaman,
 		perHalaman,
-		daftarKelas,
+		daftarKelas: daftarKelas.sort(menurutNamaKelas),
 		daftarMapel,
 		filter: { q, page: halamanSekarang, perHalaman }
 	};

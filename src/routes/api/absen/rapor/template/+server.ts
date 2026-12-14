@@ -1,3 +1,5 @@
+import { urutanNama } from '$lib/server/urutan-nama';
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { canAccessKelas } from '$lib/server/kelas-akses';
@@ -21,7 +23,7 @@ import {
 import { isValidDate } from '$lib/server/absen/utils';
 import { cookieNames } from '$lib/utils';
 import { error } from '@sveltejs/kit';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import ExcelJS from 'exceljs';
 import type { RequestHandler } from './$types';
 
@@ -100,7 +102,7 @@ export const POST: RequestHandler = async ({ request, cookies, locals, url }) =>
 			db.query.tableMurid.findMany({
 				columns: { id: true, nis: true, nisn: true, nama: true },
 				where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasId)),
-				orderBy: asc(tableMurid.nama)
+				orderBy: urutanNama(tableMurid)
 			})
 		]);
 
@@ -205,7 +207,15 @@ export const POST: RequestHandler = async ({ request, cookies, locals, url }) =>
 			const izin = ov?.izin ?? (hasDaily ? daily.izin : (legacy?.izin ?? 0));
 			const alfa = ov?.alfa ?? (hasDaily ? daily.alfa : (legacy?.alfa ?? 0));
 
-			const row = sheet.addRow([index + 1, m.nis ?? '', m.nisn ?? '', m.nama, sakit, izin, alfa]);
+			const row = sheet.addRow([
+				index + 1,
+				m.nis ?? '',
+				m.nisn ?? '',
+				formatNamaPeserta(m.nama),
+				sakit,
+				izin,
+				alfa
+			]);
 			row.height = 19;
 
 			for (let c = 1; c <= 7; c++) {

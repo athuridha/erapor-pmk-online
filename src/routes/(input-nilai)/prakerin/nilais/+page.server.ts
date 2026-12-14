@@ -1,3 +1,4 @@
+import { menurutNamaAnggota } from '$lib/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
@@ -136,7 +137,7 @@ export async function load({ locals, depends, url }) {
 		meta,
 		authorized,
 		kelompok,
-		anggota: kelompok.anggota,
+		anggota: kelompok.anggota.sort(menurutNamaAnggota),
 		tujuan,
 		nilaiMap
 	};

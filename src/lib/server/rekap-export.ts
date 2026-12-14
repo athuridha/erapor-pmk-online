@@ -1,4 +1,5 @@
-﻿import { writeAoaToBuffer } from '$lib/utils/excel.js';
+import { formatNamaPeserta } from '$lib/nama-peserta';
+import { writeAoaToBuffer } from '$lib/utils/excel.js';
 import type { RekapKeseluruhan } from '$lib/admin/rekap.server';
 
 /**
@@ -32,7 +33,7 @@ export async function rekapKeExcel(rekap: RekapKeseluruhan, judul: string): Prom
 	rekap.baris.forEach((row, index) => {
 		rows.push([
 			index + 1,
-			row.nama,
+			formatNamaPeserta(row.nama),
 			row.nis,
 			row.nisn,
 			...row.perSemester.map((sel) => (sel.nilai == null ? '' : sel.nilai)),

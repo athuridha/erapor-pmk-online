@@ -1,4 +1,5 @@
 ﻿<script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { deserialize, enhance } from '$app/forms';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -312,7 +313,7 @@
 						<td class="px-3 py-2 tabular-nums">{baris.baris}</td>
 						<td class="px-3 py-2">
 							<div class="font-medium text-slate-900 dark:text-zinc-100">
-								{baris.muridNama ?? '-'}
+								{formatNamaPeserta(baris.muridNama) || '-'}
 							</div>
 							<div class="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
 								NIS {baris.nis || '-'}

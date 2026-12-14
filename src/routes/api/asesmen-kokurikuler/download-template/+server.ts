@@ -1,10 +1,12 @@
+import { urutanNama } from '$lib/server/urutan-nama';
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import { safeExcelFilename } from '$lib/server/excel-helpers';
 import { isHttpError } from '@sveltejs/kit';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
 import { tableKokurikuler, tableMurid, tableKelas } from '$lib/server/db/schema';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { sanitizeDimensionList } from '$lib/kokurikuler';
 import { profilPelajarPancasilaDimensionLabelByKey } from '$lib/statics';
 import ExcelJS from 'exceljs';
@@ -79,7 +81,7 @@ export async function POST({ request, locals }) {
 		const muridList = await db.query.tableMurid.findMany({
 			columns: { id: true, nama: true },
 			where: and(eq(tableMurid.kelasId, kelasId), eq(tableMurid.semesterId, kelas.semesterId)),
-			orderBy: asc(tableMurid.nama)
+			orderBy: urutanNama(tableMurid)
 		});
 
 		const workbook = new ExcelJS.Workbook();
@@ -136,7 +138,7 @@ export async function POST({ request, locals }) {
 
 		for (let i = 0; i < muridList.length; i++) {
 			const murid = muridList[i];
-			const row = [i + 1, murid.nama];
+			const row = [i + 1, formatNamaPeserta(murid.nama)];
 			for (let j = 0; j < totalDimensi; j++) {
 				row.push('');
 			}

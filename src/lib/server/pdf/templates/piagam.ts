@@ -406,7 +406,6 @@ function piagamStyles(hasBg = true): string {
 	font-weight: bold;
 	font-style: italic;
 	text-align: center;
-	text-transform: capitalize;
 }
 
 .t2-subtitle {
@@ -617,7 +616,7 @@ ${piagamStyles(fullPage)}
 		<div class="main-content">
 			<div class="t2-title">${escHtml(custom.judul || penghargaan.judul)}</div>
 			<div class="t2-subtitle">${escHtml(custom.subjudul || penghargaan.subjudul)}</div>
-			<div class="t2-murid-name">${escHtml(data.murid.nama)}</div>
+			<div class="t2-murid-name">${formatUpper(data.murid.nama)}</div>
 			${labelSebagai ? `<div class="sebagai-text">${escHtml(labelSebagai)}</div>` : ''}
 			<div class="ranking-label">${formatUpper(penghargaan.rankingLabel)}</div>
 			<p class="achievement-text">${achievementText}</p>

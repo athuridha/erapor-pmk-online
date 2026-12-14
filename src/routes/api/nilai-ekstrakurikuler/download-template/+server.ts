@@ -1,3 +1,4 @@
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import ExcelJS from 'exceljs';
 import {
 	ekstrakurikulerNilaiLabelByValue,
@@ -21,7 +22,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	for (const murid of peserta) {
 		const row = sheet.addRow([
 			murid.nis,
-			murid.nama,
+			formatNamaPeserta(murid.nama),
 			murid.kelas,
 			murid.kategori ? ekstrakurikulerNilaiLabelByValue[murid.kategori] : '',
 			murid.deskripsi ?? ''

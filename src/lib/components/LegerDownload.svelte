@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from './icon.svelte';
 
 	/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars */
@@ -118,7 +119,7 @@
 				for (const m of muridList) {
 					const rowValues: any[] = [];
 					rowValues.push(idx++);
-					rowValues.push(m.nama || '');
+					rowValues.push(formatNamaPeserta(m.nama));
 					for (const h of headers.length
 						? headers
 						: subjectCols.map((s, i) => ({ id: i, nama: s }))) {

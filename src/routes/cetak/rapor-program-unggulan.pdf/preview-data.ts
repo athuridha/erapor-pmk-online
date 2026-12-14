@@ -1,3 +1,5 @@
+import { menurutNamaAnggota } from '$lib/urutan-nama';
+import { urutanNama } from '$lib/server/urutan-nama';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -90,7 +92,7 @@ export async function loadRaporProgramUnggulan({ locals, url }: { locals: App.Lo
 				}
 			}
 		},
-		orderBy: [asc(tableProgramUnggulan.nama), asc(tableProgramUnggulan.id)]
+		orderBy: urutanNama(tableProgramUnggulan)
 	});
 
 	if (!programRows.length) {
@@ -188,11 +190,7 @@ export async function loadRaporProgramUnggulan({ locals, url }: { locals: App.Lo
 				}
 				return true;
 			})
-			.sort((a, b) => {
-				const kCmp = (a.murid?.kelas?.nama ?? '').localeCompare(b.murid?.kelas?.nama ?? '', 'id');
-				if (kCmp !== 0) return kCmp;
-				return (a.murid?.nama ?? '').localeCompare(b.murid?.nama ?? '', 'id');
-			});
+			.sort(menurutNamaAnggota);
 
 		for (const peserta of pesertaRows) {
 			const murid = peserta.murid!;

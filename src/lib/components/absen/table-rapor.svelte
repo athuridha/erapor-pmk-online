@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import { showModal } from '$lib/components/global-modal.svelte';
@@ -421,6 +422,7 @@
 		</thead>
 		<tbody class="divide-y divide-slate-100 dark:divide-zinc-800/80">
 			{#each rows as row (row.id)}
+				{@const namaPeserta = formatNamaPeserta(row.nama)}
 				{@const dirty = isRowDirty(row)}
 				{@const draft = drafts[row.id] ?? {
 					sakit: String(row.sakit),
@@ -437,7 +439,7 @@
 						{row.no}
 					</td>
 					<td class="px-3.5 py-2 font-medium text-slate-900 dark:text-zinc-100">
-						{@html searchQueryMarker(search, row.nama)}
+						{@html searchQueryMarker(search, namaPeserta)}
 					</td>
 					<td class="px-3 py-2 text-center">
 						{#if row.overridden}
@@ -466,7 +468,7 @@
 								inputmode="numeric"
 								min="0"
 								step="1"
-								aria-label="Jumlah sakit {row.nama}"
+								aria-label="Jumlah sakit {namaPeserta}"
 								class="h-8 w-16 rounded-lg border bg-white px-2 text-center text-xs font-medium text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none dark:bg-zinc-900 dark:text-zinc-100 {dirty
 									? 'border-blue-400 ring-1 ring-blue-200 dark:border-blue-500 dark:ring-blue-900/50'
 									: 'border-[#7e8b9b] dark:border-zinc-600'}"
@@ -487,7 +489,7 @@
 								inputmode="numeric"
 								min="0"
 								step="1"
-								aria-label="Jumlah izin {row.nama}"
+								aria-label="Jumlah izin {namaPeserta}"
 								class="h-8 w-16 rounded-lg border bg-white px-2 text-center text-xs font-medium text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none dark:bg-zinc-900 dark:text-zinc-100 {dirty
 									? 'border-blue-400 ring-1 ring-blue-200 dark:border-blue-500 dark:ring-blue-900/50'
 									: 'border-[#7e8b9b] dark:border-zinc-600'}"
@@ -508,7 +510,7 @@
 								inputmode="numeric"
 								min="0"
 								step="1"
-								aria-label="Jumlah alfa {row.nama}"
+								aria-label="Jumlah alfa {namaPeserta}"
 								class="h-8 w-16 rounded-lg border bg-white px-2 text-center text-xs font-medium text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none dark:bg-zinc-900 dark:text-zinc-100 {dirty
 									? 'border-blue-400 ring-1 ring-blue-200 dark:border-blue-500 dark:ring-blue-900/50'
 									: 'border-[#7e8b9b] dark:border-zinc-600'}"
@@ -534,7 +536,7 @@
 						<button
 							type="submit"
 							class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-amber-200/80 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-amber-900/50 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950"
-							aria-label="Reset ke perhitungan otomatis untuk {row.nama}"
+							aria-label="Reset ke perhitungan otomatis untuk {namaPeserta}"
 							title={row.overridden
 								? 'Kembalikan ke perhitungan otomatis'
 								: 'Sudah memakai perhitungan otomatis'}

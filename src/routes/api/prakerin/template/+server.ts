@@ -1,3 +1,5 @@
+import { menurutNamaAnggota } from '$lib/urutan-nama';
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { queryInChunks } from '$lib/server/db/chunk';
@@ -59,7 +61,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		);
 	}
 
-	const anggota = [...kelompok.anggota].sort((a, b) => a.murid.nama.localeCompare(b.murid.nama));
+	const anggota = [...kelompok.anggota].sort(menurutNamaAnggota);
 	const memberIds = anggota.map((a) => a.muridId);
 
 	const nilaiRows = memberIds.length
@@ -123,7 +125,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			idx + 1,
 			item.murid.nis ?? '',
 			item.murid.nisn ?? '',
-			item.murid.nama,
+			formatNamaPeserta(item.murid.nama),
 			...scores,
 			item.catatan ?? ''
 		]);

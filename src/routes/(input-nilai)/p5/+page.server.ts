@@ -1,3 +1,5 @@
+import { urutanNama } from '$lib/server/urutan-nama';
+import { menurutNamaKelas } from '$lib/tingkat';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { isWaliKelasAccount, isWaliOfKelas, ownedKelasIdSet } from '$lib/server/kelas-akses';
@@ -10,7 +12,7 @@ import {
 	tablePegawai
 } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 import { chunk, queryInChunks } from '$lib/server/db/chunk';
 import type { Actions, PageServerLoad } from './$types';
@@ -88,8 +90,7 @@ export const load: PageServerLoad = async ({ depends, parent, locals }) => {
 					where: and(
 						eq(tableKelas.sekolahId, sekolahId),
 						eq(tableKelas.semesterId, activeSemesterId)
-					),
-					orderBy: asc(tableKelas.nama)
+					)
 				})
 			: [];
 
@@ -168,7 +169,7 @@ export const load: PageServerLoad = async ({ depends, parent, locals }) => {
 		? await db.query.tablePegawai.findMany({
 				columns: { id: true, nama: true },
 				where: eq(tablePegawai.sekolahId, sekolahId),
-				orderBy: asc(tablePegawai.nama)
+				orderBy: urutanNama(tablePegawai)
 			})
 		: [];
 
@@ -181,7 +182,7 @@ export const load: PageServerLoad = async ({ depends, parent, locals }) => {
 						inArray(tableMurid.kelasId, activeKelasIds),
 						eq(tableMurid.status, 'aktif')
 					),
-					orderBy: asc(tableMurid.nama)
+					orderBy: urutanNama(tableMurid)
 				})
 			: [];
 
@@ -190,7 +191,7 @@ export const load: PageServerLoad = async ({ depends, parent, locals }) => {
 		tableReady,
 		kelasAktifId,
 		projek,
-		daftarKelas,
+		daftarKelas: daftarKelas.sort(menurutNamaKelas),
 		pembinaList,
 		muridList,
 		temaList: [...P5_TEMA],

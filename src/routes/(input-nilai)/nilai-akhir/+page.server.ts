@@ -1,3 +1,5 @@
+import { menurutNama } from '$lib/urutan-nama';
+import { urutanNama } from '$lib/server/urutan-nama';
 import { loadNilaiEkstraRingkas } from '$lib/server/penilaian-ekstrakurikuler';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
@@ -181,7 +183,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 			activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
 			muridAktifDiKelas()
 		),
-		orderBy: asc(tableMurid.nama)
+		orderBy: urutanNama(tableMurid)
 	});
 
 	const muridIds = muridRecords.map((murid) => murid.id);
@@ -438,6 +440,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 			return { ...row, peringkat };
 		});
 
+		rankedGuruRows.sort(menurutNama);
 		const lowerSearch = search ? search.toLowerCase() : null;
 		const filteredGuruRows = lowerSearch
 			? rankedGuruRows.filter((r) => r.nama.toLowerCase().includes(lowerSearch))
@@ -587,6 +590,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		return { ...row, peringkat } satisfies NilaiAkhirRow;
 	});
 
+	rankedRows.sort(menurutNama);
 	const lowerSearch = search ? search.toLowerCase() : null;
 	const filteredRows = lowerSearch
 		? rankedRows.filter((row) => row.nama.toLowerCase().includes(lowerSearch))
@@ -776,7 +780,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		try {
 			const ekstrakRows = await db.query.tableEkstrakurikuler.findMany({
 				where: inArray(tableEkstrakurikuler.id, allowedEkstraIds),
-				orderBy: asc(tableEkstrakurikuler.createdAt),
+				orderBy: urutanNama(tableEkstrakurikuler),
 				with: { tujuan: { columns: { id: true } } }
 			});
 
@@ -793,14 +797,16 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 				const [nilaiRingkas, asesmenRecords] = await Promise.all([
 					loadNilaiEkstraRingkas(muridIds),
 					db.query.tableAsesmenEkstrakurikuler.findMany({
-					columns: { ekstrakurikulerId: true, tujuanId: true, muridId: true, kategori: true },
-					where: and(
-						inArray(tableAsesmenEkstrakurikuler.muridId, muridIds),
-						inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, ekstrIds)
-					)
+						columns: { ekstrakurikulerId: true, tujuanId: true, muridId: true, kategori: true },
+						where: and(
+							inArray(tableAsesmenEkstrakurikuler.muridId, muridIds),
+							inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, ekstrIds)
+						)
 					})
 				]);
-				const ringkasByKey = new Map(nilaiRingkas.map((n) => [`${n.muridId}:${n.ekstrakurikulerId}`, n.kategori]));
+				const ringkasByKey = new Map(
+					nilaiRingkas.map((n) => [`${n.muridId}:${n.ekstrakurikulerId}`, n.kategori])
+				);
 
 				const asesmenByMurid = new Map<number, Map<number, Map<number, string>>>();
 				for (const r of asesmenRecords) {

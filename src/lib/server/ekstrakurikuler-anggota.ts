@@ -1,3 +1,5 @@
+import { urutanNama } from '$lib/server/urutan-nama';
+import { menurutNamaKelas } from '$lib/tingkat';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
@@ -8,7 +10,8 @@ import {
 	tableMurid,
 	tableMuridEkstrakurikuler
 } from '$lib/server/db/schema';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, countDistinct, eq, inArray, or } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import { isAdminUser } from '../../routes/pengguna/permissions';
 
 export function canManageEkstrakurikuler(
@@ -26,19 +29,24 @@ export async function listEkstrakurikulerBinaan(
 	const { user, sekolah } = locals;
 	if (!user || !sekolah?.id) return [];
 	await ensureEkstrakurikulerSchema();
-	const semesterId = locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolah.id)).activeSemesterId;
+	const semesterId =
+		locals.activeSemesterId ?? (await resolveSekolahAcademicContext(sekolah.id)).activeSemesterId;
 	if (!semesterId) return [];
 	const rows = await db
 		.select({ ekstra: tableEkstrakurikuler, semesterId: tableKelas.semesterId })
 		.from(tableEkstrakurikuler)
 		.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-		.where(and(
-			eq(tableKelas.sekolahId, sekolah.id),
-			eq(tableKelas.semesterId, semesterId),
-			ekstrakurikulerId ? eq(tableEkstrakurikuler.id, ekstrakurikulerId) : undefined,
-			onlyAssigned || !isAdminUser(user) ? eq(tableEkstrakurikuler.pembinaUserId, user.id) : undefined
-		))
-		.orderBy(asc(tableEkstrakurikuler.nama));
+		.where(
+			and(
+				eq(tableKelas.sekolahId, sekolah.id),
+				eq(tableKelas.semesterId, semesterId),
+				ekstrakurikulerId ? eq(tableEkstrakurikuler.id, ekstrakurikulerId) : undefined,
+				onlyAssigned || !isAdminUser(user)
+					? eq(tableEkstrakurikuler.pembinaUserId, user.id)
+					: undefined
+			)
+		)
+		.orderBy(...urutanNama(tableEkstrakurikuler));
 	return rows.map(({ ekstra, semesterId }) => ({ ...ekstra, semesterId }));
 }
 
@@ -99,9 +107,12 @@ export async function loadEkstrakurikulerAnggota(params: {
 		return null;
 	}
 	const targetSemesterId = ekstraRow.semesterId;
-	const allowedKelasIds = ekstraRow.semuaKelas !== 1
-		? [ekstraRow.kelasId]
-		: restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
+	const allowedKelasIds =
+		ekstraRow.semuaKelas !== 1
+			? [ekstraRow.kelasId]
+			: restrictKelasIds?.length
+				? [...new Set(restrictKelasIds)]
+				: null;
 
 	const kelasCondition = allowedKelasIds
 		? and(
@@ -114,8 +125,7 @@ export async function loadEkstrakurikulerAnggota(params: {
 	const kelasRows = await db
 		.select({ id: tableKelas.id, nama: tableKelas.nama })
 		.from(tableKelas)
-		.where(kelasCondition)
-		.orderBy(asc(tableKelas.nama));
+		.where(kelasCondition);
 
 	const kelasIds = kelasRows.map((k) => k.id);
 	const muridRows = kelasIds.length
@@ -138,7 +148,7 @@ export async function loadEkstrakurikulerAnggota(params: {
 						eq(tableMurid.belumAdaKelas, false)
 					)
 				)
-				.orderBy(asc(tableKelas.nama), asc(tableMurid.nama))
+				.orderBy(...urutanNama(tableMurid))
 		: [];
 
 	const visibleMuridSet = new Set(muridRows.map((m) => m.id));
@@ -158,7 +168,7 @@ export async function loadEkstrakurikulerAnggota(params: {
 			pembinaUserId: ekstraRow.pembinaUserId ?? null
 		},
 		murid: muridRows,
-		kelas: kelasRows,
+		kelas: kelasRows.sort(menurutNamaKelas),
 		anggotaAwal,
 		scopeKelasId: allowedKelasIds?.length === 1 ? allowedKelasIds[0] : scopeKelasId
 	};
@@ -196,9 +206,12 @@ export async function saveEkstrakurikulerAnggota(params: {
 		return { fail: 'Ekstrakurikuler tidak berada pada semester aktif.' };
 	}
 
-	const scopedKelas = ekstra.semuaKelas !== 1
-		? [ekstra.kelasId]
-		: restrictKelasIds?.length ? [...new Set(restrictKelasIds)] : null;
+	const scopedKelas =
+		ekstra.semuaKelas !== 1
+			? [ekstra.kelasId]
+			: restrictKelasIds?.length
+				? [...new Set(restrictKelasIds)]
+				: null;
 	const dedupedInput = [...new Set(muridIds.filter((id) => Number.isInteger(id) && id > 0))];
 
 	const validIds = dedupedInput.length
@@ -293,7 +306,9 @@ export async function saveEkstrakurikulerAnggota(params: {
 }
 
 /**
- * Count registered members per extracurricular, optionally scoped to one class.
+ * Count the active students eligible for the member dialog, optionally scoped
+ * to one class. Detached students and enrollment outside the activity's scope
+ * must not inflate the number shown on the participant button.
  */
 export async function getEkstrakurikulerMemberCounts(
 	ekstrakurikulerIds: number[],
@@ -301,12 +316,13 @@ export async function getEkstrakurikulerMemberCounts(
 ): Promise<Map<number, number>> {
 	const counts = new Map<number, number>();
 	if (!ekstrakurikulerIds.length) return counts;
+	const kelasPeserta = alias(tableKelas, 'kelas_peserta_ekstra_count');
 
 	const rows = await queryInChunks(ekstrakurikulerIds, (ids) =>
 		db
 			.select({
 				ekstrakurikulerId: tableMuridEkstrakurikuler.ekstrakurikulerId,
-				total: sql<number>`count(*)`
+				total: countDistinct(tableMurid.id)
 			})
 			.from(tableMuridEkstrakurikuler)
 			.innerJoin(tableMurid, eq(tableMuridEkstrakurikuler.muridId, tableMurid.id))
@@ -315,19 +331,22 @@ export async function getEkstrakurikulerMemberCounts(
 				eq(tableMuridEkstrakurikuler.ekstrakurikulerId, tableEkstrakurikuler.id)
 			)
 			.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+			.innerJoin(kelasPeserta, eq(tableMurid.kelasId, kelasPeserta.id))
 			.where(
-				scopeKelasId
-					? and(
-							inArray(tableMuridEkstrakurikuler.ekstrakurikulerId, ids),
-							eq(tableMurid.semesterId, tableKelas.semesterId),
-							eq(tableMurid.kelasId, scopeKelasId),
-							eq(tableMurid.status, 'aktif')
-						)
-					: and(
-							inArray(tableMuridEkstrakurikuler.ekstrakurikulerId, ids),
-							eq(tableMurid.semesterId, tableKelas.semesterId),
-							eq(tableMurid.status, 'aktif')
-						)
+				and(
+					inArray(tableMuridEkstrakurikuler.ekstrakurikulerId, ids),
+					eq(tableMurid.sekolahId, tableKelas.sekolahId),
+					eq(kelasPeserta.sekolahId, tableKelas.sekolahId),
+					eq(tableMurid.semesterId, tableKelas.semesterId),
+					eq(kelasPeserta.semesterId, tableKelas.semesterId),
+					eq(tableMurid.status, 'aktif'),
+					eq(tableMurid.belumAdaKelas, false),
+					or(
+						eq(tableEkstrakurikuler.semuaKelas, 1),
+						eq(tableMurid.kelasId, tableEkstrakurikuler.kelasId)
+					),
+					scopeKelasId ? eq(tableMurid.kelasId, scopeKelasId) : undefined
+				)
 			)
 			.groupBy(tableMuridEkstrakurikuler.ekstrakurikulerId)
 	);
@@ -382,7 +401,7 @@ export async function resolveEkstrakurikulerPeserta(params: {
 				eq(tableMurid.belumAdaKelas, false)
 			)
 		)
-		.orderBy(asc(tableKelas.nama), asc(tableMurid.nama));
+		.orderBy(...urutanNama(tableMurid));
 
 	const isConfigured = ekstrakurikuler.pesertaConfigured === 1 || enrolledAll.length > 0;
 
@@ -406,7 +425,7 @@ export async function resolveEkstrakurikulerPeserta(params: {
 					eq(tableMurid.belumAdaKelas, false)
 				)
 			)
-			.orderBy(asc(tableMurid.nama));
+			.orderBy(...urutanNama(tableMurid));
 		return fallback;
 	}
 
@@ -424,7 +443,7 @@ export async function resolveEkstrakurikulerPeserta(params: {
 			eq(tableMurid.status, 'aktif'),
 			eq(tableMurid.belumAdaKelas, false)
 		),
-		orderBy: asc(tableMurid.nama)
+		orderBy: urutanNama(tableMurid)
 	});
 	return classRows.map((r) => ({ id: r.id, nama: r.nama, kelasNama: null }));
 }

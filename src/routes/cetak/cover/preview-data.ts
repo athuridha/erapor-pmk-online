@@ -1,3 +1,4 @@
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -93,7 +94,7 @@ export async function getCoverPreviewPayload({ locals, url }: CoverContext) {
 
 	return {
 		meta: {
-			title: `Cover Rapor - ${murid.nama}`
+			title: `Cover Rapor - ${formatNamaPeserta(murid.nama)}`
 		},
 		coverData
 	};

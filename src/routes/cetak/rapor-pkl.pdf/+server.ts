@@ -1,3 +1,4 @@
+import { menurutNamaAnggota } from '$lib/urutan-nama';
 import { error, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { PDFDocument } from 'pdf-lib';
@@ -151,7 +152,7 @@ async function loadRaporPklBatch({
 	const groupEntries = selectedGroups.map((kelompok) => {
 		const anggota = muridOnly
 			? kelompok.anggota.filter((a) => a.muridId === muridOnly)
-			: kelompok.anggota;
+			: kelompok.anggota.sort(menurutNamaAnggota);
 		return { kelompok, anggota };
 	});
 

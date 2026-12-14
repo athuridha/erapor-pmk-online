@@ -1,10 +1,11 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableMurid } from '$lib/server/db/schema';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { writeAoaToBuffer } from '$lib/utils/excel.js';
 import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
 import { kelasKontenSet } from '$lib/server/kelas-akses';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
@@ -43,7 +44,7 @@ export async function GET({ locals }) {
 			eq(tableMurid.semesterId, activeSemesterId),
 			allowedKelasIds ? inArray(tableMurid.kelasId, allowedKelasIds) : undefined
 		),
-		orderBy: [asc(tableMurid.kelasId), asc(tableMurid.nama)],
+		orderBy: urutanNama(tableMurid),
 		with: {
 			kelas: {
 				columns: { nama: true },

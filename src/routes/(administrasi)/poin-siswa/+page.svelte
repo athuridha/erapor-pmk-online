@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { compareNamaKelas } from '$lib/tingkat';
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import { showModal } from '$lib/components/global-modal.svelte';
@@ -103,7 +105,7 @@
 	function konfirmasiHapusPoin(riwayat: Riwayat) {
 		showModal({
 			title: 'Hapus Riwayat Poin',
-			body: `Hapus riwayat <strong>${escapeHtml(riwayat.pelanggaranNama)}</strong> atas <strong>${escapeHtml(riwayat.muridNama)}</strong>?`,
+			body: `Hapus riwayat <strong>${escapeHtml(riwayat.pelanggaranNama)}</strong> atas <strong>${escapeHtml(formatNamaPeserta(riwayat.muridNama))}</strong>?`,
 			dismissible: false,
 			onPositive: {
 				label: 'Hapus',
@@ -177,7 +179,9 @@
 			if (list) list.push(murid);
 			else map.set(key, [murid]);
 		}
-		return [...map.entries()].map(([kelasNama, murid]) => ({ kelasNama, murid }));
+		return [...map.entries()]
+			.sort(([a], [b]) => compareNamaKelas(a, b))
+			.map(([kelasNama, murid]) => ({ kelasNama, murid }));
 	});
 
 	// Multi-pilih murid: beri satu pelanggaran yang sama untuk banyak murid
@@ -476,6 +480,7 @@
 								</thead>
 								<tbody class="divide-y divide-slate-100 dark:divide-zinc-800/80">
 									{#each grup.murid as murid (murid.id)}
+										{@const namaPeserta = formatNamaPeserta(murid.nama)}
 										{@const badge = badgePoin(murid.totalPoin)}
 										<tr class="transition-colors hover:bg-slate-50/70 dark:hover:bg-zinc-800/40">
 											<td class="px-3 py-2 text-center">
@@ -484,13 +489,13 @@
 													class="checkbox checkbox-sm"
 													checked={terpilihMurid.includes(murid.id)}
 													onchange={(event) => toggleMurid(murid.id, event.currentTarget.checked)}
-													title="Pilih {murid.nama}"
-													aria-label="Pilih {murid.nama}"
+													title="Pilih {namaPeserta}"
+													aria-label="Pilih {namaPeserta}"
 												/>
 											</td>
 											<td class="px-3 py-2">
 												<span class="font-medium text-slate-900 dark:text-zinc-100"
-													>{murid.nama}</span
+													>{namaPeserta}</span
 												>
 												{#if murid.jumlahRiwayat > 0}
 													<p class="text-[11px] text-slate-500 dark:text-zinc-400">
@@ -552,7 +557,7 @@
 								<div class="min-w-0">
 									<p class="text-xs text-slate-800 dark:text-zinc-200">
 										<span class="font-semibold text-slate-900 dark:text-zinc-100"
-											>{riwayat.muridNama}</span
+											>{formatNamaPeserta(riwayat.muridNama)}</span
 										>
 										<span class="text-slate-500 dark:text-zinc-400">
 											· {riwayat.pelanggaranNama}</span
@@ -703,7 +708,9 @@
 			<div class="mb-3 border-b border-slate-100 pb-3 dark:border-zinc-800">
 				<h3 class="text-base font-bold text-slate-900 dark:text-zinc-100">Beri Poin</h3>
 				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-					Murid: <strong class="text-slate-700 dark:text-zinc-200">{targetMuridNama}</strong>
+					Murid: <strong class="text-slate-700 dark:text-zinc-200"
+						>{formatNamaPeserta(targetMuridNama)}</strong
+					>
 				</p>
 			</div>
 			<FormEnhance id="form-beri-poin" action="?/beriPoin" onsuccess={() => tutupBeriPoin()}>
@@ -838,7 +845,7 @@
 							name="check"
 							class="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
 						/>
-						<span class="truncate font-medium">{murid.nama}</span>
+						<span class="truncate font-medium">{formatNamaPeserta(murid.nama)}</span>
 						{#if murid.kelasNama}
 							<span class="text-[11px] text-slate-500 dark:text-zinc-400">· {murid.kelasNama}</span>
 						{/if}

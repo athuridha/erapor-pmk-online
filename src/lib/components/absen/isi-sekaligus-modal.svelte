@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import { hideModal, updateModal } from '$lib/components/global-modal.svelte';
 	import Icon from '$lib/components/icon.svelte';
@@ -310,7 +311,7 @@
 								/>
 							</td>
 							<td class="px-3 py-2 font-medium text-slate-900 dark:text-zinc-100">
-								{@html searchQueryMarker(searchTerm, murid.nama)}
+								{@html searchQueryMarker(searchTerm, formatNamaPeserta(murid.nama))}
 							</td>
 							<td class="px-3 py-2 text-center">
 								{#if checked}

@@ -13,9 +13,12 @@
 	import SvelteURLSearchParams from '$lib/svelte-helpers/url-search-params';
 	import SumatifBobotModal from '$lib/components/sumatif-bobot-modal.svelte';
 	import { downloadTemplateXLSX } from '$lib/excel/template';
+	import { kelompokTemplateKelas } from '$lib/excel/kolom-nilai';
 	import { showModal } from '$lib/components/global-modal.svelte';
 	import ImportModalBody from '$lib/components/asesmen-sumatif/ImportModalBody.svelte';
 	import MatriksTable from '$lib/components/asesmen-sumatif/matriks-table.svelte';
+	import UrutKolom from '$lib/components/asesmen-sumatif/urut-kolom.svelte';
+	import { urutkanBaris, type UrutanPeserta } from '$lib/nilai-sumatif-peserta';
 
 	type MapelOption = { value: string; nama: string };
 	type MuridRow = {
@@ -38,20 +41,13 @@
 		tpScores?: Record<number, number | null>;
 	};
 
-	type PageState = {
-		search: string | null;
-		currentPage: number;
-		totalPages: number;
-		// totalItems and perPage omitted when not used in this view
-	};
-
 	type PageData = {
 		mapelList: MapelOption[];
 		selectedMapelValue: string | null;
 		selectedMapel: { id: number | null; nama: string } | null;
 		relevantMapelIds?: number[];
 		kelasKontenAktif?: { id: number; nama?: string; fase?: string } | null;
-		kelasAktif?: { nama?: string; fase?: string } | null;
+		kelasAktif?: { id?: number; nama?: string; fase?: string } | null;
 		daftarMurid: MuridRow[];
 		tujuanList?: Array<{
 			id: number;
@@ -78,15 +74,14 @@
 			rts?: { lingkup: number; sts: number };
 		};
 		allowedAgamaForUser?: string[];
-		page: PageState;
 	};
 
 	let { data }: { data: PageData } = $props();
 
 	// svelte-ignore state_referenced_locally
 	let selectedMapelValue = $state(data.selectedMapelValue ?? '');
-	// svelte-ignore state_referenced_locally
-	let searchTerm = $state(data.page.search ?? '');
+	let searchTerm = $derived(page.url.searchParams.get('q') ?? '');
+	let urutan = $state<UrutanPeserta>({ kolom: 'nama', arah: 'ascending' });
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 	let tampilanMode = $state<'matriks' | 'ringkas'>('matriks');
@@ -144,121 +139,85 @@
 		}
 	}
 
-	// Download template as Excel (.xlsx) — delegated to modular helper in $lib
-	function normalizeAgamaToKey(agama: string | null | undefined): string {
-		const n = agama?.trim().toLowerCase() ?? '';
-		if (n === 'islam') return 'islam';
-		if (n === 'kristen' || n === 'protestan') return 'kristen';
-		if (n === 'katolik' || n === 'katholik') return 'katolik';
-		if (n === 'hindu') return 'hindu';
-		if (n === 'buddha' || n === 'budha' || n === 'buddhist') return 'buddha';
-		if (n === 'khonghucu' || n === 'konghucu' || n === 'khong hu cu') return 'konghuchu';
-		return n;
-	}
-
 	async function downloadTemplate() {
 		try {
-			// Fetch all students in the class (bypass pagination) so the template
-			// includes every student, not just the current page.
-			const kelasId = ((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.id ?? null;
-			let allMurid: { id: number; nama: string; agama: string }[] | null = null;
-			if (kelasId) {
-				try {
-					const res = await fetch(`/api/murid/daftar?kelas_id=${kelasId}`);
-					if (res.ok) allMurid = await res.json();
-				} catch (_) {
-					// fall back to paginated list below
-				}
+			const peserta = data.daftarMurid.filter((m) => m.mapelId != null && !m.diisiUserLain);
+			if (!peserta.length) {
+				toast('Belum ada peserta didik untuk mata pelajaran ini.', 'info');
+				return;
 			}
-			let daftarMuridExport = allMurid ?? data.daftarMurid;
-
-			// Determine which mata pelajaran to use
-			const mapelIdStr =
-				selectedMapelValue ?? data.selectedMapel?.id ?? data.mapelList?.[0]?.value ?? '';
-			const mapelId = Number(mapelIdStr);
-			let lingkupGroups: { name: string; tpCount: number }[] | undefined = undefined;
-			if (Number.isInteger(mapelId) && mapelId > 0) {
-				try {
-					const res = await fetch(`/api/tujuan-count/${mapelId}`);
-					if (res.ok) {
-						const json = await res.json();
-						if (json?.groups && Array.isArray(json.groups)) {
-							lingkupGroups = json.groups.map((g: { name: string; count: number }) => ({
-								name: String(g.name ?? ''),
-								tpCount: Number(g.count || 0)
-							}));
-						}
-					}
-				} catch (_) {
-					// ignore and use defaults
-				}
-			}
-
-			const currentMapelName =
-				data.selectedMapel?.nama ?? data.mapelList?.[0]?.nama ?? 'Nama Mata Pelajaran';
-
+			const kelompok = kelompokTemplateKelas(
+				data.tujuanList ?? [],
+				peserta.map((m) => m.mapelId!)
+			);
 			await downloadTemplateXLSX({
-				mapelName: currentMapelName,
-				kelasName: (data.kelasKontenAktif ?? data.kelasAktif)?.nama ?? 'Nama Kelas',
-				daftarMurid: daftarMuridExport,
-				lingkupGroups,
-				mapelId: Number.isInteger(mapelId) && mapelId > 0 ? mapelId : null,
-				kelasId: ((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.id ?? null
+				mapelName: data.selectedMapel?.nama,
+				kelasName: (data.kelasKontenAktif ?? data.kelasAktif)?.nama,
+				daftarMurid: peserta,
+				kelompok
 			});
 		} catch (err) {
 			toast('Gagal membuat template: ' + String((err as Error)?.message ?? err), 'error');
 		}
 	}
 
-	async function openImportModal() {
-		const mapelIdStr =
-			selectedMapelValue ?? data.selectedMapel?.id ?? data.mapelList?.[0]?.value ?? '';
-		const mapelId = Number(mapelIdStr);
-		openFileImportModal(Number.isInteger(mapelId) && mapelId > 0 ? mapelId : null);
-	}
-
-	function openFileImportModal(resolvedMapelId: number | null) {
-		let uploader: () => File | null = () => null;
+	function openImportModal() {
+		let dialog: { file: () => File | null; tampilkanError: (pesan: string) => void };
+		const kelasId = data.kelasKontenAktif?.id ?? data.kelasAktif?.id;
+		const mapelId = data.selectedMapelValue;
+		if (!kelasId || !mapelId) {
+			toast('Pilih kelas dan mata pelajaran terlebih dahulu.', 'error');
+			return;
+		}
 
 		showModal({
-			title: 'Import Nilai dari Excel',
+			title: 'Impor Nilai dari Excel',
 			body: ImportModalBody,
 			bodyProps: {
-				setUploader: (fn: () => File | null) => (uploader = fn)
+				onready: (api: typeof dialog) => (dialog = api)
 			},
 			onPositive: {
-				label: 'Import',
+				label: 'Impor',
 				icon: 'import',
 				action: async ({ close }: { close: () => void }) => {
-					const file = uploader();
+					const file = dialog.file();
 					if (!file) {
-						toast('Pilih file terlebih dahulu.', 'error');
+						dialog.tampilkanError('Pilih berkas Excel terlebih dahulu.');
 						return;
 					}
+					dialog.tampilkanError('');
+					const form = new FormData();
+					form.append('file', file);
+					form.append('mapel_id', mapelId);
+					form.append('kelas_id', String(kelasId));
 					try {
-						const form = new FormData();
-						form.append('file', file);
-
-						const finalMapelId: number | null = resolvedMapelId;
-
-						if (finalMapelId != null) form.append('mapel_id', String(finalMapelId));
-						else
-							form.append('mapel_id', selectedMapelValue ?? String(data.selectedMapel?.id ?? ''));
-
-						const kelasId = ((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.id;
-						if (kelasId) form.append('kelas_id', String(kelasId));
 						const res = await fetch('/api/asesmen-sumatif/import', { method: 'POST', body: form });
-						const json = await res.json().catch(() => ({}) as any);
-						if (!res.ok) {
-							throw new Error(json?.error ?? 'Gagal mengimpor file.');
+						const result = await res.json().catch(() => null);
+						const detail = result?.details;
+						if (!res.ok || !detail?.imported) {
+							dialog.tampilkanError(
+								result?.error ??
+									detail?.errors?.[0] ??
+									'Impor gagal. Periksa berkas Excel dan coba lagi.'
+							);
+							return;
 						}
-						toast(json?.message ?? 'Import selesai.', 'success');
+						const catatan = detail.errors?.[0];
+						toast({
+							message: catatan ? `${result.message} ${catatan}` : result.message,
+							type: catatan ? 'warning' : 'success',
+							persist: Boolean(catatan)
+						});
 						close();
-						await invalidate('app:asesmen-sumatif');
-						await invalidate('app:asesmen-sumatif/formulir');
-					} catch (err) {
-						toast('Gagal mengimpor: ' + String((err as Error)?.message ?? err), 'error');
+					} catch {
+						dialog.tampilkanError(
+							'Koneksi terputus. Periksa nilai yang sudah tersimpan sebelum mengimpor ulang.'
+						);
+						return;
 					}
+					await invalidate('app:asesmen-sumatif').catch(() =>
+						toast('Nilai sudah tersimpan. Muat ulang halaman untuk melihat hasilnya.', 'warning')
+					);
 				}
 			},
 			onNeutral: { label: 'Batal', icon: 'close' },
@@ -384,22 +343,31 @@
 		}
 	});
 
-	$effect(() => {
-		if (searchTimer) return;
-		const latestSearch = data.page.search ?? '';
-		if (searchTerm !== latestSearch) {
-			searchTerm = latestSearch;
-		}
-	});
-
 	const selectedMapelLabel = $derived.by(() => data.selectedMapel?.nama ?? null);
 	const kelasLabel = $derived.by(() => (data.kelasKontenAktif ?? data.kelasAktif)?.nama ?? null);
 	const hasMapel = $derived(data.mapelList.length > 0);
-	const currentPage = $derived.by(() => data.page.currentPage ?? 1);
-	const totalPages = $derived.by(() => Math.max(1, data.page.totalPages ?? 1));
-	const pages = $derived.by(() => Array.from({ length: totalPages }, (_, index) => index + 1));
-	const searchActive = $derived(Boolean(data.page.search));
 	const hasResults = $derived(data.daftarMurid.length > 0);
+	const daftarRingkas = $derived.by(() => {
+		const q = searchTerm.trim().replace(/\s+/gu, ' ').toLowerCase();
+		const hasil = q
+			? data.daftarMurid.filter((murid) => murid.nama.toLowerCase().includes(q))
+			: data.daftarMurid;
+		return urutkanBaris(hasil, urutan, (murid) =>
+			urutan.kolom === 'rts' ? murid.nilaiAkhirRts : murid.nilaiAkhir
+		);
+	});
+	const perPage = $derived.by(() => {
+		const size = Number(page.url.searchParams.get('perPage'));
+		return Number.isSafeInteger(size) && size > 0 ? size : 50;
+	});
+	const totalPages = $derived(Math.max(1, Math.ceil(daftarRingkas.length / perPage)));
+	const currentPage = $derived(
+		Math.min(totalPages, Math.max(1, Math.floor(Number(page.url.searchParams.get('page')) || 1)))
+	);
+	const pages = $derived(Array.from({ length: totalPages }, (_, index) => index + 1));
+	const muridRingkas = $derived(
+		daftarRingkas.slice((currentPage - 1) * perPage, currentPage * perPage)
+	);
 
 	function formatScore(value: number | null) {
 		if (value == null || Number.isNaN(value)) return '-';
@@ -443,7 +411,7 @@
 
 	// Hanya baris dengan mapelId efektif & boleh dinilai yang bisa dicentang.
 	const muridBisaDipilih = $derived(
-		data.daftarMurid.filter((murid) => murid.mapelId != null && murid.canNilai)
+		muridRingkas.filter((murid) => murid.mapelId != null && murid.canNilai)
 	);
 	const muridTerpilih = $derived(
 		muridBisaDipilih.filter((murid) => terpilihMurid.includes(murid.id))
@@ -691,10 +659,10 @@
 					onclick={openImportModal}
 					disabled={!canEdit}
 					aria-disabled={!canEdit}
-					title={!canEdit ? 'Anda tidak memiliki izin' : 'Import nilai dari Excel'}
+					title={!canEdit ? 'Anda tidak memiliki izin' : 'Impor nilai dari Excel'}
 				>
 					<Icon name="import" class="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
-					<span>Import</span>
+					<span>Impor</span>
 				</button>
 			</div>
 		</div>
@@ -711,31 +679,21 @@
 			</span>
 		</div>
 	{:else if !hasResults}
-		{#if searchActive}
-			<div
-				class="mt-5 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
+		<div
+			class="mt-5 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
+		>
+			<Icon name="alert" class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+			<span
+				>Belum ada data murid untuk kelas ini. Silakan tambah murid di menu <strong>Murid</strong
+				>.</span
 			>
-				<Icon name="alert" class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-				<span>
-					Tidak ditemukan murid dengan kata kunci
-					<strong>"{data.page.search}"</strong>. Coba gunakan nama lain atau hapus pencarian.
-				</span>
-			</div>
-		{:else}
-			<div
-				class="mt-5 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
-			>
-				<Icon name="alert" class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-				<span>
-					Belum ada data murid untuk kelas ini. Silakan tambah murid di menu <strong>Murid</strong>.
-				</span>
-			</div>
-		{/if}
+		</div>
 	{:else if tampilanMode === 'matriks'}
 		<div class="mt-4">
 			{#key data.draftKey}
 				<MatriksTable
 					muridList={data.daftarMurid}
+					bind:searchFilter={searchTerm}
 					tujuanList={data.tujuanList ?? []}
 					teknikList={data.teknikList ?? []}
 					kelasFase={((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.fase ?? null}
@@ -753,12 +711,12 @@
 		</div>
 	{:else}
 		<form
-			class="mt-3 w-full"
+			class="mt-3 flex w-full items-center gap-2"
 			data-sveltekit-keepfocus
 			data-sveltekit-replacestate
 			onsubmit={submitSearch}
 		>
-			<div class="relative">
+			<div class="relative min-w-0 flex-1">
 				<span
 					class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
 				>
@@ -772,12 +730,22 @@
 					spellcheck="false"
 					autocomplete="name"
 					placeholder="Cari nama murid..."
+					aria-label="Cari nama murid"
 					oninput={handleSearchInput}
 				/>
 			</div>
+			<div
+				class="flex h-11 items-center rounded-xl border border-slate-300 px-3 text-xs font-semibold sm:hidden dark:border-zinc-700"
+			>
+				<UrutKolom kolom="nama" label="Nama" bind:urutan onchange={() => handlePageClick(1)} />
+			</div>
 		</form>
 
-		{#if hasResults}
+		{#if !muridRingkas.length}
+			<p class="py-6 text-center text-sm text-slate-500 dark:text-zinc-400">
+				Nama peserta didik tidak ditemukan.
+			</p>
+		{:else}
 			<div
 				class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-zinc-800 dark:bg-zinc-800/40"
 			>
@@ -820,7 +788,7 @@
 		{/if}
 		<!-- Mobile: kartu ringkasan per murid -->
 		<div class="mt-3 space-y-2 sm:hidden">
-			{#each data.daftarMurid as murid (murid.id)}
+			{#each muridRingkas as murid (murid.id)}
 				{@const bisaDipilih = murid.mapelId != null && murid.canNilai && canEdit}
 				<div
 					class="rounded-xl border border-slate-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900"
@@ -841,7 +809,7 @@
 								<span class="mr-1 text-[11px] text-slate-400 tabular-nums dark:text-zinc-500"
 									>{murid.no}.</span
 								>
-								{@html searchQueryMarker(data.page.search, murid.nama)}
+								{@html searchQueryMarker(searchTerm.trim(), murid.nama)}
 							</p>
 							{#if murid.agamaLabel}
 								<p class="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
@@ -967,15 +935,50 @@
 								aria-label="Pilih semua murid yang bisa dinilai"
 							/>
 						</th>
-						<th style="width: 50px; min-width: 40px;" class="px-3 py-2.5">No</th>
-						<th class="min-w-48 px-3 py-2.5">Nama</th>
-						<th class="min-w-40 px-3 py-2.5">Nilai Tengah Semester</th>
-						<th class="min-w-40 px-3 py-2.5">Nilai Rapor Semester</th>
+						<th
+							class="min-w-16 px-3 py-2.5"
+							aria-sort={urutan.kolom === 'no' ? urutan.arah : undefined}
+						>
+							<UrutKolom kolom="no" label="No" bind:urutan onchange={() => handlePageClick(1)} />
+						</th>
+						<th
+							class="min-w-48 px-3 py-2.5"
+							aria-sort={urutan.kolom === 'nama' ? urutan.arah : undefined}
+						>
+							<UrutKolom
+								kolom="nama"
+								label="Nama"
+								bind:urutan
+								onchange={() => handlePageClick(1)}
+							/>
+						</th>
+						<th
+							class="min-w-48 px-3 py-2.5"
+							aria-sort={urutan.kolom === 'rts' ? urutan.arah : undefined}
+						>
+							<UrutKolom
+								kolom="rts"
+								label="Nilai Tengah Semester"
+								bind:urutan
+								onchange={() => handlePageClick(1)}
+							/>
+						</th>
+						<th
+							class="min-w-48 px-3 py-2.5"
+							aria-sort={urutan.kolom === 'akhir' ? urutan.arah : undefined}
+						>
+							<UrutKolom
+								kolom="akhir"
+								label="Nilai Rapor Semester"
+								bind:urutan
+								onchange={() => handlePageClick(1)}
+							/>
+						</th>
 						<th class="min-w-32 px-3 py-2.5">Aksi</th>
 					</tr>
 				</thead>
 				<tbody class="divide-y divide-slate-200 dark:divide-zinc-800">
-					{#each data.daftarMurid as murid (murid.id)}
+					{#each muridRingkas as murid (murid.id)}
 						{@const bisaDipilih = murid.mapelId != null && murid.canNilai && canEdit}
 						<tr class="transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800/50">
 							<td class="px-3 py-2.5 text-center">
@@ -993,7 +996,7 @@
 							</td>
 							<td class="px-3 py-2.5 tabular-nums text-slate-600 dark:text-zinc-400">{murid.no}</td>
 							<td class="px-3 py-2.5 font-medium text-slate-900 dark:text-zinc-100">
-								{@html searchQueryMarker(data.page.search, murid.nama)}
+								{@html searchQueryMarker(searchTerm.trim(), murid.nama)}
 								{#if murid.agamaLabel}
 									<div class="mt-0.5 text-[11px] font-normal text-slate-500 dark:text-zinc-400">
 										{murid.agamaLabel}

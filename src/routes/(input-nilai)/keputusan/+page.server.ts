@@ -1,8 +1,9 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { tableKeputusanMurid, tableMurid, tableKelas } from '$lib/server/db/schema';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { parseTingkat, lastGradeOfFase, isGraduatingFase, isGraduatingGrade } from '$lib/tingkat';
 import { isWaliKelasAccount } from '$lib/server/kelas-akses';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
@@ -121,7 +122,7 @@ export async function load({ parent, locals, url, depends }) {
 				}
 			},
 			where: searchFilter,
-			orderBy: asc(tableMurid.nama),
+			orderBy: urutanNama(tableMurid),
 			limit: PER_PAGE,
 			offset
 		});
@@ -131,7 +132,7 @@ export async function load({ parent, locals, url, depends }) {
 			const fallbackRecords = await db.query.tableMurid.findMany({
 				columns: { id: true, nama: true },
 				where: searchFilter,
-				orderBy: asc(tableMurid.nama),
+				orderBy: urutanNama(tableMurid),
 				limit: PER_PAGE,
 				offset
 			});

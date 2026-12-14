@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import { loadNilaiEkstraRingkas } from '$lib/server/penilaian-ekstrakurikuler';
 import { ekstrakurikulerNilaiLabelByValue } from '$lib/ekstrakurikuler';
 import db from '$lib/server/db';
@@ -10,7 +11,7 @@ import {
 	tableMurid
 } from '$lib/server/db/schema';
 import { error } from '@sveltejs/kit';
-import { and, asc, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 
 function formatScore(value: number | null | undefined) {
 	if (value == null || Number.isNaN(value)) return null;
@@ -67,13 +68,15 @@ export async function load({ parent, url, locals, depends }) {
 	const ekstrakRows = allowedEkstraIds.length
 		? await db.query.tableEkstrakurikuler.findMany({
 				where: inArray(tableEkstrakurikuler.id, allowedEkstraIds),
-				orderBy: asc(tableEkstrakurikuler.createdAt),
+				orderBy: urutanNama(tableEkstrakurikuler),
 				with: { tujuan: { columns: { id: true } } }
 			})
 		: [];
 
 	const ekstrIds = ekstrakRows.map((e) => e.id);
-	const ringkasById = new Map((await loadNilaiEkstraRingkas([murid.id])).map((n) => [n.ekstrakurikulerId, n]));
+	const ringkasById = new Map(
+		(await loadNilaiEkstraRingkas([murid.id])).map((n) => [n.ekstrakurikulerId, n])
+	);
 
 	let asesmenRecords: Array<{ ekstrakurikulerId: number; tujuanId: number; kategori: string }> = [];
 	if (ekstrIds.length) {
@@ -109,8 +112,14 @@ export async function load({ parent, url, locals, depends }) {
 		const ringkas = ringkasById.get(e.id);
 		if (ringkas) {
 			return {
-				no: idx + 1, id: e.id, nama: e.nama, tujuanCount: null, nilaiAkhir: null,
-				kriteria: ekstrakurikulerNilaiLabelByValue[ringkas.kategori], deskripsi: ringkas.deskripsi, sudahDinilai: true
+				no: idx + 1,
+				id: e.id,
+				nama: e.nama,
+				tujuanCount: null,
+				nilaiAkhir: null,
+				kriteria: ekstrakurikulerNilaiLabelByValue[ringkas.kategori],
+				deskripsi: ringkas.deskripsi,
+				sudahDinilai: true
 			};
 		}
 		const tujuanIds = (e.tujuan ?? []).map((t: { id: number }) => t.id);

@@ -1,9 +1,11 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
-import { redirect } from '@sveltejs/kit';
+import { redirect, type RequestEvent } from '@sveltejs/kit';
 import { resolveSekolahAcademicContext, type AcademicContext } from '$lib/server/db/academic';
-import { canAccessKelas } from '$lib/server/kelas-akses';
+import { canAccessKelas, isWaliOfKelas } from '$lib/server/kelas-akses';
+import { cookieNames } from '$lib/utils';
 import { tableMurid } from '$lib/server/db/schema';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { isAdminUser } from '../../routes/pengguna/permissions';
 
 export interface KelasContext {
@@ -108,7 +110,7 @@ export async function fetchMuridList(
 			nisn: true
 		} satisfies MuridColumn,
 		where: filter,
-		orderBy: asc(tableMurid.nama)
+		orderBy: urutanNama(tableMurid)
 	}) as Promise<
 		Array<{
 			id: number;
@@ -117,6 +119,28 @@ export async function fetchMuridList(
 			nisn: string | null;
 		}>
 	>;
+}
+
+// Use the same homeroom restriction for query strings and decrypted PDF parameters.
+export async function assertKelasParamAccess(
+	{ locals, cookies }: Pick<RequestEvent, 'locals' | 'cookies'>,
+	params: URLSearchParams
+) {
+	const user = locals.user;
+	const requested = params.get('kelas_id');
+	if (requested === null || user?.type !== 'wali_kelas') return;
+	const kelasId = Number(requested);
+	if (
+		!Number.isInteger(kelasId) ||
+		!Number.isInteger(Number(user.kelasId)) ||
+		kelasId === Number(user.kelasId) ||
+		cookies.get(cookieNames.ACTIVE_MODUL) === 'guru' ||
+		(Array.isArray(user.permissions) && user.permissions.includes('kelas_pindah'))
+	)
+		return;
+	if (!(await isWaliOfKelas(user, kelasId))) {
+		redirect(303, '/forbidden?required=kelas_id');
+	}
 }
 
 /**

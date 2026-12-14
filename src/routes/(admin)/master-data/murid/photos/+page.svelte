@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 
 	let { data } = $props();
@@ -55,13 +56,14 @@
 	{:else}
 		<div class="grid gap-4 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
 			{#each data.daftarMurid as murid (murid.id)}
+				{@const namaPeserta = formatNamaPeserta(murid.nama)}
 				<div
 					class="flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900"
 				>
 					{#if murid.foto}
 						<img
 							src={getPhotoSrc(murid)}
-							alt={murid.nama}
+							alt={namaPeserta}
 							class="aspect-3/4 w-full rounded-lg object-cover"
 						/>
 					{:else}
@@ -77,9 +79,9 @@
 					<div class="w-full pt-1">
 						<p
 							class="truncate text-center text-sm font-semibold text-slate-900 dark:text-zinc-100"
-							title={murid.nama}
+							title={namaPeserta}
 						>
-							{murid.nama}
+							{namaPeserta}
 						</p>
 						<p class="text-center text-xs text-slate-500 tabular-nums dark:text-zinc-400">
 							NISN: {murid.nisn ?? '-'}

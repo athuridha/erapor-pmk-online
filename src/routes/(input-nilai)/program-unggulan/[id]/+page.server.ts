@@ -1,3 +1,6 @@
+import { menurutNamaKelas } from '$lib/tingkat';
+import { menurutNama } from '$lib/urutan-nama';
+import { urutanNama } from '$lib/server/urutan-nama';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
@@ -144,11 +147,7 @@ export const load: PageServerLoad = async ({ params, depends, locals }) => {
 				scores
 			};
 		})
-		.sort((a, b) => {
-			const kCmp = a.kelasNama.localeCompare(b.kelasNama, 'id');
-			if (kCmp !== 0) return kCmp;
-			return a.nama.localeCompare(b.nama, 'id');
-		});
+		.sort(menurutNama);
 
 	const [daftarKelas, semuaMuridAktif] = canEdit
 		? await Promise.all([
@@ -157,8 +156,7 @@ export const load: PageServerLoad = async ({ params, depends, locals }) => {
 					where: and(
 						eq(tableKelas.sekolahId, sekolahId),
 						eq(tableKelas.semesterId, program.semesterId)
-					),
-					orderBy: asc(tableKelas.nama)
+					)
 				}),
 				db.query.tableMurid.findMany({
 					columns: { id: true, nama: true, nis: true, nisn: true, kelasId: true },
@@ -169,7 +167,7 @@ export const load: PageServerLoad = async ({ params, depends, locals }) => {
 						eq(tableMurid.status, 'aktif'),
 						eq(tableMurid.belumAdaKelas, false)
 					),
-					orderBy: asc(tableMurid.nama)
+					orderBy: urutanNama(tableMurid)
 				})
 			])
 		: [[], []];
@@ -193,7 +191,7 @@ export const load: PageServerLoad = async ({ params, depends, locals }) => {
 		},
 		materiList: program.materi,
 		pesertaList,
-		daftarKelas,
+		daftarKelas: daftarKelas.sort(menurutNamaKelas),
 		semuaMuridAktif: semuaMuridAktif.map((m) => ({
 			id: m.id,
 			nama: m.nama,

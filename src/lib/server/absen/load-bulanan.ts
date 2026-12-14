@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import {
@@ -69,7 +70,7 @@ export async function loadBulanan(params: {
 	const semuaMurid = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true },
 		where: searchFilter,
-		orderBy: asc(tableMurid.nama),
+		orderBy: urutanNama(tableMurid),
 		limit: PER_PAGE,
 		offset: pagination.offset
 	});

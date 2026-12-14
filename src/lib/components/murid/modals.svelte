@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { page } from '$app/state';
 	import { invalidate } from '$app/navigation';
 	import Icon from '$lib/components/icon.svelte';
@@ -100,7 +101,7 @@
 				</p>
 				<ul class="mt-2.5 list-disc space-y-1 pl-5 text-xs text-slate-700 dark:text-zinc-300">
 					{#each bulkModalData.selectedMurids.slice(0, 5) as murid (murid.id)}
-						<li>{murid.nama}</li>
+						<li>{formatNamaPeserta(murid.nama)}</li>
 					{/each}
 				</ul>
 				{#if bulkModalData.selectedMurids.length > 5}

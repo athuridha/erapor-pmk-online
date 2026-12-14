@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
@@ -709,7 +710,7 @@
 									disabled={submitting}
 									onchange={(event) => toggleAnggota(murid.id, event.currentTarget.checked)}
 								/>
-								<span class="truncate">{murid.nama}</span>
+								<span class="truncate">{formatNamaPeserta(murid.nama)}</span>
 							</label>
 						{:else}
 							<p class="py-2 text-xs italic text-slate-500 dark:text-zinc-400">

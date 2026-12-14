@@ -1,4 +1,5 @@
-﻿import db from '$lib/server/db';
+﻿import { urutanNama } from '$lib/server/urutan-nama';
+import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import {
@@ -597,7 +598,7 @@ export async function loadHarian(params: {
 				}
 			},
 			where: searchFilter,
-			orderBy: asc(tableMurid.nama),
+			orderBy: urutanNama(tableMurid),
 			limit: PER_PAGE,
 			offset: pagination.offset
 		});
@@ -607,7 +608,7 @@ export async function loadHarian(params: {
 			const fallbackRecords = await db.query.tableMurid.findMany({
 				columns: { id: true, nama: true },
 				where: searchFilter,
-				orderBy: asc(tableMurid.nama),
+				orderBy: urutanNama(tableMurid),
 				limit: PER_PAGE,
 				offset: pagination.offset
 			});
@@ -724,7 +725,7 @@ export async function loadHarian(params: {
 					}
 				},
 				where: baseFilter,
-				orderBy: asc(tableMurid.nama)
+				orderBy: urutanNama(tableMurid)
 			});
 			semuaMurid = semuaMuridRecords.map((m) => {
 				const khArray = m.ketidakhadiranHarian ?? [];

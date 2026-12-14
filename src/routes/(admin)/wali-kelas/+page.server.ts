@@ -1,3 +1,5 @@
+import { menurutNamaKelas } from '$lib/tingkat';
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { tableKelas, tablePegawai, tableAuthUser } from '$lib/server/db/schema';
@@ -36,7 +38,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const pegawai = await db.query.tablePegawai.findMany({
 		columns: { id: true, nama: true, nip: true },
 		where: eq(tablePegawai.sekolahId, sekolahId),
-		orderBy: asc(tablePegawai.nama)
+		orderBy: urutanNama(tablePegawai)
 	});
 
 	// Satu guru satu kelas: pegawaiId -> kelasId.
@@ -48,7 +50,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	return {
 		meta: { title: 'Wali Kelas' },
 		pegawai,
-		kelas: kelas.map(({ id, nama, fase, jurusan }) => ({
+		kelas: kelas.sort(menurutNamaKelas).map(({ id, nama, fase, jurusan }) => ({
 			id,
 			nama,
 			fase,

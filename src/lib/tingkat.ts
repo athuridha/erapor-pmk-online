@@ -51,7 +51,11 @@ export function compareNamaKelas(a: string, b: string): number {
 	const ta = parseTingkat(a) ?? 999;
 	const tb = parseTingkat(b) ?? 999;
 	if (ta !== tb) return ta - tb;
-	return a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' });
+	return a.trim().localeCompare(b.trim(), 'id', { numeric: true, sensitivity: 'base' });
+}
+
+export function menurutNamaKelas(a: { nama: string }, b: { nama: string }) {
+	return compareNamaKelas(a.nama, b.nama);
 }
 
 export function isGraduatingFase(fase: string): boolean {

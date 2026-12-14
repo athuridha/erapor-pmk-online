@@ -1,3 +1,6 @@
+import { menurutNamaKelas } from '$lib/tingkat';
+import { menurutNamaAnggota } from '$lib/urutan-nama';
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
@@ -11,7 +14,7 @@ import {
 	tablePegawai
 } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, eq, inArray, max } from 'drizzle-orm';
+import { sql, and, asc, eq, inArray, max } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
@@ -114,7 +117,7 @@ export async function load({ parent, locals, depends }) {
 				telepon: true
 			},
 			where: eq(tablePklPerusahaan.sekolahId, sekolahId),
-			orderBy: asc(tablePklPerusahaan.nama)
+			orderBy: urutanNama(tablePklPerusahaan)
 		}),
 		db.query.tablePklKelompok.findMany({
 			columns: {
@@ -139,7 +142,10 @@ export async function load({ parent, locals, depends }) {
 				}
 			},
 			where: kelompokFilter,
-			orderBy: asc(tablePklKelompok.id)
+			orderBy: urutanNama({
+				nama: sql`coalesce(${tablePklKelompok.nama}, 'Kelompok #' || ${tablePklKelompok.id})`,
+				id: tablePklKelompok.id
+			})
 		}),
 		db.query.tablePklTujuan.findMany({
 			columns: { id: true, urutan: true, deskripsi: true },
@@ -164,13 +170,13 @@ export async function load({ parent, locals, depends }) {
 							inArray(tableMurid.kelasId, activeKelasIds)
 						)
 					)
-					.orderBy(asc(tableMurid.nama))
+					.orderBy(...urutanNama(tableMurid))
 			: Promise.resolve([]),
 		db
 			.select({ id: tablePegawai.id, nama: tablePegawai.nama })
 			.from(tablePegawai)
 			.where(eq(tablePegawai.sekolahId, sekolahId))
-			.orderBy(asc(tablePegawai.nama))
+			.orderBy(...urutanNama(tablePegawai))
 	]);
 
 	// Aggregate actual PKL grading progress per group via chunked query (D1 safe, zero N+1).
@@ -217,6 +223,7 @@ export async function load({ parent, locals, depends }) {
 		}
 		return {
 			...item,
+			anggota: item.anggota.sort(menurutNamaAnggota),
 			anggotaDinilaiCount,
 			selTerisiCount
 		};
@@ -232,7 +239,7 @@ export async function load({ parent, locals, depends }) {
 		tujuan,
 		muridList,
 		pegawaiList,
-		daftarKelas
+		daftarKelas: daftarKelas.sort(menurutNamaKelas)
 	};
 }
 

@@ -3,8 +3,15 @@
 	import { toast } from '$lib/components/toast.svelte';
 	import { deserialize } from '$app/forms';
 	import { invalidate } from '$app/navigation';
-	import { tick } from 'svelte';
-	import { readScoreDraft, writeScoreDraft, type DraftScore, type ScoreColumn } from './score-draft';
+	import { tick, untrack } from 'svelte';
+	import UrutKolom from './urut-kolom.svelte';
+	import { urutkanBaris, type UrutanPeserta } from '$lib/nilai-sumatif-peserta';
+	import {
+		readScoreDraft,
+		writeScoreDraft,
+		type DraftScore,
+		type ScoreColumn
+	} from './score-draft';
 	import {
 		computeLingkupWeightedAverage,
 		deriveColumnShareMap,
@@ -62,6 +69,7 @@
 
 	type Props = {
 		muridList: MatriksMurid[];
+		searchFilter?: string;
 		tujuanList: MatriksTp[];
 		teknikList?: MatriksTeknik[];
 		kelasFase?: string | null;
@@ -78,6 +86,7 @@
 
 	let {
 		muridList = [],
+		searchFilter = $bindable(''),
 		tujuanList = [],
 		teknikList = [],
 		kelasFase = null,
@@ -144,7 +153,7 @@
 
 	const canManageStructure = $derived(canEdit && !isTerkunci && editableMapelId != null);
 
-	let searchFilter = $state('');
+	let urutan = $state<UrutanPeserta>({ kolom: 'nama', arah: 'ascending' });
 	let saving = $state(false);
 	let initialSnapshot = $state<string>('');
 	let rows = $state<RowState[]>([]);
@@ -288,10 +297,30 @@
 		}
 	});
 
+	const sortedRows = $derived.by(() => {
+		const semua = rows;
+		const { kolom, arah } = urutan;
+		// Keep the focused cell in place while typing, including during keyboard navigation.
+		return untrack(() =>
+			urutkanBaris(semua, { kolom, arah }, (r) => {
+				switch (kolom) {
+					case 'formatif':
+						return calcNaF(r);
+					case 'sumatif':
+						return calcNaS(r);
+					case 'as':
+						return calcNaAs(r);
+					case 'akhir':
+						return calcNilaiAkhirAsli(r);
+					case 'revisi':
+						return parseNum(r.revisi);
+				}
+			})
+		);
+	});
 	const filteredRows = $derived.by(() => {
-		const q = searchFilter.trim().toLowerCase();
-		if (!q) return rows;
-		return rows.filter((r) => r.nama.toLowerCase().includes(q));
+		const q = searchFilter.trim().replace(/\s+/gu, ' ').toLowerCase();
+		return q ? sortedRows.filter((r) => r.nama.toLowerCase().includes(q)) : sortedRows;
 	});
 
 	// ---- Helpers format & kalkulasi ----
@@ -831,7 +860,7 @@
 		}
 		const targetTp = bulkModalCol.tpId ? tujuanList.find((t) => t.id === bulkModalCol?.tpId) : null;
 
-		for (const r of rows) {
+		for (const r of filteredRows) {
 			if (!r.canNilai) continue;
 			if (bulkModalCol.kind === 'tp' && bulkModalCol.tpId) {
 				if (targetTp && r.mapelId != null && targetTp.mataPelajaranId !== r.mapelId) continue;
@@ -1360,10 +1389,19 @@
 				{#each visibleConflicts as cell (cellKey(cell))}
 					{@const row = initialRowMap.get(cell.muridId)}
 					{@const column = cell.column}
-					{@const label = typeof column === 'number' ? tujuanById.get(column)?.deskripsi : column === 'revisi' ? 'Revisi' : column === 'legacySts' ? 'Sumatif' : 'Asesmen akhir'}
+					{@const label =
+						typeof column === 'number'
+							? tujuanById.get(column)?.deskripsi
+							: column === 'revisi'
+								? 'Revisi'
+								: column === 'legacySts'
+									? 'Sumatif'
+									: 'Asesmen akhir'}
 					<li>
 						{row?.nama ?? 'Murid sudah tidak tersedia'} · {label || 'Kolom sudah tidak tersedia'}
-						(draf {cell.value || 'kosong'}{row && row.mapelId === cell.mapelId ? `, server ${readCell(row, column) || 'kosong'}` : ''})
+						(draf {cell.value || 'kosong'}{row && row.mapelId === cell.mapelId
+							? `, server ${readCell(row, column) || 'kosong'}`
+							: ''})
 					</li>
 				{/each}
 			</ul>
@@ -1394,6 +1432,7 @@
 				<input
 					type="text"
 					placeholder="Cari nama peserta didik..."
+					aria-label="Cari nama peserta didik"
 					bind:value={searchFilter}
 					class="h-8 w-full rounded-xl border border-[#7e8b9b] bg-white pr-7 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
 				/>
@@ -1533,21 +1572,11 @@
 					</button>
 				{/if}
 			</div>
-			{#if unsavedCount}
-				<span
-					class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-bold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
-				>
-					<span class="h-2 w-2 rounded-full bg-amber-500"></span>
-					{unsavedCount}
-				</span>
-			{:else}
-				<span
-					class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
-					aria-label="Semua nilai tersimpan"
-				>
-					<Icon name="check" class="h-4 w-4" />
-				</span>
-			{/if}
+			<div
+				class="flex h-11 items-center rounded-xl border border-slate-300 px-3 text-xs font-semibold dark:border-zinc-700"
+			>
+				<UrutKolom kolom="nama" label="Nama" bind:urutan />
+			</div>
 		</div>
 
 		{#if isTerkunci}
@@ -1794,16 +1823,18 @@
 				<!-- Row 1: Group Headers -->
 				<tr>
 					<th
+						aria-sort={urutan.kolom === 'no' ? urutan.arah : undefined}
 						rowspan={headerRowCount}
-						class="sticky left-0 z-30 w-10 min-w-10 border-r border-b border-slate-200 bg-slate-100 px-2 py-2.5 text-center font-bold text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
+						class="sticky left-0 z-30 w-10 min-w-10 border-r border-b border-slate-200 bg-slate-100 px-1 py-2.5 text-center font-bold text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
 					>
-						No
+						<UrutKolom kolom="no" label="No" bind:urutan />
 					</th>
 					<th
+						aria-sort={urutan.kolom === 'nama' ? urutan.arah : undefined}
 						rowspan={headerRowCount}
 						class="sticky left-10 z-30 min-w-48 max-w-56 border-r border-b border-slate-200 bg-slate-100 px-3 py-2.5 text-left font-bold text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
 					>
-						Nama Peserta Didik
+						<UrutKolom kolom="nama" label="Nama Peserta Didik" bind:urutan />
 					</th>
 
 					<!-- Group 1: FORMATIF (F) -->
@@ -1907,20 +1938,22 @@
 
 					<!-- AKHIR -->
 					<th
+						aria-sort={urutan.kolom === 'akhir' ? urutan.arah : undefined}
 						rowspan={headerRowCount}
 						class="min-w-20 border-r border-b border-teal-700/30 bg-teal-600 px-2.5 py-2.5 text-center text-[11px] font-bold tracking-wide text-white uppercase dark:border-teal-800 dark:bg-teal-700"
 					>
-						Akhir
+						<UrutKolom kolom="akhir" label="Akhir" bind:urutan />
 					</th>
 
 					<!-- REVISI -->
 					<th
+						aria-sort={urutan.kolom === 'revisi' ? urutan.arah : undefined}
 						rowspan={headerRowCount}
 						class="min-w-24 border-b border-slate-200 bg-slate-100 px-2 py-2 text-center text-slate-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
 					>
 						<div class="flex flex-col items-center gap-0.5">
 							<div class="flex items-center gap-1">
-								<span class="text-[11px] font-bold tracking-wide uppercase">Revisi</span>
+								<UrutKolom kolom="revisi" label="Revisi" bind:urutan />
 								{#if canEdit && !isTerkunci}
 									<button
 										type="button"
@@ -1990,13 +2023,14 @@
 
 					<!-- NA (F) -->
 					<th
+						aria-sort={urutan.kolom === 'formatif' ? urutan.arah : undefined}
 						rowspan={hasFormatifHeaderRow ? 2 : 1}
 						class="min-w-18 border-r border-b border-teal-200/90 bg-teal-600 px-2 py-2 text-center text-[11px] font-bold text-white dark:border-teal-800 dark:bg-teal-700"
 						title="Kontribusi Formatif = Rata-rata Lingkup Formatif × {groupPct(
 							sumatifWeights.lingkup
 						)}%"
 					>
-						<div>NA (F)</div>
+						<UrutKolom kolom="formatif" label="NA (F)" bind:urutan />
 						<div class="text-[10px] font-semibold text-teal-100">
 							{groupPct(sumatifWeights.lingkup)}%
 						</div>
@@ -2109,11 +2143,12 @@
 
 					<!-- NA (S) -->
 					<th
+						aria-sort={urutan.kolom === 'sumatif' ? urutan.arah : undefined}
 						rowspan={hasFormatifHeaderRow ? 2 : 1}
 						class="min-w-18 border-r border-b border-teal-200/90 bg-teal-600 px-2 py-2 text-center text-[11px] font-bold text-white dark:border-teal-800 dark:bg-teal-700"
 						title="Kontribusi Sumatif = Rata-rata Sumatif × {groupPct(sumatifWeights.sts)}%"
 					>
-						<div>NA (S)</div>
+						<UrutKolom kolom="sumatif" label="NA (S)" bind:urutan />
 						<div class="text-[10px] font-semibold text-teal-100">
 							{groupPct(sumatifWeights.sts)}%
 						</div>
@@ -2226,11 +2261,12 @@
 
 					<!-- NA (AS) -->
 					<th
+						aria-sort={urutan.kolom === 'as' ? urutan.arah : undefined}
 						rowspan={hasFormatifHeaderRow ? 2 : 1}
 						class="min-w-18 border-r border-b border-teal-200/90 bg-teal-600 px-2 py-2 text-center text-[11px] font-bold text-white dark:border-teal-800 dark:bg-teal-700"
 						title="Kontribusi Sumatif AS = Rata-rata AS × {groupPct(sumatifWeights.sas)}%"
 					>
-						<div>NA (AS)</div>
+						<UrutKolom kolom="as" label="NA (AS)" bind:urutan />
 						<div class="text-[10px] font-semibold text-teal-100">
 							{groupPct(sumatifWeights.sas)}%
 						</div>
@@ -3132,9 +3168,9 @@
 				<span>Isi Kolom {bulkModalCol.label} Sekaligus</span>
 			</h3>
 			<p class="mt-3 text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-				Masukkan nilai 0 sampai 100 untuk diterapkan ke semua peserta didik pada kolom
+				Nilai berlaku untuk peserta didik yang tampil dan bisa dinilai pada kolom
 				<strong class="text-slate-800 dark:text-zinc-200">{bulkModalCol.label}</strong>. Kosongkan
-				jika ingin menghapus seluruh nilai di kolom ini.
+				untuk menghapus nilai mereka di kolom ini.
 			</p>
 
 			<div class="mt-3">

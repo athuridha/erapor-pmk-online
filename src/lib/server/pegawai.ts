@@ -1,3 +1,4 @@
+import { menurutNama } from '$lib/urutan-nama';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import db from './db';
 import {
@@ -109,6 +110,6 @@ export async function listGuruBySekolah(sekolahId: number): Promise<GuruSekolah[
 			golongan: g.golongan
 		});
 	}
-	result.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+	result.sort(menurutNama);
 	return result;
 }

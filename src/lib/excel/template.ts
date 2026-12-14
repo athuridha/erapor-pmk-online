@@ -1,6 +1,5 @@
-// Utility to generate and download an Excel template for sumatif assessments.
-// Uses a runtime dynamic import of 'xlsx' with a Vite ignore comment so Vite
-// does not try to pre-bundle or resolve the module at build time.
+import { formatNamaPeserta } from '$lib/nama-peserta';
+import type { kelompokTemplate } from './kolom-nilai';
 
 export type MuridRow = { nama: string };
 
@@ -8,48 +7,21 @@ function safeExcelText(value: string): string {
 	return /^\s*[=+\-@]/u.test(value) ? `'${value}` : value;
 }
 
-export async function downloadTemplateXLSX(options: {
+type TemplateOptions = {
 	mapelName?: string;
 	daftarMurid: MuridRow[];
-	lingkupCount?: number;
-	tpPerLingkup?: number;
-	lingkupGroups?: { name: string; tpCount: number }[];
 	kelasName?: string;
-	mapelId?: number | null;
-	kelasId?: number | null;
-}) {
-	const {
-		mapelName = 'Nama Mata Pelajaran',
-		daftarMurid,
-		lingkupCount = 3,
-		tpPerLingkup = 3,
-		lingkupGroups,
-		kelasName = 'Nama Kelas'
-	} = options;
+	kelompok: ReturnType<typeof kelompokTemplate>;
+};
 
-	// Use the project's existing `exceljs` dependency to generate the file.
+export async function createTemplateXLSX(options: TemplateOptions) {
+	const { mapelName = 'Nama Mata Pelajaran', daftarMurid, kelasName = 'Nama Kelas' } = options;
 	const ExcelJS = (await import('exceljs')).default ?? (await import('exceljs'));
-
-	// Determine groups and per-group TP counts. We will append two fixed
-	// Sumatif groups at the end: Tengah Semester (Tes, Non Tes) and
-	// Akhir Semester (Tes, Non Tes).
-	type GroupDef = { name: string; tpCount: number; tpLabels?: string[] };
-	let groups: GroupDef[] = [];
-	if (Array.isArray(lingkupGroups) && lingkupGroups.length > 0) {
-		// Use generic labels for lingkup but keep the TP counts from DB
-		groups = lingkupGroups.map((g, i) => ({
-			name: `Lingkup Materi ${i + 1}`,
-			tpCount: Math.max(1, Number(g.tpCount) || 1)
-		}));
-	} else {
-		for (let i = 0; i < lingkupCount; i++) {
-			groups.push({ name: `Lingkup Materi ${i + 1}`, tpCount: tpPerLingkup });
-		}
-	}
-
-	// Append sumatif groups with fixed labels
-	groups.push({ name: 'Sumatif Tengah Semester', tpCount: 2, tpLabels: ['Tes', 'Non Tes'] });
-	groups.push({ name: 'Sumatif Akhir Semester', tpCount: 2, tpLabels: ['Tes', 'Non Tes'] });
+	const groups = options.kelompok.map(({ label, cols }) => ({
+		name: label,
+		tpCount: cols.length,
+		tpLabels: cols.map((col) => col.subLabel)
+	}));
 
 	const totalCols = 1 + groups.reduce((s, g) => s + (g.tpCount ?? 0), 0);
 
@@ -71,7 +43,7 @@ export async function downloadTemplateXLSX(options: {
 	// place each group's name at its starting column
 	let colCursor = 1; // 0 is Nama Murid
 	for (let i = 0; i < groups.length; i++) {
-		secondRow[1 + colCursor - 1 + 0] = groups[i].name;
+		secondRow[colCursor] = safeExcelText(groups[i].name);
 		colCursor += groups[i].tpCount;
 	}
 	ws_data.push(secondRow);
@@ -82,13 +54,8 @@ export async function downloadTemplateXLSX(options: {
 	colCursor = 0; // counts TP columns placed so far
 	for (let i = 0; i < groups.length; i++) {
 		const tpCount = groups[i].tpCount;
-		const labels = Array.isArray(groups[i].tpLabels) ? groups[i].tpLabels! : [];
 		for (let t = 0; t < tpCount; t++) {
-			if (labels[t]) {
-				thirdRow[1 + colCursor + t] = labels[t];
-			} else {
-				thirdRow[1 + colCursor + t] = `TP${t + 1}`;
-			}
+			thirdRow[1 + colCursor + t] = groups[i].tpLabels[t];
 		}
 		colCursor += tpCount;
 	}
@@ -97,7 +64,7 @@ export async function downloadTemplateXLSX(options: {
 	// Student rows
 	for (const murid of daftarMurid) {
 		const row: Array<string | null> = Array(totalCols).fill(null);
-		row[0] = safeExcelText(murid.nama);
+		row[0] = safeExcelText(formatNamaPeserta(murid.nama));
 		for (let c = 1; c < totalCols; c++) row[c] = '';
 		ws_data.push(row);
 	}
@@ -156,7 +123,7 @@ export async function downloadTemplateXLSX(options: {
 		// group header row is now row 3
 		const startCellRow = `${lastColLetter(startC)}3`;
 		const endCellRow = `${lastColLetter(endC)}3`;
-		sheet.mergeCells(`${startCellRow}:${endCellRow}`);
+		if (tpCount > 1) sheet.mergeCells(`${startCellRow}:${endCellRow}`);
 		cursor = endC + 1;
 	}
 
@@ -226,6 +193,11 @@ export async function downloadTemplateXLSX(options: {
 			.replace(/[\\/:*?"<>|]/g, '-')
 			.trim();
 	const filename = `Nilai ${sanitize(mapelName)} - ${sanitize(kelasName)}.xlsx`;
+	return { blob, filename };
+}
+
+export async function downloadTemplateXLSX(options: TemplateOptions) {
+	const { blob, filename } = await createTemplateXLSX(options);
 	const url = URL.createObjectURL(blob);
 	const a = document.createElement('a');
 	a.href = url;

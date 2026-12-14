@@ -123,7 +123,7 @@ function renderSheet(
 							<td class="text-center">${row.no}</td>
 							<td class="text-center">${escHtml(row.nisn || '')}</td>
 							<td class="text-center">${escHtml(row.nis || '')}</td>
-							<td class="nama-col">${escHtml(row.nama)}</td>
+							<td class="nama-col">${formatUpper(row.nama)}</td>
 							<td class="text-center">${escHtml(sheet.kelasNama)}</td>
 							<td>${ortuText}</td>
 							<td class="ttd-col">

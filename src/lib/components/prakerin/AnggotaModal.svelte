@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { extractActionError } from './helpers';
@@ -255,7 +256,7 @@
 								/>
 								<span class="min-w-0 grow text-xs">
 									<span class="block truncate font-semibold text-slate-900 dark:text-zinc-100">
-										{murid.nama}
+										{formatNamaPeserta(murid.nama)}
 									</span>
 									<span
 										class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-zinc-400"

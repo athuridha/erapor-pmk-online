@@ -1,8 +1,9 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { tableKelas, tableMurid } from '$lib/server/db/schema';
 import { error, json } from '@sveltejs/kit';
-import { and, asc, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { isAdminUser } from '../../../pengguna/permissions';
 
 export async function GET({ url, locals }) {
@@ -85,7 +86,7 @@ export async function GET({ url, locals }) {
 			sumberCondition,
 			searchCondition
 		),
-		orderBy: [desc(tableMurid.belumAdaKelas), asc(tableMurid.nama)],
+		orderBy: urutanNama(tableMurid),
 		limit: 80
 	});
 

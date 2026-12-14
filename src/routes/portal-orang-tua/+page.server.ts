@@ -1,3 +1,5 @@
+import { menurutNama } from '$lib/urutan-nama';
+import { urutanNama } from '$lib/server/urutan-nama';
 import { error, fail } from '@sveltejs/kit';
 import { and, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -12,7 +14,7 @@ import {
 } from '$lib/server/db/schema';
 import { ensurePortalOrangtuaSchema } from '$lib/server/db/ensure-portal-orangtua';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
-import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
+import { menurutNamaKelas, normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import {
 	generatePortalTemporaryPassword,
 	hashPortalPassword,
@@ -50,14 +52,13 @@ export const load: PageServerLoad = async ({ locals }) => {
 		semester
 			? db.query.tableKelas.findMany({
 					with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
-					where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semester.id)),
-					orderBy: (table, { asc }) => [asc(table.nama)]
+					where: and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, semester.id))
 				})
 			: Promise.resolve([]),
 		semester
 			? db.query.tableMurid.findMany({
 					where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.semesterId, semester.id)),
-					orderBy: (table, { asc }) => [asc(table.nama)]
+					orderBy: urutanNama(tableMurid)
 				})
 			: Promise.resolve([]),
 		db.query.tablePortalOrangtua.findMany({
@@ -65,7 +66,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 				eq(tablePortalOrangtua.sekolahId, sekolahId),
 				isNull(tablePortalOrangtua.deletedAt)
 			),
-			orderBy: (table, { desc }) => [desc(table.id)]
+			orderBy: urutanNama(tablePortalOrangtua)
 		})
 	]);
 
@@ -167,7 +168,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		mustChangePassword: row.mustChangePassword,
 		lastPublishedAt: row.lastPublishedAt,
 		createdAt: row.createdAt,
-		children: childrenByAccount.get(row.id) ?? []
+		children: (childrenByAccount.get(row.id) ?? []).sort(menurutNama)
 	}));
 
 	const students = studentRows.map((row) => {
@@ -191,7 +192,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	return {
 		accounts,
 		students,
-		classes: classRows.map((row) => {
+		classes: classRows.sort(menurutNamaKelas).map((row) => {
 			const meta = classMetaMap.get(row.id);
 			return {
 				id: row.id,

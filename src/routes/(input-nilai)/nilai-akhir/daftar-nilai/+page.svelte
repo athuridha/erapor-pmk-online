@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 	import { page } from '$app/state';
 
@@ -40,7 +41,7 @@
 			const ExcelJS = (await import('exceljs')).default ?? (await import('exceljs'));
 			const headerRows: (string | number)[][] = [
 				['Rekap Nilai Akhir Murid'],
-				['Nama Murid', murid.nama],
+				['Nama Murid', formatNamaPeserta(murid.nama)],
 				['Kelas', kelasAktifLabel ?? '-'],
 				['Rata-rata', ringkasan.rataRata ?? ''],
 				['Mapel Dinilai', `${ringkasan.mapelDinilai} dari ${ringkasan.totalMapel}`],
@@ -156,7 +157,9 @@
 				<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
 					Rekap Nilai Akhir Murid
 				</h1>
-				<p class="mt-0.5 text-sm font-medium text-slate-700 dark:text-zinc-300">{murid.nama}</p>
+				<p class="mt-0.5 text-sm font-medium text-slate-700 dark:text-zinc-300">
+					{formatNamaPeserta(murid.nama)}
+				</p>
 				{#if kelasAktifLabel}
 					<p class="text-xs text-slate-500 dark:text-zinc-400">Kelas {kelasAktifLabel}</p>
 				{/if}
@@ -196,7 +199,7 @@
 			<Icon name="info" class="mt-0.5 h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" />
 			<div>
 				<p class="text-xs">
-					Nilai rata-rata ananda <b>{murid.nama}</b>
+					Nilai rata-rata ananda <b>{formatNamaPeserta(murid.nama)}</b>
 				</p>
 				<p class="mt-0.5 text-xl font-bold tabular-nums">{@html rataRataDisplay}</p>
 				<p class="mt-0.5 text-[11px] text-blue-800/80 dark:text-blue-300/80">

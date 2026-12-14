@@ -1,3 +1,5 @@
+import { menurutNama } from '$lib/urutan-nama';
+import { urutanNama } from '$lib/server/urutan-nama';
 import { and, asc, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { ensureProgramUnggulanSchema } from '$lib/server/db/ensure-program-unggulan';
@@ -120,7 +122,7 @@ export async function loadAccessibleProgramUnggulan({
 				columns: { muridId: true, materiId: true }
 			}
 		},
-		orderBy: [asc(tableProgramUnggulan.nama), asc(tableProgramUnggulan.id)]
+		orderBy: urutanNama(tableProgramUnggulan)
 	});
 
 	const items: AccessibleProgramUnggulanItem[] = [];
@@ -156,11 +158,7 @@ export async function loadAccessibleProgramUnggulan({
 			}
 		}
 
-		scopedAnggota.sort((a, b) => {
-			const kCmp = (a.kelasNama ?? '').localeCompare(b.kelasNama ?? '', 'id');
-			if (kCmp !== 0) return kCmp;
-			return a.nama.localeCompare(b.nama, 'id');
-		});
+		scopedAnggota.sort(menurutNama);
 
 		const scopedMuridIds = new Set(scopedAnggota.map((a) => a.muridId));
 		const materiIds = new Set(row.materi.map((m) => m.id));

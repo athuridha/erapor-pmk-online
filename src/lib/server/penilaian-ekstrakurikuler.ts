@@ -1,5 +1,6 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import { error } from '@sveltejs/kit';
-import { and, asc, eq, exists, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, exists, inArray, or, sql } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { chunk, queryInChunks } from '$lib/server/db/chunk';
 import { ensureAsesmenEkstrakurikulerSchema } from '$lib/server/db/ensure-asesmen-ekstrakurikuler';
@@ -126,7 +127,7 @@ export async function loadNilaiEkstra(sekolahId: number, ekstra: EkstraBinaan) {
 				ekstra.semuaKelas === 1 ? undefined : eq(tableMurid.kelasId, ekstra.kelasId)
 			)
 		)
-		.orderBy(asc(tableKelas.nama), asc(tableMurid.nama), asc(tableMurid.id));
+		.orderBy(...urutanNama(tableMurid));
 }
 
 export function parseNilaiEkstra(raw: unknown): NilaiMurid[] | null {

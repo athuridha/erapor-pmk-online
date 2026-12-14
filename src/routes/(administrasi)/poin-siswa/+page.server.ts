@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
@@ -10,7 +11,7 @@ import {
 import { insertInChunks, queryInChunks } from '$lib/server/db/chunk';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 
 const REQUIRED_PERMISSION = 'administrasi_poin_siswa';
@@ -154,7 +155,7 @@ async function ambilPelanggaran(sekolahId: number): Promise<PelanggaranRow[]> {
 	const pelanggaranList = await db.query.tablePoinPelanggaran.findMany({
 		columns: { id: true, nama: true, poin: true, kategori: true },
 		where: eq(tablePoinPelanggaran.sekolahId, sekolahId),
-		orderBy: [asc(tablePoinPelanggaran.kategori), asc(tablePoinPelanggaran.nama)]
+		orderBy: urutanNama(tablePoinPelanggaran)
 	});
 
 	const pemakaian = await db
@@ -196,7 +197,7 @@ async function ambilRekap(
 		.leftJoin(tablePoinPelanggaran, eq(tablePoinSiswa.pelanggaranId, tablePoinPelanggaran.id))
 		.where(muridScope(sekolahId, kelasAktifId, activeSemesterId))
 		.groupBy(tableMurid.id, tableMurid.nama, tableMurid.nisn, tableKelas.nama)
-		.orderBy(asc(tableMurid.nama));
+		.orderBy(...urutanNama(tableMurid));
 
 	return rows.map((row) => ({
 		id: row.id,

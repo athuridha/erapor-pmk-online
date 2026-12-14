@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureKokurikulerSchema } from '$lib/server/db/ensure-kokurikuler';
@@ -254,7 +255,7 @@ export async function load({ parent, url, depends, locals }) {
 					activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
 					muridAktifDiKelas()
 				),
-				orderBy: asc(tableMurid.nama)
+				orderBy: urutanNama(tableMurid)
 			})
 		: [];
 

@@ -1,5 +1,6 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
@@ -63,7 +64,7 @@ export const load: PageServerLoad = async ({ depends, locals }) => {
 			? db.query.tablePegawai.findMany({
 					columns: { id: true, nama: true, nip: true },
 					where: eq(tablePegawai.sekolahId, sekolahId),
-					orderBy: asc(tablePegawai.nama)
+					orderBy: urutanNama(tablePegawai)
 				})
 			: Promise.resolve([])
 	]);

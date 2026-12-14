@@ -1,6 +1,7 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import { json } from '@sveltejs/kit';
 import ExcelJS from 'exceljs';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableMurid, tableKelas, tableSemester, tablePegawai } from '$lib/server/db/schema';
@@ -95,7 +96,7 @@ export async function POST({ request, locals }) {
 				nisn: true
 			},
 			where: eq(tableMurid.kelasId, kelasId),
-			orderBy: asc(tableMurid.nama)
+			orderBy: urutanNama(tableMurid)
 		});
 
 		// Create workbook

@@ -1,12 +1,13 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { getAksesMapelUser } from '$lib/server/mapel-access';
-import { isKeluargaAgama, isKeluargaPks, muridAgamaKey } from '$lib/server/mapel-picker';
+import { isKeluargaPks, muridAgamaKey } from '$lib/server/mapel-picker';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { pksMapelOptions } from '$lib/statics';
 import { tableKelas, tableMataPelajaran, tableMurid } from '$lib/server/db/schema';
 import { error, json } from '@sveltejs/kit';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 export async function GET({ url, locals }) {
 	const sekolahId = locals.sekolah?.id;
@@ -39,7 +40,7 @@ export async function GET({ url, locals }) {
 	const muridRows = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true, agama: true },
 		where: and(eq(tableMurid.kelasId, kelasId), muridAktifDiKelas()),
-		orderBy: asc(tableMurid.nama)
+		orderBy: urutanNama(tableMurid)
 	});
 
 	// Guru mapel ('user'): pada mapel PKS, hanya murid dengan agama varian yang diajarnya.

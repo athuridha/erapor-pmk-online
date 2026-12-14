@@ -1,3 +1,5 @@
+import { urutanNama } from '$lib/server/urutan-nama';
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKelas, tableKeputusanMurid, tableMurid } from '$lib/server/db/schema';
@@ -7,7 +9,7 @@ import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { isGraduatingFase, isGraduatingGrade, lastGradeOfFase, parseTingkat } from '$lib/tingkat';
 import { cookieNames } from '$lib/utils';
 import { error } from '@sveltejs/kit';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { isAdminUser } from '../../../pengguna/permissions';
 import type { RequestHandler } from './$types';
 
@@ -75,7 +77,7 @@ export const GET: RequestHandler = async ({ locals, url, cookies }) => {
 				muridAktifDiKelas()
 			)
 		)
-		.orderBy(asc(tableMurid.nama));
+		.orderBy(...urutanNama(tableMurid));
 
 	const Workbook = await muatWorkbook();
 	const wb = new Workbook();
@@ -110,7 +112,13 @@ export const GET: RequestHandler = async ({ locals, url, cookies }) => {
 
 	rows.forEach((m, idx) => {
 		const statusText = m.naik === false ? negatifLabel : positifLabel;
-		const row = ws.addRow([idx + 1, m.nis ?? '', m.nisn ?? '', m.nama, statusText]);
+		const row = ws.addRow([
+			idx + 1,
+			m.nis ?? '',
+			m.nisn ?? '',
+			formatNamaPeserta(m.nama),
+			statusText
+		]);
 		row.getCell(1).alignment = { horizontal: 'center', vertical: 'center' };
 		row.getCell(2).numFmt = '@';
 		row.getCell(3).numFmt = '@';

@@ -1,5 +1,6 @@
 ﻿import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { markRekapKelasStale } from '$lib/server/rekap-nilai';
@@ -368,7 +369,7 @@ export async function load({ url, locals, depends, parent }) {
 
 	return {
 		meta,
-		murid: { id: murid.id, nama: murid.nama },
+		murid: { id: murid.id, nama: formatNamaPeserta(murid.nama) },
 		kelasId: murid.kelasId,
 		mapelList: picker.mapelList,
 		pickerMapelId: picker.pickerMapelId,

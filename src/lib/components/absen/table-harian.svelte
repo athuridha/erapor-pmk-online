@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import { searchQueryMarker } from '$lib/utils';
@@ -151,6 +152,7 @@
 		</thead>
 		<tbody class="divide-y divide-slate-100 dark:divide-zinc-800/80">
 			{#each rows as murid (murid.id)}
+				{@const namaPeserta = formatNamaPeserta(murid.nama)}
 				{@const isEditing = editingRowId === murid.id}
 				{@const formId = `kehadiran-form-${murid.id}`}
 				<tr
@@ -163,7 +165,7 @@
 							<input
 								type="checkbox"
 								class="checkbox checkbox-sm"
-								aria-label={`Pilih ${murid.nama}`}
+								aria-label={`Pilih ${namaPeserta}`}
 								checked={selectedIds.includes(murid.id)}
 								disabled={!tableReady || isEditing}
 								onchange={(event) =>
@@ -173,7 +175,7 @@
 					{/if}
 					<td class="px-3.5 py-2.5 text-slate-500 dark:text-zinc-400">{murid.no}</td>
 					<td class="px-3.5 py-2.5 font-medium text-slate-900 dark:text-zinc-100">
-						{@html searchQueryMarker(search, murid.nama)}
+						{@html searchQueryMarker(search, namaPeserta)}
 					</td>
 
 					{#if isWaliKelasMasukPulang}

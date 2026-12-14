@@ -1,3 +1,5 @@
+import { menurutNama } from '$lib/urutan-nama';
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableP5Anggota, tableP5Nilai, tableP5Projek } from '$lib/server/db/schema';
@@ -59,7 +61,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		where: eq(tableP5Anggota.projekId, projekId),
 		with: { murid: { columns: { id: true, nis: true, nisn: true, nama: true } } }
 	});
-	const anggota = rawAnggota.map((r) => r.murid).sort((a, b) => a.nama.localeCompare(b.nama));
+	const anggota = rawAnggota.map((r) => r.murid).sort(menurutNama);
 
 	const existingNilai = await db.query.tableP5Nilai.findMany({
 		columns: { muridId: true, dimensi: true, rating: true, id: true },
@@ -111,7 +113,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			idx + 1,
 			m.nis ?? '',
 			m.nisn ?? '',
-			m.nama,
+			formatNamaPeserta(m.nama),
 			...P5_DIMENSI.map((dim) => existing[dim] ?? '')
 		];
 		const row = ws.addRow(rowValues);

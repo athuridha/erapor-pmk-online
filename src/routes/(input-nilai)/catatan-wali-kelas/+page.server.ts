@@ -1,9 +1,10 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureCatatanWaliSchema } from '$lib/server/db/ensure-catatan-wali';
 import { tableCatatanWaliKelas, tableMurid, tableKelas } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { buildKelasContext, muridAktifDiKelas } from '$lib/server/route-utils';
 import { insertInChunks, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { isWaliKelasAccount } from '$lib/server/kelas-akses';
@@ -146,7 +147,7 @@ export async function load({ locals, url, depends, parent }) {
 		.from(tableMurid)
 		.leftJoin(tableCatatanWaliKelas, eq(tableMurid.id, tableCatatanWaliKelas.muridId))
 		.where(filter)
-		.orderBy(asc(tableMurid.nama))
+		.orderBy(...urutanNama(tableMurid))
 		.limit(perPage)
 		.offset(offset);
 

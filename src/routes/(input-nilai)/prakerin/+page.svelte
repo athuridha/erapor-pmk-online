@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
@@ -804,7 +805,7 @@
 													class="inline-flex max-w-full items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-800 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
 												>
 													<span class="truncate font-medium">
-														{anggota.murid?.nama ?? `Murid #${anggota.muridId}`}
+														{formatNamaPeserta(anggota.murid?.nama) || `Murid #${anggota.muridId}`}
 													</span>
 													{#if anggota.murid?.nisn}
 														<span class="shrink-0 text-slate-600 tabular-nums dark:text-zinc-400">

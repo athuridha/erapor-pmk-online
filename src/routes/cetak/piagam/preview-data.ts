@@ -1,3 +1,4 @@
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -214,7 +215,7 @@ export async function getPiagamPreviewPayload({ locals, url }: { locals: App.Loc
 
 	return {
 		meta: {
-			title: `${piagamData.penghargaan.judul} - ${murid.nama}`
+			title: `${piagamData.penghargaan.judul} - ${formatNamaPeserta(murid.nama)}`
 		},
 		piagamData
 	};

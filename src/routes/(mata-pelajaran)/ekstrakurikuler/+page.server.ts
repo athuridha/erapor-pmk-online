@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { insertInChunks } from '$lib/server/db/chunk';
@@ -113,7 +114,7 @@ export async function load({ depends, parent, locals }) {
 						or(eq(tableEkstrakurikuler.kelasId, kelasId), eq(tableEkstrakurikuler.semuaKelas, 1))
 					)
 				)
-				.orderBy(asc(tableEkstrakurikuler.createdAt));
+				.orderBy(...urutanNama(tableEkstrakurikuler));
 			ekstrakurikulerRaw = rows.map((r) => r.ekstra);
 		} catch (error) {
 			if (isTableMissingError(error)) {
@@ -140,7 +141,7 @@ export async function load({ depends, parent, locals }) {
 							inArray(tableEkstrakurikuler.kelasId, kelasIds),
 							eq(tableEkstrakurikuler.semuaKelas, 1)
 						),
-						orderBy: asc(tableEkstrakurikuler.createdAt)
+						orderBy: urutanNama(tableEkstrakurikuler)
 					});
 				}
 			} catch (error) {
@@ -202,14 +203,22 @@ export async function load({ depends, parent, locals }) {
 		);
 	}
 
-	const memberCounts = await getEkstrakurikulerMemberCounts(
-		ekstrakurikulerRaw.map((r) => r.id),
-		pembinaMode || umumMode ? null : kelasId
-	);
+	const memberCounts = await getEkstrakurikulerMemberCounts(ekstrakurikulerRaw.map((r) => r.id));
+	// Managers open a dialog covering the activity's full scope. Other users
+	// only see the participant count for their currently selected class.
+	const classMemberCounts = kelasId
+		? await getEkstrakurikulerMemberCounts(
+				ekstrakurikulerRaw
+					.filter((row) => !canManageEkstrakurikuler(user, row))
+					.map((row) => row.id),
+				kelasId
+			)
+		: memberCounts;
 
 	const ekstrakurikuler = ekstrakurikulerRaw.map((row) => ({
 		...row,
-		anggotaCount: memberCounts.get(row.id) ?? 0,
+		anggotaCount:
+			(canManageEkstrakurikuler(user, row) ? memberCounts : classMemberCounts).get(row.id) ?? 0,
 		canManagePeserta: canManageEkstrakurikuler(user, row),
 		pembinaLabel:
 			row.pembinaNama?.trim() ||

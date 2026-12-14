@@ -10,12 +10,13 @@ import {
 	resolveSekolahAcademicContext,
 	runWithAcademicRequestContext
 } from '$lib/server/db/academic';
-import { tableEkstrakurikuler, tableKelas, tableKokurikuler } from '$lib/server/db/schema';
+import { tableEkstrakurikuler, tableKokurikuler } from '$lib/server/db/schema';
+import { assertKelasParamAccess } from '$lib/server/route-utils';
 import { isSecureRequest, resolveRequestProtocol } from '$lib/server/http';
 import { cookieNames } from '$lib/utils';
 import { error, redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import {
 	readCombinedOriginsFromEnvAndFile,
 	normalizeOrigin as normalizeFileOrigin
@@ -272,51 +273,7 @@ const authGuard: Handle = async ({ event, resolve }) => {
 		event.locals.session = undefined;
 	}
 
-	// Additional server-side guard: if request includes kelas_id param and the user
-	// is a wali_kelas, ensure they either own that kelas or have the 'kelas_pindah'
-	// permission (which grants both pindah + akses ke kelas lain). This prevents
-	// bypass via direct URL.
-	if (event.locals.user) {
-		const kelasIdParam = event.url.searchParams.get('kelas_id');
-		if (kelasIdParam != null) {
-			const kelasIdNumber = Number(kelasIdParam);
-			if (Number.isInteger(kelasIdNumber)) {
-				const u = event.locals.user as {
-					type?: string;
-					kelasId?: number;
-					pegawaiId?: number | null;
-					permissions?: string[];
-				};
-				const activeModulCookie = event.cookies.get(cookieNames.ACTIVE_MODUL);
-				if (
-					u.type === 'wali_kelas' &&
-					activeModulCookie !== 'guru' &&
-					Number.isInteger(Number(u.kelasId))
-				) {
-					const allowed = Number(u.kelasId);
-					if (kelasIdNumber !== allowed) {
-						const hasAccessOther = Array.isArray(u.permissions)
-							? u.permissions.includes('kelas_pindah')
-							: false;
-						let isHomeroomOfRequested = false;
-						if (!hasAccessOther && u.pegawaiId) {
-							const ownKelas = await db.query.tableKelas.findFirst({
-								columns: { id: true },
-								where: and(
-									eq(tableKelas.id, kelasIdNumber),
-									eq(tableKelas.waliKelasId, u.pegawaiId)
-								)
-							});
-							isHomeroomOfRequested = Boolean(ownKelas);
-						}
-						if (!hasAccessOther && !isHomeroomOfRequested) {
-							throw redirect(303, `/forbidden?required=kelas_id`);
-						}
-					}
-				}
-			}
-		}
-	}
+	await assertKelasParamAccess(event, event.url.searchParams);
 
 	const routeId = event.route.id;
 	const isPublicRoute = !routeId || PUBLIC_ROUTE_IDS.has(routeId);
@@ -359,7 +316,10 @@ const authGuard: Handle = async ({ event, resolve }) => {
 			throw error(401, 'Sesi berakhir. Silakan login kembali.');
 		}
 		if (event.request.method === 'GET') {
-			const redirectTarget = resolveRedirectTarget(`${event.url.pathname}${event.url.search}`);
+			const redirectTarget =
+				routeId === '/cetak/rapor.pdf'
+					? '/cetak'
+					: resolveRedirectTarget(`${event.url.pathname}${event.url.search}`);
 			const query =
 				redirectTarget && redirectTarget !== '/'
 					? `?redirect=${encodeURIComponent(redirectTarget)}`
@@ -584,7 +544,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 	if (event.url.protocol === 'https:') {
 		response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 	}
-	response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+	const raporPreview = event.route.id === '/cetak/rapor.pdf';
+	response.headers.set(
+		'Referrer-Policy',
+		raporPreview ? 'no-referrer' : 'strict-origin-when-cross-origin'
+	);
+	if (raporPreview) response.headers.set('Cache-Control', 'private, no-store');
 
 	return response;
 };

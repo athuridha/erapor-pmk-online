@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import {
 	deleteBlobFile,
@@ -114,7 +115,7 @@ export async function load({ params, locals }) {
 							activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined
 						)
 					)
-					.orderBy(asc(tableEkstrakurikuler.nama))
+					.orderBy(...urutanNama(tableEkstrakurikuler))
 			: Promise.resolve([]),
 		db.query.tableSekolah.findFirst({
 			columns: { id: true },

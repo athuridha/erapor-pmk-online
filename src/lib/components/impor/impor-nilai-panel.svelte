@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { deserialize } from '$app/forms';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -320,7 +321,7 @@
 					<ul class="space-y-1 text-[11px] text-amber-900 dark:text-amber-200">
 						{#each preview.baris.filter((b) => b.masalah.length > 0).slice(0, 20) as b (b.baris)}
 							<li>
-								Baris {b.baris} ({b.muridNama ?? b.nis}): {b.masalah.join('; ')}
+								Baris {b.baris} ({formatNamaPeserta(b.muridNama) || b.nis}): {b.masalah.join('; ')}
 							</li>
 						{/each}
 					</ul>

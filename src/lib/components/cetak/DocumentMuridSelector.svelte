@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 	import { onDestroy } from 'svelte';
 	import { searchQueryMarker } from '$lib/utils';
@@ -158,8 +159,23 @@
 	const hasMurid = $derived(daftarMurid.length > 0);
 	const hasPiagamRankingOptions = $derived(piagamRankingOptions.length > 0);
 
+	const previewClass =
+		'inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700';
+	const raporOptions = $derived.by(() => {
+		const params = new URLSearchParams();
+		if (kelasId != null && String(kelasId).trim() !== '') params.set('kelas_id', String(kelasId));
+		if (tpMode === 'full-desc') params.set('full_tp', 'desc');
+		params.set('krit_cukup', String(kritCukup));
+		params.set('krit_baik', String(kritBaik));
+		params.set('show_pkl', showPkl ? '1' : '0');
+		if (selectedRaporPeriode) params.set('rapor_periode', selectedRaporPeriode);
+		if (showBgLogo) params.set('bg_logo', '1');
+		return Array.from(params);
+	});
+
 	function buildMuridPreviewHref(muridId: number): string {
 		const doc = selectedDocument || 'cover';
+		if (doc === 'rapor') return '/cetak/rapor.pdf';
 		const entry = daftarMurid.find((m) => m.id === muridId);
 		if (doc === 'rapor-pkl') {
 			const params = new URLSearchParams();
@@ -202,13 +218,6 @@
 		params.set('murid_id', String(muridId));
 		if (kelasId != null && String(kelasId).trim() !== '') {
 			params.set('kelas_id', String(kelasId));
-		}
-		if (doc === 'rapor') {
-			if (tpMode === 'full-desc') params.set('full_tp', 'desc');
-			params.set('krit_cukup', String(kritCukup));
-			params.set('krit_baik', String(kritBaik));
-			params.set('show_pkl', showPkl ? '1' : '0');
-			if (selectedRaporPeriode) params.set('rapor_periode', selectedRaporPeriode);
 		}
 		if (doc === 'piagam') {
 			params.set('template', selectedTemplate);
@@ -860,6 +869,7 @@
 					<tbody class="divide-y divide-slate-200/70 dark:divide-zinc-800">
 						{#if isPiagamSelected}
 							{#each paginatedPiagam as item, i (item.muridId)}
+								{@const namaPeserta = formatNamaPeserta(item.nama)}
 								<tr class="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
 									<td class="px-3 py-2.5 text-slate-600 tabular-nums dark:text-zinc-400"
 										>{(currentPage - 1) * PER_PAGE + i + 1}</td
@@ -869,7 +879,7 @@
 										>{item.peringkat}</td
 									>
 									<td class="px-3 py-2.5 font-medium text-slate-900 dark:text-zinc-100"
-										>{@html searchQueryMarker(searchTerm || null, item.nama)}</td
+										>{@html searchQueryMarker(searchTerm || null, namaPeserta)}</td
 									>
 									<td class="px-3 py-2.5 text-slate-700 tabular-nums dark:text-zinc-300"
 										>{item.nilaiRataRata != null
@@ -884,8 +894,8 @@
 											href={buildMuridPreviewHref(item.muridId)}
 											target="_blank"
 											rel="noopener noreferrer"
-											class="inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
-											title="Buka preview piagam untuk {item.nama} di tab baru"
+											class={previewClass}
+											title="Buka preview piagam untuk {namaPeserta} di tab baru"
 										>
 											<Icon name="eye" class="h-3.5 w-3.5" />
 											Preview
@@ -895,27 +905,51 @@
 							{/each}
 						{:else}
 							{#each paginatedMurid as murid, i (murid.id)}
+								{@const namaPeserta = formatNamaPeserta(murid.nama)}
 								<tr class="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
 									<td class="px-3 py-2.5 text-slate-600 tabular-nums dark:text-zinc-400"
 										>{(currentPage - 1) * PER_PAGE + i + 1}</td
 									>
 									<td class="px-3 py-2.5 font-medium text-slate-900 dark:text-zinc-100"
-										>{@html searchQueryMarker(searchTerm || null, murid.nama)}</td
+										>{@html searchQueryMarker(searchTerm || null, namaPeserta)}</td
 									>
 									<td class="px-3 py-2.5 text-slate-700 tabular-nums dark:text-zinc-300"
 										>{murid.nisn ?? murid.nis ?? '-'}</td
 									>
 									<td class="px-3 py-2.5 text-center">
-										<a
-											href={buildMuridPreviewHref(murid.id)}
-											target="_blank"
-											rel="noopener noreferrer"
-											class="inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
-											title="Buka preview dokumen untuk {murid.nama} di tab baru"
-										>
-											<Icon name="eye" class="h-3.5 w-3.5" />
-											Preview
-										</a>
+										{#if selectedDocument === 'rapor'}
+											<form
+												method="POST"
+												action="/cetak/rapor.pdf"
+												target="_blank"
+												rel="noopener"
+												data-sveltekit-reload
+											>
+												<input type="hidden" name="murid_id" value={murid.id} />
+												{#each raporOptions as [name, value] (name)}
+													<input type="hidden" {name} {value} />
+												{/each}
+												<button
+													type="submit"
+													class={previewClass}
+													title="Buka preview rapor untuk {namaPeserta} di tab baru"
+												>
+													<Icon name="eye" class="h-3.5 w-3.5" />
+													Preview
+												</button>
+											</form>
+										{:else}
+											<a
+												href={buildMuridPreviewHref(murid.id)}
+												target="_blank"
+												rel="noopener noreferrer"
+												class={previewClass}
+												title="Buka preview dokumen untuk {namaPeserta} di tab baru"
+											>
+												<Icon name="eye" class="h-3.5 w-3.5" />
+												Preview
+											</a>
+										{/if}
 									</td>
 								</tr>
 							{/each}

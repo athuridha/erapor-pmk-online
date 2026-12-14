@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -659,7 +660,7 @@
 											</td>
 											<td class="px-3 py-2">
 												<div class="font-semibold text-slate-900 dark:text-zinc-100">
-													{row.nama}
+													{formatNamaPeserta(row.nama)}
 												</div>
 												<div class="text-[11px] text-slate-600 tabular-nums dark:text-zinc-400">
 													NIS: {row.nis}

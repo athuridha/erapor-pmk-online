@@ -1,3 +1,5 @@
+import { urutanNama } from '$lib/server/urutan-nama';
+import { menurutNama } from '$lib/urutan-nama';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { queryInChunks } from '$lib/server/db/chunk';
@@ -27,7 +29,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 
 	const accounts = await db.query.tablePortalOrangtua.findMany({
 		where: and(eq(tablePortalOrangtua.sekolahId, sekolahId), isNull(tablePortalOrangtua.deletedAt)),
-		orderBy: (table, { asc }) => [asc(table.nama)]
+		orderBy: urutanNama(tablePortalOrangtua)
 	});
 	const accountIds = accounts.map((account) => account.id);
 	const links =
@@ -59,7 +61,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 
 	const children = new Map<number, string[]>();
 	const kelasJurusan = new Map<number, string[]>();
-	for (const link of links) {
+	for (const link of links.sort(menurutNama)) {
 		const list = children.get(link.orangtuaId) ?? [];
 		list.push(`${link.nama} (${link.nis})`);
 		children.set(link.orangtuaId, list);

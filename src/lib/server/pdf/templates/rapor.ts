@@ -1,3 +1,4 @@
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import {
 	sharedStyles,
 	formatValue,
@@ -148,10 +149,11 @@ export function renderRaporHTML(data: RaporPrintData): string {
 			.join('');
 	}
 
-	const bottomLeftLabel = `${data.rombel.nama} | ${data.murid.nama} | ${data.murid.nis}`.replace(
-		/["\\\n\r<>{}]/g,
-		''
-	);
+	const bottomLeftLabel =
+		`${data.rombel.nama} | ${formatNamaPeserta(data.murid.nama)} | ${data.murid.nis}`.replace(
+			/["\\\n\r<>{}]/g,
+			''
+		);
 
 	return `<!DOCTYPE html>
 <html lang="id">
@@ -511,7 +513,7 @@ ${
 }
 
 ${
-		data.ekstrakurikuler?.length
+	data.ekstrakurikuler?.length
 		? `
 <!-- Ekstrakurikuler -->
 <table class="pdf-table breakable" data-ref="ekstrakurikuler" style="margin-top:12pt;">
@@ -605,7 +607,7 @@ ${
 			<tbody>
 				<tr>
 					<td class="align-top">
-						<div class="text-left">Berdasarkan capaian seluruh kompetensi, ananda ${formatValue(data.murid.nama)} dinyatakan:</div>
+						<div class="text-left">Berdasarkan capaian seluruh kompetensi, ananda ${formatUpper(data.murid.nama)} dinyatakan:</div>
 						<div class="check-group">
 							<div class="check-row">
 								<span>${isGraduating ? 'Lulus' : 'Naik Kelas'}</span>

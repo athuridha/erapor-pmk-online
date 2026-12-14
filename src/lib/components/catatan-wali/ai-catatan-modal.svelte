@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import type { CatatanWaliGaya } from '$lib/ai-assist-prompts';
@@ -449,6 +450,7 @@
 
 						<div class="space-y-2.5">
 							{#each rows as row, idx (row.muridId)}
+								{@const namaPeserta = formatNamaPeserta(row.nama)}
 								<div
 									class="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950/60"
 								>
@@ -462,7 +464,7 @@
 												bind:checked={rows[idx].selected}
 												disabled={saving}
 											/>
-											<span>{idx + 1}. {row.nama}</span>
+											<span>{idx + 1}. {namaPeserta}</span>
 										</label>
 										<span
 											class="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200 dark:bg-zinc-900 dark:text-zinc-300 dark:ring-zinc-700"
@@ -471,7 +473,7 @@
 										</span>
 									</div>
 									<label for={`ai-catatan-input-${row.muridId}`} class="sr-only">
-										Catatan untuk {row.nama}
+										Catatan untuk {namaPeserta}
 									</label>
 									<textarea
 										id={`ai-catatan-input-${row.muridId}`}

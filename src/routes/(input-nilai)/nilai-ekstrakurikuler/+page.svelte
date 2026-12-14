@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { goto, invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
@@ -159,12 +160,13 @@
 						class="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-zinc-700 dark:border-zinc-700 dark:bg-zinc-900"
 					>
 						{#each terlihat as murid (murid.id)}
+							{@const namaPeserta = formatNamaPeserta(murid.nama)}
 							{@const kategori = perubahan[murid.id]
 								? perubahan[murid.id].kategori
 								: murid.kategori}
 							<div class="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_9rem_minmax(0,2fr)]">
 								<div>
-									<p class="font-semibold">{murid.nama}</p>
+									<p class="font-semibold">{namaPeserta}</p>
 									<p class="text-sm text-slate-600 dark:text-zinc-400">
 										{murid.kelas} · {murid.nis}
 									</p>
@@ -173,7 +175,7 @@
 									Nilai
 									<select
 										class={field}
-										aria-label={'Nilai ' + murid.nama}
+										aria-label={'Nilai ' + namaPeserta}
 										value={kategori ?? ''}
 										onchange={(e) => {
 											const next = (e.currentTarget.value || null) as Nilai['kategori'];
@@ -195,7 +197,7 @@
 										rows="2"
 										class={field}
 										maxlength="1000"
-										aria-label={'Deskripsi ' + murid.nama}
+										aria-label={'Deskripsi ' + namaPeserta}
 										disabled={!kategori}
 										value={perubahan[murid.id]?.deskripsi ?? murid.deskripsi ?? ''}
 										oninput={(e) => ubah(murid, { deskripsi: e.currentTarget.value })}></textarea>

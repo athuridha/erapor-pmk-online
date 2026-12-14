@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
 	import { faseBadgeClass } from '$lib/components/kelas/fase';
@@ -237,6 +238,7 @@
 					</thead>
 					<tbody class="divide-y divide-slate-100 dark:divide-zinc-800/80">
 						{#each muridTersaring as murid, index (murid.id)}
+							{@const namaPeserta = formatNamaPeserta(murid.nama)}
 							<tr class="transition-colors hover:bg-slate-50/70 dark:hover:bg-zinc-800/40">
 								<td class="px-3 py-2.5 text-center">
 									<input
@@ -244,12 +246,12 @@
 										class="checkbox checkbox-sm"
 										checked={terpilih.includes(murid.id)}
 										onchange={(event) => togglePilih(murid.id, event.currentTarget.checked)}
-										aria-label="Pilih {murid.nama}"
+										aria-label="Pilih {namaPeserta}"
 									/>
 								</td>
 								<td class="px-3.5 py-2.5 text-slate-500 dark:text-zinc-400">{index + 1}</td>
 								<td class="px-3.5 py-2.5 font-semibold text-slate-900 dark:text-zinc-100">
-									{murid.nama}
+									{namaPeserta}
 								</td>
 								<td class="px-3.5 py-2.5 text-slate-600 dark:text-zinc-300">{murid.nis}</td>
 								<td class="px-3.5 py-2.5 text-slate-600 dark:text-zinc-300">{murid.jenisKelamin}</td
@@ -281,16 +283,16 @@
 													terpilih = [murid.id];
 													pindahTerbuka = true;
 												}}
-												title="Pindah kelas {murid.nama}"
-												aria-label="Pindah kelas {murid.nama}"
+												title="Pindah kelas {namaPeserta}"
+												aria-label="Pindah kelas {namaPeserta}"
 											>
 												<Icon name="move" class="h-3.5 w-3.5" />
 											</button>
 											<a
 												class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
 												href="/master-data/murid/form/{murid.id}"
-												title="Edit data {murid.nama}"
-												aria-label="Edit data {murid.nama}"
+												title="Edit data {namaPeserta}"
+												aria-label="Edit data {namaPeserta}"
 											>
 												<Icon name="edit" class="h-3.5 w-3.5" />
 											</a>

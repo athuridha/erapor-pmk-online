@@ -1,3 +1,5 @@
+import { menurutNamaKelas } from '$lib/tingkat';
+import { urutanNama, urutanNamaAkun } from '$lib/server/urutan-nama';
 import { CACHE_TAGS, invalidateCache, invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import {
@@ -88,8 +90,7 @@ export async function loadOpsiRelasi(sekolahId: number): Promise<PetaRelasi> {
 				activeSemesterId
 					? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
 					: eq(tableKelas.sekolahId, sekolahId)
-			)
-			.orderBy(asc(tableKelas.nama)),
+			),
 		db
 			.select({ id: tableMataPelajaran.id, nama: tableMataPelajaran.nama })
 			.from(tableMataPelajaran)
@@ -104,7 +105,7 @@ export async function loadOpsiRelasi(sekolahId: number): Promise<PetaRelasi> {
 			.select({ id: tablePegawai.id, nama: tablePegawai.nama })
 			.from(tablePegawai)
 			.where(and(eq(tablePegawai.sekolahId, sekolahId), ne(tablePegawai.nama, '-')))
-			.orderBy(asc(tablePegawai.nama)),
+			.orderBy(...urutanNama(tablePegawai)),
 		db
 			.select({
 				id: tableAuthUser.id,
@@ -149,7 +150,7 @@ export async function loadOpsiRelasi(sekolahId: number): Promise<PetaRelasi> {
 			value: row.id,
 			label: `${row.nama} (${row.tahunAjaran})`
 		})),
-		kelas: kelas.map((row) => ({ value: row.id, label: row.nama })),
+		kelas: kelas.sort(menurutNamaKelas).map((row) => ({ value: row.id, label: row.nama })),
 		mapel: mapel.map((row) => ({ value: row.id, label: row.nama })),
 		pegawai: pegawai.map((row) => ({ value: row.id, label: row.nama })),
 		pembina
@@ -272,7 +273,7 @@ async function muatSemuaBaris(
 							)
 						: eq(tableJurusan.sekolahId, sekolahId)
 				)
-				.orderBy(asc(tableJurusan.kode));
+				.orderBy(...urutanNama(tableJurusan));
 			return rows;
 		}
 		case 'kelas': {
@@ -296,9 +297,8 @@ async function muatSemuaBaris(
 						activeSemesterId ? eq(tableKelas.semesterId, activeSemesterId) : undefined,
 						q ? sql`kelas.nama like ${like}` : undefined
 					)
-				)
-				.orderBy(asc(tableKelas.nama));
-			return rows;
+				);
+			return rows.sort(menurutNamaKelas);
 		}
 		case 'mata_pelajaran': {
 			await ensureMataPelajaranKategoriSchema();
@@ -447,7 +447,7 @@ async function muatSemuaBaris(
 						q ? sql`ekstrakurikuler.nama like ${like}` : undefined
 					)
 				)
-				.orderBy(asc(tableEkstrakurikuler.nama));
+				.orderBy(...urutanNama(tableEkstrakurikuler));
 			return rows;
 		}
 		case 'pegawai': {
@@ -466,7 +466,7 @@ async function muatSemuaBaris(
 						? and(eq(tablePegawai.sekolahId, sekolahId), sql`pegawai.nama like ${like}`)
 						: eq(tablePegawai.sekolahId, sekolahId)
 				)
-				.orderBy(asc(tablePegawai.nama));
+				.orderBy(...urutanNama(tablePegawai));
 			return rows;
 		}
 		case 'pengguna': {
@@ -495,7 +495,7 @@ async function muatSemuaBaris(
 							)
 						: eq(tableAuthUser.sekolahId, sekolahId)
 				)
-				.orderBy(asc(tableAuthUser.username))
+				.orderBy(...urutanNamaAkun())
 				.limit(2000);
 			return rows.map((row) => ({
 				...row,
@@ -540,7 +540,7 @@ async function muatSemuaBaris(
 							: undefined
 					)
 				)
-				.orderBy(asc(tableMurid.nama))
+				.orderBy(...urutanNama(tableMurid))
 				.limit(2000);
 
 			const waliIds = [
@@ -579,7 +579,7 @@ async function muatSemuaBaris(
 				})
 				.from(tableWaliMurid)
 				.where(q ? and(scopeSql, sql`wali_murid.nama like ${like}`) : scopeSql)
-				.orderBy(asc(tableWaliMurid.nama))
+				.orderBy(...urutanNama(tableWaliMurid))
 				.limit(2000);
 			return rows;
 		}
@@ -2012,7 +2012,7 @@ export async function loadAnggotaEkstrakurikuler(
 					? and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.semesterId, activeSemesterId))
 					: eq(tableMurid.sekolahId, sekolahId)
 			)
-			.orderBy(asc(tableMurid.nama)),
+			.orderBy(...urutanNama(tableMurid)),
 		db
 			.select({ id: tableKelas.id, nama: tableKelas.nama })
 			.from(tableKelas)

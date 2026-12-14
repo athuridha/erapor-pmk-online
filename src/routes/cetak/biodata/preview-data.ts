@@ -1,3 +1,4 @@
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -197,7 +198,7 @@ export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) 
 
 	return {
 		meta: {
-			title: `Biodata Murid - ${murid.nama}`
+			title: `Biodata Murid - ${formatNamaPeserta(murid.nama)}`
 		},
 		biodataData
 	};

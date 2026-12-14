@@ -1,16 +1,19 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { goto, invalidate, pushState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { isAdminUser } from '../../../pengguna/permissions';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
-	import { modalRoute, searchQueryMarker } from '$lib/utils';
+	import { modalRoute } from '$lib/utils';
 	import { onDestroy } from 'svelte';
 	import MuridModals from '$lib/components/murid/modals.svelte';
 	import ImportMuridModal from '$lib/components/murid/import-murid-modal.svelte';
 	import MasukkanMuridModal from '$lib/components/murid/masukkan-murid-modal.svelte';
 	import PindahMuridModal from '$lib/components/murid/pindah-murid-modal.svelte';
+	import DaftarPanel from '$lib/components/murid/daftar-panel.svelte';
+	import TabelMurid from '$lib/components/murid/tabel-murid.svelte';
 	import { buildPageNumbers, OPSI_BARIS_PER_HALAMAN } from '$lib/utils/pagination';
 
 	type BulkModalData = {
@@ -61,10 +64,6 @@
 	const selectableMurids = $derived.by(() =>
 		isAlumniMode ? [] : data.daftarMurid.filter((murid) => canKelolaMuridRow(murid))
 	);
-	const semuaDipilih = $derived.by(
-		() =>
-			selectableMurids.length > 0 && selectableMurids.every((murid) => selectedIds.has(murid.id))
-	);
 	const selectedMurids = $derived.by(() =>
 		data.daftarMurid.filter((murid) => selectedIds.has(murid.id))
 	);
@@ -77,7 +76,6 @@
 		}
 	});
 
-	let selectAllCheckbox = $state<HTMLInputElement | null>(null);
 	let formSubmitting = $state(false);
 	let isBulkPhotoUploadOpen = $state(false);
 	let isImportOpen = $state(false);
@@ -429,13 +427,6 @@
 		}
 	});
 
-	$effect(() => {
-		if (selectAllCheckbox) {
-			selectAllCheckbox.indeterminate =
-				selectedIds.size > 0 && selectedIds.size < data.daftarMurid.length;
-		}
-	});
-
 	const academicContext = $derived(data.academicContext ?? null);
 	const activeSemester = $derived.by(() => {
 		const context = academicContext;
@@ -457,350 +448,311 @@
 		if (!kelasAktif) return null;
 		return kelasAktif.fase ? `${kelasAktif.nama} - ${kelasAktif.fase}` : kelasAktif.nama;
 	});
-
-	// Calculate offset for pagination numbering
-	const offset = $derived((currentPage - 1) * data.page.perPage);
 </script>
 
-{#if academicContext}
-	{#if academicContext.activeSemesterId}
-		<div
-			class="mb-4 flex items-center gap-2.5 rounded-2xl border border-blue-200/80 bg-blue-50/75 px-4 py-3 text-xs text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/35 dark:text-blue-200"
-		>
-			<Icon name="info" class="h-4 w-4 shrink-0" />
-			<span>
-				Menampilkan data murid untuk
-				{#if activeSemester}
-					<strong>{activeSemester.nama}</strong>
-					({activeSemester.tahunAjaranNama})
-				{:else}
-					semester aktif
-				{/if}.
-			</span>
-		</div>
-	{:else}
-		<div
-			class="mb-4 flex items-center gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
-		>
-			<Icon name="warning" class="h-4 w-4 shrink-0" />
-			<span>Setel semester aktif di menu Rapor untuk mulai mengelola data kelas per periode.</span>
-		</div>
-	{/if}
+{#if academicContext && !academicContext.activeSemesterId}
+	<div
+		role="alert"
+		class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+	>
+		Setel semester aktif di menu Akademik &amp; Jadwal untuk mengelola data kelas per periode.
+	</div>
 {/if}
 
-<div
-	class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
+<DaftarPanel
+	total={data.page.totalItems ?? 0}
+	deskripsi={kelasAktifLabel ?? 'Kelola identitas, kelas, dan arsip murid.'}
+	semester={isAlumniMode
+		? 'Alumni lintas tahun ajaran'
+		: activeSemester
+			? `${activeSemester.nama} · ${activeSemester.tahunAjaranNama}`
+			: null}
+	{statusTabs}
+	statusAktif={data.page.status ?? 'aktif'}
+	jumlahTerpilih={selectedIds.size}
+	onstatus={setStatusFilter}
+	onbatal={() => (selectedIds = new Set())}
 >
-	<div
-		class="mb-4 flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800"
-	>
-		<div>
-			<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-				Daftar &amp; Data Murid
-			</h1>
-			{#if kelasAktifLabel}
-				<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">{kelasAktifLabel}</p>
+	{#snippet actions()}
+		<div class="flex flex-wrap items-center gap-2 max-sm:w-full">
+			{#if canEdit}
+				<button
+					type="button"
+					onclick={() => (isImportOpen = true)}
+					class="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none max-sm:flex-1 sm:h-9 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+					title="Impor daftar siswa dari berkas Excel atau CSV"
+				>
+					<span aria-hidden="true"><Icon name="import" class="h-3.5 w-3.5" /></span>
+					Impor Siswa
+				</button>
 			{/if}
-		</div>
-		<!-- Tombol Aksi Massal atau Tambah/Masukkan Murid -->
-		{#if hasSelection}
-			<div class="flex flex-wrap gap-2">
+			{#if canKelolaKelas}
+				<button
+					type="button"
+					onclick={() => (isMasukkanOpen = true)}
+					class="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 max-sm:flex-1 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
+					title="Masukkan siswa dari kelas lain atau siswa yang belum masuk kelas aktif"
+				>
+					<Icon name="users" class="h-3.5 w-3.5" />
+					Masukkan Siswa
+				</button>
+			{/if}
+			<div class="flex max-sm:flex-1">
 				{#if canEdit}
-					<button
-						class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-						type="button"
-						aria-disabled={formSubmitting}
-						disabled={formSubmitting}
-						onclick={openBulkMoveModal}
-						title="Pindahkan murid terpilih ke kelas lain"
+					<a
+						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-l-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:flex-1"
+						href={`/master-data/murid/form${defaultTargetKelasId ? `?kelas_id=${defaultTargetKelasId}` : ''}`}
+						use:modalRoute={'add-murid'}
 					>
-						<Icon name="move" class="h-3.5 w-3.5" />
-						Pindahkan
-					</button>
-					<button
-						class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-200 dark:hover:bg-emerald-950"
-						type="button"
-						aria-disabled={formSubmitting}
-						disabled={formSubmitting}
-						onclick={openNaikKelasModal}
-						title="Naikkan murid terpilih ke kelas fase berikutnya"
-					>
-						<Icon name="up" class="h-3.5 w-3.5" />
-						Naik Kelas
-					</button>
+						<Icon name="plus" class="h-4 w-4" />
+						Tambah Murid
+					</a>
 				{/if}
-				{#if canKelolaKelas}
+				<div class="dropdown dropdown-end">
 					<button
-						class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950/80"
+						bind:this={dropdownToggle}
 						type="button"
-						aria-disabled={formSubmitting}
-						disabled={formSubmitting}
-						onclick={() => {
-							formModeKeluarkan = selectedMurids.every((m) => m.belumAdaKelas)
-								? 'keluar_sekolah'
-								: 'lepas_kelas';
-							formTanggalKeluar = new Date().toISOString().split('T')[0];
-							formAlasanKeluar = 'Dikeluarkan oleh pihak sekolah (Pelanggaran Tata Tertib)';
-							formAlasanKustom = '';
-							isKeluarkanBulkOpen = true;
-						}}
-						title="Keluarkan murid terpilih dari kelas atau sekolah"
+						tabindex="0"
+						aria-label="Menu opsi murid lainnya"
+						class="inline-flex h-9 items-center justify-center gap-1.5 {canEdit
+							? 'rounded-r-xl border-l border-blue-500 bg-blue-600 px-2.5 text-white hover:bg-blue-700'
+							: 'rounded-xl border border-slate-200 bg-white px-3 text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'} shadow-sm transition-colors"
 					>
-						<Icon name="close" class="h-3.5 w-3.5" />
-						Keluarkan
+						{#if !canEdit}<span class="text-xs font-semibold">Opsi</span>{/if}
+						<Icon name="down" class="h-3.5 w-3.5" />
 					</button>
-				{/if}
-				{#if canEdit}
-					<button
-						class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/80"
-						type="button"
-						aria-disabled={formSubmitting}
-						disabled={formSubmitting}
-						onclick={openBulkDeleteModal}
-						title="Hapus murid terpilih"
+					<ul
+						tabindex="-1"
+						class="dropdown-content menu z-20 mt-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 text-xs shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
 					>
-						<Icon name="del" class="h-3.5 w-3.5" />
-						Hapus
-					</button>
-				{/if}
-			</div>
-		{:else}
-			<div class="flex flex-wrap items-center gap-2 max-sm:w-full">
-				{#if canEdit}
-					<button
-						type="button"
-						onclick={() => (isImportOpen = true)}
-						class="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none max-sm:flex-1 sm:h-9 sm:min-h-0 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-						title="Impor daftar siswa dari berkas Excel atau CSV"
-					>
-						<span aria-hidden="true"><Icon name="import" class="h-3.5 w-3.5" /></span>
-						Impor Siswa
-					</button>
-				{/if}
-				{#if canKelolaKelas}
-					<button
-						type="button"
-						onclick={() => (isMasukkanOpen = true)}
-						class="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 max-sm:flex-1 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
-						title="Masukkan siswa dari kelas lain atau siswa yang belum masuk kelas aktif"
-					>
-						<Icon name="users" class="h-3.5 w-3.5" />
-						Masukkan Siswa
-					</button>
-				{/if}
-				<div class="flex max-sm:flex-1">
-					{#if canEdit}
-						<a
-							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-l-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:flex-1"
-							href={`/master-data/murid/form${defaultTargetKelasId ? `?kelas_id=${defaultTargetKelasId}` : ''}`}
-							use:modalRoute={'add-murid'}
-						>
-							<Icon name="plus" class="h-4 w-4" />
-							Tambah Murid
-						</a>
-					{/if}
-					<div class="dropdown dropdown-end">
-						<button
-							bind:this={dropdownToggle}
-							type="button"
-							tabindex="0"
-							aria-label="Menu opsi murid lainnya"
-							class="inline-flex h-9 items-center justify-center gap-1.5 {canEdit
-								? 'rounded-r-xl border-l border-blue-500 bg-blue-600 px-2.5 text-white hover:bg-blue-700'
-								: 'rounded-xl border border-slate-200 bg-white px-3 text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'} shadow-sm transition-colors"
-						>
-							{#if !canEdit}<span class="text-xs font-semibold">Opsi</span>{/if}
-							<Icon name="down" class="h-3.5 w-3.5" />
-						</button>
-						<ul
-							tabindex="-1"
-							class="dropdown-content menu z-20 mt-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 text-xs shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
-						>
-							<li><a href="/master-data/murid/photos">Lihat Semua Foto</a></li>
-							{#if canEdit}
-								<li>
-									<button type="button" onclick={openBulkPhotoUploadModal} class="text-left">
-										Unggah Semua Foto
-									</button>
-								</li>
-							{/if}
+						<li><a href="/master-data/murid/photos">Lihat Semua Foto</a></li>
+						{#if canEdit}
 							<li>
-								<a href="/api/murid/download-excel" class="text-left">Unduh Murid</a>
+								<button type="button" onclick={openBulkPhotoUploadModal} class="text-left">
+									Unggah Semua Foto
+								</button>
 							</li>
-						</ul>
-					</div>
+						{/if}
+						<li>
+							<a href="/api/murid/download-excel" class="text-left">Unduh Murid</a>
+						</li>
+					</ul>
 				</div>
 			</div>
-		{/if}
-	</div>
-
-	<!-- Filter Status Murid -->
-	<div
-		class="mb-4 flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 p-1.5 dark:border-zinc-800 dark:bg-zinc-800/60"
-	>
-		{#each statusTabs as tab (tab.key)}
-			{@const isActiveTab = (data.page.status ?? 'aktif') === tab.key}
-			<button
-				type="button"
-				class="inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors {isActiveTab
-					? 'bg-blue-600 text-white shadow-sm'
-					: 'text-slate-700 hover:bg-white hover:text-slate-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'}"
-				onclick={() => setStatusFilter(tab.key)}
-			>
-				<span>{tab.label}</span>
-				<span
-					class="rounded px-1.5 py-0.5 text-[11px] tabular-nums {isActiveTab
-						? 'bg-blue-700/80 text-white'
-						: 'bg-slate-200/80 text-slate-700 dark:bg-zinc-700 dark:text-zinc-200'}"
-					>{tab.count}</span
-				>
-			</button>
-		{/each}
-	</div>
-
-	<form
-		class="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center"
-		data-sveltekit-keepfocus
-		data-sveltekit-replacestate
-		onsubmit={submitSearch}
-	>
-		<!-- Cari nama murid -->
-		<div class="relative flex min-w-0 flex-1 items-center">
-			<span
-				aria-hidden="true"
-				class="pointer-events-none absolute left-3 flex items-center text-slate-500 dark:text-zinc-400"
-			>
-				<Icon name="search" class="h-4 w-4" />
-			</span>
-			<input
-				type="search"
-				name="q"
-				class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white pr-3 pl-9 text-xs text-slate-900 transition-colors placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-				value={searchTerm}
-				spellcheck="false"
-				placeholder={isAlumniMode ? 'Cari nama, NIS, atau NISN alumni...' : 'Cari nama murid...'}
-				autocomplete="name"
-				oninput={handleSearchInput}
-			/>
 		</div>
-		{#if jurusanOptions.length > 0 && (isAlumniMode || kelasFilter.length > 1)}
-			<div class="relative flex items-center sm:w-40">
-				<select
-					class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					value={data.page.jurusanId ? String(data.page.jurusanId) : ''}
-					title="Filter jurusan"
-					onchange={(event) => setJurusanFilter((event.currentTarget as HTMLSelectElement).value)}
+	{/snippet}
+	{#snippet bulkActions()}
+		<div class="flex flex-wrap gap-2">
+			{#if canEdit}
+				<button
+					class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+					type="button"
+					aria-disabled={formSubmitting}
+					disabled={formSubmitting}
+					onclick={openBulkMoveModal}
+					title="Pindahkan murid terpilih ke kelas lain"
 				>
-					<option value="">Semua jurusan</option>
-					{#each jurusanOptions as jur (jur.id)}
-						<option value={String(jur.id)}>{jur.kode} - {jur.nama}</option>
-					{/each}
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+					<Icon name="move" class="h-3.5 w-3.5" />
+					Pindahkan
+				</button>
+				<button
+					class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-200 dark:hover:bg-emerald-950"
+					type="button"
+					aria-disabled={formSubmitting}
+					disabled={formSubmitting}
+					onclick={openNaikKelasModal}
+					title="Naikkan murid terpilih ke kelas fase berikutnya"
 				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		{/if}
-		{#if isAlumniMode}
-			<div class="relative flex items-center sm:w-44">
-				<select
-					class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					value={data.page.tahunLulus ?? ''}
-					title="Filter tahun lulus"
-					onchange={(event) =>
-						setTahunLulusFilter((event.currentTarget as HTMLSelectElement).value)}
+					<Icon name="up" class="h-3.5 w-3.5" />
+					Naik Kelas
+				</button>
+			{/if}
+			{#if canKelolaKelas}
+				<button
+					class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950/80"
+					type="button"
+					aria-disabled={formSubmitting}
+					disabled={formSubmitting}
+					onclick={() => {
+						formModeKeluarkan = selectedMurids.every((m) => m.belumAdaKelas)
+							? 'keluar_sekolah'
+							: 'lepas_kelas';
+						formTanggalKeluar = new Date().toISOString().split('T')[0];
+						formAlasanKeluar = 'Dikeluarkan oleh pihak sekolah (Pelanggaran Tata Tertib)';
+						formAlasanKustom = '';
+						isKeluarkanBulkOpen = true;
+					}}
+					title="Keluarkan murid terpilih dari kelas atau sekolah"
 				>
-					<option value="">Semua tahun lulus</option>
-					{#each tahunLulusOptions as tahun (tahun)}
-						<option value={tahun}>Lulus {tahun}</option>
-					{/each}
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+					<Icon name="close" class="h-3.5 w-3.5" />
+					Keluarkan
+				</button>
+			{/if}
+			{#if canEdit}
+				<button
+					class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/80"
+					type="button"
+					aria-disabled={formSubmitting}
+					disabled={formSubmitting}
+					onclick={openBulkDeleteModal}
+					title="Hapus murid terpilih"
 				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		{:else}
-			<div class="relative flex items-center sm:w-40">
-				<select
-					class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					value={data.page.kelasId ?? ''}
-					title="Filter kelas"
-					onchange={(event) => setKelasFilter((event.currentTarget as HTMLSelectElement).value)}
-				>
-					<option value="">Semua kelas</option>
-					{#if canEdit}
-						<option value="belum">Belum ada kelas</option>
-					{/if}
-					{#each kelasFilter as kelas (kelas.value)}
-						<option value={kelas.value}>{kelas.label}</option>
-					{/each}
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		{/if}
-		<div class="relative flex items-center sm:w-36">
-			<select
-				class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-				value={data.page.jk ?? ''}
-				title="Filter jenis kelamin"
-				onchange={(event) => setJkFilter((event.currentTarget as HTMLSelectElement).value)}
-			>
-				<option value="">Semua JK</option>
-				<option value="L">Laki-laki</option>
-				<option value="P">Perempuan</option>
-			</select>
-			<span
-				aria-hidden="true"
-				class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-			>
-				<Icon name="down" class="h-3.5 w-3.5" />
-			</span>
+					<Icon name="del" class="h-3.5 w-3.5" />
+					Hapus
+				</button>
+			{/if}
 		</div>
-		<div class="relative flex items-center sm:w-32">
-			<select
-				class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-				value={data.page.perPage}
-				title="Baris per halaman"
-				onchange={(event) =>
-					gotoPerHalaman(Number((event.currentTarget as HTMLSelectElement).value))}
-			>
-				{#each OPSI_BARIS_PER_HALAMAN as jumlah (jumlah)}
-					<option value={jumlah}>{jumlah} / hal</option>
-				{/each}
-			</select>
-			<span
-				aria-hidden="true"
-				class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-			>
-				<Icon name="down" class="h-3.5 w-3.5" />
-			</span>
-		</div>
-	</form>
-
-	{#if isAlumniMode}
-		<div
-			class="mt-3 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200"
+	{/snippet}
+	{#snippet filters()}
+		<form
+			class="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center"
+			data-sveltekit-keepfocus
+			data-sveltekit-replacestate
+			onsubmit={submitSearch}
 		>
-			<Icon name="info" class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-			<p>
-				Menampilkan seluruh data alumni yang sudah lulus lintas tahun ajaran. Anda bisa membuka
-				detail untuk mengunggah arsip ijazah maupun mencetak Buku Induk dan Transkrip Nilai langsung
-				tanpa perlu mengganti semester.
-			</p>
-		</div>
-	{/if}
+			<!-- Cari nama murid -->
+			<div class="relative flex min-w-0 flex-1 items-center">
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute left-3 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="search" class="h-4 w-4" />
+				</span>
+				<input
+					type="search"
+					name="q"
+					aria-label="Cari nama murid, NIS, atau NISN"
+					class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white pr-3 pl-9 text-xs text-slate-900 transition-colors placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
+					value={searchTerm}
+					spellcheck="false"
+					placeholder={isAlumniMode ? 'Cari nama, NIS, atau NISN alumni...' : 'Cari nama murid...'}
+					autocomplete="name"
+					oninput={handleSearchInput}
+				/>
+			</div>
+			{#if jurusanOptions.length > 0 && (isAlumniMode || kelasFilter.length > 1)}
+				<div class="relative flex items-center sm:w-40">
+					<select
+						class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+						value={data.page.jurusanId ? String(data.page.jurusanId) : ''}
+						title="Filter jurusan"
+						aria-label="Filter jurusan"
+						onchange={(event) => setJurusanFilter((event.currentTarget as HTMLSelectElement).value)}
+					>
+						<option value="">Semua jurusan</option>
+						{#each jurusanOptions as jur (jur.id)}
+							<option value={String(jur.id)}>{jur.kode} - {jur.nama}</option>
+						{/each}
+					</select>
+					<span
+						aria-hidden="true"
+						class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+					>
+						<Icon name="down" class="h-3.5 w-3.5" />
+					</span>
+				</div>
+			{/if}
+			{#if isAlumniMode}
+				<div class="relative flex items-center sm:w-44">
+					<select
+						class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+						value={data.page.tahunLulus ?? ''}
+						title="Filter tahun lulus"
+						aria-label="Filter tahun lulus"
+						onchange={(event) =>
+							setTahunLulusFilter((event.currentTarget as HTMLSelectElement).value)}
+					>
+						<option value="">Semua tahun lulus</option>
+						{#each tahunLulusOptions as tahun (tahun)}
+							<option value={tahun}>Lulus {tahun}</option>
+						{/each}
+					</select>
+					<span
+						aria-hidden="true"
+						class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+					>
+						<Icon name="down" class="h-3.5 w-3.5" />
+					</span>
+				</div>
+			{:else}
+				<div class="relative flex items-center sm:w-40">
+					<select
+						class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+						value={data.page.kelasId ?? ''}
+						title="Filter kelas"
+						aria-label="Filter kelas"
+						onchange={(event) => setKelasFilter((event.currentTarget as HTMLSelectElement).value)}
+					>
+						<option value="">Semua kelas</option>
+						{#if canEdit}
+							<option value="belum">Belum ada kelas</option>
+						{/if}
+						{#each kelasFilter as kelas (kelas.value)}
+							<option value={kelas.value}>{kelas.label}</option>
+						{/each}
+					</select>
+					<span
+						aria-hidden="true"
+						class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+					>
+						<Icon name="down" class="h-3.5 w-3.5" />
+					</span>
+				</div>
+			{/if}
+			<div class="relative flex items-center sm:w-36">
+				<select
+					class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					value={data.page.jk ?? ''}
+					title="Filter jenis kelamin"
+					aria-label="Filter jenis kelamin"
+					onchange={(event) => setJkFilter((event.currentTarget as HTMLSelectElement).value)}
+				>
+					<option value="">Semua JK</option>
+					<option value="L">Laki-laki</option>
+					<option value="P">Perempuan</option>
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+			<div class="relative flex items-center sm:w-32">
+				<select
+					class="h-9 w-full appearance-none rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
+					value={data.page.perPage}
+					title="Baris per halaman"
+					aria-label="Baris per halaman"
+					onchange={(event) =>
+						gotoPerHalaman(Number((event.currentTarget as HTMLSelectElement).value))}
+				>
+					{#each OPSI_BARIS_PER_HALAMAN as jumlah (jumlah)}
+						<option value={jumlah}>{jumlah} / hal</option>
+					{/each}
+				</select>
+				<span
+					aria-hidden="true"
+					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
+				>
+					<Icon name="down" class="h-3.5 w-3.5" />
+				</span>
+			</div>
+		</form>
 
+		{#if isAlumniMode}
+			<div
+				class="mt-3 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200"
+			>
+				<Icon name="info" class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+				<p>
+					Menampilkan seluruh data alumni yang sudah lulus lintas tahun ajaran. Anda bisa membuka
+					detail untuk mengunggah arsip ijazah maupun mencetak Buku Induk dan Transkrip Nilai
+					langsung tanpa perlu mengganti semester.
+				</p>
+			</div>
+		{/if}
+	{/snippet}
 	<FormEnhance
 		id="form-bulk-delete"
 		action="?/deleteSelected"
@@ -808,335 +760,75 @@
 		onsuccess={handleBulkDeleteSuccess}
 		showToast={false}
 	>
-		{#snippet children({ submitting })}
-			<div
-				class="mt-4 overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-			>
-				<table class="w-full border-collapse text-xs">
-					<thead>
-						<tr
-							class="border-b border-slate-200 bg-slate-50 text-left font-semibold text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-300"
-						>
-							{#if canKelolaKelas && !isAlumniMode}
-								<th class="px-3 py-2.5">
-									<input
-										type="checkbox"
-										class="checkbox checkbox-sm"
-										bind:this={selectAllCheckbox}
-										checked={semuaDipilih}
-										onchange={(event) => toggleSelectAll(event.currentTarget.checked)}
-										aria-label="Pilih semua murid"
-										disabled={submitting || selectableMurids.length === 0}
-									/>
-								</th>
-							{/if}
-							<th class="w-10 px-3 py-2.5">No</th>
-							<th class="px-3 py-2.5 whitespace-nowrap">NIS</th>
-							<th class="px-3 py-2.5 whitespace-nowrap">NISN</th>
-							<th class="min-w-44 px-3 py-2.5">Nama</th>
-							<th class="px-3 py-2.5 whitespace-nowrap">Kelas</th>
-							<th class="min-w-28 px-3 py-2.5">Ayah</th>
-							<th class="px-3 py-2.5">Agama</th>
-							<th class="px-3 py-2.5">Tempat Lahir</th>
-							<th class="px-3 py-2.5">Tanggal Lahir</th>
-							<th class="px-3 py-2.5 text-center">Aksi</th>
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-slate-200 dark:divide-zinc-800">
-						{#each data.daftarMurid as murid, index (murid)}
-							{@const canKelolaBaris = canKelolaMuridRow(murid)}
-							<tr class="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
-								{#if canKelolaKelas && !isAlumniMode}
-									<td class="px-3 py-2.5">
-										<input
-											type="checkbox"
-											class="checkbox checkbox-sm"
-											name="muridIds"
-											value={murid.id}
-											checked={selectedIds.has(murid.id)}
-											onchange={(event) => toggleSelect(murid.id, event.currentTarget.checked)}
-											aria-label={`Pilih ${murid.nama}`}
-											disabled={submitting || !canKelolaBaris}
-										/>
-									</td>
-								{/if}
-								<td class="px-3 py-2.5 text-slate-600 tabular-nums dark:text-zinc-400"
-									>{offset + index + 1}</td
-								>
-								<td class="px-3 py-2.5 font-mono text-xs text-slate-700 dark:text-zinc-300"
-									>{murid.nis || '-'}</td
-								>
-								<td class="px-3 py-2.5 font-mono text-xs text-slate-700 dark:text-zinc-300"
-									>{murid.nisn || '-'}</td
-								>
-								<td class="px-3 py-2.5">
-									<div class="flex flex-wrap items-center gap-1.5">
-										<span class="font-semibold text-slate-900 dark:text-zinc-100"
-											>{@html searchQueryMarker(data.page.search, murid.nama)}</span
-										>
-										{#if murid.status === 'keluar'}
-											<span
-												class="inline-flex items-center rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-800 dark:bg-red-950/70 dark:text-red-300"
-												title={`Dikeluarkan: ${murid.alasanKeluar ?? '-'} (${murid.tanggalKeluar ?? '-'})`}
-											>
-												Keluar
-											</span>
-										{:else if murid.status === 'pindah'}
-											<span
-												class="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
-												>Pindah</span
-											>
-										{:else if murid.status === 'lulus'}
-											<span
-												class="inline-flex items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
-												>Lulus{murid.tahunLulus ? ` ${murid.tahunLulus}` : ''}</span
-											>
-										{/if}
-									</div>
-									{#if murid.status === 'keluar' && murid.alasanKeluar}
-										<p class="mt-0.5 text-xs text-red-700 dark:text-red-300">
-											Alasan: {murid.alasanKeluar}
-											{murid.tanggalKeluar ? `(${murid.tanggalKeluar})` : ''}
-										</p>
-									{/if}
-								</td>
-								<td class="px-3 py-2.5 text-slate-700 dark:text-zinc-300">
-									{#if murid.belumAdaKelas}
-										<span
-											class="inline-flex items-center rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
-										>
-											Belum Ada Kelas
-										</span>
-									{:else}
-										{murid.kelas?.nama ?? '-'}
-										{#if murid.kelas?.fase || murid.kelas?.jurusan}
-											<span
-												class="block text-[11px] text-slate-500 dark:text-zinc-400"
-												title={murid.kelas?.jurusan?.nama ?? undefined}
-											>
-												{[murid.kelas?.fase, murid.kelas?.jurusan?.kode]
-													.filter(Boolean)
-													.join(' · ')}
-											</span>
-										{/if}
-									{/if}
-									{#if murid.progres}
-										<div class="mt-1 flex flex-wrap items-center gap-1">
-											<span
-												class="inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium {murid
-													.progres.mulaiDariX
-													? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300'
-													: 'border-slate-200 bg-slate-50 text-slate-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'}"
-												title={murid.progres.jejakRingkas}
-											>
-												{murid.progres.awalLabel}
-											</span>
-											{#if murid.progres.isPosisiBerbeda}
-												<span
-													class="inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold {murid
-														.progres.posisiSekarangTipe === 'aktif'
-														? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300'
-														: murid.progres.posisiSekarangTipe === 'lulus'
-															? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300'
-															: murid.progres.posisiSekarangTipe === 'keluar' ||
-																  murid.progres.posisiSekarangTipe === 'pindah'
-																? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300'
-																: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300'}"
-													title={murid.progres.jejakRingkas}
-												>
-													{murid.progres.posisiSekarangTipe === 'aktif'
-														? `Sekarang: ${murid.progres.posisiSekarangLabel}`
-														: murid.progres.posisiSekarangLabel}
-												</span>
-											{/if}
-										</div>
-									{/if}
-								</td>
-								<td class="px-3 py-2.5 text-slate-700 dark:text-zinc-300"
-									>{murid.ayah?.nama ?? '-'}</td
-								>
-								<td class="px-3 py-2.5 text-slate-700 dark:text-zinc-300">{murid.agama}</td>
-								<td class="px-3 py-2.5 text-slate-700 dark:text-zinc-300">{murid.tempatLahir}</td>
-								<td class="px-3 py-2.5 text-slate-700 tabular-nums dark:text-zinc-300"
-									>{murid.tanggalLahir}</td
-								>
-								<td class="px-3 py-2.5">
-									<div class="flex flex-row justify-center">
-										<a
-											class="inline-flex h-8 w-8 items-center justify-center {canKelolaBaris ||
-											murid.status === 'lulus'
-												? 'rounded-l-lg'
-												: 'rounded-lg'} border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-											href="/master-data/murid/{murid.id}"
-											use:modalRoute={'detail-murid'}
-											title="Lihat detail murid"
-										>
-											<Icon name="eye" class="h-3.5 w-3.5" />
-										</a>
-
-										{#if canKelolaBaris}
-											<a
-												class="inline-flex h-8 w-8 items-center justify-center border-y border-r border-slate-200 bg-white text-blue-700 transition-colors hover:bg-blue-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-blue-300 dark:hover:bg-blue-950/50"
-												href="/master-data/murid/form/{murid.id}"
-												use:modalRoute={'edit-murid'}
-												title="Edit data {murid.nama}"
-												aria-label="Edit data {murid.nama}"
-											>
-												<Icon name="edit" class="h-3.5 w-3.5" />
-											</a>
-											{#if murid.status !== 'lulus'}
-												{#if murid.status === 'keluar'}
-													<!-- Tombol Aktifkan Kembali -->
-													<FormEnhance
-														action="?/aktifkanMurid"
-														onsuccess={async () => {
-															await invalidate('app:murid');
-															toast('Status murid berhasil diaktifkan kembali.', 'success');
-														}}
-													>
-														{#snippet children({ submitting: subAktif })}
-															<input type="hidden" name="muridId" value={murid.id} />
-															<button
-																type="submit"
-																class="inline-flex h-8 w-8 items-center justify-center {!canEdit
-																	? 'rounded-r-lg'
-																	: ''} border-y border-r border-slate-200 bg-emerald-50 text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-zinc-700 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950"
-																disabled={subAktif}
-																title="Aktifkan kembali murid ini"
-															>
-																<Icon name="check" class="h-3.5 w-3.5" />
-															</button>
-														{/snippet}
-													</FormEnhance>
-												{:else}
-													<!-- Tombol Keluarkan Murid -->
-													<button
-														type="button"
-														class="inline-flex h-8 w-8 items-center justify-center {!canEdit
-															? 'rounded-r-lg'
-															: ''} border-y border-r border-slate-200 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 dark:border-zinc-700 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950"
-														onclick={() => bukaKeluarkanModal(murid)}
-														title="Keluarkan murid dari kelas atau sekolah"
-													>
-														<Icon name="close" class="h-3.5 w-3.5" />
-													</button>
-												{/if}
-											{/if}
-										{/if}
-
-										{#if murid.status === 'lulus'}
-											<a
-												class="inline-flex h-8 w-8 items-center justify-center border-y border-r border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-												href="/cetak/buku-induk.pdf?murid_id={murid.id}&bg_logo=1"
-												target="_blank"
-												rel="noopener"
-												title="Cetak Buku Induk {murid.nama}"
-												aria-label="Cetak Buku Induk {murid.nama}"
-											>
-												<Icon name="book" class="h-3.5 w-3.5" />
-											</a>
-											<a
-												class="inline-flex h-8 w-8 items-center justify-center {isAlumniMode ||
-												!canEdit
-													? 'rounded-r-lg'
-													: ''} border-y border-r border-slate-200 bg-blue-50 text-blue-700 transition-colors hover:bg-blue-100 dark:border-zinc-700 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
-												href="/cetak/transkrip-nilai.pdf?murid_id={murid.id}&bg_logo=1"
-												target="_blank"
-												rel="noopener"
-												title="Cetak Transkrip Nilai {murid.nama}"
-												aria-label="Cetak Transkrip Nilai {murid.nama}"
-											>
-												<Icon name="print" class="h-3.5 w-3.5" />
-											</a>
-										{/if}
-
-										{#if canEdit && !(isAlumniMode && murid.status === 'lulus')}
-											{#if murid.status !== 'lulus'}
-												<button
-													type="button"
-													class="inline-flex h-8 w-8 items-center justify-center border-y border-r border-slate-200 bg-blue-50 text-blue-700 transition-colors hover:bg-blue-100 dark:border-zinc-700 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
-													onclick={() => {
-														selectedIds = new Set([murid.id]);
-														isMoveOpen = true;
-													}}
-													title="Pindah kelas {murid.nama}"
-													aria-label="Pindah kelas {murid.nama}"
-												>
-													<Icon name="move" class="h-3.5 w-3.5" />
-												</button>
-											{/if}
-											<a
-												class="inline-flex h-8 w-8 items-center justify-center rounded-r-lg border-y border-r border-slate-200 bg-red-50 text-red-700 transition-colors hover:bg-red-100 dark:border-zinc-700 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950"
-												href="/master-data/murid/{murid.id}/delete"
-												use:modalRoute={'delete-murid'}
-												title="Hapus data murid permanen"
-											>
-												<Icon name="del" class="h-3.5 w-3.5" />
-											</a>
-										{/if}
-									</div>
-								</td>
-							</tr>
-						{:else}
-							<tr>
-								<td
-									class="px-3 py-8 text-center text-slate-500 dark:text-zinc-400"
-									colspan={canKelolaKelas && !isAlumniMode ? 11 : 10}
-								>
-									Belum ada data murid
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		{/snippet}
+		{#each selectedIds as id (id)}<input type="hidden" name="muridIds" value={id} />{/each}
 	</FormEnhance>
-	<!-- pagination -->
-	{#if totalPages > 1}
-		<div class="mt-4 flex flex-wrap items-center justify-center gap-1">
-			<button
-				type="button"
-				class="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-				disabled={currentPage <= 1}
-				onclick={() => handlePageClick(currentPage - 1)}
-			>
-				&laquo;
-			</button>
-			{#each nomorHalaman as nomor, index (index)}
-				{#if nomor === '…'}
-					<span class="inline-flex h-8 min-w-8 items-center justify-center text-xs text-slate-400"
-						>…</span
-					>
-				{:else}
-					<button
-						type="button"
-						class="inline-flex h-8 min-w-8 items-center justify-center rounded-xl border px-2 text-xs font-semibold tabular-nums transition-colors {nomor ===
-						currentPage
-							? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-							: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
-						onclick={() => handlePageClick(nomor)}
-						aria-current={nomor === currentPage ? 'page' : undefined}
-					>
-						{nomor}
-					</button>
-				{/if}
-			{/each}
-			<button
-				type="button"
-				class="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-				disabled={currentPage >= totalPages}
-				onclick={() => handlePageClick(currentPage + 1)}
-			>
-				&raquo;
-			</button>
-		</div>
-	{/if}
+	<TabelMurid
+		murids={data.daftarMurid}
+		pencarian={data.page.search ?? null}
+		{selectedIds}
+		submitting={formSubmitting}
+		{canEdit}
+		{canKelolaKelas}
+		{isAlumniMode}
+		bisaKelola={canKelolaMuridRow}
+		ontoggle={toggleSelect}
+		onsemua={toggleSelectAll}
+		onkeluarkan={bukaKeluarkanModal}
+		onpindah={(murid) => {
+			selectedIds = new Set([murid.id]);
+			isMoveOpen = true;
+		}}
+		onaktifkan={async () => {
+			await invalidate('app:murid');
+			toast('Status murid berhasil diaktifkan kembali.', 'success');
+		}}
+	/>
+	{#snippet footer()}<!-- pagination -->
+		{#if totalPages > 1}
+			<div class="mt-4 flex flex-wrap items-center justify-center gap-1">
+				<button
+					type="button"
+					class="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+					disabled={currentPage <= 1}
+					onclick={() => handlePageClick(currentPage - 1)}
+				>
+					&laquo;
+				</button>
+				{#each nomorHalaman as nomor, index (index)}
+					{#if nomor === '…'}
+						<span class="inline-flex h-8 min-w-8 items-center justify-center text-xs text-slate-400"
+							>…</span
+						>
+					{:else}
+						<button
+							type="button"
+							class="inline-flex h-8 min-w-8 items-center justify-center rounded-xl border px-2 text-xs font-semibold tabular-nums transition-colors {nomor ===
+							currentPage
+								? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+								: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
+							onclick={() => handlePageClick(nomor)}
+							aria-current={nomor === currentPage ? 'page' : undefined}
+						>
+							{nomor}
+						</button>
+					{/if}
+				{/each}
+				<button
+					type="button"
+					class="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+					disabled={currentPage >= totalPages}
+					onclick={() => handlePageClick(currentPage + 1)}
+				>
+					&raquo;
+				</button>
+			</div>
+		{/if}
 
-	<p class="mt-3 text-center text-xs text-slate-500 dark:text-zinc-400">
-		Menampilkan {data.daftarMurid.length} dari {data.page.totalItems ?? 0} data
-	</p>
-</div>
+		<p class="mt-3 text-center text-xs text-slate-500 dark:text-zinc-400">
+			Menampilkan {data.daftarMurid.length} dari {data.page.totalItems ?? 0} data
+		</p>
+	{/snippet}
+</DaftarPanel>
 
 <MuridModals {formSubmitting} {submitBulkDelete} bind:isBulkPhotoUploadOpen />
 
@@ -1243,7 +935,7 @@
 						<ul class="list-disc space-y-1 pl-4 text-slate-800 dark:text-zinc-200">
 							{#each selectedMurids as murid (murid.id)}
 								<li>
-									{murid.nama}
+									{formatNamaPeserta(murid.nama)}
 									<span class="text-slate-500 dark:text-zinc-400">({murid.kelas?.nama ?? '-'})</span
 									>
 								</li>
@@ -1295,7 +987,7 @@
 				Keluarkan Murid
 			</h3>
 			<p class="pt-3 text-xs leading-relaxed text-slate-600 dark:text-zinc-300">
-				Pilih tindakan untuk <strong>{targetMuridKeluarkan.nama}</strong>
+				Pilih tindakan untuk <strong>{formatNamaPeserta(targetMuridKeluarkan.nama)}</strong>
 				{targetMuridKeluarkan.nis ? `(NIS: ${targetMuridKeluarkan.nis})` : ''}.
 			</p>
 

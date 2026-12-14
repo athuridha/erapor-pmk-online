@@ -1,3 +1,4 @@
+import { bandingkanNama } from '$lib/urutan-nama';
 import { and, eq, inArray } from 'drizzle-orm';
 
 import db from '$lib/server/db';
@@ -14,7 +15,7 @@ import {
 	tableMurid,
 	tablePegawai
 } from '$lib/server/db/schema';
-import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
+import { menurutNamaKelas, normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 
 /**
  * Ringkasan seluruh kelas untuk monitoring admin.
@@ -61,10 +62,6 @@ export interface RingkasanKelasTotal {
 
 export function hitungPersen(completed: number, total: number) {
 	return total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
-}
-
-function namaNatural(a: string, b: string) {
-	return a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' });
 }
 
 /**
@@ -223,7 +220,7 @@ export async function getRingkasanKelas(
 				perempuan: rekap?.jumlahPerempuan ?? 0
 			};
 			const jumlahMapel = rekap?.jumlahMapel ?? 0;
-			const guru = [...(guruPerKelas.get(kelas.id) ?? new Set<string>())].sort(namaNatural);
+			const guru = [...(guruPerKelas.get(kelas.id) ?? new Set<string>())].sort(bandingkanNama);
 			const nilai = nilaiPerKelas.get(kelas.id) ?? { terisi: 0, jumlahNilai: 0, adaNilai: 0 };
 			const kehadiran = kehadiranPerKelas.get(kelas.id) ?? {
 				sakit: 0,
@@ -267,7 +264,7 @@ export async function getRingkasanKelas(
 				perluPerhatian: murid.total > 0 && persenNilai < 50
 			} satisfies RingkasanKelasRow;
 		})
-		.sort((a, b) => namaNatural(a.nama, b.nama));
+		.sort(menurutNamaKelas);
 
 	const totalNilaiTerisi = daftarKelas.reduce((sum, kelas) => sum + kelas.nilaiTerisi, 0);
 	const totalNilaiDiharapkan = daftarKelas.reduce((sum, kelas) => sum + kelas.nilaiDiharapkan, 0);

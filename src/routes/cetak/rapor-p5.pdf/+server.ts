@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -113,7 +114,7 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 					inArray(tableMurid.id, muridIds)
 				)
 			: and(eq(tableMurid.sekolahId, sekolah.id), inArray(tableMurid.id, muridIds)),
-		orderBy: asc(tableMurid.nama)
+		orderBy: urutanNama(tableMurid)
 	});
 	if (!muridRows.length) {
 		throw error(404, 'Data murid anggota projek tidak ditemukan.');

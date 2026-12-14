@@ -1,3 +1,5 @@
+import { menurutNamaAnggota } from '$lib/urutan-nama';
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import ExcelJS from 'exceljs';
 import { and, asc, eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
@@ -67,13 +69,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 		nilaiMap.set(`${n.muridId}:${n.materiId}`, n.nilai);
 	}
 
-	const pesertaSorted = program.peserta
-		.filter((p) => Boolean(p.murid))
-		.sort((a, b) => {
-			const kCmp = (a.murid?.kelas?.nama ?? '').localeCompare(b.murid?.kelas?.nama ?? '', 'id');
-			if (kCmp !== 0) return kCmp;
-			return (a.murid?.nama ?? '').localeCompare(b.murid?.nama ?? '', 'id');
-		});
+	const pesertaSorted = program.peserta.filter((p) => Boolean(p.murid)).sort(menurutNamaAnggota);
 
 	const workbook = new ExcelJS.Workbook();
 	const ws = workbook.addWorksheet('Nilai Program Unggulan');
@@ -122,7 +118,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 			idx + 1,
 			m.nis ?? '',
 			m.nisn ?? '',
-			m.nama,
+			formatNamaPeserta(m.nama),
 			m.kelas?.nama ?? '',
 			...scoreCells,
 			peserta.deskripsi ?? ''

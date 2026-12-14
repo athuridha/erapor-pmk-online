@@ -77,7 +77,7 @@ function identitasHTML(murid: RaporP5PrintData['murid']): string {
 			${hasJurusan ? '<td class="label">Jurusan</td>' : ''}
 		</tr>
 		<tr>
-			<td class="value">${formatValue(murid.nama)}</td>
+			<td class="value">${formatUpper(murid.nama)}</td>
 			<td class="value">${formatValue(murid.nisn)}</td>
 			<td class="value">${formatValue(murid.kelas)}</td>
 			${hasJurusan ? `<td class="value">${formatValue(murid.jurusan ?? '')}</td>` : ''}

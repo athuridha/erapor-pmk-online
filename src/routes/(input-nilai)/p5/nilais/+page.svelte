@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate, invalidateAll } from '$app/navigation';
 	import ExcelQuickImport from '$lib/components/excel-quick-import.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
@@ -163,7 +164,9 @@
 										{rowIdx + 1}
 									</td>
 									<td class="min-w-32 px-3 py-2.5 text-left whitespace-nowrap">
-										<p class="font-medium text-slate-900 dark:text-zinc-100">{murid.nama}</p>
+										<p class="font-medium text-slate-900 dark:text-zinc-100">
+											{formatNamaPeserta(murid.nama)}
+										</p>
 										{#if murid.nisn}
 											<p class="font-mono text-[11px] text-slate-500 dark:text-zinc-400">
 												{murid.nisn}

@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import type { Cookies } from '@sveltejs/kit';
 import { error } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
@@ -159,7 +160,7 @@ export async function loadDaftarHadirRapor({
 				ibu: { columns: { nama: true } },
 				wali: { columns: { nama: true } }
 			},
-			orderBy: [asc(tableMurid.nama)]
+			orderBy: urutanNama(tableMurid)
 		})
 	);
 

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Icon from '$lib/components/icon.svelte';
+	import { urutkanPeserta } from '$lib/nilai-sumatif-peserta';
 
 	type Option = { id: number; nama: string };
 
@@ -41,7 +42,7 @@
 		muridLoading = true;
 		try {
 			const res = await fetch(`/api/murid/daftar?kelas_id=${kelasId}&mapel_id=${mapelId}`);
-			if (res.ok) muridOptions = await res.json();
+			if (res.ok) muridOptions = urutkanPeserta(await res.json());
 		} finally {
 			muridLoading = false;
 		}

@@ -1,4 +1,5 @@
-import { groupFormatifByLingkup } from '$lib/nilai-sumatif-lingkup';
+import { kelompokTemplate } from '$lib/excel/kolom-nilai';
+import { urutkanPeserta } from '$lib/nilai-sumatif-peserta';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
@@ -18,7 +19,7 @@ import { muridAgamaKey } from '$lib/server/mapel-picker';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { pksMapelOptions } from '$lib/statics';
 import { error } from '@sveltejs/kit';
-import { and, asc, eq, isNull, or } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 import type { RequestHandler } from './$types';
 
@@ -72,25 +73,12 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		throw error(403, 'Anda tidak memiliki akses ke mata pelajaran ini.');
 	}
 
-	const [formatifTps, allMurid, existingAsesmen, existingTujuanNilai] = await Promise.all([
-		db
-			.select({
-				id: tableTujuanPembelajaran.id,
-				lingkupMateri: tableTujuanPembelajaran.lingkupMateri,
-				deskripsi: tableTujuanPembelajaran.deskripsi,
-				bobot: tableTujuanPembelajaran.bobot
-			})
-			.from(tableTujuanPembelajaran)
-			.where(
-				and(
-					eq(tableTujuanPembelajaran.mataPelajaranId, mapelId),
-					or(
-						eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif'),
-						isNull(tableTujuanPembelajaran.jenisAsesmen)
-					)
-				)
-			)
-			.orderBy(asc(tableTujuanPembelajaran.id)),
+	const [tujuan, allMurid, existingAsesmen, existingTujuanNilai] = await Promise.all([
+		db.query.tableTujuanPembelajaran.findMany({
+			columns: { id: true, lingkupMateri: true, deskripsi: true, jenisAsesmen: true },
+			where: eq(tableTujuanPembelajaran.mataPelajaranId, mapelId),
+			orderBy: asc(tableTujuanPembelajaran.id)
+		}),
 		db.query.tableMurid.findMany({
 			columns: { id: true, nama: true, agama: true },
 			where: and(
@@ -98,8 +86,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 				eq(tableMurid.kelasId, kelasId),
 				kelas.semesterId ? eq(tableMurid.semesterId, kelas.semesterId) : undefined,
 				muridAktifDiKelas()
-			),
-			orderBy: asc(tableMurid.nama)
+			)
 		}),
 		db.query.tableAsesmenSumatif.findMany({
 			columns: {
@@ -107,7 +94,9 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 				stsTes: true,
 				stsNonTes: true,
 				sasTes: true,
-				sasNonTes: true
+				sasNonTes: true,
+				sts: true,
+				sas: true
 			},
 			where: eq(tableAsesmenSumatif.mataPelajaranId, mapelId)
 		}),
@@ -129,36 +118,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		? allMurid.filter((m) => muridAgamaKey(m.agama) === religionKey)
 		: allMurid;
 
-	const grouped = groupFormatifByLingkup(
-		formatifTps.map((tp) => ({
-			id: tp.id,
-			lingkupMateri: tp.lingkupMateri,
-			bobot: tp.bobot,
-			deskripsi: tp.deskripsi
-		}))
-	);
-
-	type TemplateGroup = {
-		label: string;
-		cols: Array<{ tpId: number | null; subLabel: string; deskripsi: string }>;
-	};
-	const lingkupGroups: TemplateGroup[] =
-		grouped.length > 0
-			? grouped.map((g) => ({
-					label: g.lingkupMateri,
-					cols: g.cols.map((c, idx) => ({
-						tpId: c.id,
-						subLabel: `TP ${idx + 1}`,
-						deskripsi: c.deskripsi ?? ''
-					}))
-				}))
-			: [
-					{
-						label: 'Lingkup Materi 1',
-						cols: [{ tpId: null, subLabel: 'TP 1', deskripsi: 'Belum ada TP pada mapel ini' }]
-					}
-				];
-
+	const groups = kelompokTemplate(tujuan);
 	const asesmenByMurid = new Map(existingAsesmen.map((a) => [a.muridId, a]));
 	const nilaiByKey = new Map<string, number>();
 	for (const n of existingTujuanNilai) {
@@ -172,8 +132,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	wb.creator = 'e-Rapor SMK Pratama Mulya';
 
 	const ws = wb.addWorksheet('Nilai');
-	const totalTpCols = lingkupGroups.reduce((acc, g) => acc + g.cols.length, 0);
-	const totalCols = 1 + totalTpCols + 4; // Nama + TPs + STS(2) + SAS(2)
+	const totalCols = 1 + groups.reduce((acc, g) => acc + g.cols.length, 0);
 
 	// Row 1: Mapel name
 	ws.mergeCells(1, 1, 1, totalCols);
@@ -207,14 +166,15 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		subLabel: string;
 		deskripsi: string;
 	}> = [];
-	for (const g of lingkupGroups) {
+	for (const g of groups) {
 		const startCol = colCursor;
 		const endCol = colCursor + g.cols.length - 1;
 		if (endCol > startCol) ws.mergeCells(3, startCol, 3, endCol);
 		const gCell = ws.getCell(3, startCol);
 		gCell.value = g.label;
 		gCell.font = { bold: true, color: { argb: 'FF0F172A' } };
-		gCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
+		const argb = g === groups.at(-1) ? 'FFD1FAE5' : g === groups.at(-2) ? 'FFFEF3C7' : 'FFDBEAFE';
+		gCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } };
 		gCell.alignment = { horizontal: 'center', vertical: 'center', wrapText: true };
 
 		for (const col of g.cols) {
@@ -234,59 +194,21 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		}
 	}
 
-	// Sumatif Tengah Semester (2 cols)
-	const stsStart = colCursor;
-	ws.mergeCells(3, stsStart, 3, stsStart + 1);
-	const stsHead = ws.getCell(3, stsStart);
-	stsHead.value = 'Sumatif Tengah Semester';
-	stsHead.font = { bold: true, color: { argb: 'FF0F172A' } };
-	stsHead.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
-	stsHead.alignment = { horizontal: 'center', vertical: 'center', wrapText: true };
-	ws.getCell(4, stsStart).value = 'Tes';
-	ws.getCell(4, stsStart + 1).value = 'Non-Tes';
-	ws.getCell(4, stsStart).font = { bold: true };
-	ws.getCell(4, stsStart + 1).font = { bold: true };
-	ws.getCell(4, stsStart).alignment = { horizontal: 'center', vertical: 'center' };
-	ws.getCell(4, stsStart + 1).alignment = { horizontal: 'center', vertical: 'center' };
-	ws.getColumn(stsStart).width = 11;
-	ws.getColumn(stsStart + 1).width = 11;
-	colCursor += 2;
-
-	// Sumatif Akhir Semester (2 cols)
-	const sasStart = colCursor;
-	ws.mergeCells(3, sasStart, 3, sasStart + 1);
-	const sasHead = ws.getCell(3, sasStart);
-	sasHead.value = 'Sumatif Akhir Semester';
-	sasHead.font = { bold: true, color: { argb: 'FF0F172A' } };
-	sasHead.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
-	sasHead.alignment = { horizontal: 'center', vertical: 'center', wrapText: true };
-	ws.getCell(4, sasStart).value = 'Tes';
-	ws.getCell(4, sasStart + 1).value = 'Non-Tes';
-	ws.getCell(4, sasStart).font = { bold: true };
-	ws.getCell(4, sasStart + 1).font = { bold: true };
-	ws.getCell(4, sasStart).alignment = { horizontal: 'center', vertical: 'center' };
-	ws.getCell(4, sasStart + 1).alignment = { horizontal: 'center', vertical: 'center' };
-	ws.getColumn(sasStart).width = 11;
-	ws.getColumn(sasStart + 1).width = 11;
-
 	ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 4 }];
 
 	// Row 5+: Students pre-filled with existing scores
-	for (const m of muridList) {
+	for (const m of urutkanPeserta(muridList)) {
 		const asesmen = asesmenByMurid.get(m.id);
-		const tpValues = flatTpCols.map((col) => {
-			if (!col.tpId) return '';
-			const v = nilaiByKey.get(`${m.id}_${col.tpId}`);
-			return v !== undefined ? v : '';
+		const values = flatTpCols.map((col) => {
+			if (col.tpId != null) return nilaiByKey.get(`${m.id}_${col.tpId}`) ?? '';
+			const tengah = col.groupLabel === 'Sumatif Tengah Semester';
+			const tes = tengah ? asesmen?.stsTes : asesmen?.sasTes;
+			const nonTes = tengah ? asesmen?.stsNonTes : asesmen?.sasNonTes;
+			const total = tengah ? asesmen?.sts : asesmen?.sas;
+			if (col.subLabel === 'Non-Tes') return nonTes ?? '';
+			return tes ?? (nonTes == null ? total : null) ?? '';
 		});
-		const row = ws.addRow([
-			m.nama,
-			...tpValues,
-			asesmen?.stsTes ?? '',
-			asesmen?.stsNonTes ?? '',
-			asesmen?.sasTes ?? '',
-			asesmen?.sasNonTes ?? ''
-		]);
+		const row = ws.addRow([m.nama, ...values]);
 		for (let c = 2; c <= totalCols; c++) {
 			row.getCell(c).alignment = { horizontal: 'center', vertical: 'center' };
 		}
@@ -303,6 +225,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	guide.addRow([
 		'3. Nilai akhir dan bobot Lingkup Materi dihitung otomatis oleh sistem saat impor.'
 	]);
+	guide.addRow(['4. Sel kosong mempertahankan nilai yang sudah tersimpan.']);
 	guide.addRow([]);
 	const gHead = guide.addRow(['Lingkup Materi', 'Kolom', 'Tujuan Pembelajaran']);
 	gHead.getCell(1).font = { bold: true };

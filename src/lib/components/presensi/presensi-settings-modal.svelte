@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { menurutNamaKelas } from '$lib/tingkat';
 	import { invalidate } from '$app/navigation';
 	import { hideModal, setLoading } from '$lib/components/global-modal.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -146,7 +147,7 @@
 	// Intentional one-time form defaults from initial props.
 	// svelte-ignore state_referenced_locally
 	let kelasRows: KelasRow[] = $state(
-		kelasList.map((k) => {
+		[...kelasList].sort(menurutNamaKelas).map((k) => {
 			const config = kelasPresensi[k.id];
 			return {
 				id: k.id,

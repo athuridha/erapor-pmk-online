@@ -1,3 +1,5 @@
+import { urutanNama } from '$lib/server/urutan-nama';
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { cookieNames } from '$lib/utils';
@@ -235,7 +237,7 @@ export async function POST({ cookies, locals, request, url }) {
 	const semuaMurid = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true, jenisKelamin: true },
 		where: and(eq(tableMurid.sekolahId, sekolahId), eq(tableMurid.kelasId, kelasAktifId)),
-		orderBy: asc(tableMurid.nama)
+		orderBy: urutanNama(tableMurid)
 	});
 
 	if (semuaMurid.length === 0) {
@@ -601,7 +603,7 @@ export async function POST({ cookies, locals, request, url }) {
 		cellNo.font = { size: 9 };
 
 		const cellNama = worksheet.getCell(dataRowIdx, 2);
-		cellNama.value = murid.nama;
+		cellNama.value = formatNamaPeserta(murid.nama);
 		cellNama.alignment = leftAlign;
 		cellNama.border = borderStyle;
 		cellNama.font = { size: 9 };
@@ -850,7 +852,7 @@ export async function POST({ cookies, locals, request, url }) {
 			cNo.font = { size: 9 };
 
 			const cNm = s.getCell(r, 2);
-			cNm.value = row.nama;
+			cNm.value = formatNamaPeserta(row.nama);
 			cNm.alignment = lf;
 			cNm.border = bd;
 			cNm.font = { size: 9 };

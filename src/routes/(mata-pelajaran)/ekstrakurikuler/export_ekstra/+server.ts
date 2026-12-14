@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
@@ -64,7 +65,7 @@ export async function GET({ cookies, locals }) {
 				or(eq(tableEkstrakurikuler.kelasId, kelasId), eq(tableEkstrakurikuler.semuaKelas, 1))
 			)
 		)
-		.orderBy(asc(tableEkstrakurikuler.nama));
+		.orderBy(...urutanNama(tableEkstrakurikuler));
 
 	const tujuanRows = ekstraRows.length
 		? await db.query.tableEkstrakurikulerTujuan.findMany({

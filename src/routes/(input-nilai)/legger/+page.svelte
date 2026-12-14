@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { goto } from '$app/navigation';
 	import Icon from '$lib/components/icon.svelte';
 	import type { PageProps } from './$types';
@@ -130,7 +131,7 @@
 		<p class="text-xs font-semibold uppercase tracking-wide text-slate-600">{data.sekolahNama}</p>
 		<h1 class="text-lg font-bold text-slate-900">
 			{#if mode === 'murid' && muridDetail}
-				Leger Nilai Murid (Kelas X - XII): {muridDetail.murid.nama}
+				Leger Nilai Murid (Kelas X - XII): {formatNamaPeserta(muridDetail.murid.nama)}
 			{:else if kelasLegger}
 				Leger Nilai Kelas {kelasLegger.nama}{kelasLegger.jurusanNama
 					? ` · ${kelasLegger.jurusanNama}`
@@ -296,7 +297,11 @@
 							{:else}
 								{#each daftarMuridKelas as m (m.id)}
 									<option value={String(m.id)}>
-										{m.nama}{m.nisn ? ` (NISN ${m.nisn})` : m.nis ? ` (NIS ${m.nis})` : ''}
+										{formatNamaPeserta(m.nama)}{m.nisn
+											? ` (NISN ${m.nisn})`
+											: m.nis
+												? ` (NIS ${m.nis})`
+												: ''}
 									</option>
 								{/each}
 							{/if}
@@ -418,7 +423,7 @@
 					<div class="min-w-0">
 						<div class="flex flex-wrap items-center gap-2">
 							<h2 class="text-base font-bold text-slate-900 sm:text-lg dark:text-zinc-100">
-								{muridDetail.murid.nama}
+								{formatNamaPeserta(muridDetail.murid.nama)}
 							</h2>
 							<span
 								class="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
@@ -1018,7 +1023,7 @@
 											class="font-semibold text-blue-600 hover:underline dark:text-blue-400"
 											title="Buka legger riwayat lengkap siswa ini"
 										>
-											{row.nama}
+											{formatNamaPeserta(row.nama)}
 										</a>
 										<div class="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
 											NISN {row.nisn || '-'}

@@ -1,4 +1,7 @@
-import { and, asc, eq, inArray, ne } from 'drizzle-orm';
+import { menurutNamaKelas } from '$lib/tingkat';
+import { menurutNama } from '$lib/urutan-nama';
+import { urutanNama } from '$lib/server/urutan-nama';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
@@ -68,8 +71,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			eq(tableKelas.sekolahId, sekolahId ?? -1),
 			eq(tableKelas.semesterId, kelas.semesterId ?? -1),
 			ne(tableKelas.id, kelasId)
-		),
-		orderBy: asc(tableKelas.nama)
+		)
 	});
 
 	const muridRows = await db.query.tableMurid.findMany({
@@ -89,7 +91,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		with: {
 			wali: { columns: { nama: true } }
 		},
-		orderBy: (murid, { asc }) => [asc(murid.nis)]
+		orderBy: urutanNama(tableMurid)
 	});
 
 	const mapelRows = await db.query.tableMataPelajaran.findMany({
@@ -259,7 +261,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			jenis: mapel.jenis,
 			pengampu: mapel.pengampu?.nama ?? null,
 			pengampuNip: mapel.pengampu?.nip ?? null,
-			guruAkun,
+			guruAkun: guruAkun.sort(menurutNama),
 			nilaiTerisi: nilai.terisi,
 			nilaiDiharapkan: muridRows.length,
 			rataNilai: nilai.ada > 0 ? Math.round((nilai.jumlah / nilai.ada) * 10) / 10 : null
@@ -300,7 +302,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		},
 		daftarMurid,
 		daftarMapel,
-		kelasTujuan
+		kelasTujuan: kelasTujuan.sort(menurutNamaKelas)
 	};
 };
 

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { menurutNama } from '$lib/urutan-nama';
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
@@ -64,9 +66,7 @@
 			.filter((item) => !anggotaSet.has(item.id))
 			.filter((item) => kelasFilter === 'semua' || String(item.kelasId) === kelasFilter)
 			.filter(cocokCari)
-			.sort(
-				(a, b) => a.kelasNama.localeCompare(b.kelasNama, 'id') || a.nama.localeCompare(b.nama, 'id')
-			)
+			.sort(menurutNama)
 	);
 	const kandidatTampil = $derived(kandidat.slice(0, limitKandidat));
 
@@ -74,9 +74,7 @@
 		murid
 			.filter((item) => anggotaSet.has(item.id))
 			.filter(cocokCari)
-			.sort(
-				(a, b) => a.kelasNama.localeCompare(b.kelasNama, 'id') || a.nama.localeCompare(b.nama, 'id')
-			)
+			.sort(menurutNama)
 	);
 	const daftarAnggotaTampil = $derived(daftarAnggota.slice(0, limitAnggota));
 
@@ -264,6 +262,7 @@
 						</div>
 						<div class="max-h-96 divide-y divide-slate-200/70 overflow-y-auto dark:divide-zinc-800">
 							{#each kandidatTampil as item (item.id)}
+								{@const namaPeserta = formatNamaPeserta(item.nama)}
 								<div
 									class="grid grid-cols-[6rem_1fr_2.75rem] items-center text-xs transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800/50"
 								>
@@ -272,7 +271,7 @@
 									</div>
 									<div class="min-w-0 px-3 py-2">
 										<div class="truncate font-medium text-slate-800 dark:text-zinc-100">
-											{item.nama}
+											{namaPeserta}
 										</div>
 										{#if item.nis}
 											<div class="truncate text-[11px] text-slate-400 dark:text-zinc-500">
@@ -284,8 +283,8 @@
 										<button
 											type="button"
 											class="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 font-bold text-blue-700 transition-colors hover:bg-blue-600 hover:text-white dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-600 dark:hover:text-white"
-											title={`Masukkan ${item.nama}`}
-											aria-label={`Masukkan ${item.nama}`}
+											title={`Masukkan ${namaPeserta}`}
+											aria-label={`Masukkan ${namaPeserta}`}
 											onclick={() => tambahSatu(item.id)}
 										>
 											+
@@ -350,6 +349,7 @@
 						</div>
 						<div class="max-h-96 divide-y divide-slate-200/70 overflow-y-auto dark:divide-zinc-800">
 							{#each daftarAnggotaTampil as item (item.id)}
+								{@const namaPeserta = formatNamaPeserta(item.nama)}
 								<div
 									class="grid grid-cols-[6rem_1fr_2.75rem] items-center text-xs transition-colors hover:bg-slate-50 dark:hover:bg-zinc-800/50"
 								>
@@ -358,7 +358,7 @@
 									</div>
 									<div class="min-w-0 px-3 py-2">
 										<div class="truncate font-medium text-slate-800 dark:text-zinc-100">
-											{item.nama}
+											{namaPeserta}
 										</div>
 										{#if item.nis}
 											<div class="truncate text-[11px] text-slate-400 dark:text-zinc-500">
@@ -370,8 +370,8 @@
 										<button
 											type="button"
 											class="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-red-200 bg-red-50 font-bold text-red-700 transition-colors hover:bg-red-600 hover:text-white dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-600 dark:hover:text-white"
-											title={`Keluarkan ${item.nama}`}
-											aria-label={`Keluarkan ${item.nama}`}
+											title={`Keluarkan ${namaPeserta}`}
+											aria-label={`Keluarkan ${namaPeserta}`}
 											onclick={() => keluarkanSatu(item.id)}
 										>
 											-

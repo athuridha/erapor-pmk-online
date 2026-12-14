@@ -1,3 +1,4 @@
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import { error } from '@sveltejs/kit';
 import { asc, and, eq, or } from 'drizzle-orm';
 import db from '$lib/server/db';
@@ -27,8 +28,6 @@ import { parseRaporPeriode } from '$lib/rapor-params';
 import {
 	jenisMapel,
 	agamaMapelNames,
-	agamaParentName,
-	agamaMapelOptions,
 	pksMapelOptions,
 	type DimensiProfilLulusanKey
 } from '$lib/statics';
@@ -68,8 +67,6 @@ import {
 
 const LOCALE_ID = 'id-ID';
 
-const AGAMA_BASE_SUBJECT = 'Pendidikan Agama dan Budi Pekerti';
-
 const PKS_BASE_SUBJECT = 'Pendalaman Kitab Suci';
 
 function normalizeText(value: string | null | undefined) {
@@ -82,10 +79,6 @@ function keyAgama(agama: string | null | undefined) {
 
 function optionByName(key: string | null, options: ReadonlyArray<{ key: string; name: string }>) {
 	return key ? (options.find((o) => o.key === key)?.name ?? null) : null;
-}
-
-function resolveAgamaVariantName(agama: string | null | undefined) {
-	return optionByName(keyAgama(agama), agamaMapelOptions);
 }
 
 // Resolve PKS variant name as stored in database (without "Agama")
@@ -121,7 +114,11 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	if (!locals.user) {
 		throw error(401, 'Silakan login terlebih dahulu.');
 	}
-	await Promise.all([ensureMataPelajaranKategoriSchema(), ensureJurusanSchema(), ensureAsesmenEkstrakurikulerSchema()]);
+	await Promise.all([
+		ensureMataPelajaranKategoriSchema(),
+		ensureJurusanSchema(),
+		ensureAsesmenEkstrakurikulerSchema()
+	]);
 	const sekolah = locals.sekolah;
 	if (!sekolah?.id) {
 		throw error(404, 'Sekolah tidak ditemukan.');
@@ -315,8 +312,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		}
 	}
 
-	const muridNamaTrimmed = murid.nama.trim();
-	const muridNama = muridNamaTrimmed.length > 0 ? muridNamaTrimmed : murid.nama;
+	const muridNama = formatNamaPeserta(murid.nama);
 
 	const mapelJenisOrder: Record<string, number> = {
 		belum_dipetakan: 0,
@@ -329,10 +325,6 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 
 	const normalizeSubjectName = (value: string) => value.trim().toLocaleLowerCase(LOCALE_ID);
 
-	// Resolve the expected agama subject name based on murid's agama
-	const muridExpectedAgamaMapel = resolveAgamaVariantName(murid.agama) ?? AGAMA_BASE_SUBJECT;
-	const muridExpectedAgamaMapelNormalized = normalizeText(muridExpectedAgamaMapel);
-
 	// Resolve the expected PKS subject name based on murid's agama
 	// For filtering: use DB name (without "Agama")
 	const muridExpectedPksDbMapel = resolvePksVariantDbName(murid.agama) ?? PKS_BASE_SUBJECT;
@@ -340,11 +332,6 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	// For display: use display name (with "Agama")
 	const muridExpectedPksDisplayMapel =
 		resolvePksVariantDisplayName(murid.agama) ?? PKS_BASE_SUBJECT;
-
-	function isAgamaSubject(name: string): boolean {
-		// Mencakup varian "Pendidikan Kepercayaan terhadap Tuhan YME dan Budi Pekerti".
-		return /^pendidikan (agama|kepercayaan)/i.test(normalizeText(name));
-	}
 
 	function isPksSubject(name: string): boolean {
 		return normalizeText(name).startsWith('pendalaman kitab suci');
@@ -368,12 +355,6 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			matchers: ['matematika']
 		}
 	] as const;
-
-	// Resolve murid's agama subject name using the same mapping as filter
-	const muridAgamaSubjectName = resolveAgamaVariantName(murid.agama) ?? agamaParentName;
-	const muridPksSubjectDisplayName = muridExpectedPksDisplayMapel;
-
-	const agamaParentNameNormalized = normalizeSubjectName(agamaParentName);
 
 	type WajibPriorityInfo = {
 		order: number;
@@ -421,7 +402,6 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			const mapel = item.mataPelajaran!;
 			const priority = mapel.jenis === 'wajib' ? getWajibPriorityInfo(mapel.nama) : null;
 			const normalizedName = normalizeSubjectName(mapel.nama);
-			const isAgamaCore = priority?.core === 'pendidikan agama dan budi pekerti';
 			const tujuanScores = tujuanScoresByMapel.get(mapel.id) ?? [];
 
 			// Determine display name (nama lokal menang bila diisi)
@@ -430,7 +410,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			// Handle PKS: transform all PKS subjects to include "Agama" in display name
 			if (isPksSubject(mapel.nama)) {
 				// Always show with "Agama" for both parent and variants
-				displayName = muridPksSubjectDisplayName;
+				displayName = muridExpectedPksDisplayMapel;
 			}
 
 			const efektif = nilaiSumatifEfektif(item, mapel, konfigurasiSekolah);
@@ -508,7 +488,9 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	// Ekskul yang aktif dikonfigurasi pesertanya (pesertaConfigured=1) hanya dicetak
 	// jika murid benar-benar terdaftar sebagai anggota di murid_ekstrakurikuler.
 	const enrolledEkskulIds = new Set(muridEkstrakurikulerSettings.map((s) => s.ekstrakurikulerId));
-	const nilaiEkstraById = new Map(nilaiEkstrakurikuler.map((nilai) => [nilai.ekstrakurikulerId, nilai]));
+	const nilaiEkstraById = new Map(
+		nilaiEkstrakurikuler.map((nilai) => [nilai.ekstrakurikulerId, nilai])
+	);
 	for (const ekskul of allEkstrakurikuler) {
 		const nilai = nilaiEkstraById.get(ekskul.id);
 		if (!nilai || !enrolledEkskulIds.has(ekskul.id)) continue;
@@ -558,11 +540,13 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		.map((entry) => ({
 			nama: entry.nama,
 			nilai: entry.nilai,
-			deskripsi: entry.deskripsi ?? (entry.nilaiKosong
-				? '-'
-				: entry.parts.length > 0
-					? (buildEkstrakurikulerDeskripsi(entry.parts, murid.nama) ?? 'Belum ada catatan.')
-					: '')
+			deskripsi:
+				entry.deskripsi ??
+				(entry.nilaiKosong
+					? '-'
+					: entry.parts.length > 0
+						? (buildEkstrakurikulerDeskripsi(entry.parts, muridNama) ?? 'Belum ada catatan.')
+						: '')
 		}))
 		.filter((entry) => entry.deskripsi !== '') // Filter yang benar-benar kosong
 		.sort((a, b) => a.nama.localeCompare(b.nama, LOCALE_ID));
@@ -613,7 +597,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 
 	const kokurikuler =
 		buildKokurikulerNarrative({
-			studentName: murid.nama,
+			studentName: muridNama,
 			groups: kokurikulerGroups
 		}) ?? DEFAULT_KOKURIKULER_MESSAGE;
 
@@ -803,7 +787,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 
 	return {
 		meta: {
-			title: isRTS ? `Rapor Tengah Semester - ${murid.nama}` : `Rapor - ${murid.nama}`
+			title: `${isRTS ? 'Rapor Tengah Semester' : 'Rapor'} - ${muridNama}`
 		},
 		raporData
 	};

@@ -14,7 +14,8 @@ import {
 	tableTeknikPenilaian,
 	tableTujuanPembelajaran
 } from '$lib/server/db/schema';
-import { fail, redirect } from '@sveltejs/kit';
+import { fail } from '@sveltejs/kit';
+import { urutkanPeserta } from '$lib/nilai-sumatif-peserta';
 import { bolehAksesMapel, getAksesMapelUser, needsMapelFilter } from '$lib/server/mapel-access';
 import { canAccessKelas, ownedKelasIdSet } from '$lib/server/kelas-akses';
 import { labelVarianUntukMurid, muridAgamaKey } from '$lib/server/mapel-picker';
@@ -122,14 +123,6 @@ type MuridRow = {
 	/** True bila data milik guru lain (murid di luar varian/mapel guru). */
 	diisiUserLain?: boolean;
 	tpScores: Record<number, number | null>;
-};
-
-type PageState = {
-	search: string | null;
-	currentPage: number;
-	totalPages: number;
-	totalItems: number;
-	perPage: number;
 };
 
 type ActionLocals = {
@@ -266,23 +259,7 @@ export async function load({ parent, url, depends, locals }) {
 	const kelasKontenAktif = kelasKonten ?? kelasAktif;
 	const meta: PageMeta = { title: 'Penilaian' };
 
-	const searchParam = url.searchParams.get('q');
-	const searchTrimmed = searchParam ? searchParam.trim() : '';
-	const search = searchTrimmed.length ? searchTrimmed : null;
-	const perPageParam = Number(url.searchParams.get('perPage'));
-	const perPage = Number.isFinite(perPageParam) && perPageParam > 0 ? perPageParam : 50;
-	const requestedPage = Number(url.searchParams.get('page')) || 1;
-	const pageNumber =
-		Number.isFinite(requestedPage) && requestedPage > 0 ? Math.floor(requestedPage) : 1;
-
 	if (!kelasKontenAktif?.id) {
-		const pageState: PageState = {
-			search,
-			currentPage: 1,
-			totalPages: 1,
-			totalItems: 0,
-			perPage
-		};
 		return {
 			meta,
 			kelasKontenAktif: null,
@@ -292,8 +269,7 @@ export async function load({ parent, url, depends, locals }) {
 			relevantMapelIds: [] as number[],
 			daftarMurid: [] as MuridRow[],
 			tujuanList: [],
-			teknikList: [],
-			page: pageState
+			teknikList: []
 		};
 	}
 
@@ -474,51 +450,21 @@ export async function load({ parent, url, depends, locals }) {
 			(await resolveSekolahAcademicContext(locals.sekolah.id)).activeSemesterId)
 		: null;
 
-	const muridFilter = and(
-		eq(tableMurid.kelasId, kelasKontenAktif.id),
-		activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
-		muridAktifDiKelas(),
-		search ? sql`${tableMurid.nama} LIKE ${'%' + search + '%'} COLLATE NOCASE` : undefined
+	// Both views sort the full roster before the summary is split into pages.
+	const muridRecords = urutkanPeserta(
+		await db.query.tableMurid.findMany({
+			columns: { id: true, nama: true, agama: true },
+			where: and(
+				eq(tableMurid.kelasId, kelasKontenAktif.id),
+				activeSemesterId ? eq(tableMurid.semesterId, activeSemesterId) : undefined,
+				muridAktifDiKelas()
+			)
+		})
 	);
-
-	const [{ totalItems }] = await db
-		.select({ totalItems: sql<number>`count(*)` })
-		.from(tableMurid)
-		.where(muridFilter);
-
-	const total = totalItems ?? 0;
-	const totalPages = Math.max(1, Math.ceil(total / perPage));
-	const currentPage = Math.min(Math.max(pageNumber, 1), totalPages);
-	const offset = (currentPage - 1) * perPage;
-	const pageState: PageState = {
-		search,
-		currentPage,
-		totalPages,
-		totalItems: total,
-		perPage
-	};
-
-	const muridRecords = await db.query.tableMurid.findMany({
-		columns: { id: true, nama: true, agama: true },
-		where: muridFilter,
-		orderBy: asc(tableMurid.nama),
-		limit: perPage,
-		offset
-	});
-
-	if (pageNumber !== currentPage) {
-		const params = new URLSearchParams(url.searchParams);
-		if (currentPage <= 1) {
-			params.delete('page');
-		} else {
-			params.set('page', String(currentPage));
-		}
-		throw redirect(303, `${url.pathname}${params.size ? `?${params}` : ''}`);
-	}
 
 	const baseList: MuridRow[] = muridRecords.map((murid, index) => ({
 		id: murid.id,
-		no: offset + index + 1,
+		no: index + 1,
 		nama: murid.nama,
 		agamaLabel: null,
 		mapelId: null,
@@ -552,8 +498,7 @@ export async function load({ parent, url, depends, locals }) {
 			relevantMapelIds: [] as number[],
 			daftarMurid: baseList,
 			tujuanList: [],
-			teknikList,
-			page: pageState
+			teknikList
 		};
 	}
 
@@ -571,23 +516,25 @@ export async function load({ parent, url, depends, locals }) {
 
 	const sumatifRecords =
 		relevantMapelIds.length && muridIds.length
-			? await db.query.tableAsesmenSumatif.findMany({
-					columns: {
-						muridId: true,
-						mataPelajaranId: true,
-						naLingkup: true,
-						sts: true,
-						sas: true,
-						nilaiAkhirAsli: true,
-						nilaiRevisi: true,
-						nilaiAkhir: true,
-						nilaiAkhirRts: true
-					},
-					where: and(
-						inArray(tableAsesmenSumatif.mataPelajaranId, relevantMapelIds),
-						inArray(tableAsesmenSumatif.muridId, muridIds)
-					)
-				})
+			? await queryInChunks(muridIds, (ids) =>
+					db.query.tableAsesmenSumatif.findMany({
+						columns: {
+							muridId: true,
+							mataPelajaranId: true,
+							naLingkup: true,
+							sts: true,
+							sas: true,
+							nilaiAkhirAsli: true,
+							nilaiRevisi: true,
+							nilaiAkhir: true,
+							nilaiAkhirRts: true
+						},
+						where: and(
+							inArray(tableAsesmenSumatif.mataPelajaranId, relevantMapelIds),
+							inArray(tableAsesmenSumatif.muridId, ids)
+						)
+					})
+				)
 			: [];
 
 	const sumatifByMurid = new Map<number, Map<number, (typeof sumatifRecords)[number]>>();
@@ -612,12 +559,14 @@ export async function load({ parent, url, depends, locals }) {
 
 	const sumatifTujuanRecords =
 		relevantMapelIds.length && muridIds.length
-			? await db.query.tableAsesmenSumatifTujuan.findMany({
-					where: and(
-						inArray(tableAsesmenSumatifTujuan.mataPelajaranId, relevantMapelIds),
-						inArray(tableAsesmenSumatifTujuan.muridId, muridIds)
-					)
-				})
+			? await queryInChunks(muridIds, (ids) =>
+					db.query.tableAsesmenSumatifTujuan.findMany({
+						where: and(
+							inArray(tableAsesmenSumatifTujuan.mataPelajaranId, relevantMapelIds),
+							inArray(tableAsesmenSumatifTujuan.muridId, ids)
+						)
+					})
+				)
 			: [];
 
 	const tpScoresByMurid = new Map<number, Record<number, number | null>>();
@@ -725,7 +674,7 @@ export async function load({ parent, url, depends, locals }) {
 		if (!canAccess) {
 			return {
 				id: murid.id,
-				no: offset + index + 1,
+				no: index + 1,
 				nama: murid.nama,
 				agamaLabel,
 				mapelId: targetMapelId,
@@ -793,7 +742,7 @@ export async function load({ parent, url, depends, locals }) {
 
 		return {
 			id: murid.id,
-			no: offset + index + 1,
+			no: index + 1,
 			nama: murid.nama,
 			agamaLabel,
 			mapelId: targetMapelId,
@@ -841,8 +790,7 @@ export async function load({ parent, url, depends, locals }) {
 			sekolahDefault: konfigurasiSekolah.bobotAkhir,
 			rts: primaryBobot.bobotRts
 		},
-		allowedAgamaForUser,
-		page: pageState
+		allowedAgamaForUser
 	};
 }
 

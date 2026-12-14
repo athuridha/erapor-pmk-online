@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	let {
 		rows,
 		namaBulan,
@@ -62,7 +63,9 @@
 			{#each rows as row (row.no)}
 				<tr class="transition-colors hover:bg-slate-50/70 dark:hover:bg-zinc-800/40">
 					<td class="px-3 py-2.5 text-center text-slate-500 dark:text-zinc-400">{row.no}</td>
-					<td class="px-3.5 py-2.5 font-medium text-slate-900 dark:text-zinc-100">{row.nama}</td>
+					<td class="px-3.5 py-2.5 font-medium text-slate-900 dark:text-zinc-100"
+						>{formatNamaPeserta(row.nama)}</td
+					>
 					<td class="px-3 py-2.5 text-right text-slate-700 dark:text-zinc-300">{row.hadir || ''}</td
 					>
 					<td class="px-3 py-2.5 text-right text-slate-700 dark:text-zinc-300">{row.sakit || ''}</td

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 	import { page } from '$app/state';
 
@@ -42,7 +43,9 @@
 				<h1 class="text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
 					Nilai Kokurikuler
 				</h1>
-				<p class="mt-0.5 text-sm font-medium text-slate-700 dark:text-zinc-300">{murid.nama}</p>
+				<p class="mt-0.5 text-sm font-medium text-slate-700 dark:text-zinc-300">
+					{formatNamaPeserta(murid.nama)}
+				</p>
 				{#if kelasAktifLabel}
 					<p class="text-xs text-slate-500 dark:text-zinc-400">Kelas {kelasAktifLabel}</p>
 				{/if}

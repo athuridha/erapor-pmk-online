@@ -1,3 +1,4 @@
+import { formatNamaPeserta } from '$lib/nama-peserta';
 import { sharedStyles, escHtml, getTutwuriBwDataUri } from './shared';
 
 export interface RaporPklSekolahInfo {
@@ -425,7 +426,7 @@ export function buildRaporPklHtml(data: RaporPklPrintData): string {
 
 	const bottomLeftLabel =
 		halaman.length === 1
-			? `${halaman[0].murid.kelas || '-'} | ${halaman[0].murid.nama || '-'} | ${halaman[0].murid.nis || '-'}`
+			? `${halaman[0].murid.kelas || '-'} | ${formatNamaPeserta(halaman[0].murid.nama) || '-'} | ${halaman[0].murid.nis || '-'}`
 			: `Rapor PKL | ${data.kelompokNama || data.sekolah.nama}`;
 
 	const halamanHTML = halaman

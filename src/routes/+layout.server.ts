@@ -1,3 +1,4 @@
+import { menurutNamaKelas } from '$lib/tingkat';
 import db, { isD1Runtime } from '$lib/server/db';
 import { cached, CACHE_TAGS } from '$lib/server/cache';
 import { getAppVersion } from '$lib/server/app-info';
@@ -528,7 +529,8 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	// Mengikuti cakupan modul aktif: di Modul Wali Kelas hanya menampilkan kelas
 	// perwalian, di Modul Guru menampilkan kelas yang diampu, dan di Mode Admin
 	// bebas memilih seluruh kelas semester aktif.
-	let pilihanPicker = daftarKelas;
+	const daftarKelasTerurut = [...daftarKelas].sort(menurutNamaKelas);
+	let pilihanPicker = daftarKelasTerurut;
 	if (user && !isAdminUser(user) && (user.type === 'user' || user.type === 'wali_kelas')) {
 		if (activeModulAllowedKelasIds.size === 0) {
 			pilihanPicker = [];
@@ -570,11 +572,11 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	return {
 		sekolah,
 		meta,
-		daftarKelas,
+		daftarKelas: daftarKelasTerurut,
 		kelasAktif,
 		kelasPicker,
 		kelasKonten,
-		kelasKontenPilihan,
+		kelasKontenPilihan: kelasKontenPilihan.sort(menurutNamaKelas),
 		user: userForClient,
 		impersonator: locals.impersonator ?? null,
 		hasMataPelajaran,

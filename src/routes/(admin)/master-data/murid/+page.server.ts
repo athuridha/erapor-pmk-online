@@ -1,10 +1,13 @@
+import { menurutNamaKelas } from '$lib/tingkat';
+import { menurutNama } from '$lib/urutan-nama';
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db/index.js';
 import { invalidateAcademicCache, resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import { propagateExpulsionToSiblingGenap } from '$lib/server/semester-roster';
 import { tableJurusan, tableKelas, tableMurid } from '$lib/server/db/schema.js';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import { buildKelasContext } from '$lib/server/route-utils';
 import { managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { pindahkanMuridKelas } from '$lib/server/murid-pindah-kelas';
@@ -177,8 +180,7 @@ export async function load({ locals, url, depends, parent }) {
 									eq(tableKelas.sekolahId, sekolahId),
 									eq(tableKelas.semesterId, activeSemesterId)
 								)
-							: eq(tableKelas.sekolahId, sekolahId),
-						orderBy: [desc(tableKelas.semesterId), asc(tableKelas.nama)]
+							: eq(tableKelas.sekolahId, sekolahId)
 					})
 					.then((rows) =>
 						rows.map((kelas) => ({
@@ -225,6 +227,7 @@ export async function load({ locals, url, depends, parent }) {
 		sekolahId && !adminMode
 			? await managedWaliKelasIdSet(locals.user, sekolahId, activeSemesterId)
 			: new Set<number>();
+	kelasTujuan.sort((a, b) => b.semesterId - a.semesterId || menurutNamaKelas(a, b));
 	const kelasKelolaMasuk = adminMode
 		? kelasTujuan.filter((k) => !activeSemesterId || k.semesterId === activeSemesterId)
 		: kelasTujuan.filter((k) => waliSet.has(k.id));
@@ -383,7 +386,7 @@ export async function load({ locals, url, depends, parent }) {
 				}
 				return true;
 			})
-			.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+			.sort(menurutNama);
 
 		const total = filteredAlumni.length;
 		const totalPages = Math.max(1, Math.ceil(total / perPage));
@@ -491,7 +494,7 @@ export async function load({ locals, url, depends, parent }) {
 			},
 			ayah: { columns: { nama: true } }
 		},
-		orderBy: asc(tableMurid.nama),
+		orderBy: urutanNama(tableMurid),
 		limit: perPage,
 		offset
 	});

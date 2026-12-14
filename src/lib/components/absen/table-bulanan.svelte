@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { searchQueryMarker } from '$lib/utils';
 
 	type StatusPerDay = '' | 'H' | 'S' | 'I' | 'TK';
@@ -62,7 +63,7 @@
 					>
 					<td
 						class="sticky left-9 z-10 bg-white px-3 py-2 font-medium text-slate-900 dark:bg-zinc-900 dark:text-zinc-100"
-						>{@html searchQueryMarker(search, row.nama)}</td
+						>{@html searchQueryMarker(search, formatNamaPeserta(row.nama))}</td
 					>
 					{#each row.statusPerDay as status, i (i)}
 						{@const isRed = redDays.includes(i + 1)}

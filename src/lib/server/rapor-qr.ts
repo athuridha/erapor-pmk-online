@@ -14,9 +14,14 @@ import QRCode from 'qrcode';
 
 const QR_SECRET_MIN_BYTES = 32;
 
-function getQrSecret(): string | null {
+export function requireRaporSecret(): string {
 	const secret = process.env.ERAPOR_QR_SALT?.trim();
-	return secret && Buffer.byteLength(secret, 'utf8') >= QR_SECRET_MIN_BYTES ? secret : null;
+	if (!secret || Buffer.byteLength(secret, 'utf8') < QR_SECRET_MIN_BYTES) {
+		throw new Error(
+			`ERAPOR_QR_SALT must be configured with at least ${QR_SECRET_MIN_BYTES} bytes.`
+		);
+	}
+	return secret;
 }
 
 export interface RaporQrPayload {
@@ -32,13 +37,7 @@ export interface RaporQrPayload {
 }
 
 function sign(data: string): string {
-	const secret = getQrSecret();
-	if (!secret) {
-		throw new Error(
-			`ERAPOR_QR_SALT must be configured with at least ${QR_SECRET_MIN_BYTES} bytes to sign report QR codes.`
-		);
-	}
-	return createHmac('sha256', secret).update(data).digest('base64url');
+	return createHmac('sha256', requireRaporSecret()).update(data).digest('base64url');
 }
 
 /** Buat token bertanda tangan untuk payload rapor. */

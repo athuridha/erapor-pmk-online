@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
@@ -332,10 +333,7 @@
 			return computeRowSummary(p.muridId).rataRata !== null;
 		});
 		if (targets.length === 0) {
-			toast(
-				'Isi nilai materi sebelum membuat deskripsi otomatis.',
-				'warning'
-			);
+			toast('Isi nilai materi sebelum membuat deskripsi otomatis.', 'warning');
 			return;
 		}
 		aiDeskripsiLoading = true;
@@ -644,11 +642,14 @@
 						</thead>
 						<tbody class="divide-y divide-slate-200 dark:divide-zinc-800">
 							{#each filteredPesertaNilai as peserta, idx (peserta.muridId)}
+								{@const namaPeserta = formatNamaPeserta(peserta.nama)}
 								{@const summary = computeRowSummary(peserta.muridId)}
 								<tr class="hover:bg-slate-50/70 dark:hover:bg-zinc-800/30">
 									<td class="px-3 py-2.5 text-center text-slate-500 tabular-nums">{idx + 1}</td>
 									<td class="px-3 py-2.5">
-										<p class="font-semibold text-slate-900 dark:text-zinc-100">{peserta.nama}</p>
+										<p class="font-semibold text-slate-900 dark:text-zinc-100">
+											{namaPeserta}
+										</p>
 										<p class="text-[11px] text-slate-500 dark:text-zinc-400">
 											{peserta.kelasNama}
 											{#if peserta.nis}· {peserta.nis}{/if}
@@ -656,17 +657,30 @@
 									</td>
 									{#each data.materiList as materi (materi.id)}
 										{@const skor = draftNilai[peserta.muridId]?.[materi.id] ?? null}
-										{@const predikat = nilaiKePredikat(skor, data.program.batasA, data.program.batasB)}
+										{@const predikat = nilaiKePredikat(
+											skor,
+											data.program.batasA,
+											data.program.batasB
+										)}
 										<td class="px-2 py-2 text-center">
 											{#if data.canEdit}
-												<input type="number" min="0" max="100" step="any" inputmode="decimal"
-													aria-label={'Nilai ' + materi.judul + ' untuk ' + peserta.nama}
-													value={skor ?? ''} oninput={(e) => setNilai(peserta.muridId, materi.id, e.currentTarget)}
-													class="min-h-11 w-20 rounded-lg border border-slate-300 bg-white px-2 text-center text-base dark:border-zinc-700 dark:bg-zinc-950" />
+												<input
+													type="number"
+													min="0"
+													max="100"
+													step="any"
+													inputmode="decimal"
+													aria-label={'Nilai ' + materi.judul + ' untuk ' + namaPeserta}
+													value={skor ?? ''}
+													oninput={(e) => setNilai(peserta.muridId, materi.id, e.currentTarget)}
+													class="min-h-11 w-20 rounded-lg border border-slate-300 bg-white px-2 text-center text-base dark:border-zinc-700 dark:bg-zinc-950"
+												/>
 											{:else}
 												<span>{skor ?? '—'}</span>
 											{/if}
-											{#if predikat}<span class="ml-1" title={PREDIKAT_UNGGULAN_LABEL[predikat]}>{predikat}</span>{/if}
+											{#if predikat}<span class="ml-1" title={PREDIKAT_UNGGULAN_LABEL[predikat]}
+													>{predikat}</span
+												>{/if}
 										</td>
 									{/each}
 									<td class="px-2.5 py-2 text-center">
@@ -705,7 +719,7 @@
 												.id}&murid={peserta.muridId}&bg_logo=1"
 											target="_blank"
 											rel="noopener"
-											title="Cetak PDF {peserta.nama}"
+											title="Cetak PDF {namaPeserta}"
 											class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-300"
 										>
 											<Icon name="print" class="h-3.5 w-3.5" />
@@ -962,7 +976,7 @@
 								<tr class="hover:bg-slate-50/70 dark:hover:bg-zinc-800/30">
 									<td class="px-3 py-2.5 text-center text-slate-500 tabular-nums">{idx + 1}</td>
 									<td class="px-3 py-2.5 font-semibold text-slate-900 dark:text-zinc-100">
-										{peserta.nama}
+										{formatNamaPeserta(peserta.nama)}
 									</td>
 									<td class="px-3 py-2.5 font-mono text-slate-600 dark:text-zinc-400">
 										{peserta.nis || '-'} / {peserta.nisn || '-'}
@@ -1420,7 +1434,8 @@
 										onchange={() => toggleManualMurid(murid.id)}
 									/>
 									<span>
-										<span class="font-semibold text-slate-900 dark:text-zinc-100">{murid.nama}</span
+										<span class="font-semibold text-slate-900 dark:text-zinc-100"
+											>{formatNamaPeserta(murid.nama)}</span
 										>
 										<span class="block text-[11px] text-slate-500 dark:text-zinc-400">
 											{murid.kelasNama}{murid.nis ? ` · ${murid.nis}` : ''}

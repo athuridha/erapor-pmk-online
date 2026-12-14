@@ -1,3 +1,5 @@
+import { compareNamaKelas } from '$lib/tingkat';
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
@@ -7,7 +9,7 @@ import {
 	tablePoinSiswa
 } from '$lib/server/db/schema';
 import { redirect } from '@sveltejs/kit';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { isAuthorizedUser } from '../../../pengguna/permissions';
 
 const REQUIRED_PERMISSION = 'administrasi_poin_siswa';
@@ -55,7 +57,7 @@ async function ambilRekapSemuaKelas(
 			)
 		)
 		.groupBy(tableMurid.id, tableMurid.nama, tableMurid.nisn, tableKelas.nama)
-		.orderBy(asc(tableKelas.nama), asc(tableMurid.nama));
+		.orderBy(...urutanNama(tableMurid));
 
 	const byKelas = new Map<string, MuridRekap[]>();
 	for (const row of rows) {
@@ -70,13 +72,12 @@ async function ambilRekapSemuaKelas(
 		else byKelas.set(row.kelasNama, [mapped]);
 	}
 
-	// Sort students inside each class by total points descending.
 	return [...byKelas.entries()]
 		.map(([namaKelas, murids]) => ({
 			namaKelas,
-			murids: murids.sort((a, b) => b.totalPoin - a.totalPoin || a.nama.localeCompare(b.nama))
+			murids
 		}))
-		.sort((a, b) => a.namaKelas.localeCompare(b.namaKelas));
+		.sort((a, b) => compareNamaKelas(a.namaKelas, b.namaKelas));
 }
 
 export async function load({ locals }) {

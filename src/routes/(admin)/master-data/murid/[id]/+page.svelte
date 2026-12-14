@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
 	import { jenisKelamin } from '$lib/statics.js';
 	import { modalRoute } from '$lib/utils.js';
@@ -240,7 +241,7 @@
 					<div class="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-2">
 						{@render field('NIS', data.murid.nis)}
 						{@render field('NISN', data.murid.nisn)}
-						{@render field('Nama', data.murid.nama)}
+						{@render field('Nama', formatNamaPeserta(data.murid.nama))}
 						{@render field('Kelas', kelas)}
 						{@render field('Tempat Lahir', data.murid.tempatLahir)}
 						{@render field('Tanggal Lahir', data.murid.tanggalLahir)}
@@ -397,6 +398,6 @@
 <MuridPhotoUploadModal
 	bind:isOpen={isUploadModalOpen}
 	muridId={data.murid?.id}
-	muridNama={data.murid?.nama}
+	muridNama={formatNamaPeserta(data.murid?.nama)}
 	onSuccess={handleUploadSuccess}
 />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import SvelteURLSearchParams from '$lib/svelte-helpers/url-search-params';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -528,7 +529,9 @@
 									{murid.peringkat}
 								</td>
 								<td class="px-3 py-2.5 font-medium text-slate-900 dark:text-zinc-100">
-									<div>{@html searchQueryMarker(data.page.search, murid.nama)}</div>
+									<div>
+										{@html searchQueryMarker(data.page.search, formatNamaPeserta(murid.nama))}
+									</div>
 									{#if murid.agamaLabel}
 										<div class="text-[10px] font-normal text-slate-500 dark:text-zinc-400">
 											{murid.agamaLabel}
@@ -632,6 +635,7 @@
 				<tbody class="divide-y divide-slate-100 dark:divide-zinc-800/80">
 					{#if hasRows}
 						{#each daftarNilai as murid (murid.id)}
+							{@const namaPeserta = formatNamaPeserta(murid.nama)}
 							<tr class="transition-colors hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
 								<td
 									class="px-3 py-2.5 font-semibold tabular-nums text-slate-700 dark:text-zinc-300"
@@ -639,12 +643,12 @@
 									{murid.peringkat}
 								</td>
 								<td class="px-3 py-2.5 font-medium text-slate-900 dark:text-zinc-100">
-									{@html searchQueryMarker(data.page.search, murid.nama)}
+									{@html searchQueryMarker(data.page.search, namaPeserta)}
 								</td>
 								<td class="px-3 py-2.5">
 									<a
 										class="inline-flex h-8 items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 text-xs font-semibold whitespace-nowrap text-slate-800 transition-colors hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-blue-800 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
-										title={`Lihat nilai akhir ${murid.nama}`}
+										title={`Lihat nilai akhir ${namaPeserta}`}
 										href={murid.detailHref}
 									>
 										<Icon name="eye" class="h-3.5 w-3.5 shrink-0" />
@@ -657,7 +661,7 @@
 								<td class="px-3 py-2.5">
 									<a
 										class="inline-flex h-8 items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 text-xs font-semibold whitespace-nowrap text-slate-800 transition-colors hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-blue-800 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
-										title={`Lihat nilai akhir kokurikuler ${murid.nama}`}
+										title={`Lihat nilai akhir kokurikuler ${namaPeserta}`}
 										href={murid.kokDetailHref ??
 											`/nilai-akhir/nilai-kokurikuler?murid_id=${murid.id}`}
 									>
@@ -671,7 +675,7 @@
 								<td class="px-3 py-2.5">
 									<a
 										class="inline-flex h-8 items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 text-xs font-semibold whitespace-nowrap text-slate-800 transition-colors hover:border-blue-200 hover:bg-blue-50/60 hover:text-blue-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-blue-800 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
-										title={`Lihat nilai akhir ekstrakurikuler ${murid.nama}`}
+										title={`Lihat nilai akhir ekstrakurikuler ${namaPeserta}`}
 										href={murid.eksDetailHref ?? `/nilai-akhir/nilai-ekstra?murid_id=${murid.id}`}
 									>
 										<Icon name="eye" class="h-3.5 w-3.5 shrink-0" />

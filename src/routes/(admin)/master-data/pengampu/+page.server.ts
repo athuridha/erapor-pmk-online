@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
@@ -14,7 +15,12 @@ import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { error, fail } from '@sveltejs/kit';
 import { isAdminUser } from '../../../pengguna/permissions';
 import { pksVariantNames } from '$lib/statics';
-import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
+import {
+	compareNamaKelas,
+	menurutNamaKelas,
+	normalizeKodeJurusan,
+	parseKelasKelompok
+} from '$lib/tingkat';
 import { chunk, queryInChunks, runInChunks } from '$lib/server/db/chunk';
 import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import type { Actions, PageServerLoad } from './$types';
@@ -293,17 +299,16 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 				? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, activeSemesterId))
 				: eq(tableKelas.sekolahId, sekolahId),
 			columns: { id: true, nama: true, fase: true, jurusanId: true },
-			with: { jurusan: { columns: { id: true, kode: true, nama: true } } },
-			orderBy: (k, { asc }) => [asc(k.nama)]
+			with: { jurusan: { columns: { id: true, kode: true, nama: true } } }
 		}),
 		db.query.tablePegawai.findMany({
 			where: and(eq(tablePegawai.sekolahId, sekolahId), ne(tablePegawai.nama, '-')),
 			columns: { id: true, nama: true, nip: true, nik: true },
-			orderBy: (p, { asc }) => [asc(p.nama)]
+			orderBy: urutanNama(tablePegawai)
 		})
 	]);
 
-	const daftarKelas = daftarKelasRaw.map((k) => {
+	const daftarKelas = daftarKelasRaw.sort(menurutNamaKelas).map((k) => {
 		const parsed = parseKelasKelompok(k.nama);
 		const rawKode = k.jurusan?.kode ?? parsed.jurusan;
 		const jurusanKode = rawKode ? normalizeKodeJurusan(rawKode) : null;
@@ -428,6 +433,7 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
 				existing.kelasNames.push(t.kelasNama);
 			}
 		}
+		for (const group of mapelGroup.values()) group.kelasNames.sort(compareNamaKelas);
 		const akun = userByPegawai.get(guru.id);
 		return {
 			id: guru.id,

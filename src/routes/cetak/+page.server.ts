@@ -1,3 +1,4 @@
+import { menurutNama } from '$lib/urutan-nama';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import db from '$lib/server/db';
 import { loadCustomCetakForPrint } from '$lib/server/cetak/personal-customization';
@@ -180,7 +181,7 @@ export async function load({ locals, url, depends, parent }) {
 						nis: a.murid?.nis ?? null,
 						nisn: a.murid?.nisn ?? null
 					}))
-					.sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
+					.sort(menurutNama)
 			}));
 	} catch {
 		pklKelompokList = [];
@@ -217,7 +218,7 @@ export async function load({ locals, url, depends, parent }) {
 							nisn: m?.nisn ?? null
 						};
 					})
-					.sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
+					.sort(menurutNama)
 			}));
 	} catch {
 		p5ProjekList = [];

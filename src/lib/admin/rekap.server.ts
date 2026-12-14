@@ -1,3 +1,4 @@
+import { menurutNama } from '$lib/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
@@ -834,6 +835,7 @@ export async function buildRekapKeseluruhan(
 		}
 		row.peringkat = peringkat;
 	});
+	baris.sort(menurutNama);
 
 	return {
 		kelas: kelasRow

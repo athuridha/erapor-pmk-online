@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
@@ -334,7 +335,7 @@
 						>
 							<td class="px-3 py-2.5 tabular-nums text-slate-600 dark:text-zinc-400">{murid.no}</td>
 							<td class="px-3 py-2.5 font-medium text-slate-900 dark:text-zinc-100">
-								{@html searchQueryMarker(data.page.search, murid.nama)}
+								{@html searchQueryMarker(data.page.search, formatNamaPeserta(murid.nama))}
 							</td>
 							<td class="px-3 py-2.5 text-center">
 								{#if isEditing}

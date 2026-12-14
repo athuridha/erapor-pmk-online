@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import ExcelQuickImport from '$lib/components/excel-quick-import.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
@@ -554,6 +555,8 @@
 						<!-- Kartu Penilaian Mobile & Tablet (< lg) -->
 						<div class="space-y-4 lg:hidden">
 							{#each filteredAnggota as member, idx (member.id)}
+								{@const namaPeserta =
+									formatNamaPeserta(member.murid?.nama) || `Murid #${member.muridId}`}
 								{@const filled = memberFilledCount(member.muridId)}
 								<article
 									class="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/50"
@@ -563,7 +566,7 @@
 									>
 										<div class="min-w-0">
 											<p class="text-xs font-bold text-slate-900 dark:text-zinc-100">
-												{idx + 1}. {member.murid?.nama ?? `Murid #${member.muridId}`}
+												{idx + 1}. {namaPeserta}
 											</p>
 											<p class="mt-0.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
 												NISN: {member.murid?.nisn ?? '-'}
@@ -736,6 +739,8 @@
 								</thead>
 								<tbody class="divide-y divide-slate-200/70 dark:divide-zinc-800">
 									{#each filteredAnggota as member, idx (member.id)}
+										{@const namaPeserta =
+											formatNamaPeserta(member.murid?.nama) || `Murid #${member.muridId}`}
 										<tr class="group hover:bg-slate-50/70 dark:hover:bg-zinc-800/35">
 											<td
 												class="sticky left-0 z-10 border-r border-slate-200/80 bg-white px-3 py-3 align-top group-hover:bg-slate-50 dark:border-zinc-800 dark:bg-zinc-900 dark:group-hover:bg-zinc-800"
@@ -748,7 +753,7 @@
 													</span>
 													<div class="min-w-0">
 														<p class="font-semibold text-slate-900 dark:text-zinc-100">
-															{member.murid?.nama ?? `Murid #${member.muridId}`}
+															{namaPeserta}
 														</p>
 														<p class="font-mono text-[11px] text-slate-600 dark:text-zinc-400">
 															{member.murid?.nisn ?? '-'}
@@ -774,7 +779,7 @@
 															oninput={(e) =>
 																updateScore(member.muridId, tp.id, e.currentTarget.value)}
 															aria-invalid={invalid}
-															aria-label={`Skor ${tp.deskripsi} untuk ${member.murid?.nama ?? `Murid #${member.muridId}`}`}
+															aria-label={`Skor ${tp.deskripsi} untuk ${namaPeserta}`}
 															class={`h-9 w-20 rounded-lg border bg-white px-2 text-center text-xs font-semibold text-slate-900 tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:bg-zinc-950 dark:text-zinc-100 ${
 																invalid
 																	? 'border-rose-500 focus-visible:border-rose-600'
@@ -807,7 +812,7 @@
 														oninput={(e) =>
 															updateDesc(member.muridId, tp.id, e.currentTarget.value)}
 														placeholder="Deskripsi capaian TP (opsional)..."
-														aria-label={`Deskripsi ${tp.deskripsi} untuk ${member.murid?.nama ?? `Murid #${member.muridId}`}`}
+														aria-label={`Deskripsi ${tp.deskripsi} untuk ${namaPeserta}`}
 														class="mt-1.5 w-full rounded-lg border border-[#7e8b9b] bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-500 focus-visible:border-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-400"
 														disabled={!canManage}></textarea>
 												</td>
@@ -818,7 +823,7 @@
 													rows="3"
 													value={catatanDrafts[member.muridId] ?? ''}
 													oninput={(e) => updateCatatan(member.muridId, e.currentTarget.value)}
-													aria-label={`Catatan PKL untuk ${member.murid?.nama ?? `Murid #${member.muridId}`}`}
+													aria-label={`Catatan PKL untuk ${namaPeserta}`}
 													class="w-full rounded-lg border border-[#7e8b9b] bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-500 focus-visible:border-blue-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-400"
 													placeholder="Catatan pembimbing..."
 													disabled={!canManage}></textarea>

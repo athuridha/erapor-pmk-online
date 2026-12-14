@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { menurutNama } from '$lib/urutan-nama';
 	import { page } from '$app/state';
 	import PreviewHeader from '$lib/components/cetak/PreviewHeader.svelte';
 	import DocumentMuridSelector from '$lib/components/cetak/DocumentMuridSelector.svelte';
@@ -217,7 +218,7 @@
 					});
 				}
 			}
-			return rows.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+			return rows.sort(menurutNama);
 		}
 		if (selectedDocument === 'rapor-p5') {
 			const projects = selectedP5ProjekId
@@ -240,7 +241,7 @@
 					}
 				}
 			}
-			return [...byMurid.values()].sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+			return [...byMurid.values()].sort(menurutNama);
 		}
 		if (selectedDocument === 'rapor-program-unggulan') {
 			const programs = selectedProgramUnggulanId
@@ -265,7 +266,7 @@
 					}
 				}
 			}
-			return [...byMurid.values()].sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+			return [...byMurid.values()].sort(menurutNama);
 		}
 		return baseDaftarMurid;
 	});

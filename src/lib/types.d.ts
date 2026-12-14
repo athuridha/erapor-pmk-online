@@ -332,6 +332,7 @@ declare module 'exceljs' {
 	}
 
 	export interface Row {
+		readonly cellCount: number;
 		height?: number;
 		font?: unknown;
 		alignment?: unknown;
@@ -345,6 +346,7 @@ declare module 'exceljs' {
 	}
 
 	export interface Cell {
+		readonly address: string;
 		value: unknown;
 		text: string;
 		font?: unknown;

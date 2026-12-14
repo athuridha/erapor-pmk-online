@@ -1,4 +1,5 @@
 ﻿<script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
@@ -267,7 +268,7 @@
 									>
 										<div class="min-w-0">
 											<div class="truncate text-xs font-medium text-slate-900 dark:text-zinc-100">
-												{murid.nama}
+												{formatNamaPeserta(murid.nama)}
 											</div>
 											<div class="text-[11px] text-slate-500 dark:text-zinc-400">{murid.nis}</div>
 										</div>
@@ -347,7 +348,7 @@
 									>
 										<div class="min-w-0">
 											<div class="truncate text-xs font-medium text-slate-900 dark:text-zinc-100">
-												{murid.nama}
+												{formatNamaPeserta(murid.nama)}
 											</div>
 											<div class="text-[11px] text-slate-500 dark:text-zinc-400">{murid.nis}</div>
 										</div>
@@ -458,7 +459,9 @@
 							<ul class="list-disc space-y-1 pl-4">
 								{#each muridTerpilih as item (item.id)}
 									<li>
-										<span class="font-medium text-slate-900 dark:text-zinc-100">{item.nama}</span>
+										<span class="font-medium text-slate-900 dark:text-zinc-100"
+											>{formatNamaPeserta(item.nama)}</span
+										>
 										<span class="text-slate-500 dark:text-zinc-400">({item.nis})</span>
 									</li>
 								{/each}

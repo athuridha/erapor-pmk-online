@@ -165,7 +165,7 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 				<tr>
 					<td class="id-label">Nama Peserta Didik</td>
 					<td class="id-sep">:</td>
-					<td class="id-val">${formatValue(item.murid.nama)}</td>
+					<td class="id-val">${formatUpper(item.murid.nama)}</td>
 				</tr>
 				<tr>
 					<td class="id-label">Nis/Nisn</td>
@@ -260,7 +260,7 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 		</div>
 
 		<div class="pu-footer">
-			${escHtml(item.murid.nama)} - ${escHtml(item.murid.kelas)} | LEMBAR PENILAIAN ${formatUpper(item.program.nama)} ${formatUpper(item.sekolah.nama)}
+			${formatUpper(item.murid.nama)} - ${escHtml(item.murid.kelas)} | LEMBAR PENILAIAN ${formatUpper(item.program.nama)} ${formatUpper(item.sekolah.nama)}
 		</div>
 	</div>`;
 }

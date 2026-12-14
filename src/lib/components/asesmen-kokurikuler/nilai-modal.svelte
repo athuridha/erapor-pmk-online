@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import type { NilaiKategori } from '$lib/kokurikuler';
@@ -74,7 +75,9 @@
 			<div class="border-b border-slate-100 pb-3 dark:border-zinc-800">
 				<h3 class="text-base font-bold text-slate-900 dark:text-zinc-100">Nilai Kokurikuler</h3>
 				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-					Ananda <span class="font-semibold text-slate-800 dark:text-zinc-200">{murid.nama}</span>
+					Ananda <span class="font-semibold text-slate-800 dark:text-zinc-200"
+						>{formatNamaPeserta(murid.nama)}</span
+					>
 				</p>
 			</div>
 

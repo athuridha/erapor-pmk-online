@@ -1,4 +1,5 @@
 ﻿<script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
@@ -373,7 +374,9 @@
 								/>
 							</td>
 							<td class="px-3 py-2.5">
-								<div class="font-medium text-slate-900 dark:text-zinc-100">{row.nama}</div>
+								<div class="font-medium text-slate-900 dark:text-zinc-100">
+									{formatNamaPeserta(row.nama)}
+								</div>
 								<div class="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
 									{row.kelasSekarang ?? '-'} · NIS {row.nis || '-'}
 								</div>

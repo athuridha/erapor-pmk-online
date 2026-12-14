@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
@@ -23,17 +24,23 @@
 		<div
 			class="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/70 dark:text-zinc-300"
 		>
-			<p><span class="font-medium text-slate-500 dark:text-zinc-400">NIS:</span> {data.murid.nis ?? '-'}</p>
-			<p><span class="font-medium text-slate-500 dark:text-zinc-400">NISN:</span> {data.murid.nisn ?? '-'}</p>
+			<p>
+				<span class="font-medium text-slate-500 dark:text-zinc-400">NIS:</span>
+				{data.murid.nis ?? '-'}
+			</p>
+			<p>
+				<span class="font-medium text-slate-500 dark:text-zinc-400">NISN:</span>
+				{data.murid.nisn ?? '-'}
+			</p>
 			<p>
 				<span class="font-medium text-slate-500 dark:text-zinc-400">Nama:</span>
-				<strong class="text-slate-900 dark:text-zinc-100">{data.murid.nama}</strong>
+				<strong class="text-slate-900 dark:text-zinc-100"
+					>{formatNamaPeserta(data.murid.nama)}</strong
+				>
 			</p>
 		</div>
 
-		<div
-			class="mt-4 flex justify-end gap-2 border-t border-slate-200 pt-3 dark:border-zinc-800"
-		>
+		<div class="mt-4 flex justify-end gap-2 border-t border-slate-200 pt-3 dark:border-zinc-800">
 			<button
 				class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-500 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
 				type="button"

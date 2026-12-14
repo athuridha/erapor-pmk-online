@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
 import {
@@ -27,7 +28,7 @@ import {
 	type MapelBobotConfig
 } from '$lib/server/nilai-sumatif';
 import { agamaParentName, pksParentName } from '$lib/statics';
-import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 
 export type MapelLeggerRow = {
 	id: number;
@@ -485,7 +486,7 @@ export async function buildLeggerMurid(params: {
 			eq(tableMurid.kelasId, kelasId),
 			muridAktifDiKelas()
 		),
-		orderBy: asc(tableMurid.nama)
+		orderBy: urutanNama(tableMurid)
 	});
 
 	const daftarMuridKelas: OpsiMuridLegger[] = muridKelasRows.map((m) => ({
@@ -963,7 +964,7 @@ export async function buildLeggerKelas(params: {
 				eq(tableMurid.kelasId, kelasId),
 				muridAktifDiKelas()
 			),
-			orderBy: asc(tableMurid.nama)
+			orderBy: urutanNama(tableMurid)
 		}),
 		db.query.tableMataPelajaran.findMany({
 			columns: {

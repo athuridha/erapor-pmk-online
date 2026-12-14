@@ -1,9 +1,10 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { invalidateAcademicCache } from '$lib/server/db/academic';
 import { ensureJurusanSchema, simpanJurusanSekolah } from '$lib/server/db/ensure-jurusan';
 import { tableJurusan, tableKelas } from '$lib/server/db/schema';
 import { fail, redirect } from '@sveltejs/kit';
-import { and, asc, count, eq } from 'drizzle-orm';
+import { and, count, eq } from 'drizzle-orm';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -34,7 +35,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		db.query.tableJurusan.findMany({
 			where: eq(tableJurusan.sekolahId, sekolahId),
 			columns: { id: true, kode: true, nama: true },
-			orderBy: asc(tableJurusan.kode)
+			orderBy: urutanNama(tableJurusan)
 		}),
 		db.query.tableKelas.findMany({
 			where: eq(tableKelas.sekolahId, sekolahId),

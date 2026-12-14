@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import {
@@ -6,7 +7,7 @@ import {
 	tableMurid,
 	tableSemester
 } from '$lib/server/db/schema';
-import { asc, eq, inArray, and, sql } from 'drizzle-orm';
+import { eq, inArray, and, sql } from 'drizzle-orm';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { isValidDate } from './utils';
 import { computePagination } from './pagination';
@@ -154,7 +155,7 @@ export async function loadRapor(params: {
 	const semuaMurid = await db.query.tableMurid.findMany({
 		columns: { id: true, nama: true },
 		where: searchFilter,
-		orderBy: asc(tableMurid.nama),
+		orderBy: urutanNama(tableMurid),
 		limit: pagination.perPage,
 		offset: pagination.offset
 	});

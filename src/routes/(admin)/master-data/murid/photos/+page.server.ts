@@ -1,7 +1,8 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import db from '$lib/server/db/index.js';
 import { tableMurid, tableKelas } from '$lib/server/db/schema.js';
 import { redirect } from '@sveltejs/kit';
-import { asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { muridPhotoSrc } from '$lib/server/murid-photo';
 
 export async function load({ locals, parent }) {
@@ -42,7 +43,7 @@ export async function load({ locals, parent }) {
 			nisn: true,
 			foto: true
 		},
-		orderBy: asc(tableMurid.nama)
+		orderBy: urutanNama(tableMurid)
 	});
 
 	return {

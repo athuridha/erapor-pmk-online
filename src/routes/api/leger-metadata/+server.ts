@@ -1,3 +1,4 @@
+import { urutanNama } from '$lib/server/urutan-nama';
 import { loadNilaiEkstraRingkas } from '$lib/server/penilaian-ekstrakurikuler';
 import { ekstrakurikulerNilaiLabelByValue } from '$lib/ekstrakurikuler';
 import type { RequestHandler } from '@sveltejs/kit';
@@ -15,7 +16,7 @@ import {
 } from '$lib/server/db/schema';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
-import { isKeluargaAgama, isKeluargaPks } from '$lib/server/mapel-picker';
+import { isKeluargaPks } from '$lib/server/mapel-picker';
 import { konfigurasiNilaiDariSekolah, nilaiSumatifEfektif } from '$lib/server/nilai-sumatif';
 import { sanitizeDimensionList } from '$lib/kokurikuler';
 import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
@@ -23,10 +24,6 @@ import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 type Person = { nama?: string; nip?: string };
 type SekolahLike = { nama?: string; kepalaSekolah?: Person };
 import { eq, inArray, asc, and, or } from 'drizzle-orm';
-
-function normalizeText(value: string | null | undefined) {
-	return value?.trim().toLowerCase() ?? '';
-}
 
 function isAgamaSubject(_name: string) {
 	return false;
@@ -146,7 +143,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			const mrd = await db.query.tableMurid.findMany({
 				where: and(eq(tableMurid.kelasId, kelasIdNum), muridAktifDiKelas()),
 				columns: { id: true, nama: true, agama: true },
-				orderBy: [asc(tableMurid.nama)]
+				orderBy: urutanNama(tableMurid)
 			});
 			muridList = mrd.map((r) => ({ id: r.id, nama: r.nama, agama: r.agama }));
 
@@ -357,7 +354,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 						or(eq(tableEkstrakurikuler.kelasId, kelasIdNum), eq(tableEkstrakurikuler.semuaKelas, 1))
 					)
 				)
-				.orderBy(asc(tableEkstrakurikuler.createdAt));
+				.orderBy(...urutanNama(tableEkstrakurikuler));
 			ekstrakRows = rawEks.map((e) => ({ id: e.id, nama: e.nama }));
 			const eksIds = ekstrakRows.map((k) => k.id);
 			const muridIds = muridList.map((m) => m.id);
@@ -366,14 +363,16 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 					const [nilaiRingkas, asesmenEks] = await Promise.all([
 						loadNilaiEkstraRingkas(muridIds),
 						db.query.tableAsesmenEkstrakurikuler.findMany({
-						columns: { muridId: true, ekstrakurikulerId: true, kategori: true },
-						where: and(
-							inArray(tableAsesmenEkstrakurikuler.muridId, muridIds),
-							inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, eksIds)
-						)
+							columns: { muridId: true, ekstrakurikulerId: true, kategori: true },
+							where: and(
+								inArray(tableAsesmenEkstrakurikuler.muridId, muridIds),
+								inArray(tableAsesmenEkstrakurikuler.ekstrakurikulerId, eksIds)
+							)
 						})
 					]);
-					const ringkasByKey = new Map(nilaiRingkas.map((n) => [`${n.muridId}:${n.ekstrakurikulerId}`, n.kategori]));
+					const ringkasByKey = new Map(
+						nilaiRingkas.map((n) => [`${n.muridId}:${n.ekstrakurikulerId}`, n.kategori])
+					);
 					// build map muridId -> ekstrakId -> kategori[]
 					const asesmenByMuridEks = new Map<number, Map<number, string[]>>();
 					for (const a of asesmenEks) {

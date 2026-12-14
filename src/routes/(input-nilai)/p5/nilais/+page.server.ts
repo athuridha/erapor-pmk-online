@@ -1,3 +1,4 @@
+import { menurutNama } from '$lib/urutan-nama';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableP5Anggota, tableP5Nilai, tableP5Projek } from '$lib/server/db/schema';
@@ -64,7 +65,7 @@ async function queryAnggotaRows(projekId: number) {
 		where: eq(tableP5Anggota.projekId, projekId),
 		with: { murid: { columns: { id: true, nama: true, nisn: true } } }
 	});
-	return raw.map((row) => row.murid).sort((a, b) => a.nama.localeCompare(b.nama));
+	return raw.map((row) => row.murid).sort(menurutNama);
 }
 
 export const load: PageServerLoad = async ({ url, locals }) => {
