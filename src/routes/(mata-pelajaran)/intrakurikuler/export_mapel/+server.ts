@@ -132,9 +132,12 @@ export async function GET({ cookies, locals, url }) {
 
 	const tpRows = mapelRows.length
 		? await db.query.tableTujuanPembelajaran.findMany({
-				where: inArray(
-					tableTujuanPembelajaran.mataPelajaranId,
-					mapelRows.map((m) => m.id)
+				where: and(
+					inArray(
+						tableTujuanPembelajaran.mataPelajaranId,
+						mapelRows.map((m) => m.id)
+					),
+					eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
 				),
 				orderBy: [asc(tableTujuanPembelajaran.mataPelajaranId), asc(tableTujuanPembelajaran.id)]
 			})

@@ -146,7 +146,8 @@ export async function bacaWorkbook(buffer: Buffer): Promise<WorkbookParse> {
 		const petaKolom = new Map<string, number>();
 		const kolomAda = new Set<string>();
 		for (let col = 1; col <= sheet.columnCount; col += 1) {
-			const judul = selKeTeks(header.getCell(col));
+			// Older workbooks use NIP, NIP Wali Kelas and NIP Pengampu.
+			const judul = selKeTeks(header.getCell(col)).replace(/^NIP\b/i, 'NIY');
 			if (!judul) continue;
 			kolomAda.add(normalKolom(judul));
 			const cocok = spec.kolom.find(

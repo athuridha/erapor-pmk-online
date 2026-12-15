@@ -1,3 +1,10 @@
+const tutorial: MenuItem = {
+	title: 'Video Tutorial',
+	icon: 'play',
+	path: '/tutorial',
+	tags: ['panduan', 'bantuan', 'petunjuk', 'cara', 'video', 'tutorial']
+};
+
 export const appMenuItems: MenuItem[] = [
 	{
 		title: 'Beranda',
@@ -5,6 +12,7 @@ export const appMenuItems: MenuItem[] = [
 		path: '/',
 		tags: ['dashboard', 'statistik', 'ringkasan', 'home', 'beranda']
 	},
+	tutorial,
 	{
 		title: 'Pusat Impor',
 		icon: 'import',
@@ -332,6 +340,7 @@ export const menuModulGuru: MenuItem[] = [
 		path: '/',
 		tags: ['dashboard', 'home', 'beranda']
 	},
+	tutorial,
 	{
 		title: 'Pusat Impor',
 		icon: 'import',
@@ -458,6 +467,7 @@ export const menuModulWaliKelas: MenuItem[] = [
 		path: '/',
 		tags: ['dashboard', 'home', 'beranda']
 	},
+	tutorial,
 	{
 		title: 'Pusat Impor',
 		icon: 'import',
@@ -624,6 +634,7 @@ export const menuModulPembinaEskul: MenuItem[] = [
 		path: '/',
 		tags: ['dashboard', 'home', 'beranda']
 	},
+	tutorial,
 	{
 		title: 'Pusat Impor',
 		icon: 'import',

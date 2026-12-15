@@ -1,175 +1,42 @@
-import { CACHE_TAGS, invalidateCache } from '$lib/server/cache';
-import db from '$lib/server/db';
-import { tableSekolah, tableMataPelajaran, tableKelas } from '$lib/server/db/schema';
-import { recalcMapelSumatifScores } from '$lib/server/nilai-sumatif';
-import { isAuthorizedUser } from '../../../pengguna/permissions';
+import { bobotRaporValid, kolomBobotMapel } from '$lib/penilaian-merdeka';
+import { bobotMapelEfektif, konfigurasiNilaiDariSekolah } from '$lib/server/nilai-sumatif';
 import { json } from '@sveltejs/kit';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
-
-async function recalcSekolahDefaultMapels(
-	sekolahId: number,
-	config: {
-		sumatifBobotLingkup?: number | null;
-		sumatifBobotSts?: number | null;
-		sumatifBobotSas?: number | null;
-		sumatifBobotRtsLingkup?: number | null;
-		sumatifBobotRtsSts?: number | null;
-	}
-) {
-	const kelasRecords = await db
-		.select({ id: tableKelas.id })
-		.from(tableKelas)
-		.where(eq(tableKelas.sekolahId, sekolahId));
-	const kelasIds = kelasRecords.map((r) => r.id);
-	if (kelasIds.length === 0) return;
-
-	const mapelRecords = await db
-		.select({ id: tableMataPelajaran.id })
-		.from(tableMataPelajaran)
-		.where(
-			and(
-				inArray(tableMataPelajaran.kelasId, kelasIds),
-				isNull(tableMataPelajaran.bobotFormatif),
-				isNull(tableMataPelajaran.bobotSumatif),
-				isNull(tableMataPelajaran.bobotAs)
-			)
-		);
-	const mapelIds = mapelRecords.map((r) => r.id);
-	if (mapelIds.length === 0) return;
-
-	await recalcMapelSumatifScores(mapelIds, config);
-}
+import { aturMapelKosong, pengaturanMerdeka } from '$lib/server/bobot-merdeka';
+import { isAuthorizedUser } from '../../../pengguna/permissions';
 
 export async function GET({ locals }) {
-	const sekolah = locals.sekolah ?? null;
-	if (!sekolah) return json({ error: 'Sekolah tidak ditemukan.' }, { status: 401 });
-
+	if (!locals.sekolah?.id || !locals.user)
+		return json({ error: 'Sesi tidak valid.' }, { status: 401 });
+	const { bobot, semesterId } = await pengaturanMerdeka(locals.sekolah.id);
 	return json({
-		ras: {
-			lingkup: Number(sekolah.sumatifBobotLingkup ?? 60),
-			sts: Number(sekolah.sumatifBobotSts ?? 20),
-			sas: Number(sekolah.sumatifBobotSas ?? 20)
-		},
-		rts: {
-			lingkup: Number(sekolah.sumatifBobotRtsLingkup ?? 70),
-			sts: Number(sekolah.sumatifBobotRtsSts ?? 30)
-		}
+		semesterId,
+		ras: bobot,
+		rts: bobotMapelEfektif(kolomBobotMapel(bobot), konfigurasiNilaiDariSekolah(locals.sekolah))
+			.bobotRts
 	});
 }
 
 export async function PUT({ request, locals }) {
-	if (!isAuthorizedUser(['informasi_umum_sekolah'], locals.user)) {
+	if (!isAuthorizedUser(['informasi_umum_sekolah'], locals.user))
 		return json({ error: 'Tidak memiliki izin.' }, { status: 403 });
+	const payload = await request.json().catch(() => null);
+	if (
+		!payload ||
+		payload.rapor !== 'ras' ||
+		!bobotRaporValid({ lingkup: payload.lingkup, sts: payload.sts, sas: payload.sas }) ||
+		payload.hanyaMapelKosong !== true
+	) {
+		return json(
+			{ error: 'Pastikan total bobot F, S, dan AS untuk mapel kosong adalah 100%.' },
+			{ status: 400 }
+		);
 	}
-
-	const sekolah = locals.sekolah ?? null;
-	if (!sekolah) return json({ error: 'Sekolah tidak ditemukan.' }, { status: 401 });
-
-	let body: unknown;
-	try {
-		body = await request.json();
-	} catch {
-		return json({ error: 'Payload tidak valid.' }, { status: 400 });
-	}
-
-	const payload = body as Record<string, unknown>;
-	const rapor = payload['rapor'] === 'rts' ? 'rts' : 'ras';
-
-	if (rapor === 'rts') {
-		const lingkup = Number(payload['lingkup'] ?? NaN);
-		const sts = Number(payload['sts'] ?? NaN);
-
-		if (!Number.isFinite(lingkup) || !Number.isFinite(sts)) {
-			return json({ error: 'Nilai bobot harus angka.' }, { status: 400 });
-		}
-
-		const intLingkup = Math.max(0, Math.min(100, Math.round(lingkup)));
-		const intSts = Math.max(0, Math.min(100, Math.round(sts)));
-
-		if (intLingkup + intSts !== 100) {
-			return json({ error: 'Jumlah bobot harus berjumlah 100.' }, { status: 400 });
-		}
-
-		try {
-			await db
-				.update(tableSekolah)
-				.set({
-					sumatifBobotRtsLingkup: intLingkup,
-					sumatifBobotRtsSts: intSts,
-					updatedAt: new Date().toISOString()
-				})
-				.where(eq(tableSekolah.id, sekolah.id));
-			invalidateCache(CACHE_TAGS.sekolah);
-			invalidateCache(CACHE_TAGS.konfigurasi);
-		} catch (err) {
-			console.error('Gagal menyimpan bobot sumatif RTS', err);
-			return json({ error: 'Gagal menyimpan bobot.' }, { status: 500 });
-		}
-
-		// Recalculate stored nilaiAkhirRts for mapels inheriting school default
-		try {
-			await recalcSekolahDefaultMapels(sekolah.id, {
-				...sekolah,
-				sumatifBobotRtsLingkup: intLingkup,
-				sumatifBobotRtsSts: intSts
-			});
-		} catch (err) {
-			console.error('Gagal memperbarui nilai akhir RTS', err);
-			return json(
-				{ error: 'Bobot tersimpan, tapi gagal memperbarui nilai akhir RTS.' },
-				{ status: 500 }
-			);
-		}
-
-		return json({ message: 'Bobot penilaian RTS berhasil diperbarui.' });
-	}
-
-	// RAS default
-	const lingkup = Number(payload['lingkup'] ?? NaN);
-	const sts = Number(payload['sts'] ?? NaN);
-	const sas = Number(payload['sas'] ?? NaN);
-
-	if (!Number.isFinite(lingkup) || !Number.isFinite(sts) || !Number.isFinite(sas)) {
-		return json({ error: 'Nilai bobot harus angka.' }, { status: 400 });
-	}
-
-	const intLingkup = Math.max(0, Math.min(100, Math.round(lingkup)));
-	const intSts = Math.max(0, Math.min(100, Math.round(sts)));
-	const intSas = Math.max(0, Math.min(100, Math.round(sas)));
-
-	if (intLingkup + intSts + intSas !== 100) {
-		return json({ error: 'Jumlah bobot harus berjumlah 100.' }, { status: 400 });
-	}
-
-	try {
-		await db
-			.update(tableSekolah)
-			.set({
-				sumatifBobotLingkup: intLingkup,
-				sumatifBobotSts: intSts,
-				sumatifBobotSas: intSas,
-				updatedAt: new Date().toISOString()
-			})
-			.where(eq(tableSekolah.id, sekolah.id));
-		invalidateCache(CACHE_TAGS.sekolah);
-		invalidateCache(CACHE_TAGS.konfigurasi);
-	} catch (err) {
-		console.error('Gagal menyimpan bobot penilaian', err);
-		return json({ error: 'Gagal menyimpan bobot.' }, { status: 500 });
-	}
-
-	// Recalculate stored nilaiAkhir for mapels inheriting school default (preserves nilaiRevisi)
-	try {
-		await recalcSekolahDefaultMapels(sekolah.id, {
-			...sekolah,
-			sumatifBobotLingkup: intLingkup,
-			sumatifBobotSts: intSts,
-			sumatifBobotSas: intSas
-		});
-	} catch (err) {
-		console.error('Gagal memperbarui nilai akhir', err);
-		return json({ error: 'Bobot tersimpan, tapi gagal memperbarui nilai akhir.' }, { status: 500 });
-	}
-
-	return json({ message: 'Bobot penilaian default sekolah berhasil diperbarui.' });
+	const result = await aturMapelKosong(locals, payload.semesterId, {
+		lingkup: payload.lingkup,
+		sts: payload.sts,
+		sas: payload.sas
+	});
+	return result
+		? json(result)
+		: json({ error: 'Periksa semester aktif dan bobot Sumatif.' }, { status: 400 });
 }

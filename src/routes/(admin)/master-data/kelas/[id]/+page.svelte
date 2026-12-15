@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNiy } from '$lib/niy';
 	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
@@ -135,9 +136,9 @@
 				<p class="mt-1 text-sm font-bold text-slate-900 dark:text-zinc-100">
 					{kelas.waliKelas ?? 'Belum ditentukan'}
 				</p>
-				{#if kelas.waliKelasNip}
+				{#if formatNiy(kelas.waliKelasNip)}
 					<p class="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
-						NIP {kelas.waliKelasNip}
+						{formatNiy(kelas.waliKelasNip)}
 					</p>
 				{/if}
 			</div>
@@ -346,9 +347,9 @@
 								</td>
 								<td class="px-3.5 py-2.5 text-slate-700 dark:text-zinc-300">
 									{mapel.pengampu ?? 'Belum ditentukan'}
-									{#if mapel.pengampuNip}
+									{#if formatNiy(mapel.pengampuNip)}
 										<div class="text-[11px] text-slate-500 dark:text-zinc-400">
-											NIP {mapel.pengampuNip}
+											{formatNiy(mapel.pengampuNip)}
 										</div>
 									{/if}
 								</td>

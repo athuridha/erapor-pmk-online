@@ -432,6 +432,7 @@ export async function buildRekapKeseluruhan(
 				urutan: true,
 				kkm: true,
 				pengampuId: true,
+				bobotSumatifMerdeka: true,
 				bobotFormatif: true,
 				bobotSumatif: true,
 				bobotAs: true

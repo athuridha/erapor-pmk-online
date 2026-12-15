@@ -99,6 +99,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 		nama: string;
 		jenis?: string;
 		kode?: string;
+		bobotSumatifMerdeka?: number | null;
 		bobotFormatif?: number | null;
 		bobotSumatif?: number | null;
 		bobotAs?: number | null;
@@ -115,6 +116,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 					nama: true,
 					jenis: true,
 					kode: true,
+					bobotSumatifMerdeka: true,
 					bobotFormatif: true,
 					bobotSumatif: true,
 					bobotAs: true
@@ -125,6 +127,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 				nama: x.nama,
 				jenis: x.jenis,
 				kode: x.kode ?? undefined,
+				bobotSumatifMerdeka: x.bobotSumatifMerdeka,
 				bobotFormatif: x.bobotFormatif,
 				bobotSumatif: x.bobotSumatif,
 				bobotAs: x.bobotAs

@@ -39,7 +39,7 @@ async function fetchStudentData(
 	const url = new URL(origin);
 	url.searchParams.set('murid_id', String(muridId));
 	if (body.kelasId) url.searchParams.set('kelas_id', String(body.kelasId));
-	if (body.tpMode === 'full-desc') url.searchParams.set('full_tp', 'desc');
+	if (body.tpMode === 'compact') url.searchParams.set('full_tp', 'compact');
 	if (body.criteria) {
 		url.searchParams.set('krit_cukup', String(body.criteria.kritCukup));
 		url.searchParams.set('krit_baik', String(body.criteria.kritBaik));

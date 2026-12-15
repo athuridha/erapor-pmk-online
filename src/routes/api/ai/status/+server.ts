@@ -1,3 +1,4 @@
+import { isAuthorizedUser } from '../../../pengguna/permissions';
 import { getAiSettings, ADMIN_TYPES } from '$lib/server/ai';
 import { json } from '@sveltejs/kit';
 
@@ -15,6 +16,7 @@ export const GET = async ({ locals }) => {
 	const settings = await getAiSettings(user);
 	return json({
 		configured: Boolean(settings),
+		canSumatif: isAuthorizedUser(['input_nilai_asesmen_sumatif'], user),
 		envKeyPresent: Boolean(process.env.GEMINI_API_KEY),
 		isAdmin: ADMIN_TYPES.includes(user.type)
 	});

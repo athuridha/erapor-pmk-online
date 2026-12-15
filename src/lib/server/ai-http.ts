@@ -35,6 +35,8 @@ export function parseAiHttpBody(rawText: string): unknown {
 
 	if (dataPayloads.length > 0) {
 		let combinedDelta = '';
+		let finishReason: string | undefined;
+		let message: unknown;
 		let lastFullObject: Record<string, unknown> | null = null;
 		for (const item of dataPayloads) {
 			try {
@@ -42,11 +44,15 @@ export function parseAiHttpBody(rawText: string): unknown {
 				lastFullObject = parsed;
 				const choices = parsed.choices as
 					| Array<{
+							finish_reason?: string | null;
 							delta?: { content?: string | null };
 							message?: { content?: string | null };
 					  }>
 					| undefined;
-				const deltaText = choices?.[0]?.delta?.content;
+				const choice = choices?.[0];
+				if (choice?.finish_reason) finishReason = choice.finish_reason;
+				if (choice?.message?.content) message = choice.message;
+				const deltaText = choice?.delta?.content;
 				if (typeof deltaText === 'string') {
 					combinedDelta += deltaText;
 				}
@@ -55,10 +61,16 @@ export function parseAiHttpBody(rawText: string): unknown {
 			}
 		}
 
-		if (combinedDelta) {
+		if (combinedDelta || message) {
 			return {
 				...(lastFullObject ?? {}),
-				choices: [{ index: 0, message: { role: 'assistant', content: combinedDelta } }]
+				choices: [
+					{
+						index: 0,
+						finish_reason: finishReason,
+						message: combinedDelta ? { role: 'assistant', content: combinedDelta } : message
+					}
+				]
 			};
 		}
 		if (lastFullObject) {
@@ -97,6 +109,11 @@ export async function readAiResponseJson(response: Response): Promise<unknown> {
 				throw new Error('Respons layanan AI melebihi batas ukuran.');
 			}
 			rawText += decoder.decode(value, { stream: true });
+			// Some proxies keep the connection open after the final event.
+			if (/(?:^|\n)data:[ \t]*\[DONE\]\s*$/i.test(rawText.slice(-100))) {
+				void reader.cancel().catch(() => {});
+				break;
+			}
 		}
 		rawText += decoder.decode();
 	} catch (error) {

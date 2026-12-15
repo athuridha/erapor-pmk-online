@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNiy } from '$lib/niy';
 	import { invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
@@ -493,7 +494,7 @@
 									<option value="">-- Pilih Guru Pengampu --</option>
 									{#each data.daftarPegawai as peg (peg.id)}
 										<option value={String(peg.id)}>
-											{peg.nama}{peg.nip ? ` (${peg.nip})` : ''}
+											{peg.nama}{formatNiy(peg.nip) ? ` (${formatNiy(peg.nip)})` : ''}
 										</option>
 									{/each}
 								</select>

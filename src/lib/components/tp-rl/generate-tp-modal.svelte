@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { deserialize } from '$app/forms';
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import type { MapelKelasDiampu } from '$lib/server/mapel-tp';
@@ -13,6 +13,9 @@
 	};
 
 	type GeneratedTpItem = {
+		sumatif?: boolean;
+		nomorTp?: number;
+		contohTugas?: string;
 		deskripsi: string;
 		teknikPenilaianId: number | null;
 	};
@@ -23,9 +26,14 @@
 	};
 
 	type ApiGeneratedGroup = {
+		sumatif?: GeneratedTpItem;
 		lingkupMateri: string;
 		deskripsi?: string[];
-		items?: Array<{ deskripsi: string; teknikPenilaianId?: number | null }>;
+		items?: Array<{
+			deskripsi: string;
+			teknikPenilaianId?: number | null;
+			sumatif?: GeneratedTpItem;
+		}>;
 	};
 
 	interface Props {
@@ -55,8 +63,14 @@
 	}: Props = $props();
 
 	let capaianPembelajaran = $state('');
-	let maxLingkupMateri = $state(10);
-	let maxTujuanPembelajaran = $state(10);
+	let maxLingkupMateri = $state(4);
+	let maxTujuanPembelajaran = $state(3);
+	let elapsed = $state(0);
+	let warning = $state('');
+	let request: AbortController | undefined;
+	let contents: HTMLDivElement;
+	let editingPrompt = $state(true);
+	onDestroy(() => request?.abort());
 	let generating = $state(false);
 	let saving = $state(false);
 	let terapkanSemuaKelas = $state(false);
@@ -71,6 +85,9 @@
 
 	let aiStatus = $state<'checking' | 'ready' | 'unconfigured'>('checking');
 	let isAdminUser = $state(false);
+	let canSumatif = $state(false);
+	let modeSumatif = $state<'tp' | 'lingkup' | 'tanpa'>('tp');
+	const sertakanSumatif = $derived(canSumatif && modeSumatif !== 'tanpa');
 
 	const isFormEnabled = $derived(aiStatus === 'ready');
 
@@ -84,52 +101,70 @@
 	onMount(() => {
 		(async () => {
 			try {
-				const response = await fetch('/api/ai/status');
+				const response = await fetch('/api/ai/status', { signal: AbortSignal.timeout(15000) });
 				const body = await response.json().catch(() => ({}));
 				aiStatus = response.ok && body?.configured ? 'ready' : 'unconfigured';
 				isAdminUser = Boolean(body?.isAdmin);
+				canSumatif = Boolean(body?.canSumatif);
 			} catch {
 				aiStatus = 'unconfigured';
 			}
 		})();
 	});
 
-	const hasGenerated = $derived(groups.length > 0);
+	const hasGenerated = $derived(groups.length > 0 && !editingPrompt);
 
 	function resetError() {
 		errorMessage = '';
 	}
 
 	async function handleGenerate() {
+		if (generating || saving) return;
 		resetError();
 		if (!isFormEnabled) {
 			errorMessage = UNCONFIGURED_MESSAGE;
 			return;
 		}
-		if (!Number.isInteger(maxLingkupMateri) || maxLingkupMateri < 1) {
+		if (!Number.isInteger(maxLingkupMateri) || maxLingkupMateri < 1 || maxLingkupMateri > 20) {
 			errorMessage = 'Maksimal Lingkup Materi harus antara 1–20.';
 			return;
 		}
-		if (!Number.isInteger(maxTujuanPembelajaran) || maxTujuanPembelajaran < 1) {
+		if (
+			!Number.isInteger(maxTujuanPembelajaran) ||
+			maxTujuanPembelajaran < 1 ||
+			maxTujuanPembelajaran > 20
+		) {
 			errorMessage = 'Maksimal Tujuan Pembelajaran harus antara 1–20.';
 			return;
 		}
 
 		generating = true;
+		elapsed = 0;
+		request = new AbortController();
+		const timer = setInterval(() => elapsed++, 1000);
+		const deadline = setTimeout(() => request?.abort('timeout'), 55000);
 		try {
 			const response = await fetch('/api/ai/generate-tp', {
+				signal: request.signal,
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					mapelId,
+					sertakanSumatif,
+					sumatifPerTp: sertakanSumatif && modeSumatif === 'tp',
 					capaianPembelajaran: capaianPembelajaran.trim(),
 					maxLingkupMateri,
 					maxTujuanPembelajaran
 				})
 			});
 			const body = await response.json().catch(() => ({}));
+			request.signal.throwIfAborted();
 			if (!response.ok) {
-				errorMessage = body?.message || 'Gagal generate tujuan pembelajaran.';
+				errorMessage =
+					body?.message ||
+					(response.status === 504
+						? 'Waktu tunggu AI habis. Kurangi jumlah lingkup atau TP, lalu coba lagi.'
+						: 'Gagal membuat TP. Silakan coba lagi.');
 				return;
 			}
 			const rawGroups = (body?.data?.groups ?? []) as ApiGeneratedGroup[];
@@ -141,17 +176,28 @@
 			}
 			const nextGroups: GeneratedGroup[] = rawGroups
 				.map((g) => {
-					const items: GeneratedTpItem[] =
-						Array.isArray(g.items) && g.items.length > 0
-							? g.items.map((item) => ({
-									deskripsi: item.deskripsi ?? '',
-									teknikPenilaianId:
-										typeof item.teknikPenilaianId === 'number' ? item.teknikPenilaianId : null
-								}))
-							: (g.deskripsi ?? []).map((text) => ({
-									deskripsi: text,
-									teknikPenilaianId: null
-								}));
+					const items: GeneratedTpItem[] = [];
+					function addSumatif(assessment?: GeneratedTpItem, nomorTp?: number) {
+						items.push({
+							sumatif: true,
+							nomorTp,
+							deskripsi: assessment?.deskripsi ?? '',
+							teknikPenilaianId: assessment?.teknikPenilaianId ?? null,
+							contohTugas: assessment?.contohTugas
+						});
+					}
+					const tpList: NonNullable<ApiGeneratedGroup['items']> = g.items?.length
+						? g.items
+						: (g.deskripsi ?? []).map((deskripsi) => ({ deskripsi }));
+					tpList.forEach((item, i) => {
+						items.push({
+							nomorTp: i + 1,
+							deskripsi: item.deskripsi ?? '',
+							teknikPenilaianId: item.teknikPenilaianId ?? null
+						});
+						if (sertakanSumatif && modeSumatif === 'tp') addSumatif(item.sumatif, i + 1);
+					});
+					if (sertakanSumatif && modeSumatif === 'lingkup') addSumatif(g.sumatif);
 					return {
 						lingkupMateri: g.lingkupMateri,
 						items
@@ -163,10 +209,23 @@
 				return;
 			}
 			groups = nextGroups;
+			editingPrompt = false;
+			warning = typeof body.data?.warning === 'string' ? body.data.warning : '';
+			if (nextGroups.some((g) => g.items.some((i) => i.sumatif && !i.deskripsi)))
+				warning +=
+					' AI belum melengkapi semua kolom S. Isi deskripsinya atau hapus kolom yang tidak diperlukan.';
 		} catch {
-			errorMessage = 'Terjadi kesalahan saat menghubungi layanan AI. Coba lagi.';
+			errorMessage = request.signal.aborted
+				? request.signal.reason === 'timeout'
+					? 'Waktu tunggu AI habis. Kurangi jumlah lingkup atau TP, lalu coba lagi.'
+					: 'Pembuatan TP dihentikan. Isian Anda tetap tersedia.'
+				: 'Koneksi ke layanan AI terputus. Coba lagi.';
 		} finally {
+			clearInterval(timer);
+			clearTimeout(deadline);
+			request = undefined;
 			generating = false;
+			contents?.scrollTo({ top: 0 });
 		}
 	}
 
@@ -215,17 +274,30 @@
 	}
 
 	function handleBackToForm() {
-		groups = [];
+		editingPrompt = true;
+		contents?.scrollTo({ top: 0 });
 		resetError();
 	}
 
 	async function handleSave() {
 		resetError();
+		if (
+			groups.some(
+				(g) =>
+					!g.lingkupMateri.trim() || !g.items.length || g.items.some((i) => !i.deskripsi.trim())
+			)
+		) {
+			errorMessage = 'Lengkapi lingkup dan deskripsi atau hapus bagian yang tidak dipakai.';
+			contents?.scrollTo({ top: 0 });
+			return;
+		}
 		const cleaned = groups
 			.map((group) => ({
 				lingkupMateri: group.lingkupMateri.trim(),
 				items: group.items
 					.map((item) => ({
+						sumatif: item.sumatif,
+						nomorTp: item.nomorTp,
 						deskripsi: item.deskripsi.trim(),
 						teknikPenilaianId: item.teknikPenilaianId ?? null
 					}))
@@ -242,6 +314,13 @@
 		cleaned.forEach((group, groupIndex) => {
 			formData.append(`groups.${groupIndex}.lingkupMateri`, group.lingkupMateri);
 			group.items.forEach((item, tpIndex) => {
+				formData.append(
+					`groups.${groupIndex}.jenisAsesmen.${tpIndex}`,
+					item.sumatif ? 'sumatif' : 'formatif'
+				);
+				if (item.sumatif && item.nomorTp) {
+					formData.append(`groups.${groupIndex}.tpAcuan.${tpIndex}`, String(item.nomorTp));
+				}
 				formData.append(`groups.${groupIndex}.deskripsi.${tpIndex}`, item.deskripsi);
 				formData.append(
 					`groups.${groupIndex}.teknikPenilaianId.${tpIndex}`,
@@ -266,7 +345,8 @@
 			const result = deserialize(await response.text());
 			if (result.type === 'failure') {
 				const failMsg = (result.data as { fail?: string } | undefined)?.fail;
-				toast(failMsg || 'Gagal menyimpan tujuan pembelajaran.', 'error');
+				errorMessage = failMsg || 'Gagal menyimpan tujuan pembelajaran.';
+				contents?.scrollTo({ top: 0 });
 				return;
 			}
 			if (result.type !== 'success') {
@@ -287,11 +367,19 @@
 	}
 
 	function handleCancel() {
+		if (generating || saving) return;
 		onCancel();
 	}
 </script>
 
-<dialog class="modal bg-slate-950/45 backdrop-blur-[2px]" open onclose={handleCancel}>
+<dialog
+	class="modal bg-slate-950/45 backdrop-blur-[2px]"
+	open
+	onclose={handleCancel}
+	oncancel={(event) => {
+		if (generating || saving) event.preventDefault();
+	}}
+>
 	{#snippet UnconfiguredMessage()}
 		<span>
 			{#if isAdminUser}
@@ -309,12 +397,11 @@
 		<div class="mb-3 flex shrink-0 items-start justify-between gap-3">
 			<div>
 				<h3 class="text-base font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
-					Generate Lingkup Materi dan Tujuan Pelajaran {mapelName}
+					Generate TP dan Penilaian {mapelName}
 					{kelasLabel}
 				</h3>
 				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-					Fitur ini menggunakan AI untuk menyusun Lingkup Materi, Tujuan Pembelajaran (taksonomi
-					SOLO), beserta rekomendasi Teknik Penilaiannya.
+					Periksa deskripsi dan teknik penilaian. Contoh tugas hanya sebagai panduan.
 				</p>
 			</div>
 			<button
@@ -328,7 +415,7 @@
 			</button>
 		</div>
 
-		<div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-0.5">
+		<div bind:this={contents} class="min-h-0 flex-1 space-y-4 overflow-y-auto px-0.5">
 			{#if aiStatus !== 'unconfigured'}
 				<div
 					class="flex items-start gap-2.5 rounded-xl border border-blue-200/80 bg-blue-50/80 px-3.5 py-2.5 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200"
@@ -391,6 +478,17 @@
 			{/if}
 
 			{#if !hasGenerated}
+				{#if groups.length}
+					<button
+						type="button"
+						disabled={generating}
+						class="text-xs font-semibold text-blue-700 underline underline-offset-2 dark:text-blue-300"
+						onclick={() => {
+							editingPrompt = false;
+							resetError();
+						}}>Lihat hasil sebelumnya</button
+					>
+				{/if}
 				<div class="flex flex-col gap-4">
 					<div
 						class="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-zinc-800 dark:bg-zinc-800/50"
@@ -433,9 +531,32 @@
 							class="min-h-36 w-full rounded-xl border border-[#7e8b9b] bg-white p-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400"
 							bind:value={capaianPembelajaran}
 							placeholder="Opsional. Kosongkan untuk langsung generate otomatis sesuai mapel, kelas, dan jurusan di atas, atau tempel CP/catatan khusus."
-							disabled={!isFormEnabled}></textarea>
+							disabled={!isFormEnabled || generating}></textarea>
 					</label>
 
+					{#if canSumatif}
+						<label class="block space-y-1.5 text-xs font-medium">
+							<span>Penilaian Sumatif (S) berdasarkan TP</span>
+							<select
+								id="gen-mode-sumatif"
+								disabled={generating}
+								bind:value={modeSumatif}
+								class="w-full rounded-xl border border-slate-400 bg-white px-3 py-2.5 text-sm dark:border-zinc-600 dark:bg-zinc-900"
+							>
+								<option value="tp">Satu asesmen S untuk setiap TP</option>
+								<option value="lingkup">Satu asesmen S untuk seluruh TP per lingkup</option>
+								<option value="tanpa">Hanya buat TP dan Formatif (F)</option>
+							</select>
+							<span class="block font-normal leading-relaxed text-slate-600 dark:text-zinc-300">
+								{#if sertakanSumatif}
+									AI menyarankan tugas, kompetensi, dan teknik untuk menilai {modeSumatif === 'tp'
+										? 'tiap TP secara terpisah'
+										: 'beberapa TP dalam satu asesmen'}. Anda tetap mengisi nilai murid.
+								{:else}Setiap TP menjadi satu kolom F untuk umpan balik.{/if}
+								Kolom AS tetap seperti semula.
+							</span>
+						</label>
+					{/if}
 					<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 						<label class="block space-y-1.5">
 							<span class="block text-xs font-medium text-slate-700 dark:text-zinc-300"
@@ -448,13 +569,13 @@
 								min="1"
 								max="20"
 								step="1"
-								disabled={!isFormEnabled}
+								disabled={!isFormEnabled || generating}
 							/>
 						</label>
 
 						<label class="block space-y-1.5">
 							<span class="block text-xs font-medium text-slate-700 dark:text-zinc-300"
-								>Maksimal Tujuan Pembelajaran</span
+								>Maksimal TP per Lingkup</span
 							>
 							<input
 								type="number"
@@ -463,13 +584,23 @@
 								min="1"
 								max="20"
 								step="1"
-								disabled={!isFormEnabled}
+								disabled={!isFormEnabled || generating}
 							/>
 						</label>
 					</div>
 				</div>
 			{:else}
 				<div class="flex flex-col gap-3">
+					{#if warning}<p
+							role="status"
+							class="rounded-lg bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100"
+						>
+							{warning}
+						</p>{/if}
+					<p class="text-xs leading-relaxed text-slate-600 dark:text-zinc-300">
+						Kolom baru akan muncul di Penilaian Mapel dan template Excel. Kolom yang sudah sama akan
+						dilewati.
+					</p>
 					{#each groups as group, groupIndex (groupIndex)}
 						<div
 							class="rounded-xl border border-slate-200/80 bg-slate-50/65 p-3.5 dark:border-zinc-800 dark:bg-zinc-800/45"
@@ -501,8 +632,26 @@
 							<div class="flex flex-col gap-2">
 								{#each group.items as item, tpIndex (tpIndex)}
 									<div
-										class="rounded-xl border border-slate-200/80 bg-white p-2.5 dark:border-zinc-700/80 dark:bg-zinc-900"
+										class="rounded-xl border p-2.5 {item.sumatif
+											? 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40'
+											: 'border-blue-100 bg-white dark:border-zinc-700 dark:bg-zinc-900'}"
 									>
+										<div
+											class="mb-2 text-xs font-semibold {item.sumatif
+												? 'text-amber-900 dark:text-amber-200'
+												: 'text-blue-800 dark:text-blue-300'}"
+										>
+											{item.sumatif
+												? item.nomorTp
+													? 'Sumatif (S) · TP ' + item.nomorTp
+													: 'Sumatif (S) per lingkup'
+												: 'Formatif (F) · TP ' + item.nomorTp}
+										</div>
+										{#if item.sumatif && item.contohTugas}
+											<p class="mb-2 text-xs leading-relaxed">
+												<strong>Contoh tugas</strong> · {item.contohTugas}
+											</p>
+										{/if}
 										<div class="flex items-start gap-2">
 											<textarea
 												class="min-h-16 w-full rounded-xl border border-[#7e8b9b] bg-white p-2.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-950 dark:text-zinc-100"
@@ -514,11 +663,15 @@
 														tpIndex,
 														(event.currentTarget as HTMLTextAreaElement).value
 													)}
-												aria-label={`Tujuan pembelajaran ${tpIndex + 1}`}></textarea>
+												aria-label={item.sumatif
+													? 'Deskripsi Sumatif'
+													: `Tujuan pembelajaran ${item.nomorTp}`}></textarea>
 											<button
 												type="button"
 												class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-red-200/80 bg-red-50 text-red-700 transition-colors hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950"
-												title="Hapus tujuan pembelajaran ini"
+												title={item.sumatif
+													? 'Hapus kolom Sumatif'
+													: 'Hapus tujuan pembelajaran ini'}
 												onclick={() => removeDeskripsi(groupIndex, tpIndex)}
 											>
 												<Icon name="del" class="h-3.5 w-3.5" />
@@ -532,7 +685,7 @@
 												>
 													Teknik Penilaian:
 												</label>
-												<div class="relative flex w-56 items-center">
+												<div class="relative flex w-full min-w-0 items-center sm:w-56">
 													<select
 														id={`gen-teknik-${groupIndex}-${tpIndex}`}
 														class="h-8 w-full cursor-pointer appearance-none truncate rounded-lg border border-slate-300 bg-white pr-7 pl-2.5 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
@@ -575,8 +728,22 @@
 			{/if}
 		</div>
 
+		{#if generating}
+			<div
+				class="mt-3 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-blue-50 px-3 py-2 text-xs text-blue-900 dark:bg-blue-950 dark:text-blue-100"
+			>
+				<span role="status"
+					>Menyusun TP dan teknik penilaian… <span class="tabular-nums">{elapsed} detik</span></span
+				>
+				<button
+					type="button"
+					class="min-h-9 font-semibold underline underline-offset-2"
+					onclick={() => request?.abort('manual')}>Hentikan</button
+				>
+			</div>
+		{/if}
 		<div
-			class="mt-4 flex shrink-0 items-center justify-between gap-2 border-t border-slate-200/70 pt-3 dark:border-zinc-800"
+			class="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-3 dark:border-zinc-800"
 		>
 			<button
 				class="inline-flex h-9 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white px-4 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
@@ -587,7 +754,7 @@
 				Batal
 			</button>
 
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				{#if hasGenerated}
 					<button
 						class="inline-flex h-9 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white px-4 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
@@ -595,7 +762,7 @@
 						onclick={handleBackToForm}
 						disabled={generating || saving}
 					>
-						Kembali
+						Buat ulang
 					</button>
 					<button
 						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-medium text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
@@ -609,7 +776,7 @@
 						{:else}
 							<Icon name="save" class="h-3.5 w-3.5" />
 						{/if}
-						Simpan ke Halaman
+						Simpan kolom
 					</button>
 				{:else}
 					<button
@@ -624,13 +791,18 @@
 						{:else}
 							<Icon name="sparkles" class="h-3.5 w-3.5" />
 						{/if}
-						Generate
+						{generating ? 'Memproses…' : 'Generate'}
 					</button>
 				{/if}
 			</div>
 		</div>
 	</div>
 	<form method="dialog" class="modal-backdrop bg-transparent">
-		<button>close</button>
+		<button
+			type="button"
+			disabled={generating || saving || groups.length > 0}
+			onclick={handleCancel}
+			aria-label="Tutup di luar formulir"
+		></button>
 	</form>
 </dialog>

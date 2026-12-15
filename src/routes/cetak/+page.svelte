@@ -89,7 +89,7 @@
 	let downloadLoading = $state(false);
 
 	// show TP listing: 'compact' | 'full-desc'
-	let fullTP = $state<'compact' | 'full-desc'>('compact');
+	let fullTP = $state<'compact' | 'full-desc'>('full-desc');
 
 	let kritCukup = $state<number>(DEFAULT_RAPOR_CRITERIA.kritCukup);
 	let kritBaik = $state<number>(DEFAULT_RAPOR_CRITERIA.kritBaik);
@@ -403,7 +403,7 @@
 						docType: documentType,
 						muridIds: muridList.map((m) => m.id),
 						kelasId: data.kelasId ? Number(data.kelasId) : undefined,
-						tpMode: fullTP === 'full-desc' ? 'full-desc' : undefined,
+						tpMode: fullTP,
 						criteria: { kritCukup, kritBaik },
 						template: documentType === 'piagam' ? selectedTemplate : undefined,
 						docLabel: selectedDocumentEntry?.label ?? documentType,

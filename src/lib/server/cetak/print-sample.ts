@@ -34,6 +34,7 @@ const biodataMurid = {
 	jenisKelamin: 'Perempuan',
 	agama: 'Islam',
 	pendidikanSebelumnya: 'SMP Contoh',
+	tanggalMasuk: '13 Juli 2026',
 	alamat: alamatMurid
 };
 const orangTua = {
@@ -42,7 +43,7 @@ const orangTua = {
 	alamat: alamatMurid
 };
 const wali = { nama: '', pekerjaan: '', kontak: '', alamat: '' };
-const waliKelas = { nama: 'Wali Kelas Contoh', nip: null, tandaTangan: null };
+const waliKelas = { nama: 'Wali Kelas Contoh', nip: '202001002', tandaTangan: null };
 const periode = { tahunPelajaran: '2026/2027', semester: 'Ganjil' };
 const rombel = { nama: 'XI RPL 1', fase: 'F', jurusan: 'Rekayasa Perangkat Lunak' };
 const catatanWali = 'Terus berlatih menyampaikan pendapat saat berdiskusi.';
@@ -83,7 +84,7 @@ export async function createPrintSample({
 	const statusKepalaSekolah = sekolah.statusKepalaSekolah ?? 'definitif';
 	const kepalaSekolah = {
 		nama: 'Kepala Sekolah Contoh',
-		nip: null,
+		nip: '202001001',
 		tandaTangan: null,
 		statusKepalaSekolah
 	};
@@ -116,7 +117,12 @@ export async function createPrintSample({
 		tempat: fallbackTempat(sekolah),
 		tanggal: isRTS ? '7 Oktober 2026' : '23 Desember 2026'
 	};
-	const ttdBiodata = { ...ttd, kepalaSekolah: kepalaSekolah.nama, nip: '', tandaTangan: null };
+	const ttdBiodata = {
+		...ttd,
+		kepalaSekolah: kepalaSekolah.nama,
+		nip: kepalaSekolah.nip,
+		tandaTangan: null
+	};
 	const sekolahDenganJenjang = { ...profil, jenjang: jenjangPendidikan };
 
 	switch (doc) {
@@ -214,7 +220,7 @@ export async function createPrintSample({
 						periode,
 						ttd,
 						kepalaSekolah,
-						guru: { nama: 'Guru Program Contoh' },
+						guru: { nama: 'Guru Program Contoh', nip: '202001003' },
 						murid: { ...murid, kelas: rombel.nama },
 						program: {
 							nama: 'Desain Grafis',
@@ -251,7 +257,6 @@ export async function createPrintSample({
 					...biodataMurid,
 					nik: '0000000000000000',
 					anakKe: '1',
-					tanggalMasuk: '13 Juli 2026',
 					status: 'Aktif',
 					tanggalLulus: '',
 					tanggalKeluar: '',

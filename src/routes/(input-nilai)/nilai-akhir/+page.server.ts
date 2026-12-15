@@ -195,6 +195,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 			namaLokal: true,
 			kkm: true,
 			urutan: true,
+			bobotSumatifMerdeka: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
 			bobotAs: true

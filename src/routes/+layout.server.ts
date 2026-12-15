@@ -20,9 +20,11 @@ import type { LayoutServerLoad } from './$types';
 import { and, asc, eq } from 'drizzle-orm';
 import {
 	isAdminUser,
+	isAuthorizedUser,
 	resolveRoutePermission,
 	WALI_KELAS_ONLY_PERMISSIONS
 } from './pengguna/permissions';
+import { mapelUntukDitinjau } from '$lib/server/bobot-merdeka';
 import { kelasDiampuSet, type KelasLite } from '$lib/server/kelas-akses';
 import {
 	buildWaliReminderSummary,
@@ -393,40 +395,61 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	let userForClient = user;
 	const hasMataPelajaran = user?.type === 'user' && Boolean(user.mataPelajaranId || hasMapelRecord);
 	const pegawaiId = user?.pegawaiId;
-	const [pegawaiRecord, signatureReq, assignedKokurikuler, assignedEkstrakurikuler] =
-		await Promise.all([
-			pegawaiId
-				? cached(`${CACHE_TAGS.pegawai}:layout:${pegawaiId}`, () =>
-						db.query.tablePegawai.findFirst({
-							columns: { nama: true },
-							where: eq(tablePegawai.id, pegawaiId)
-						})
-					)
-				: undefined,
-			resolveWaliSignatureRequirement({
-				user,
-				impersonator: locals.impersonator ?? null,
-				sekolahId,
-				activeSemesterId: semesterId,
-				ownKelasIds: resolvedWaliOwnKelasIds
-			}),
-			user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
-				? db
-						.select({ id: tableKokurikuler.id })
-						.from(tableKokurikuler)
-						.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
-						.where(and(scopeKelas, eq(tableKokurikuler.pembinaUserId, user.id)))
-						.limit(1)
-				: [],
-			user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
-				? db
-						.select({ id: tableEkstrakurikuler.id })
-						.from(tableEkstrakurikuler)
-						.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
-						.where(and(scopeKelas, eq(tableEkstrakurikuler.pembinaUserId, user.id)))
-						.limit(1)
-				: []
-		]);
+	const reviewPending =
+		isTeacherOrWali &&
+		!locals.impersonator &&
+		!user.mustChangePassword &&
+		url.pathname !== '/login' &&
+		url.pathname !== '/pengaturan/profil' &&
+		cookies.get(cookieNames.REVIEW_GRADES) === String(user.id);
+	const [
+		pegawaiRecord,
+		signatureReq,
+		assignedKokurikuler,
+		assignedEkstrakurikuler,
+		penilaianReminder
+	] = await Promise.all([
+		pegawaiId
+			? cached(`${CACHE_TAGS.pegawai}:layout:${pegawaiId}`, () =>
+					db.query.tablePegawai.findFirst({
+						columns: { nama: true },
+						where: eq(tablePegawai.id, pegawaiId)
+					})
+				)
+			: undefined,
+		resolveWaliSignatureRequirement({
+			user,
+			impersonator: locals.impersonator ?? null,
+			sekolahId,
+			activeSemesterId: semesterId,
+			ownKelasIds: resolvedWaliOwnKelasIds
+		}),
+		user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
+			? db
+					.select({ id: tableKokurikuler.id })
+					.from(tableKokurikuler)
+					.innerJoin(tableKelas, eq(tableKokurikuler.kelasId, tableKelas.id))
+					.where(and(scopeKelas, eq(tableKokurikuler.pembinaUserId, user.id)))
+					.limit(1)
+			: [],
+		user?.id && sekolahId && (!canAccessAdmin || adminPreviewGuru)
+			? db
+					.select({ id: tableEkstrakurikuler.id })
+					.from(tableEkstrakurikuler)
+					.innerJoin(tableKelas, eq(tableEkstrakurikuler.kelasId, tableKelas.id))
+					.where(and(scopeKelas, eq(tableEkstrakurikuler.pembinaUserId, user.id)))
+					.limit(1)
+			: [],
+		reviewPending &&
+		semesterId &&
+		sekolah &&
+		isAuthorizedUser(['input_nilai_asesmen_sumatif'], user)
+			? mapelUntukDitinjau(user, sekolah, semesterId).catch((err) => {
+					console.warn('[layout] Could not load grade reminder', err);
+					return [];
+				})
+			: []
+	]);
 
 	if (user) {
 		const userType = (user as { type?: string }).type;
@@ -464,6 +487,9 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	// Kompatibilitas: aksi impor/ekspor lama masih membaca cookie ini. Cookie
 	// TIDAK lagi dipakai untuk menentukan konteks halaman (itu hanya `?kelas_id`).
 	const secureCookie = locals.requestIsSecure ?? url.protocol === 'https:';
+	if (reviewPending && sekolah && semesterId) {
+		cookies.delete(cookieNames.REVIEW_GRADES, { path: '/', secure: secureCookie });
+	}
 	if (pilihSemuaKelas) {
 		cookies.set(cookieNames.ACTIVE_KELAS_ID, SEMUA_KELAS, {
 			path: '/',
@@ -596,6 +622,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 			user && sekolah && locals.missingProfileFields?.length
 				? { userId: user.id, fields: locals.missingProfileFields, today: jakartaTodayYmd() }
 				: null,
+		penilaianReminder,
 		waliReminder,
 		appVersion: getAppVersion(),
 		isCloudD1: isD1Runtime() || isVercel()

@@ -1,3 +1,4 @@
+import { formatNiy } from '$lib/niy';
 import { urutanNama } from '$lib/server/urutan-nama';
 import { json } from '@sveltejs/kit';
 import ExcelJS from 'exceljs';
@@ -255,10 +256,10 @@ export async function POST({ request, locals }) {
 			nameRow[5] = waliKelas?.nama || '';
 			signatureRows.push(nameRow);
 
-			// Row: Kepala Sekolah NIP in col B, Guru Kelas NIP in col F
+			// Row: Kepala Sekolah NIY in col B, Guru Kelas NIY in col F
 			const nipRow = Array(7).fill('');
-			nipRow[1] = sekolah.kepalaSekolah?.nip || '';
-			nipRow[5] = waliKelas?.nip || '';
+			nipRow[1] = formatNiy(sekolah.kepalaSekolah?.nip);
+			nipRow[5] = formatNiy(waliKelas?.nip);
 			signatureRows.push(nipRow);
 
 			// Add all signature rows at once

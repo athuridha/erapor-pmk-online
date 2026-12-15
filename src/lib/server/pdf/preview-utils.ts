@@ -54,12 +54,15 @@ export function invalidateLogoCache(sekolahId?: number): void {
 	sekolahLogoDinasBinaryCache.clear();
 }
 
-export function formatTanggal(value: string | Date | null | undefined): string {
+export function formatTanggal(
+	value: string | Date | null | undefined,
+	day: 'numeric' | '2-digit' = 'numeric'
+): string {
 	if (!value) return '';
 	const date = value instanceof Date ? value : new Date(value);
 	if (Number.isNaN(date.getTime())) return '';
 	return new Intl.DateTimeFormat(LOCALE_ID, {
-		day: 'numeric',
+		day,
 		month: 'long',
 		year: 'numeric'
 	}).format(date);

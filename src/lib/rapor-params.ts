@@ -29,10 +29,7 @@ export function isValidTPMode(value: unknown): value is TPMode {
 }
 
 export function parseTPMode(value: string | null): TPMode {
-	if (!value) return 'compact';
-	const normalized = String(value).toLowerCase();
-	if (normalized === 'desc' || normalized === 'full-desc') return 'full-desc';
-	return 'compact';
+	return value?.toLowerCase() === 'compact' ? 'compact' : 'full-desc';
 }
 
 export function parseCriteria(cukupStr: string | null, baikStr: string | null): RaporCriteria {
@@ -106,8 +103,8 @@ export function createPreviewURLSearchParams(params: {
 		searchParams.set('kelas_id', String(params.kelasId));
 	}
 
-	if (params.tpMode === 'full-desc') {
-		searchParams.set('full_tp', 'desc');
+	if (params.tpMode) {
+		searchParams.set('full_tp', params.tpMode === 'compact' ? 'compact' : 'desc');
 	}
 
 	const criteria = params.criteria ?? DEFAULT_RAPOR_CRITERIA;

@@ -170,7 +170,12 @@ export async function getKelasDiampuLainForMapel(
 				total: count()
 			})
 			.from(tableTujuanPembelajaran)
-			.where(inArray(tableTujuanPembelajaran.mataPelajaranId, part))
+			.where(
+				and(
+					inArray(tableTujuanPembelajaran.mataPelajaranId, part),
+					eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
+				)
+			)
 			.groupBy(tableTujuanPembelajaran.mataPelajaranId)
 	);
 
@@ -233,7 +238,10 @@ export async function syncTujuanPembelajaran({
 	}
 
 	const sourceTPs = await db.query.tableTujuanPembelajaran.findMany({
-		where: eq(tableTujuanPembelajaran.mataPelajaranId, sourceMapelId),
+		where: and(
+			eq(tableTujuanPembelajaran.mataPelajaranId, sourceMapelId),
+			eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
+		),
 		orderBy: [asc(tableTujuanPembelajaran.createdAt), asc(tableTujuanPembelajaran.id)]
 	});
 
@@ -248,7 +256,10 @@ export async function syncTujuanPembelajaran({
 
 	const existingAll = await queryInChunks(uniqueTargetIds, (part) =>
 		db.query.tableTujuanPembelajaran.findMany({
-			where: inArray(tableTujuanPembelajaran.mataPelajaranId, part),
+			where: and(
+				inArray(tableTujuanPembelajaran.mataPelajaranId, part),
+				eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
+			),
 			orderBy: [asc(tableTujuanPembelajaran.createdAt), asc(tableTujuanPembelajaran.id)]
 		})
 	);
@@ -294,6 +305,7 @@ export async function syncTujuanPembelajaran({
 			lingkupMateri: string;
 			deskripsi: string;
 			bobot: number;
+			bobotTp: number;
 			teknikPenilaianId: number | null;
 			jenisAsesmen: 'formatif' | 'sumatif' | 'as';
 			createdAt: string;
@@ -304,6 +316,7 @@ export async function syncTujuanPembelajaran({
 		lingkupMateri: string;
 		deskripsi: string;
 		bobot: number;
+		bobotTp: number;
 		teknikPenilaianId: number | null;
 		jenisAsesmen: 'formatif' | 'sumatif' | 'as';
 		createdAt: string;
@@ -347,7 +360,7 @@ export async function syncTujuanPembelajaran({
 		}
 
 		if (allToInsert.length > 0) {
-			await insertInChunks(allToInsert, 7, (part) =>
+			await insertInChunks(allToInsert, 8, (part) =>
 				tx.insert(tableTujuanPembelajaran).values(part)
 			);
 		}
@@ -381,7 +394,10 @@ export async function deleteMatchingTpAcrossTargets({
 	const existingAll = await queryInChunks(uniqueTargetIds, (part) =>
 		db.query.tableTujuanPembelajaran.findMany({
 			columns: { id: true, mataPelajaranId: true, lingkupMateri: true, deskripsi: true },
-			where: inArray(tableTujuanPembelajaran.mataPelajaranId, part)
+			where: and(
+				inArray(tableTujuanPembelajaran.mataPelajaranId, part),
+				eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
+			)
 		})
 	);
 

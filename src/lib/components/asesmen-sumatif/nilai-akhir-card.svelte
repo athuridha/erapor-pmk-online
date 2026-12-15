@@ -9,7 +9,7 @@
 		kkm: number;
 		formatScore: (value: number | null) => string;
 		// optional sekolah-level weights (sas optional for RTS display)
-		sumatifWeights?: { lingkup: number; sts: number; sas?: number };
+		sumatifWeights?: { merdeka?: boolean; lingkup: number; sts: number; sas?: number };
 	}
 
 	let {
@@ -64,7 +64,12 @@
 		<p class="text-xs font-semibold opacity-90">{title}</p>
 		<p class="mt-0.5 text-xl font-bold">{formatScore(nilaiAkhir)}</p>
 		<p class="mt-0.5 text-xs opacity-85">
-			{#if sumatifWeights}
+			{#if sumatifWeights?.merdeka}
+				Sumatif {sumatifWeights.sts}%{#if sumatifWeights.sas}
+					· AS {sumatifWeights.sas}%{/if}
+				{#if nilaiAkhir == null}
+					· Menunggu nilai sumatif{/if}
+			{:else if sumatifWeights}
 				Pembobotan dipakai: Formatif {sumatifWeights.lingkup}%{#if sumatifWeights.sts > 0}, Sumatif
 					{sumatifWeights.sts}%{/if}{#if sumatifWeights.sas != null && sumatifWeights.sas > 0},
 					Sumatif AS {sumatifWeights.sas}%{/if}

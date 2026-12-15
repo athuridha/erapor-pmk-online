@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNiy } from '$lib/niy';
 	import Icon from '$lib/components/icon.svelte';
 	import SekolahModals from '$lib/components/sekolah/modals.svelte';
 	import type { SekolahCard } from '$lib/components/sekolah/types';
@@ -107,6 +108,7 @@
 <div class="flex flex-col gap-4">
 	{#if sortedSekolahList.length}
 		{#each sortedSekolahList as sekolah (sekolah.id)}
+			{@const niyKepala = formatNiy(sekolah.kepalaSekolah?.nip)}
 			<section
 				class="overflow-hidden rounded-2xl border border-slate-200/75 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
 			>
@@ -208,12 +210,12 @@
 								Kepala Sekolah
 							</dt>
 							<dd class="text-slate-900 md:col-span-2 dark:text-zinc-100">
-								<span title={sekolah.kepalaSekolah?.nip ?? undefined}>
+								<span title={niyKepala || undefined}>
 									{sekolah.kepalaSekolah?.nama ?? '-'}
 								</span>
-								{#if sekolah.kepalaSekolah?.nip}
+								{#if niyKepala}
 									<span class="ml-1.5 text-xs text-slate-500 tabular-nums dark:text-zinc-400">
-										({sekolah.kepalaSekolah.nip})
+										({niyKepala})
 									</span>
 								{/if}
 							</dd>

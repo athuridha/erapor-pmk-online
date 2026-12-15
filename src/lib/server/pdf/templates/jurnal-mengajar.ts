@@ -1,3 +1,4 @@
+import { formatNiy } from '$lib/niy';
 import { sharedStyles, formatValue, escHtml } from './shared';
 
 export interface JurnalMengajarPrintData {
@@ -251,8 +252,8 @@ tr.striped td {
 					<td class="font-bold underline">${formatValue(data.guru.nama)}</td>
 				</tr>
 				<tr>
-					<td class="text-center">${escHtml(data.kepalaSekolah.nip ?? '')}</td>
-					<td class="text-center">${data.guru.nip ? escHtml(data.guru.nip) : ''}</td>
+					<td class="text-center">${escHtml(formatNiy(data.kepalaSekolah.nip))}</td>
+					<td class="text-center">${escHtml(formatNiy(data.guru.nip))}</td>
 				</tr>
 			</tbody>
 		</table>

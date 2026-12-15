@@ -10,6 +10,7 @@
 	import { favoritesStore } from '$lib/stores/favorites.svelte';
 	import { isAdminUser } from '../../routes/pengguna/permissions';
 	import { resolveHelpFile } from '$lib/help-maps';
+	import { tutorialHref } from '$lib/tutorial/navigation';
 	import { onMount } from 'svelte';
 	import type { Component } from 'svelte';
 
@@ -20,6 +21,7 @@
 		mobileMenuOpen?: boolean;
 		sidebarCollapsed?: boolean;
 		onToggleSidebar?: () => void;
+		onShowChangelog: () => void;
 	};
 
 	type UserLike = {
@@ -40,6 +42,7 @@
 		onOpenMobileMenu = () => {},
 		mobileMenuOpen = false,
 		sidebarCollapsed = false,
+		onShowChangelog,
 		onToggleSidebar = () => {}
 	}: NavbarProps = $props();
 
@@ -158,6 +161,7 @@
 	const isFavorited = $derived(favoritesStore.items.some((f) => f.path === page.url.pathname));
 	const currentTitle = $derived(page.data.meta?.title || '');
 	const navbarTitle = $derived(page.url.pathname === '/' ? 'Beranda' : currentTitle);
+	const videoHref = $derived(tutorialHref(page.url.pathname, page.data));
 
 	async function toggleFavorite() {
 		if (loadingFav) return;
@@ -242,7 +246,9 @@
 <header
 	class="sticky top-0 z-30 border-b border-slate-200/70 bg-white sm:bg-white/80 sm:backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900 sm:dark:bg-zinc-900/85"
 >
-	<div class="flex h-14 items-center gap-1.5 px-2 min-[375px]:gap-2 min-[375px]:px-3 sm:h-13 sm:px-6">
+	<div
+		class="flex h-14 items-center gap-1.5 px-2 min-[375px]:gap-2 min-[375px]:px-3 sm:h-13 sm:px-6"
+	>
 		<button
 			type="button"
 			onclick={(event) => onOpenMobileMenu(event.currentTarget)}
@@ -370,7 +376,9 @@
 								<p class="text-xs font-semibold text-slate-900 dark:text-zinc-100">
 									Belum ada menu favorit
 								</p>
-								<p class="mt-1 hidden text-xs leading-relaxed text-slate-600 sm:block dark:text-zinc-400">
+								<p
+									class="mt-1 hidden text-xs leading-relaxed text-slate-600 sm:block dark:text-zinc-400"
+								>
 									Klik ikon bintang di sebelah judul halaman untuk menyematkan jalan pintas ke sini.
 								</p>
 							</div>
@@ -425,6 +433,20 @@
 				<span aria-hidden="true"><Icon name="check-square" class="h-4 w-4" /></span>
 				<span class="hidden text-xs font-medium md:inline">Tugas</span>
 			</button>
+
+			{#if page.url.pathname !== '/tutorial'}
+				<a
+					href={videoHref}
+					target="_blank"
+					rel="noopener"
+					class="hidden h-8.5 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-blue-700 transition-colors hover:bg-blue-50 sm:inline-flex dark:text-blue-400 dark:hover:bg-blue-950/60"
+					title="Buka video tutorial di tab baru"
+					aria-label="Buka video tutorial di tab baru"
+				>
+					<span aria-hidden="true"><Icon name="play" class="h-4 w-4" /></span>
+					<span class="hidden text-xs font-medium md:inline">Tutorial</span>
+				</a>
+			{/if}
 
 			<!-- Petunjuk Penggunaan (Desktop) -->
 			<button
@@ -541,6 +563,21 @@
 								</li>
 							{/if}
 
+							{#if page.url.pathname !== '/tutorial'}
+								<li class="sm:hidden">
+									<a
+										href={videoHref}
+										target="_blank"
+										rel="noopener"
+										class="flex min-h-11 items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium text-blue-700 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/60"
+										onclick={() => (profileDropdownOpen = false)}
+									>
+										<Icon name="play" class="h-4 w-4" />
+										<span>Video Tutorial <span class="sr-only">(tab baru)</span></span>
+									</a>
+								</li>
+							{/if}
+
 							<li class="sm:hidden">
 								<button
 									type="button"
@@ -554,6 +591,19 @@
 								</button>
 							</li>
 
+							<li>
+								<button
+									type="button"
+									class="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 sm:min-h-0 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+									onclick={() => {
+										profileDropdownOpen = false;
+										onShowChangelog();
+									}}
+									><span aria-hidden="true" class="text-slate-500 dark:text-zinc-400"
+										><Icon name="sparkles" class="size-4" /></span
+									><span>Yang baru di e-Rapor</span></button
+								>
+							</li>
 							<li>
 								<a
 									class="flex items-center gap-2.5 min-h-11 rounded-lg px-2.5 py-2 font-medium sm:min-h-0 text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"

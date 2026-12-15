@@ -1,5 +1,6 @@
 import { customDoc, escHtml, formatUpper, formatValue, sharedStyles } from './shared';
-import { formatNiyNip, parseSubMateriLines } from '$lib/program-unggulan';
+import { formatNiy } from '$lib/niy';
+import { parseSubMateriLines } from '$lib/program-unggulan';
 
 export interface RaporProgramUnggulanPrintData {
 	sekolah: {
@@ -142,8 +143,8 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 	);
 	const guruJabatan =
 		(item.program.labelJabatanGuru ?? '').trim() || `Guru Mata Pelajaran ${item.program.nama}`;
-	const kepalaNiy = formatNiyNip(item.kepalaSekolah.nip);
-	const guruNiy = formatNiyNip(item.guru.nip);
+	const kepalaNiy = formatNiy(item.kepalaSekolah.nip);
+	const guruNiy = formatNiy(item.guru.nip);
 	const watermark =
 		(item.showBgLogo ?? true) && custom.tampilkanWatermark && item.sekolah.bgLogoSrc
 			? `<img class="watermark" src="${escHtml(item.sekolah.bgLogoSrc)}" alt="" />`

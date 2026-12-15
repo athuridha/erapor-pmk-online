@@ -28,7 +28,9 @@ import { canAccessKelas, isWaliOfKelas } from '$lib/server/kelas-akses';
 import { recalcMapelSumatifScores } from '$lib/server/nilai-sumatif';
 import { normMapelName } from '$lib/server/dapodik';
 import { authority } from '../../../../pengguna/utils.server';
-import { isAdminUser } from '../../../../pengguna/permissions';
+import { simpanAsesmenAi } from '$lib/server/simpan-asesmen-ai';
+import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
+import { isAdminUser, isAuthorizedUser } from '../../../../pengguna/permissions';
 
 async function assertMapelActionAccess(mataPelajaranId: number, locals: App.Locals) {
 	if (!locals.user) return fail(401, { fail: 'Silakan login terlebih dahulu.' });
@@ -381,7 +383,10 @@ export async function load({ depends, params, parent, locals }) {
 			// load tujuan for the assigned variant instead of the parent mapel
 			agamaSelection = String(assignedLocal.id);
 			tujuanPembelajaran = await db.query.tableTujuanPembelajaran.findMany({
-				where: eq(tableTujuanPembelajaran.mataPelajaranId, assignedLocal.id),
+				where: and(
+					eq(tableTujuanPembelajaran.mataPelajaranId, assignedLocal.id),
+					eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
+				),
 				with: {
 					teknikPenilaian: {
 						columns: { id: true, nama: true, singkatan: true }
@@ -425,7 +430,10 @@ export async function load({ depends, params, parent, locals }) {
 
 	// default behaviour: load tujuan for the requested mapel id
 	tujuanPembelajaran = await db.query.tableTujuanPembelajaran.findMany({
-		where: eq(tableTujuanPembelajaran.mataPelajaranId, +params.id),
+		where: and(
+			eq(tableTujuanPembelajaran.mataPelajaranId, +params.id),
+			eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
+		),
 		with: {
 			teknikPenilaian: {
 				columns: { id: true, nama: true, singkatan: true }
@@ -805,6 +813,8 @@ export const actions = {
 				{
 					lingkupMateri?: string;
 					deskripsi?: string | Record<string, string>;
+					jenisAsesmen?: string | Record<string, string>;
+					tpAcuan?: Record<string, string>;
 					teknikPenilaianId?: string | number | Record<string, string | number>;
 				}
 			>;
@@ -834,6 +844,7 @@ export const actions = {
 			.map((group) => {
 				const lingkupMateri = (group.lingkupMateri ?? '').trim();
 				const deskripsiList = toList<string>(group.deskripsi);
+				const jenisList = toList<string>(group.jenisAsesmen);
 				const teknikList = toList<string | number>(group.teknikPenilaianId);
 				const items = deskripsiList
 					.map((entry, idx) => {
@@ -841,16 +852,25 @@ export const actions = {
 						if (!clean) return null;
 						const rawTeknik = Number(teknikList[idx]);
 						const teknikPenilaianId =
-							Number.isInteger(rawTeknik) &&
-							rawTeknik > 0 &&
-							(validTeknikIdSet.size === 0 || validTeknikIdSet.has(rawTeknik))
+							Number.isInteger(rawTeknik) && rawTeknik > 0 && validTeknikIdSet.has(rawTeknik)
 								? rawTeknik
 								: null;
-						return { deskripsi: clean, teknikPenilaianId };
+						const jenisAsesmen =
+							jenisList[idx] === 'sumatif' ? ('sumatif' as const) : ('formatif' as const);
+						const tpNumber = Number(group.tpAcuan?.[idx]);
+						const separate =
+							jenisAsesmen === 'sumatif' &&
+							Number.isSafeInteger(tpNumber) &&
+							tpNumber > 0 &&
+							tpNumber <= 20;
+						return {
+							deskripsi: clean,
+							teknikPenilaianId,
+							jenisAsesmen,
+							lingkupMateri: separate ? 'TP ' + tpNumber + ' · ' + lingkupMateri : lingkupMateri
+						};
 					})
-					.filter((item): item is { deskripsi: string; teknikPenilaianId: number | null } =>
-						Boolean(item)
-					);
+					.filter((item) => item !== null);
 				return {
 					lingkupMateri,
 					items
@@ -862,75 +882,38 @@ export const actions = {
 			return fail(400, { fail: 'Tidak ada lingkup materi yang dapat disimpan.' });
 		}
 
-		const existingEntries = await db.query.tableTujuanPembelajaran.findMany({
-			columns: { lingkupMateri: true, deskripsi: true },
-			where: eq(tableTujuanPembelajaran.mataPelajaranId, mataPelajaranId)
-		});
-
-		const existingKeys = new Set(
-			existingEntries.map(
-				(entry) =>
-					`${normalizeCell(entry.lingkupMateri).toLowerCase()}::${normalizeCell(entry.deskripsi).toLowerCase()}`
-			)
-		);
-
-		const toInsert: Array<{
-			lingkupMateri: string;
-			deskripsi: string;
-			teknikPenilaianId: number | null;
-			mataPelajaranId: number;
-		}> = [];
-		let duplicateCount = 0;
-		let longEntryCount = 0;
-
-		for (const group of groups) {
-			for (const item of group.items) {
-				const key = `${group.lingkupMateri.toLowerCase()}::${item.deskripsi.toLowerCase()}`;
-				if (existingKeys.has(key)) {
-					duplicateCount += 1;
-					continue;
-				}
-				existingKeys.add(key);
-				if (item.deskripsi.length > 95) {
-					longEntryCount += 1;
-				}
-				toInsert.push({
-					lingkupMateri: group.lingkupMateri,
-					deskripsi: item.deskripsi,
-					teknikPenilaianId: item.teknikPenilaianId,
-					mataPelajaranId
-				});
-			}
-		}
-
-		if (toInsert.length === 0) {
-			return {
-				message:
-					duplicateCount > 0
-						? 'Semua tujuan pembelajaran hasil generate sudah tersedia.'
-						: 'Tidak ada tujuan pembelajaran baru yang ditemukan.',
-				longEntryCount
-			};
-		}
-
-		await insertInChunks(toInsert, 4, (part) => db.insert(tableTujuanPembelajaran).values(part));
-
-		const parts = [`Berhasil menambahkan ${toInsert.length} tujuan pembelajaran.`];
+		const kolom = groups.flatMap((g) => g.items);
+		if (!locals.user || !locals.sekolah) return fail(403, { fail: 'Pilih sekolah aktif.' });
+		if (
+			kolom.some((item) => item.jenisAsesmen === 'sumatif') &&
+			!isAuthorizedUser(['input_nilai_asesmen_sumatif'], locals.user)
+		)
+			return fail(403, { fail: 'Anda tidak memiliki akses untuk menambahkan kolom Sumatif.' });
+		const semesterId =
+			locals.activeSemesterId ??
+			(await resolveSekolahAcademicContext(locals.sekolah.id)).activeSemesterId;
+		if (!semesterId) return fail(400, { fail: 'Pilih semester aktif.' });
+		const ids = [mataPelajaranId];
 		if (formData.get('terapkanSemuaKelas') === '1') {
-			const syncRes = await syncToOtherClasses(
+			const requested = parseRequestedTargetMapelIds(formData) ?? [];
+			const allowed = await getKelasDiampuLainForMapel(
 				mataPelajaranId,
-				locals,
-				'merge',
-				parseRequestedTargetMapelIds(formData)
+				locals.user,
+				locals.sekolah.id
 			);
-			if (syncRes.warning) parts.push(syncRes.warning);
-			else if (syncRes.syncedCount > 0)
-				parts.push(`Disinkronkan ke ${syncRes.syncedCount} kelas lain.`);
+			if (requested.some((id) => !allowed.some((c) => c.mapelId === id)))
+				return fail(403, { fail: 'Periksa kembali pilihan kelas tujuan.' });
+			ids.push(...requested.filter((id) => id !== mataPelajaranId));
 		}
-		if (duplicateCount > 0) {
-			parts.push(`${duplicateCount} data diabaikan karena sudah ada.`);
-		}
-
+		const result = await simpanAsesmenAi(locals.sekolah.id, semesterId, ids, kolom);
+		if (result.error) return fail(409, { fail: result.error });
+		const longEntryCount = kolom.filter((k) => k.deskripsi.length > 95).length;
+		const parts = [
+			result.f || result.s
+				? `Ditambahkan ${result.f} kolom Formatif dan ${result.s} kolom Sumatif di ${ids.length} kelas.`
+				: 'Semua kolom sudah tersedia.'
+		];
+		if (result.skipped) parts.push(`${result.skipped} kolom yang sama dilewati.`);
 		return { message: parts.join(' '), longEntryCount };
 	},
 

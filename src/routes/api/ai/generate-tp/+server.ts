@@ -27,6 +27,8 @@ const MAX_TUJUAN_PEMBELAJARAN = 20;
 const MAX_CAPAIAN_PEMBELAJARAN_LENGTH = 12_000;
 
 export const POST = async ({ request, locals }) => {
+	// One deadline covers queueing, retries and the response body within the 60s deployment budget.
+	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(50_000)]);
 	const user = locals.user;
 	if (!user) {
 		return json({ message: 'Sesi berakhir. Silakan login kembali.' }, { status: 401 });
@@ -153,33 +155,51 @@ export const POST = async ({ request, locals }) => {
 	try {
 		// Serialize per API key with spacing so shared school-key traffic stays
 		// under the provider's rate limit; personal keys get their own lane.
-		const groups = await enqueueAi(settings.apiKey, () =>
-			withAi429Retry(() =>
-				generateTujuanPembelajaran({
-					apiKey: settings.apiKey,
-					model: settings.model,
-					baseUrl: settings.baseUrl,
-					capaianPembelajaran,
-					mapelNama: mapel.nama,
-					kelasLabel,
-					semesterAktif,
-					maxLingkupMateri,
-					maxTujuanPembelajaran,
-					tingkatLabel: parsedKelompok.tingkatLabel,
-					fase: faseClean,
-					jurusanKode,
-					jurusanNama,
-					jenjangLabel,
-					teknikPenilaianOptions: teknikRows
-				})
-			)
+		const { groups, warning } = await enqueueAi(
+			settings.apiKey,
+			() =>
+				withAi429Retry(
+					() =>
+						generateTujuanPembelajaran(
+							{
+								apiKey: settings.apiKey,
+								model: settings.model,
+								baseUrl: settings.baseUrl,
+								capaianPembelajaran,
+								mapelNama: mapel.nama,
+								kelasLabel,
+								semesterAktif,
+								maxLingkupMateri,
+								maxTujuanPembelajaran,
+								tingkatLabel: parsedKelompok.tingkatLabel,
+								fase: faseClean,
+								jurusanKode,
+								jurusanNama,
+								jenjangLabel,
+								sertakanSumatif: body.sertakanSumatif === true,
+								sumatifPerTp: body.sertakanSumatif === true && body.sumatifPerTp === true,
+								teknikPenilaianOptions: teknikRows
+							},
+							signal
+						),
+					signal
+				),
+			signal
 		);
 		return json({
-			data: { groups, teknikPenilaianList: teknikRows },
+			data: { groups, warning, teknikPenilaianList: teknikRows },
 			message: 'Tujuan pembelajaran dan teknik penilaian berhasil digenerate.'
 		});
 	} catch (err) {
-		const message = (err as Error).message || 'Gagal generate tujuan pembelajaran.';
+		if (signal.aborted)
+			return json(
+				{
+					message:
+						'Waktu tunggu AI habis. Coba lagi dengan lebih sedikit lingkup atau TP per lingkup.'
+				},
+				{ status: 504 }
+			);
+		const message = (err as Error).message || 'Gagal menyusun tujuan pembelajaran.';
 		return json({ message }, { status: 500 });
 	}
 };

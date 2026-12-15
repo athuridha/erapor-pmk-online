@@ -292,3 +292,46 @@ test('groupKelasByJurusan groups by DB relation first then heuristic, keeps Umum
 		['XII A']
 	);
 });
+
+test('TP generation requests a separate S per scope only when selected', () => {
+	const context = {
+		mapelNama: 'Informatika',
+		kelasLabel: 'X TSM',
+		semesterAktif: 'Ganjil',
+		maxLingkupMateri: 4,
+		maxTujuanPembelajaran: 3,
+		teknikPenilaianOptions: [{ id: 7, nama: 'Kinerja / Praktik', singkatan: 'KJ' }]
+	};
+	const example = (sertakanSumatif) =>
+		JSON.parse(
+			buildGenerateTpPrompt({ ...context, sertakanSumatif })
+				.trim()
+				.split('\n')
+				.at(-1)
+		).lingkupMateri[0];
+	const both = example(true);
+	assert.equal(both.sumatif.teknikPenilaian, 'Kinerja / Praktik');
+	assert.equal(both.tujuanPembelajaran[0].teknikPenilaian, 'Kinerja / Praktik');
+	assert.equal(example(false).sumatif, undefined);
+});
+
+test('one S per TP keeps the task and technique next to its own TP', () => {
+	const context = {
+		mapelNama: 'Informatika',
+		kelasLabel: 'X TSM',
+		semesterAktif: 'Ganjil',
+		maxLingkupMateri: 2,
+		maxTujuanPembelajaran: 3,
+		sumatifPerTp: true
+	};
+	for (const sertakanSumatif of [true, false]) {
+		const prompt = buildGenerateTpPrompt({ ...context, sertakanSumatif });
+		const item = JSON.parse(prompt.trim().split('\n').at(-1)).lingkupMateri[0];
+		assert.equal(item.sumatif, undefined);
+		if (sertakanSumatif) {
+			assert.ok(item.tujuanPembelajaran[0].sumatif.contohTugas);
+			assert.ok(item.tujuanPembelajaran[0].sumatif.deskripsi);
+			assert.equal(item.tujuanPembelajaran[0].sumatif.teknikPenilaian, '');
+		} else assert.equal(typeof item.tujuanPembelajaran[0], 'string');
+	}
+});

@@ -111,6 +111,7 @@ export async function load({ parent, url, locals, depends }) {
 			id: true,
 			nama: true,
 			urutan: true,
+			bobotSumatifMerdeka: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
 			bobotAs: true

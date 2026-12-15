@@ -1,3 +1,4 @@
+import { normalizeEmploymentStatus } from '$lib/profile';
 import type { Cell } from 'exceljs';
 import { muatWorkbook } from '$lib/server/import-data/excel';
 import { keJenisKelamin, keTanggalIso } from '$lib/server/import-data/parse';
@@ -77,7 +78,7 @@ export const GURU_TEMPLATE_COLUMNS: Array<{
 		wajib: true,
 		textColumn: true,
 		petunjuk:
-			'Username login (boleh sama dengan NIP/NIK). Jika dikosongkan, sistem otomatis memakai NIK atau NIP.'
+			'Username login (boleh sama dengan NIY/NIK). Jika dikosongkan, sistem otomatis memakai NIK atau NIY.'
 	},
 	{
 		key: 'nama',
@@ -95,10 +96,10 @@ export const GURU_TEMPLATE_COLUMNS: Array<{
 	},
 	{
 		key: 'nip',
-		label: 'NIP',
+		label: 'NIY',
 		width: 22,
 		textColumn: true,
-		petunjuk: 'Nomor Induk Pegawai (opsional).'
+		petunjuk: 'Nomor Induk Yayasan (opsional, isi angka tanpa awalan).'
 	},
 	{
 		key: 'nuptk',
@@ -149,7 +150,7 @@ export const GURU_TEMPLATE_COLUMNS: Array<{
 		key: 'statusKepegawaian',
 		label: 'Status Kepegawaian',
 		width: 20,
-		petunjuk: 'Pilihan: PNS, PPPK, GTY, GTT, Honor, atau Lainnya.'
+		petunjuk: 'Pilihan: PNS, PPPK, Guru Tetap Yayasan, GTT, Honor, atau Lainnya.'
 	},
 	{
 		key: 'jabatan',
@@ -218,7 +219,14 @@ const HEADER_ALIASES: Record<KolomGuruKey, string[]> = {
 	],
 	nama: ['nama lengkap', 'nama guru', 'nama pegawai', 'nama ptk', 'nama pengguna', 'nama', 'name'],
 	nik: ['nik', 'no ktp', 'nomor ktp', 'ktp'],
-	nip: ['nip', 'nomor induk pegawai', 'no induk pegawai'],
+	nip: [
+		'niy',
+		'nomor induk yayasan',
+		'no induk yayasan',
+		'nip',
+		'nomor induk pegawai',
+		'no induk pegawai'
+	],
 	nuptk: ['nuptk'],
 	jenisKelamin: ['jenis kelamin (l/p)', 'jenis kelamin', 'jk', 'kelamin', 'gender', 'l/p'],
 	tempatLahir: ['tempat lahir', 'tmp lahir'],
@@ -259,8 +267,6 @@ const VALID_STATUS_KEPEGAWAIAN = new Map<string, string>([
 	['pns', 'PNS'],
 	['pppk', 'PPPK'],
 	['p3k', 'PPPK'],
-	['gty', 'GTY'],
-	['gty/pty', 'GTY'],
 	['gtt', 'GTT'],
 	['guru honor sekolah', 'Honor'],
 	['honor', 'Honor'],
@@ -319,7 +325,7 @@ function cleanDigitsOrText(value: unknown): string | null {
 function normalizeStatusKepegawaian(raw: string | null): string | null {
 	if (!raw) return null;
 	const lower = raw.toLowerCase().trim();
-	return VALID_STATUS_KEPEGAWAIAN.get(lower) ?? raw;
+	return VALID_STATUS_KEPEGAWAIAN.get(lower) ?? normalizeEmploymentStatus(raw);
 }
 
 function normalizePendidikan(raw: string | null): string | null {
@@ -507,7 +513,7 @@ function matchHeaderMap(row: string[]): Partial<Record<KolomGuruKey, number>> {
 	const map: Partial<Record<KolomGuruKey, number>> = {};
 	const normalized = row.map(normalizeHeader);
 
-	// First pass: exact alias matches so "NIP" does not collide with "Username".
+	// First pass: exact alias matches so "NIY" does not collide with "Username".
 	for (const [key, aliases] of Object.entries(HEADER_ALIASES) as Array<[KolomGuruKey, string[]]>) {
 		for (let i = 0; i < normalized.length; i += 1) {
 			const cell = normalized[i];
@@ -579,7 +585,7 @@ export async function bacaDaftarGuruDariBuffer(
 		return {
 			rows: [],
 			error:
-				'Header kolom tidak dikenali. Pastikan minimal terdapat kolom "Nama Lengkap" (atau "Nama") dan "Username" / "Pengguna/Password" (atau NIK/NIP).'
+				'Header kolom tidak dikenali. Pastikan minimal terdapat kolom "Nama Lengkap" (atau "Nama") dan "Username" / "Pengguna/Password" (atau NIK/NIY).'
 		};
 	}
 
@@ -599,7 +605,7 @@ export async function bacaDaftarGuruDariBuffer(
 		const nuptk = cleanDigitsOrText(get(row, 'nuptk'));
 		const rawUsername = cleanDigitsOrText(get(row, 'username'));
 		const username = rawUsername || nik || nipRaw || nuptk || '';
-		// Keep legacy behavior: if no explicit NIP column exists, store username as nip only when it looks numeric.
+		// Keep legacy behavior: if no explicit NIY column exists, store username as nip only when it looks numeric.
 		const nip = nipRaw ?? (colMap.nip == null && /^\d{6,}$/.test(username) ? username : null);
 
 		const jkRaw = cleanOptionalText(get(row, 'jenisKelamin'));
@@ -672,7 +678,7 @@ export async function buatTemplateImporGuruBuffer(): Promise<ArrayBuffer> {
 		row.getCell(colIndex('statusKepegawaian')).dataValidation = {
 			type: 'list',
 			allowBlank: true,
-			formulae: ['"PNS,PPPK,GTY,GTT,Honor,Lainnya"']
+			formulae: ['"PNS,PPPK,Guru Tetap Yayasan,GTT,Honor,Lainnya"']
 		};
 		row.getCell(colIndex('statusAktif')).dataValidation = {
 			type: 'list',
@@ -702,7 +708,7 @@ export async function buatTemplateImporGuruBuffer(): Promise<ArrayBuffer> {
 		'Isi data guru pada sheet "Guru" mulai baris ke-2. Kolom berwarna biru tua wajib diisi; kolom lain opsional dan boleh dikosongkan.'
 	]);
 	guide.addRow([
-		'Jika kolom Username dikosongkan tetapi NIK atau NIP terisi, sistem otomatis memakai NIK/NIP sebagai username login.'
+		'Jika kolom Username dikosongkan tetapi NIK atau NIY terisi, sistem otomatis memakai NIK/NIY sebagai username login.'
 	]);
 	guide.addRow([
 		'Berkas lama 2 kolom (Pengguna/Password + Nama) dan ekspor PTK/GTK Dapodik juga tetap dapat langsung diimpor.'

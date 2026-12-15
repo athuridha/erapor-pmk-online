@@ -189,10 +189,10 @@ export async function getAksesMapelUser(
 
 export async function bolehAksesMapel(
 	user: { id: number; pegawaiId?: number | null; mataPelajaranId?: number | null },
-	mapel: Pick<MapelInti, 'id' | 'nama'> & { kelasId?: number },
+	mapel: MapelInti,
 	opts?: { sekolahId?: number | null; semesterId?: number | null }
 ): Promise<boolean> {
 	if (mapel.kelasId == null) return false;
-	const akses = await getAksesMapelUser(user, mapel.kelasId ?? null, opts);
+	const akses = await getAksesMapelUser(user, mapel.kelasId, opts);
 	return akses.ids.has(mapel.id) || akses.names.has(norm(mapel.nama));
 }

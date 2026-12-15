@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { join } from 'node:path';
+import { formatNiy } from '$lib/niy';
 import { uploadsDir } from '$lib/server/data-dirs';
 import { getKopSuratLines } from '$lib/statics';
 import { sharedStyles, formatUpper, formatValue, escHtml, customDoc, FALLBACK } from './shared';
@@ -136,12 +137,6 @@ function schoolHeading(
 	}
 	const label = getJenjangLabel(jenjang, jenjangVariant);
 	return `${label} ${upper}`;
-}
-
-function formatNip(nip?: string | null): string {
-	const trimmed = (nip ?? '').trim();
-	if (!trimmed) return '';
-	return /^nip/i.test(trimmed) ? trimmed : `NIP. ${trimmed}`;
 }
 
 function resolveKepalaTitle(status?: string | null): string {
@@ -503,8 +498,8 @@ export function renderPiagamHTML(data: PiagamPrintData, template: '1' | '2'): st
 		const waliImg = ttd.waliKelas.tandaTangan
 			? `<img class="ttd-img" src="${escHtml(ttd.waliKelas.tandaTangan)}" alt="" />`
 			: '';
-		const kepalaNip = formatNip(ttd.kepalaSekolah.nip);
-		const waliNip = formatNip(ttd.waliKelas.nip);
+		const kepalaNip = formatNiy(ttd.kepalaSekolah.nip);
+		const waliNip = formatNiy(ttd.waliKelas.nip);
 		const tempatTanggal = [ttd.tempat, ttd.tanggal].filter(Boolean).join(', ');
 		return `
 	<div class="footer">

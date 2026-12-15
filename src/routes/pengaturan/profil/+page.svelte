@@ -47,7 +47,7 @@
 					</label>
 					<label class="flex flex-col gap-1.5">
 						<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-							>NIP (opsional)</span
+							>NIY (opsional)</span
 						>
 						<input
 							type="text"

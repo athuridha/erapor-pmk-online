@@ -18,6 +18,8 @@ export type GenerateTpPromptInput = {
 	jurusanNama?: string | null;
 	jenjangLabel?: string | null;
 	teknikPenilaianOptions?: TeknikPenilaianPromptOption[];
+	sertakanSumatif?: boolean;
+	sumatifPerTp?: boolean;
 };
 
 const TEKNIK_SYNONYMS: Array<{ patterns: RegExp; targetKeywords: string[] }> = [
@@ -188,14 +190,46 @@ ${teknikOptions
 Pilih teknikPenilaian yang paling tepat untuk SETIAP Tujuan Pembelajaran berdasarkan kompetensi yang dinilai (mis. keterampilan/praktik -> Kinerja / Praktik, pembuatan karya -> Proyek, pemahaman konsep -> Tes Tulis atau Penugasan, sikap/proses -> Observasi). Nilai "teknikPenilaian" HARUS persis sama dengan salah satu nama pada daftar PILIHAN TEKNIK PENILAIAN TERSEDIA di atas.`
 		: '';
 
-	const jsonExample = hasTeknikOptions
-		? `{"lingkupMateri":[{"nama":"nama lingkup materi","tujuanPembelajaran":[{"deskripsi":"tujuan pembelajaran 1","teknikPenilaian":"${teknikOptions[0].nama.trim()}"}]}]}`
-		: `{"lingkupMateri":[{"nama":"nama lingkup materi","tujuanPembelajaran":["tujuan pembelajaran 1","tujuan pembelajaran 2"]}]}`;
+	const perTp = input.sertakanSumatif && input.sumatifPerTp;
+	const technique = teknikOptions[0]?.nama.trim() ?? '';
+	const sumatif = {
+		deskripsi: 'kompetensi yang dibuktikan murid secara mandiri',
+		teknikPenilaian: technique,
+		contohTugas: 'contoh tugas singkat dan hasil yang dapat diperiksa'
+	};
+	const instruksiS = input.sertakanSumatif
+		? [
+				'TP adalah kompetensi yang hendak dicapai. Pilih teknik formatif (F) untuk umpan balik selama latihan.',
+				perTp
+					? 'Di DALAM setiap objek tujuanPembelajaran tambahkan satu objek sumatif (S) khusus untuk mengukur TP itu. Jangan menggabungkan beberapa TP.'
+					: 'Tambahkan satu objek sumatif (S) per lingkup untuk mengukur gabungan TP dalam lingkup itu.',
+				'Deskripsi S harus menunjukkan ketercapaian TP melalui kinerja atau hasil terukur sesuai konteks jurusan. Awali dengan kata kerja huruf kecil, maksimal 95 karakter, cocok setelah kata "mampu" di rapor.',
+				'Pilih teknikPenilaian S sesuai bukti yang diperlukan, misalnya praktik, proyek atau tes tertulis. Pada contohTugas tulis satu tugas mandiri yang spesifik beserta kriteria keberhasilannya, maksimal 160 karakter.',
+				'Jangan buat asesmen akhir semester (AS), skor atau nama murid.'
+			].join(' ')
+		: '';
+	const exampleTp =
+		hasTeknikOptions || perTp
+			? {
+					deskripsi: 'tujuan pembelajaran 1',
+					teknikPenilaian: technique,
+					...(perTp ? { sumatif } : {})
+				}
+			: 'tujuan pembelajaran 1';
+	const jsonExample = JSON.stringify({
+		lingkupMateri: [
+			{
+				nama: 'nama lingkup materi',
+				tujuanPembelajaran: [exampleTp],
+				...(input.sertakanSumatif && !perTp ? { sumatif } : {})
+			}
+		]
+	});
 
 	return `KONTEKS PEMBELAJARAN:
 ${contextLines.join('\n')}
 
-${sourceInstruction} Tujuan Pembelajaran harus terstruktur menggunakan Taksonomi SOLO yang akan digunakan pada pendekatan pembelajaran mendalam. Tujuan Pembelajaran gunakan huruf kecil di awal kalimat, tanpa titik di akhir kalimat, limit 100 karakter.${teknikBlock}
+${sourceInstruction} Tujuan Pembelajaran harus terstruktur menggunakan Taksonomi SOLO yang akan digunakan pada pendekatan pembelajaran mendalam. Tujuan Pembelajaran gunakan huruf kecil di awal kalimat, tanpa titik di akhir kalimat, maksimal 95 karakter. Pilih hanya materi yang relevan. Tidak perlu memenuhi jumlah maksimal atau mengulang TP. ${instruksiS}${teknikBlock}
 
 Jawab HANYA dengan JSON tanpa teks lain, dengan format:
 ${jsonExample}`;

@@ -1,3 +1,4 @@
+import { formatNiy } from '$lib/niy';
 import { sharedStyles, escHtml, formatValue, formatUpper, customDoc, FALLBACK } from './shared';
 import type {
 	RiwayatMuridCetakData,
@@ -629,7 +630,7 @@ ${custom.catatan ? `<div class="catatan-box"><strong>Catatan:</strong> ${escHtml
 			${ttd.tandaTangan ? `<img class="ttd-img" src="${escHtml(ttd.tandaTangan)}" alt="" />` : ''}
 		</div>
 		<div class="font-bold" style="text-decoration: underline;">${formatValue(ttd.kepalaSekolah)}</div>
-		<div>${ttd.nip ? `NIP. ${escHtml(ttd.nip)}` : ''}</div>
+		<div>${escHtml(formatNiy(ttd.nip))}</div>
 	</div>
 </div>
 

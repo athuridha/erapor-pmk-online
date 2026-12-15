@@ -361,7 +361,7 @@ export const actions = {
 		for (const row of hasilBaca.rows) {
 			const { username, nama } = row;
 			if (!username) {
-				dilewati.push(`Baris ${row.barisNo} (${nama || 'tanpa nama'}): username/NIK/NIP kosong`);
+				dilewati.push(`Baris ${row.barisNo} (${nama || 'tanpa nama'}): username/NIK/NIY kosong`);
 				continue;
 			}
 			if (!nama) {

@@ -1,3 +1,4 @@
+import { formatNiy } from '$lib/niy';
 import { urutanNama } from '$lib/server/urutan-nama';
 import { formatNamaPeserta } from '$lib/nama-peserta';
 import db from '$lib/server/db';
@@ -730,10 +731,10 @@ export async function POST({ cookies, locals, request, url }) {
 	dataRowIdx++;
 
 	const kepalaNama = sekolahRecord.kepalaSekolah?.nama ?? '';
-	const kepalaNip = sekolahRecord.kepalaSekolah?.nip ?? '';
+	const kepalaNip = formatNiy(sekolahRecord.kepalaSekolah?.nip);
 
 	const waliKelasNama = kelasRecord?.waliKelas?.nama ?? '';
-	const waliKelasNip = kelasRecord?.waliKelas?.nip ?? '';
+	const waliKelasNip = formatNiy(kelasRecord?.waliKelas?.nip);
 
 	const signatureRow = worksheet.getRow(dataRowIdx);
 	signatureRow.height = 20;
@@ -910,9 +911,9 @@ export async function POST({ cookies, locals, request, url }) {
 		r += 4;
 
 		const knNama = sr.kepalaSekolah?.nama ?? '';
-		const knNip = sr.kepalaSekolah?.nip ?? '';
+		const knNip = formatNiy(sr.kepalaSekolah?.nip);
 		const wkNama = kk?.waliKelas?.nama ?? '';
-		const wkNip = kk?.waliKelas?.nip ?? '';
+		const wkNip = formatNiy(kk?.waliKelas?.nip);
 
 		const knCell = s.getCell(r, 1);
 		knCell.value = knNama;

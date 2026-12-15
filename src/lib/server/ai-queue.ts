@@ -47,7 +47,7 @@ function sleep(ms: number) {
 	return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-async function drain(laneKey: string, lane: Lane) {
+async function drain(lane: Lane) {
 	if (lane.draining) return;
 	lane.draining = true;
 	try {
@@ -78,18 +78,42 @@ async function drain(laneKey: string, lane: Lane) {
  * least `AI_MIN_INTERVAL_MS` between starts. Rejects with `AiQueueBusyError`
  * when the lane is over capacity or the entry waited past `AI_MAX_WAIT_MS`.
  */
-export function enqueueAi<T>(laneKey: string, task: () => Promise<T>): Promise<T> {
+export function enqueueAi<T>(
+	laneKey: string,
+	task: () => Promise<T>,
+	signal?: AbortSignal
+): Promise<T> {
+	if (signal?.aborted) return Promise.reject(signal.reason);
 	let lane = lanes.get(laneKey);
 	if (!lane) lanes.set(laneKey, (lane = { queue: [], draining: false, lastStartAt: 0 }));
 	if (lane.queue.length >= AI_MAX_QUEUE) return Promise.reject(new AiQueueBusyError());
 	return new Promise<T>((resolve, reject) => {
 		const entry: QueueEntry = {
 			enqueuedAt: Date.now(),
-			task: async () => task(),
+			task: async () => {
+				signal?.throwIfAborted();
+				return task();
+			},
 			resolve: (value) => resolve(value as T),
 			reject
 		};
-		lane!.queue.push(entry);
-		void drain(laneKey, lane!);
+		if (signal) {
+			const cancel = () => {
+				const index = lane.queue.indexOf(entry);
+				if (index >= 0) lane.queue.splice(index, 1);
+				reject(signal.reason);
+			};
+			signal.addEventListener('abort', cancel, { once: true });
+			entry.resolve = (value) => {
+				signal.removeEventListener('abort', cancel);
+				resolve(value as T);
+			};
+			entry.reject = (error) => {
+				signal.removeEventListener('abort', cancel);
+				reject(error);
+			};
+		}
+		lane.queue.push(entry);
+		void drain(lane);
 	});
 }

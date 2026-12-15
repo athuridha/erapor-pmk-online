@@ -13,6 +13,7 @@ import {
 } from '$lib/server/db/schema';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { computeLingkupWeightedAverage } from '$lib/nilai-sumatif-lingkup';
+import { bobotSValid, nilaiMerdeka } from '$lib/penilaian-merdeka';
 
 /**
  * Perhitungan nilai akhir penilaian terpadu (Formatif F, Sumatif S, Sumatif AS,
@@ -25,12 +26,14 @@ import { computeLingkupWeightedAverage } from '$lib/nilai-sumatif-lingkup';
 export type JenisAsesmen = 'formatif' | 'sumatif' | 'as';
 
 export interface BobotSumatif {
+	merdeka?: boolean;
 	lingkup: number;
 	sts: number;
 	sas: number;
 }
 
 export interface BobotSumatifRts {
+	merdeka?: boolean;
 	lingkup: number;
 	sts: number;
 }
@@ -58,6 +61,7 @@ export type SekolahConfig = {
 } | null;
 
 export type MapelBobotConfig = {
+	bobotSumatifMerdeka?: number | null;
 	bobotFormatif?: number | null;
 	bobotSumatif?: number | null;
 	bobotAs?: number | null;
@@ -90,6 +94,14 @@ export function bobotMapelEfektif(
 	bobotRts: BobotSumatifRts;
 	isCustom: boolean;
 } {
+	const bobotS = mapel?.bobotSumatifMerdeka;
+	if (bobotSValid(bobotS)) {
+		return {
+			bobotAkhir: { merdeka: true, lingkup: 0, sts: bobotS, sas: 100 - bobotS },
+			bobotRts: { merdeka: true, lingkup: 0, sts: 100 },
+			isCustom: true
+		};
+	}
 	const hasOverride =
 		mapel != null &&
 		(mapel.bobotFormatif != null || mapel.bobotSumatif != null || mapel.bobotAs != null);
@@ -192,6 +204,7 @@ export function hitungNilaiAkhirSumatif(
 	komponen: { naLingkup: number | null; sts: number | null; sas: number | null },
 	bobot: BobotSumatif = DEFAULT_BOBOT_SUMATIF
 ): number | null {
+	if (bobot.merdeka) return nilaiMerdeka(komponen.sts, komponen.sas, bobot.sts);
 	const totalBobot = Math.max(0, bobot.lingkup) + Math.max(0, bobot.sts) + Math.max(0, bobot.sas);
 	if (totalBobot <= 0) return null;
 	const hasAny = komponen.naLingkup != null || komponen.sts != null || komponen.sas != null;
@@ -208,6 +221,7 @@ export function hitungNilaiAkhirRts(
 	komponen: { naLingkup: number | null; sts: number | null },
 	bobot: BobotSumatifRts = DEFAULT_BOBOT_SUMATIF_RTS
 ): number | null {
+	if (bobot.merdeka) return komponen.sts;
 	const totalBobot = Math.max(0, bobot.lingkup) + Math.max(0, bobot.sts);
 	if (totalBobot <= 0) return null;
 	const hasAny = komponen.naLingkup != null || komponen.sts != null;
@@ -273,6 +287,7 @@ export async function recalcMapelSumatifScores(
 		db
 			.select({
 				id: tableMataPelajaran.id,
+				bobotSumatifMerdeka: tableMataPelajaran.bobotSumatifMerdeka,
 				bobotFormatif: tableMataPelajaran.bobotFormatif,
 				bobotSumatif: tableMataPelajaran.bobotSumatif,
 				bobotAs: tableMataPelajaran.bobotAs
@@ -289,7 +304,8 @@ export async function recalcMapelSumatifScores(
 				mataPelajaranId: tableTujuanPembelajaran.mataPelajaranId,
 				lingkupMateri: tableTujuanPembelajaran.lingkupMateri,
 				jenisAsesmen: tableTujuanPembelajaran.jenisAsesmen,
-				bobot: tableTujuanPembelajaran.bobot
+				bobot: tableTujuanPembelajaran.bobot,
+				bobotTp: tableTujuanPembelajaran.bobotTp
 			})
 			.from(tableTujuanPembelajaran)
 			.where(inArray(tableTujuanPembelajaran.mataPelajaranId, ids))
@@ -299,7 +315,7 @@ export async function recalcMapelSumatifScores(
 	const tujuanByMapel = new Map<
 		number,
 		{
-			formatif: Array<{ id: number; lingkupMateri: string; bobot: number }>;
+			formatif: Array<{ id: number; lingkupMateri: string; bobot: number; bobotTp: number }>;
 			sumatif: Array<{ id: number; bobot: number }>;
 			as: Array<{ id: number; bobot: number }>;
 		}
@@ -316,7 +332,8 @@ export async function recalcMapelSumatifScores(
 			bucket.formatif.push({
 				id: t.id,
 				lingkupMateri: t.lingkupMateri ?? '',
-				bobot: t.bobot ?? 0
+				bobot: t.bobot ?? 0,
+				bobotTp: t.bobotTp
 			});
 		} else {
 			bucket[jenis].push({ id: t.id, bobot: t.bobot ?? 0 });
@@ -385,7 +402,7 @@ export async function recalcMapelSumatifScores(
 		const naLingkup =
 			cols.formatif.length > 0
 				? computeLingkupWeightedAverage(cols.formatif, (tpId) => studentScores.get(tpId))
-				: null;
+				: rec.naLingkup;
 		const sts =
 			cols.sumatif.length > 0
 				? hitungRataBerbobot(

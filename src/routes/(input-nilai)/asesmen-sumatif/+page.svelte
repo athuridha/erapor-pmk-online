@@ -6,12 +6,13 @@
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import KelasKontenPicker from '$lib/components/kelas-konten-picker.svelte';
 	import { autoSubmit, searchQueryMarker } from '$lib/utils';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import { invalidate } from '$app/navigation';
 
 	import SvelteURLSearchParams from '$lib/svelte-helpers/url-search-params';
-	import SumatifBobotModal from '$lib/components/sumatif-bobot-modal.svelte';
+
+	import { modeNaTersimpan, simpanModeNa, type ModeNa } from '$lib/tampilan-na';
 	import { downloadTemplateXLSX } from '$lib/excel/template';
 	import { kelompokTemplateKelas } from '$lib/excel/kolom-nilai';
 	import { showModal } from '$lib/components/global-modal.svelte';
@@ -56,6 +57,7 @@
 			deskripsi: string;
 			lingkupMateri: string;
 			bobot: number;
+			bobotTp: number;
 			jenisAsesmen: 'formatif' | 'sumatif' | 'as';
 			teknikPenilaianId: number | null;
 			teknikNama: string | null;
@@ -65,7 +67,12 @@
 		kkm?: number;
 		isTerkunci?: boolean;
 		draftKey?: string | null;
+		bobotPerMapel?: Record<
+			number,
+			{ merdeka?: boolean; lingkup: number; sts: number; sas: number }
+		>;
 		sumatifWeights?: {
+			merdeka?: boolean;
 			lingkup: number;
 			sts: number;
 			sas: number;
@@ -86,58 +93,19 @@
 
 	let tampilanMode = $state<'matriks' | 'ringkas'>('matriks');
 	let mapelBobotModalOpen = $state(false);
+	let mounted = $state(false);
+	onMount(() => {
+		mounted = true;
+	});
+	let modeNa: ModeNa = $derived(mounted ? modeNaTersimpan(page.data.user?.id) : 'langsung');
+	function pilihModeNa(mode: ModeNa) {
+		modeNa = mode;
+		simpanModeNa(page.data.user?.id, mode);
+	}
+	const toolButton =
+		'inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors enabled:hover:border-blue-300 enabled:hover:bg-blue-50 enabled:hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:px-3 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:enabled:hover:border-blue-800 dark:enabled:hover:bg-blue-950 dark:enabled:hover:text-blue-300';
 
 	const canEdit = $derived(Boolean(page.data.user));
-
-	// Modal / bobot sumatif state
-	let showBobotModal = $state(false);
-	let bobotLingkup = $state<number>(60);
-	let bobotSts = $state<number>(20);
-	let bobotSas = $state<number>(20);
-	let bobotLingkupRts = $state<number>(70);
-	let bobotStsRts = $state<number>(30);
-	let bobotLoading = $state(false);
-	let bobotSaving = $state(false);
-	let bobotError = $state<string | null>(null);
-
-	async function resetBobotToDefault(rapor: string = 'ras') {
-		bobotSaving = true;
-		bobotError = null;
-		try {
-			const body =
-				rapor === 'rts'
-					? { lingkup: 70, sts: 30, rapor: 'rts' }
-					: { lingkup: 60, sts: 20, sas: 20 };
-			const res = await fetch('/api/sekolah/sumatif-bobot', {
-				method: 'PUT',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(body)
-			});
-			const payload = await res.json();
-			if (!res.ok) {
-				throw new Error(payload?.error ?? 'Gagal mengembalikan ke default.');
-			}
-			toast(payload?.message ?? 'Bobot dikembalikan ke default.', 'success');
-			// update local state
-			if (rapor === 'rts') {
-				bobotLingkupRts = 70;
-				bobotStsRts = 30;
-			} else {
-				bobotLingkup = 60;
-				bobotSts = 20;
-				bobotSas = 20;
-			}
-			bobotError = null;
-			showBobotModal = false;
-			await invalidate('app:asesmen-sumatif');
-			await invalidate('app:asesmen-sumatif/formulir');
-		} catch (err) {
-			bobotError = String((err as Error)?.message ?? 'Gagal mengembalikan ke default.');
-			toast(bobotError, 'error');
-		} finally {
-			bobotSaving = false;
-		}
-	}
 
 	async function downloadTemplate() {
 		try {
@@ -148,12 +116,17 @@
 			}
 			const kelompok = kelompokTemplateKelas(
 				data.tujuanList ?? [],
-				peserta.map((m) => m.mapelId!)
+				peserta.map((m) => m.mapelId!),
+				(data.kelasKontenAktif ?? data.kelasAktif)?.fase,
+				new Set(peserta.filter((m) => m.sts != null).map((m) => m.mapelId!))
 			);
 			await downloadTemplateXLSX({
+				modeNa,
 				mapelName: data.selectedMapel?.nama,
 				kelasName: (data.kelasKontenAktif ?? data.kelasAktif)?.nama,
 				daftarMurid: peserta,
+				bobot: data.sumatifWeights ?? { lingkup: 60, sts: 20, sas: 20 },
+				bobotPerMapel: data.bobotPerMapel,
 				kelompok
 			});
 		} catch (err) {
@@ -226,114 +199,9 @@
 		});
 	}
 
-	async function openBobotModal() {
-		if (tampilanMode === 'matriks' && (data.selectedMapel?.id || data.relevantMapelIds?.length)) {
-			mapelBobotModalOpen = true;
-			return;
-		}
-		bobotLoading = true;
-		bobotError = null;
-		try {
-			const res = await fetch('/api/sekolah/sumatif-bobot');
-			if (!res.ok) throw new Error('Gagal memuat bobot.');
-			const jsonData = await res.json();
-			bobotLingkup = Number(jsonData.ras?.lingkup ?? 60);
-			bobotSts = Number(jsonData.ras?.sts ?? 20);
-			bobotSas = Number(jsonData.ras?.sas ?? 20);
-			bobotLingkupRts = Number(jsonData.rts?.lingkup ?? 70);
-			bobotStsRts = Number(jsonData.rts?.sts ?? 30);
-			showBobotModal = true;
-		} catch (err) {
-			bobotError = String((err as Error)?.message ?? 'Gagal memuat bobot.');
-			toast(bobotError, 'error');
-		} finally {
-			bobotLoading = false;
-		}
-	}
-
-	async function saveBobot(event?: CustomEvent) {
-		bobotSaving = true;
-		bobotError = null;
-
-		const rapor = event?.detail?.rapor ?? 'ras';
-
-		if (rapor === 'rts') {
-			const lingkupVal = event?.detail?.lingkup ?? bobotLingkupRts;
-			const stsVal = event?.detail?.sts ?? bobotStsRts;
-
-			const total = (Number(lingkupVal) || 0) + (Number(stsVal) || 0);
-			if (total !== 100) {
-				bobotError = 'Jumlah bobot harus berjumlah 100.';
-				bobotSaving = false;
-				return;
-			}
-			try {
-				const res = await fetch('/api/sekolah/sumatif-bobot', {
-					method: 'PUT',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({
-						lingkup: Math.round(Number(lingkupVal)),
-						sts: Math.round(Number(stsVal)),
-						rapor: 'rts'
-					})
-				});
-				const payload = await res.json();
-				if (!res.ok) {
-					throw new Error(payload?.error ?? 'Gagal menyimpan bobot.');
-				}
-				toast(payload?.message ?? 'Bobot tersimpan.', 'success');
-				bobotLingkupRts = Math.round(Number(lingkupVal));
-				bobotStsRts = Math.round(Number(stsVal));
-				showBobotModal = false;
-				await invalidate('app:asesmen-sumatif');
-				await invalidate('app:asesmen-sumatif/formulir');
-			} catch (err) {
-				bobotError = String((err as Error)?.message ?? 'Gagal menyimpan bobot.');
-				toast(bobotError, 'error');
-			} finally {
-				bobotSaving = false;
-			}
-			return;
-		}
-
-		// RAS default
-		const lingkupVal = event?.detail?.lingkup ?? bobotLingkup;
-		const stsVal = event?.detail?.sts ?? bobotSts;
-		const sasVal = event?.detail?.sas ?? bobotSas;
-
-		const total = (Number(lingkupVal) || 0) + (Number(stsVal) || 0) + (Number(sasVal) || 0);
-		if (total !== 100) {
-			bobotError = 'Jumlah bobot harus berjumlah 100.';
-			bobotSaving = false;
-			return;
-		}
-		try {
-			const res = await fetch('/api/sekolah/sumatif-bobot', {
-				method: 'PUT',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({
-					lingkup: Math.round(Number(lingkupVal)),
-					sts: Math.round(Number(stsVal)),
-					sas: Math.round(Number(sasVal))
-				})
-			});
-			const payload = await res.json();
-			if (!res.ok) {
-				throw new Error(payload?.error ?? 'Gagal menyimpan bobot.');
-			}
-			toast(payload?.message ?? 'Bobot tersimpan.', 'success');
-			bobotLingkup = Math.round(Number(lingkupVal));
-			bobotSts = Math.round(Number(stsVal));
-			bobotSas = Math.round(Number(sasVal));
-			showBobotModal = false;
-			await invalidate('app:asesmen-sumatif');
-			await invalidate('app:asesmen-sumatif/formulir');
-		} catch (err) {
-			bobotError = String((err as Error)?.message ?? 'Gagal menyimpan bobot.');
-			toast(bobotError, 'error');
-		} finally {
-			bobotSaving = false;
-		}
+	function openBobotModal() {
+		tampilanMode = 'matriks';
+		mapelBobotModalOpen = true;
 	}
 
 	$effect(() => {
@@ -633,29 +501,32 @@
 			<div class="grid grid-cols-3 gap-2 sm:flex sm:items-center">
 				<button
 					type="button"
-					class="inline-flex h-11 items-center justify-center gap-1 rounded-xl border border-[#7e8b9b] bg-white px-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:h-8 sm:gap-1.5 sm:px-3 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+					class={toolButton}
 					onclick={openBobotModal}
-					disabled={!canEdit}
-					aria-disabled={!canEdit}
+					disabled={!canEdit || !hasResults || !data.relevantMapelIds?.length}
+					aria-disabled={!canEdit || !hasResults || !data.relevantMapelIds?.length}
 					title={!canEdit ? 'Anda tidak memiliki izin untuk mengatur bobot' : 'Atur bobot nilai'}
 				>
 					<Icon name="gear" class="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
-					<span>Bobot</span>
+					<span class="sm:hidden">Bobot</span>
+					<span class="hidden sm:inline">Bobot Mapel</span>
 				</button>
 				<button
 					type="button"
-					class="inline-flex h-11 items-center justify-center gap-1 rounded-xl border border-[#7e8b9b] bg-white px-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:h-8 sm:gap-1.5 sm:px-3 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+					class={toolButton}
 					onclick={downloadTemplate}
 					disabled={!canEdit}
 					aria-disabled={!canEdit}
-					title={!canEdit ? 'Anda tidak memiliki izin' : 'Unduh template Excel'}
+					title={!canEdit
+						? 'Anda tidak memiliki izin'
+						: 'Unduh template Excel beserta nilai yang sudah tersimpan'}
 				>
 					<Icon name="download" class="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
 					<span>Unduh</span>
 				</button>
 				<button
 					type="button"
-					class="inline-flex h-11 items-center justify-center gap-1 rounded-xl border border-[#7e8b9b] bg-white px-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:h-8 sm:gap-1.5 sm:px-3 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+					class={toolButton}
 					onclick={openImportModal}
 					disabled={!canEdit}
 					aria-disabled={!canEdit}
@@ -692,6 +563,8 @@
 		<div class="mt-4">
 			{#key data.draftKey}
 				<MatriksTable
+					{modeNa}
+					{pilihModeNa}
 					muridList={data.daftarMurid}
 					bind:searchFilter={searchTerm}
 					tujuanList={data.tujuanList ?? []}
@@ -703,8 +576,10 @@
 					isTerkunci={data.isTerkunci ?? false}
 					{canEdit}
 					draftKey={data.draftKey}
+					bobotPerMapel={data.bobotPerMapel}
 					sumatifWeights={data.sumatifWeights ?? { lingkup: 60, sts: 20, sas: 20 }}
 					mapelNama={data.selectedMapel?.nama ?? 'Mata Pelajaran'}
+					focusSumatif={page.url.searchParams.get('fokus') === 'sumatif'}
 					bind:bobotModalOpen={mapelBobotModalOpen}
 				/>
 			{/key}
@@ -1244,21 +1119,3 @@
 		></button>
 	</dialog>
 {/if}
-
-<!-- Sumatif bobot modal moved outside the card to avoid card focus styles -->
-<SumatifBobotModal
-	open={showBobotModal}
-	lingkup={bobotLingkup}
-	sts={bobotSts}
-	sas={bobotSas}
-	lingkupRts={bobotLingkupRts}
-	stsRts={bobotStsRts}
-	loading={bobotLoading}
-	saving={bobotSaving}
-	error={bobotError}
-	on:close={() => (showBobotModal = false)}
-	on:reset={(e) => {
-		void resetBobotToDefault(e.detail.rapor);
-	}}
-	on:save={saveBobot}
-/>

@@ -267,7 +267,7 @@
 							Template Excel Lengkap (20 Kolom)
 						</p>
 						<p class="text-[11px] leading-relaxed text-slate-600 dark:text-zinc-400">
-							Memuat Username, Nama Lengkap, NIK, NIP, NUPTK, JK, Tempat/Tanggal Lahir, Alamat, No
+							Memuat Username, Nama Lengkap, NIK, NIY, NUPTK, JK, Tempat/Tanggal Lahir, Alamat, No
 							HP, Email, Status Kepegawaian, Jabatan, Pangkat/Golongan, Status Aktif, TMT,
 							Pendidikan, Prodi, Peran, dan Kata Sandi. Berkas 2 kolom lama maupun ekspor GTK
 							Dapodik juga didukung.
@@ -292,7 +292,7 @@
 								<th class="px-3 py-2">Username</th>
 								<th class="px-3 py-2">Nama Lengkap</th>
 								<th class="px-3 py-2">NIK</th>
-								<th class="px-3 py-2">NIP</th>
+								<th class="px-3 py-2">NIY</th>
 								<th class="px-3 py-2">Status Kepegawaian</th>
 							</tr>
 						</thead>
@@ -306,7 +306,7 @@
 								<td class="px-3 py-2 font-mono text-slate-600 dark:text-zinc-400">
 									198501012010011001
 								</td>
-								<td class="px-3 py-2 text-slate-600 dark:text-zinc-400">GTY</td>
+								<td class="px-3 py-2 text-slate-600 dark:text-zinc-400">Guru Tetap Yayasan</td>
 							</tr>
 						</tbody>
 					</table>
@@ -343,7 +343,7 @@
 								/>
 								<p class="mt-1.5 text-xs text-slate-600 dark:text-zinc-400">
 									Maksimal 2 MB. Kolom wajib hanya <strong>Nama Lengkap</strong> dan
-									<strong>Username</strong> (atau NIK/NIP); kolom profil lainnya opsional.
+									<strong>Username</strong> (atau NIK/NIY); kolom profil lainnya opsional.
 									{#if namaFileImport}
 										<span class="font-medium text-slate-900 dark:text-zinc-100">
 											Dipilih: <strong>{namaFileImport}</strong>

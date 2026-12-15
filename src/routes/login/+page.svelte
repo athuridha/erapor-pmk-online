@@ -114,7 +114,7 @@
 									class="mb-1.5 block text-sm font-medium text-[#1f3038] dark:text-zinc-200"
 									for="username"
 								>
-									NIK, NIP, atau Username
+									NIK, NIY, atau Username
 								</label>
 								<div class="relative">
 									<span
@@ -133,7 +133,7 @@
 											if (errorMessage) errorMessage = null;
 										}}
 										class="login-input h-12 w-full rounded-xl border border-slate-300 bg-white pr-4 pl-11 text-base text-slate-900 placeholder:text-slate-400 focus:border-[#2563eb] focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-blue-400"
-										placeholder="Masukkan NIK, NIP, atau username"
+										placeholder="Masukkan NIK, NIY, atau username"
 									/>
 								</div>
 							</div>
@@ -202,7 +202,7 @@
 				class="login-enter mt-4 text-[13px] leading-relaxed text-slate-600 dark:text-zinc-400"
 				style="--enter-delay: 210ms"
 			>
-				Guru dan wali kelas masuk memakai NIK atau NIP. Operator sekolah masuk memakai username.
+				Guru dan wali kelas masuk memakai NIK atau NIY. Operator sekolah masuk memakai username.
 			</p>
 		</div>
 

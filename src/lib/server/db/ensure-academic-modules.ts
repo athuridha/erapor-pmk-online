@@ -210,6 +210,7 @@ export async function ensureAcademicModulesSchema() {
 			deskripsi TEXT NOT NULL,
 			lingkup_materi TEXT NOT NULL,
 			bobot REAL NOT NULL DEFAULT 0,
+			bobot_tp REAL NOT NULL DEFAULT 0,
 			created_at TEXT NOT NULL,
 			updated_at TEXT
 		)`,

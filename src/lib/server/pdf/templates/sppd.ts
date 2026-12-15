@@ -1,3 +1,4 @@
+import { formatNiy, nomorNiy } from '$lib/niy';
 import { sharedStyles, formatUpper, formatValue, escHtml, customDoc } from './shared';
 import { getKopSuratLines } from '$lib/statics';
 
@@ -319,6 +320,7 @@ export function renderSppdHTML(data: SppdPrintData): string {
 	const sekolah = data.sekolah;
 	const surat = data.surat;
 	const ttd = data.ttd;
+	const nomorKepala = escHtml(formatNiy(ttd.nip));
 
 	const logoDinas = sekolah.logoDinasUrl || null;
 	const logo = sekolah.logoUrl || null;
@@ -392,9 +394,9 @@ export function renderSppdHTML(data: SppdPrintData): string {
 		<tr>
 			<td></td>
 			<td></td>
-			<td>NIP</td>
+			<td>NIY</td>
 			<td class="colon">:</td>
-			<td>${formatValue(p.nip)}</td>
+			<td>${formatValue(nomorNiy(p.nip))}</td>
 		</tr>
 		<tr>
 			<td></td>
@@ -438,14 +440,15 @@ export function renderSppdHTML(data: SppdPrintData): string {
 		<div class="ttd-sekolah">${formatValue(sekolah.nama)}</div>
 		<div class="ttd-space"></div>
 		<div class="ttd-nama">${formatValue(ttd.nama)}</div>
-		<div class="ttd-nip">${formatValue(ttd.nip)}</div>
+		<div class="ttd-nip">${nomorKepala}</div>
 	</div>
 </div>`;
 
 	// Page 2 — Surat Perintah Perjalanan Dinas
 	const namaNipRows = pegawai
 		.map(
-			(p, i) => `${i + 1}. ${formatValue(p.nama)}<br>&nbsp;&nbsp;&nbsp;&nbsp;${formatValue(p.nip)}`
+			(p, i) =>
+				`${i + 1}. ${formatValue(p.nama)}<br>&nbsp;&nbsp;&nbsp;&nbsp;${escHtml(formatNiy(p.nip))}`
 		)
 		.join('<br>');
 
@@ -484,7 +487,7 @@ export function renderSppdHTML(data: SppdPrintData): string {
 			</tr>
 			<tr>
 				<td class="num">2</td>
-				<td colspan="2">Nama NIP yang melaksanakan perjalanan dinas</td>
+				<td colspan="2">Nama dan NIY pelaksana perjalanan dinas</td>
 				<td colspan="2">${namaNipRows || '—'}</td>
 			</tr>
 			<tr>
@@ -544,7 +547,7 @@ export function renderSppdHTML(data: SppdPrintData): string {
 		<div class="ttd-sekolah">${formatValue(sekolah.nama)}</div>
 		<div class="ttd-space"></div>
 		<div class="ttd-nama">${formatValue(ttd.nama)}</div>
-		<div class="ttd-nip">${formatValue(ttd.nip)}</div>
+		<div class="ttd-nip">${nomorKepala}</div>
 	</div>
 </div>`;
 
@@ -572,7 +575,7 @@ export function renderSppdHTML(data: SppdPrintData): string {
 	</tr>
 	<tr>
 		<td class="page3-col-num">VI</td>
-		<td class="page3-cell"><span class="p3lbl">Tiba</span> : <span class="p3val">${formatValue(sekolah.nama)}</span><br><span class="p3lbl">Pada tanggal</span> : <span class="p3val">.......................</span><br>${kepalaLabelSekolah}<br>${formatValue(sekolah.nama)}<br><div class="sig-gap"></div>${formatValue(ttd.nama)}<br>${formatValue(ttd.nip)}</td>
+		<td class="page3-cell"><span class="p3lbl">Tiba</span> : <span class="p3val">${formatValue(sekolah.nama)}</span><br><span class="p3lbl">Pada tanggal</span> : <span class="p3val">.......................</span><br>${kepalaLabelSekolah}<br>${formatValue(sekolah.nama)}<br><div class="sig-gap"></div>${formatValue(ttd.nama)}<br>${nomorKepala}</td>
 		<td class="page3-cell"><span class="p3lbl">Berangkat dari</span> : <span class="p3val">........................</span><br><span class="p3lbl">Ke</span> : <span class="p3val">........................</span><br><span class="p3lbl">Pada tanggal</span> : <span class="p3val">........................</span><br>......<br><br><br><br><br><br><div class="cell-sig">...........................................<br>NIP</div></td>
 	</tr>`;
 
@@ -583,7 +586,7 @@ export function renderSppdHTML(data: SppdPrintData): string {
 			<tr>
 				<td></td>
 				<td class="page3-cell"></td>
-				<td class="page3-cell">I. <span class="p3lbl">Berangkat dari</span> : <span class="p3val">${formatValue(sekolah.nama)}</span><br>&nbsp;&nbsp;&nbsp;&nbsp;(Tempat Kedudukan)<br>&nbsp;&nbsp;&nbsp;&nbsp;<span class="p3lbl">Ke</span> : <span class="p3val">${formatValue(surat.tempatTujuan)}</span><br>&nbsp;&nbsp;&nbsp;&nbsp;<span class="p3lbl">Pada Tanggal</span> : <span class="p3val">${formatValue(surat.tanggalBerangkat)}</span><br>&nbsp;&nbsp;&nbsp;&nbsp;${kepalaLabelSekolah}<br>&nbsp;&nbsp;&nbsp;&nbsp;${formatValue(sekolah.nama)}<br><div class="sig-gap"></div>&nbsp;&nbsp;&nbsp;&nbsp;${formatValue(ttd.nama)}<br>&nbsp;&nbsp;&nbsp;&nbsp;${formatValue(ttd.nip)}</td>
+				<td class="page3-cell">I. <span class="p3lbl">Berangkat dari</span> : <span class="p3val">${formatValue(sekolah.nama)}</span><br>&nbsp;&nbsp;&nbsp;&nbsp;(Tempat Kedudukan)<br>&nbsp;&nbsp;&nbsp;&nbsp;<span class="p3lbl">Ke</span> : <span class="p3val">${formatValue(surat.tempatTujuan)}</span><br>&nbsp;&nbsp;&nbsp;&nbsp;<span class="p3lbl">Pada Tanggal</span> : <span class="p3val">${formatValue(surat.tanggalBerangkat)}</span><br>&nbsp;&nbsp;&nbsp;&nbsp;${kepalaLabelSekolah}<br>&nbsp;&nbsp;&nbsp;&nbsp;${formatValue(sekolah.nama)}<br><div class="sig-gap"></div>&nbsp;&nbsp;&nbsp;&nbsp;${formatValue(ttd.nama)}<br>&nbsp;&nbsp;&nbsp;&nbsp;${nomorKepala}</td>
 			</tr>
 			${berangkatTiba}
 			<tr>
@@ -602,7 +605,7 @@ export function renderSppdHTML(data: SppdPrintData): string {
 		<div>${formatValue(sekolah.nama)}</div>
 		<div class="ttd-space"></div>
 		<div class="ttd-nama">${formatValue(ttd.nama)}</div>
-		<div class="ttd-nip">${formatValue(ttd.nip)}</div>
+		<div class="ttd-nip">${nomorKepala}</div>
 	</div>
 </div>`;
 

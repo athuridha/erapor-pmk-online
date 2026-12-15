@@ -348,7 +348,8 @@ export async function copySemesterRoster(
 							kelompokRapor: tableMataPelajaran.kelompokRapor,
 							bobotFormatif: tableMataPelajaran.bobotFormatif,
 							bobotSumatif: tableMataPelajaran.bobotSumatif,
-							bobotAs: tableMataPelajaran.bobotAs
+							bobotAs: tableMataPelajaran.bobotAs,
+							bobotSumatifMerdeka: tableMataPelajaran.bobotSumatifMerdeka
 						})
 						.from(tableMataPelajaran)
 						.where(inArray(tableMataPelajaran.kelasId, ids))
@@ -389,6 +390,7 @@ export async function copySemesterRoster(
 					bobotFormatif: mp.bobotFormatif,
 					bobotSumatif: mp.bobotSumatif,
 					bobotAs: mp.bobotAs,
+					bobotSumatifMerdeka: mp.bobotSumatifMerdeka,
 					updatedAt: timestamp
 				});
 			}

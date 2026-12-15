@@ -1,3 +1,4 @@
+import { normalizeEmploymentStatus } from '$lib/profile';
 import { menurutNama } from '$lib/urutan-nama';
 import { and, eq, inArray, ne } from 'drizzle-orm';
 import db from './db';
@@ -91,7 +92,7 @@ export async function listGuruBySekolah(sekolahId: number): Promise<GuruSekolah[
 		const candidate: GuruSekolah & { type: string } = {
 			id: u.id,
 			nama,
-			statusKepegawaian: u.statusKepegawaian ?? null,
+			statusKepegawaian: normalizeEmploymentStatus(u.statusKepegawaian),
 			golongan: u.golongan ?? null,
 			type: u.type ?? ''
 		};

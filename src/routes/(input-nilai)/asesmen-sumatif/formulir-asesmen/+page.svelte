@@ -1,4 +1,10 @@
 <script lang="ts">
+	import { nilaiMerdeka } from '$lib/penilaian-merdeka';
+	import {
+		computeLingkupWeightedAverage,
+		computeTpAverage,
+		groupFormatifByLingkup
+	} from '$lib/nilai-sumatif-lingkup';
 	import { invalidate, goto } from '$app/navigation';
 	import MuridPicker from '$lib/components/asesmen-sumatif/murid-picker.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
@@ -29,7 +35,7 @@
 		mapel: { id: number; kkm: number };
 		terkunci: boolean;
 		dikunciOleh: string | null;
-		sumatifWeights: { lingkup: number; sts: number; sas: number };
+		sumatifWeights: { merdeka?: boolean; lingkup: number; sts: number; sas: number };
 		sumatifWeightsRts: { lingkup: number; sts: number };
 		hasLingkupComplete: boolean;
 		hasTujuan: boolean;
@@ -94,81 +100,32 @@
 		);
 	});
 
-	const lingkupSummaries = $derived.by((): LingkupSummary[] => {
-		const grouped = new Map<
-			string,
-			{
-				bobot: number | null;
-				values: number[];
-			}
-		>();
-
-		for (const entry of entries) {
-			const key = entry.lingkupMateri;
-			let group = grouped.get(key);
-			if (!group) {
-				group = { bobot: entry.bobot ?? null, values: [] };
-				grouped.set(key, group);
-			} else if (group.bobot == null && entry.bobot != null) {
-				group.bobot = entry.bobot;
-			}
-			const score = normalizeScoreText(entry.nilaiText);
-			if (score != null) {
-				group.values.push(score);
-			}
-		}
-
-		return Array.from(grouped.entries(), ([lingkupMateri, group]) => {
-			const avg = group.values.length
-				? Math.round(
-						(group.values.reduce((sum, value) => sum + value, 0) / group.values.length) * 100
-					) / 100
-				: null;
-			return { lingkupMateri, bobot: group.bobot, rataRata: avg } satisfies LingkupSummary;
-		});
-	});
-
-	const naSumatifLingkup = $derived.by(() => {
-		const summaries = lingkupSummaries;
-		if (!summaries.length) return null;
-		const weighted = summaries.reduce(
-			(
-				acc,
-				item
-			): {
-				sum: number;
-				weight: number;
-				fallbackSum: number;
-				fallbackCount: number;
-			} => {
-				if (item.rataRata == null) return acc;
-				const bobot = item.bobot ?? 0;
-				if (bobot > 0) {
-					return {
-						sum: acc.sum + item.rataRata * bobot,
-						weight: acc.weight + bobot,
-						fallbackSum: acc.fallbackSum,
-						fallbackCount: acc.fallbackCount
-					};
-				}
-				return {
-					sum: acc.sum,
-					weight: acc.weight,
-					fallbackSum: acc.fallbackSum + item.rataRata,
-					fallbackCount: acc.fallbackCount + 1
-				};
-			},
-			{ sum: 0, weight: 0, fallbackSum: 0, fallbackCount: 0 }
-		);
-
-		if (weighted.weight > 0) {
-			return Math.round((weighted.sum / weighted.weight) * 100) / 100;
-		}
-		if (weighted.fallbackCount > 0) {
-			return Math.round((weighted.fallbackSum / weighted.fallbackCount) * 100) / 100;
-		}
-		return null;
-	});
+	const tpColumns = $derived(
+		entries.map((entry) => ({
+			id: entry.tujuanPembelajaranId,
+			lingkupMateri: entry.lingkupMateri,
+			bobot: entry.bobotLingkupRaw,
+			bobotTp: entry.bobotTp
+		}))
+	);
+	const tpScores = $derived(
+		new Map(
+			entries.map((entry) => [entry.tujuanPembelajaranId, normalizeScoreText(entry.nilaiText)])
+		)
+	);
+	const lingkupSummaries = $derived.by((): LingkupSummary[] =>
+		groupFormatifByLingkup(tpColumns).map((group) => {
+			const avg = computeTpAverage(group.cols, (id) => tpScores.get(id));
+			return {
+				lingkupMateri: group.lingkupMateri,
+				bobot: group.bobot,
+				rataRata: avg == null ? null : Math.round(avg * 100) / 100
+			};
+		})
+	);
+	const naSumatifLingkup = $derived(
+		computeLingkupWeightedAverage(tpColumns, (id) => tpScores.get(id))
+	);
 
 	const sasTesValue = $derived.by(() => normalizeScoreText(sasTesText));
 	const sasNonTesValue = $derived.by(() => normalizeScoreText(sasNonTesText));
@@ -189,6 +146,7 @@
 	});
 
 	const effectiveSumatifWeights = $derived.by(() => ({
+		merdeka: data.sumatifWeights?.merdeka,
 		lingkup: Math.max(0, data.sumatifWeights?.lingkup ?? 60),
 		sts: Math.max(0, data.sumatifWeights?.sts ?? 20),
 		sas: Math.max(0, data.sumatifWeights?.sas ?? 20)
@@ -196,6 +154,7 @@
 
 	const nilaiAkhir = $derived.by(() => {
 		const eff = effectiveSumatifWeights;
+		if (eff.merdeka) return nilaiMerdeka(nilaiSts, nilaiSas, eff.sts);
 		const totalW = eff.lingkup + eff.sts + eff.sas;
 		if (totalW <= 0) return null;
 		if (naSumatifLingkup == null && nilaiSts == null && nilaiSas == null) return null;
@@ -228,6 +187,7 @@
 	}
 
 	const nilaiAkhirRts = $derived.by(() => {
+		if (effectiveSumatifWeights.merdeka) return nilaiSts;
 		const bobot = {
 			lingkup: Math.max(0, data.sumatifWeightsRts?.lingkup ?? 70),
 			sts: Math.max(0, data.sumatifWeightsRts?.sts ?? 30)
@@ -577,6 +537,7 @@
 						{kkm}
 						{formatScore}
 						sumatifWeights={{
+							merdeka: effectiveSumatifWeights.merdeka,
 							lingkup: data.sumatifWeightsRts?.lingkup ?? 70,
 							sts: data.sumatifWeightsRts?.sts ?? 30
 						}}

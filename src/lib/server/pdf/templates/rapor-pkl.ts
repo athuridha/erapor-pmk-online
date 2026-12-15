@@ -1,3 +1,4 @@
+import { formatNiy } from '$lib/niy';
 import { formatNamaPeserta } from '$lib/nama-peserta';
 import { sharedStyles, escHtml, getTutwuriBwDataUri } from './shared';
 
@@ -350,6 +351,8 @@ function kehadiranDanCatatanHTML(halaman: RaporPklHalaman): string {
 
 function ttdHTML(data: RaporPklPrintData, halaman: RaporPklHalaman): string {
 	const { ttdNama, ttdImg } = halaman;
+	const nomorGuru = formatNiy(ttdNama.guruPembimbingNip);
+	const nomorKepala = formatNiy(ttdNama.kepalaSekolahNip);
 	const kepalaStatus =
 		ttdNama.statusKepalaSekolah === 'plt' ? 'Plt. Kepala Sekolah' : 'Kepala Sekolah';
 	const tanggalBaris =
@@ -384,10 +387,10 @@ function ttdHTML(data: RaporPklPrintData, halaman: RaporPklHalaman): string {
 				<td class="text-center font-bold underline">${val(ttdNama.guruPembimbing, '____________________')}</td>
 			</tr>
 			${
-				ttdNama.guruPembimbingNip?.trim()
+				nomorGuru
 					? `<tr>
 				<td></td>
-				<td class="text-center">${escHtml(ttdNama.guruPembimbingNip.trim())}</td>
+				<td class="text-center">${escHtml(nomorGuru)}</td>
 			</tr>`
 					: ''
 			}
@@ -405,9 +408,9 @@ function ttdHTML(data: RaporPklPrintData, halaman: RaporPklHalaman): string {
 				<td colspan="2" class="text-center font-bold underline">${val(ttdNama.kepalaSekolah, '____________________')}</td>
 			</tr>
 			${
-				ttdNama.kepalaSekolahNip?.trim()
+				nomorKepala
 					? `<tr>
-				<td colspan="2" class="text-center">${escHtml(ttdNama.kepalaSekolahNip.trim())}</td>
+				<td colspan="2" class="text-center">${escHtml(nomorKepala)}</td>
 			</tr>`
 					: ''
 			}

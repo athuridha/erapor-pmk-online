@@ -152,6 +152,17 @@ export const actions: Actions = {
 		// impersonation token into the next account using this browser.
 		cookies.delete(cookieNames.IMPERSONATOR_SESSION, { path: '/', secure });
 		applySessionCookie(cookies, session.token, session.expiresAt, secure);
+		if (user.type === 'user' || user.type === 'wali_kelas') {
+			cookies.set(cookieNames.REVIEW_GRADES, String(user.id), {
+				path: '/',
+				httpOnly: true,
+				sameSite: 'lax',
+				secure,
+				maxAge: 1800
+			});
+		} else {
+			cookies.delete(cookieNames.REVIEW_GRADES, { path: '/', secure });
+		}
 		cookies.delete(cookieNames.ACTIVE_SEMESTER_ID, { path: '/', secure });
 
 		// Reset module/class cookies based on the signed-in user's role so previous

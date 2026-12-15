@@ -1,4 +1,6 @@
+import { BOBOT_MAPEL_AWAL } from '$lib/penilaian-merdeka';
 import { relations } from 'drizzle-orm';
+import { statusKepegawaianOptions } from '../../profile';
 import {
 	blob,
 	index,
@@ -70,7 +72,7 @@ export const tableAuthUser = sqliteTable(
 		ijazah: text(),
 		tahunIjazah: int(),
 		statusKepegawaian: text({
-			enum: ['CPNS', 'PNS', 'PPPK', 'Honor Pemda', 'Honorer Sekolah']
+			enum: statusKepegawaianOptions
 		}),
 		golongan: text(),
 		jabatan: text(),
@@ -638,9 +640,11 @@ export const tableMataPelajaran = sqliteTable(
 		// Pembelajaran induk pilihan (Sub Pembelajaran) saat kirim matev ke Dapodik.
 		dapodikIndukPembelajaranId: text(),
 		// Bobot kelompok penilaian per mapel (NULL = ikuti bobot default sekolah)
-		bobotFormatif: int(),
-		bobotSumatif: int(),
-		bobotAs: int(),
+		bobotFormatif: int().$defaultFn(() => BOBOT_MAPEL_AWAL.lingkup),
+		bobotSumatif: int().$defaultFn(() => BOBOT_MAPEL_AWAL.sts),
+		bobotAs: int().$defaultFn(() => BOBOT_MAPEL_AWAL.sas),
+		// Only subjects explicitly using S and AS retain this override.
+		bobotSumatifMerdeka: int(),
 		...audit
 	},
 	(table) => [unique().on(table.kelasId, table.nama)]
@@ -670,6 +674,8 @@ export const tableTujuanPembelajaran = sqliteTable('tujuan_pembelajaran', {
 	deskripsi: text().notNull(),
 	lingkupMateri: text().notNull(),
 	bobot: real().default(0).notNull(),
+	// Percentage inside the formative group (0 = automatic). bobot belongs to the group.
+	bobotTp: real().default(0).notNull(),
 	jenisAsesmen: text({ enum: ['formatif', 'sumatif', 'as'] })
 		.default('formatif')
 		.notNull(),

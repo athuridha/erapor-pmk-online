@@ -62,7 +62,7 @@ export const POST = (async ({ locals, request }) => {
 	const url = new URL('http://localhost');
 	url.searchParams.set('murid_id', String(muridId));
 	if (kelasId) url.searchParams.set('kelas_id', String(kelasId));
-	if (tpMode === 'full-desc') url.searchParams.set('full_tp', 'desc');
+	if (tpMode === 'compact') url.searchParams.set('full_tp', 'compact');
 	if (kriteria) {
 		url.searchParams.set('krit_cukup', String(kriteria.kritCukup));
 		url.searchParams.set('krit_baik', String(kriteria.kritBaik));

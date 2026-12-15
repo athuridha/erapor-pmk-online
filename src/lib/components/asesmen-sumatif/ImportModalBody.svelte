@@ -30,8 +30,8 @@
 		onchange={() => (error = '')}
 	/>
 	<p class="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-		Gunakan template dari tombol Unduh. Isi nilai 0–100 mulai baris ke-5. Sel kosong mempertahankan
-		nilai yang sudah tersimpan.
+		Gunakan template dari tombol Unduh. Isi sel putih dengan nilai 0–100. NA dan Akhir dihitung
+		otomatis. Sel kosong mempertahankan nilai yang sudah tersimpan.
 	</p>
 	{#if error}
 		<p

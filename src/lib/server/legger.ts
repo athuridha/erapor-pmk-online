@@ -563,6 +563,7 @@ export async function buildLeggerMurid(params: {
 						jenis: true,
 						kategori: true,
 						urutan: true,
+						bobotSumatifMerdeka: true,
 						bobotFormatif: true,
 						bobotSumatif: true,
 						bobotAs: true
@@ -977,6 +978,7 @@ export async function buildLeggerKelas(params: {
 				jenis: true,
 				kategori: true,
 				urutan: true,
+				bobotSumatifMerdeka: true,
 				bobotFormatif: true,
 				bobotSumatif: true,
 				bobotAs: true

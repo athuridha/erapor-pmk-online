@@ -61,6 +61,7 @@ interface BiodataPrintData {
 		jenisKelamin: string;
 		agama: string;
 		pendidikanSebelumnya: string;
+		tanggalMasuk: string;
 		alamat: {
 			jalan: string;
 			kelurahan: string;
@@ -304,11 +305,26 @@ declare module 'exceljs' {
 		creator: string;
 		title: string;
 		worksheets: Worksheet[];
+		calcProperties: { fullCalcOnLoad: boolean };
 		readonly xlsx: {
 			load(buffer: Buffer | ArrayBuffer | Uint8Array): Promise<void>;
 			writeBuffer(): Promise<ArrayBuffer | ArrayBufferView>;
 		};
-		addWorksheet(name?: string): Worksheet;
+		addWorksheet(
+			name?: string,
+			options?: {
+				views?: unknown[];
+				state?: 'visible' | 'hidden' | 'veryHidden';
+				pageSetup?: {
+					orientation?: 'portrait' | 'landscape';
+					fitToPage?: boolean;
+					fitToWidth?: number;
+					fitToHeight?: number;
+					printTitlesRow?: string;
+					margins?: Record<'top' | 'bottom' | 'left' | 'right' | 'header' | 'footer', number>;
+				};
+			}
+		): Worksheet;
 		getWorksheet(name: string): Worksheet | undefined;
 	}
 
@@ -332,6 +348,8 @@ declare module 'exceljs' {
 	}
 
 	export interface Row {
+		readonly number: number;
+		hidden?: boolean;
 		readonly cellCount: number;
 		height?: number;
 		font?: unknown;

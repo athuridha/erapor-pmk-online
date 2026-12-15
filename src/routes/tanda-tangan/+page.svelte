@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNiy } from '$lib/niy';
 	import { invalidateAll } from '$app/navigation';
 	import Icon from '$lib/components/icon.svelte';
 	import SignaturePad from '$lib/components/settings/signature-pad.svelte';
@@ -26,7 +27,7 @@
 		return penandatangan.filter(
 			(o) =>
 				o.nama.toLowerCase().includes(q) ||
-				(o.nip ?? '').toLowerCase().includes(q) ||
+				formatNiy(o.nip).toLowerCase().includes(q) ||
 				o.peran.toLowerCase().includes(q) ||
 				o.kelas.some((k) => k.toLowerCase().includes(q)) ||
 				(o.programUnggulan ?? []).some((p) => p.toLowerCase().includes(q))
@@ -57,7 +58,7 @@
 				<input
 					type="search"
 					class="h-9 w-full rounded-xl border border-slate-300 bg-white pr-3 pl-9 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-					placeholder="Cari nama, NIP, kelas, program..."
+					placeholder="Cari nama, NIY, kelas, program..."
 					bind:value={cari}
 				/>
 			</div>
@@ -83,6 +84,7 @@
 	{:else}
 		<div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
 			{#each penandatanganTampil as orang (orang.pegawaiId)}
+				{@const niy = formatNiy(orang.nip)}
 				<section
 					class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
 				>
@@ -94,8 +96,8 @@
 								<h2 class="text-base font-bold text-slate-900 dark:text-zinc-100">{orang.nama}</h2>
 								<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
 									{orang.peran}
-									{#if orang.nip}
-										&middot; NIP {orang.nip}{/if}
+									{#if niy}
+										&middot; {niy}{/if}
 								</p>
 								{#if orang.kelas.length > 0}
 									<p class="mt-1 text-xs font-medium text-slate-700 dark:text-zinc-300">

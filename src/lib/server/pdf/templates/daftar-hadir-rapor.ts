@@ -1,3 +1,4 @@
+import { formatNiy } from '$lib/niy';
 import { sharedStyles, escHtml, formatUpper, customDoc } from './shared';
 
 export interface DaftarHadirMuridRow {
@@ -137,6 +138,8 @@ function renderSheet(
 		? `${sekolah.tempat}, ${data.tanggalTtd || '........................'}`
 		: data.tanggalTtd || '........................';
 	const kepalaTitle = resolveKepalaTitle(sekolah.statusKepalaSekolah);
+	const nomorKepala = formatNiy(sekolah.kepalaSekolah.nip);
+	const nomorWali = formatNiy(sheet.waliKelas.nip);
 
 	return `<section class="sheet-section${isFirst ? '' : ' page-break'}">
 		${renderKopSurat(data, custom)}
@@ -212,7 +215,7 @@ function renderSheet(
 						${sekolah.kepalaSekolah.tandaTangan ? `<img src="${escHtml(sekolah.kepalaSekolah.tandaTangan)}" alt="" />` : ''}
 					</div>
 					<p class="ttd-name">${escHtml(sekolah.kepalaSekolah.nama || '.................................')}</p>
-					${sekolah.kepalaSekolah.nip ? `<p class="ttd-nip">NIP. ${escHtml(sekolah.kepalaSekolah.nip)}</p>` : ''}
+					${nomorKepala ? `<p class="ttd-nip">${escHtml(nomorKepala)}</p>` : ''}
 				</div>
 				<div class="ttd-box">
 					<p>${escHtml(tempatTanggal)}</p>
@@ -221,7 +224,7 @@ function renderSheet(
 						${sheet.waliKelas.tandaTangan ? `<img src="${escHtml(sheet.waliKelas.tandaTangan)}" alt="" />` : ''}
 					</div>
 					<p class="ttd-name">${escHtml(sheet.waliKelas.nama || '.................................')}</p>
-					${sheet.waliKelas.nip ? `<p class="ttd-nip">NIP. ${escHtml(sheet.waliKelas.nip)}</p>` : ''}
+					${nomorWali ? `<p class="ttd-nip">${escHtml(nomorWali)}</p>` : ''}
 				</div>
 		</div>
 		${custom.catatan ? `<p class="custom-note">${escHtml(custom.catatan)}</p>` : ''}

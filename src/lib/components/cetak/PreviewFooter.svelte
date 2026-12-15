@@ -17,7 +17,7 @@
 		kritCukup = 85,
 		kritBaik = 95,
 		isRaporSelected = false,
-		tpMode = 'compact',
+		tpMode = 'full-desc',
 		onToggleFullTP = () => {},
 		kelasId = null,
 		isBiodataSelected = false,
@@ -277,8 +277,8 @@
 
 		{#if isRaporSelected}
 			<div class="flex flex-row flex-wrap items-center gap-2">
-				<label class="sr-only" for="tp-mode-select">TP mode</label>
-				<div class="relative flex flex-1 items-center sm:w-36">
+				<label class="sr-only" for="tp-mode-select">Capaian kompetensi di rapor</label>
+				<div class="relative min-w-40 flex-1">
 					<select
 						id="tp-mode-select"
 						class="h-8 w-full appearance-none truncate rounded-lg border border-[#7e8b9b] bg-white pr-8 pl-2.5 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
@@ -288,8 +288,8 @@
 							onToggleFullTP(val);
 						}}
 					>
-						<option value="compact">Compact TP</option>
-						<option value="full-desc">Full desc</option>
+						<option value="full-desc">Semua TP</option>
+						<option value="compact">Ringkas (maks. 2 TP)</option>
 					</select>
 					<span
 						aria-hidden="true"

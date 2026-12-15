@@ -1,3 +1,4 @@
+import { formatNiy } from '$lib/niy';
 import { sharedStyles, FALLBACK, escHtml, formatValue, formatUpper } from './shared';
 
 export type P5Rating = 'BB' | 'MB' | 'BSH' | 'BSB';
@@ -138,7 +139,7 @@ function pengesahanHTML(data: RaporP5PrintData): string {
 				<div class="ttd-role">Guru Pembina</div>
 				<div class="ttd-sign">${ttdImg([p.tandaTangan])}</div>
 				<div class="ttd-name">${formatValue(p.nama)}</div>
-				<div class="ttd-nip">${escHtml(p.nip ?? '')}</div>
+				<div class="ttd-nip">${escHtml(formatNiy(p.nip))}</div>
 			</div>`
 					)
 					.join('')
@@ -152,7 +153,7 @@ function pengesahanHTML(data: RaporP5PrintData): string {
 				<div class="ttd-role">${kepalaLabel}</div>
 				<div class="ttd-sign">${ttdImg([data.kepalaSekolah.tandaTangan])}</div>
 				<div class="ttd-name">${formatValue(data.kepalaSekolah.nama)}</div>
-				<div class="ttd-nip">${escHtml(data.kepalaSekolah.nip ?? '')}</div>
+				<div class="ttd-nip">${escHtml(formatNiy(data.kepalaSekolah.nip))}</div>
 			</div>
 			${pembinaColumns}
 		</div>

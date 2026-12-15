@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNiy } from '$lib/niy';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
@@ -54,7 +55,7 @@
 			const q = searchQuery.toLowerCase().trim();
 			return (
 				g.nama.toLowerCase().includes(q) ||
-				(g.nip ?? '').toLowerCase().includes(q) ||
+				formatNiy(g.nip).toLowerCase().includes(q) ||
 				(g.nik ?? '').toLowerCase().includes(q) ||
 				g.mapelList.some((m) => m.toLowerCase().includes(q)) ||
 				g.kelasList.some((k) => k.toLowerCase().includes(q))
@@ -438,7 +439,7 @@
 						type="search"
 						bind:value={searchQuery}
 						placeholder={activeTab === 'guru'
-							? 'Cari nama guru, NIP, mapel, kelas...'
+							? 'Cari nama guru, NIY, mapel, kelas...'
 							: 'Cari mapel, kode, kelas, atau guru...'}
 						class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-9 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
 					/>
@@ -498,8 +499,8 @@
 									<div
 										class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-zinc-400"
 									>
-										{#if guru.nip && guru.nip !== '-'}
-											<span>NIP: {guru.nip}</span>
+										{#if formatNiy(guru.nip)}
+											<span>{formatNiy(guru.nip)}</span>
 										{:else if guru.nik}
 											<span>NIK: {guru.nik}</span>
 										{/if}
@@ -928,7 +929,7 @@
 													{#each daftarGuru as guru (guru.id)}
 														<option value={guru.id} selected={mapel.pengampuId === guru.id}>
 															{guru.nama}
-															{guru.nip && guru.nip !== '-' ? `(NIP: ${guru.nip})` : ''}
+															{formatNiy(guru.nip) ? `(${formatNiy(guru.nip)})` : ''}
 														</option>
 													{/each}
 												</select>
@@ -1017,8 +1018,8 @@
 						</h3>
 						<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
 							{#if modalGuru}
-								{#if modalGuru.nip && modalGuru.nip !== '-'}
-									<span>NIP: {modalGuru.nip}</span> &middot;
+								{#if formatNiy(modalGuru.nip)}
+									<span>{formatNiy(modalGuru.nip)}</span> &middot;
 								{/if}
 								<span>{modalSelectedMapelIds.size} rombel aktif terpilih</span>
 							{:else}
@@ -1059,7 +1060,7 @@
 						{#each daftarGuru as guru (guru.id)}
 							<option value={guru.id}>
 								{guru.nama}
-								{guru.nip && guru.nip !== '-' ? `(NIP: ${guru.nip})` : ''}
+								{formatNiy(guru.nip) ? `(${formatNiy(guru.nip)})` : ''}
 							</option>
 						{/each}
 					</select>

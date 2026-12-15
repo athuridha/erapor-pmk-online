@@ -6,6 +6,7 @@ export const cookieNames = {
 	ACTIVE_SEMESTER_ID: 'active-semester-id',
 	ACTIVE_KELAS_ID: 'active-kelas-id',
 	ACTIVE_MODUL: 'active-modul',
+	REVIEW_GRADES: 'erapor-review-grades',
 	AUTH_SESSION: 'erapor-pmk-session',
 	BUKU_TAMU_PASS: 'erapor-pmk-buku-tamu-pass',
 	IMPERSONATOR_SESSION: 'erapor-pmk-impersonator-session'

@@ -24,7 +24,7 @@ export const GET = (async ({ locals, params }) => {
 	const url = new URL('http://localhost');
 	url.searchParams.set('murid_id', String(stored.muridId));
 	if (stored.kelasId) url.searchParams.set('kelas_id', String(stored.kelasId));
-	if (stored.tpMode === 'full-desc') url.searchParams.set('full_tp', 'desc');
+	if (stored.tpMode === 'compact') url.searchParams.set('full_tp', 'compact');
 	if (stored.kritCukup != null) url.searchParams.set('krit_cukup', String(stored.kritCukup));
 	if (stored.kritBaik != null) url.searchParams.set('krit_baik', String(stored.kritBaik));
 	if (stored.template) url.searchParams.set('template', stored.template);

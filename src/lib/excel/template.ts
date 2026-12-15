@@ -1,207 +1,387 @@
+import type { ModeNa } from '$lib/tampilan-na';
+import type { Cell, Workbook } from 'exceljs';
 import { formatNamaPeserta } from '$lib/nama-peserta';
-import type { kelompokTemplate } from './kolom-nilai';
+import {
+	MATRIX_FIRST_ROW,
+	MATRIX_KEYS_ROW,
+	MATRIX_VERSION,
+	type BobotNilai,
+	type JenisKolom,
+	type KelompokNilai,
+	type KolomNilai
+} from './kolom-nilai';
 
-export type MuridRow = { nama: string };
-
-function safeExcelText(value: string): string {
-	return /^\s*[=+\-@]/u.test(value) ? `'${value}` : value;
-}
-
-type TemplateOptions = {
-	mapelName?: string;
-	daftarMurid: MuridRow[];
-	kelasName?: string;
-	kelompok: ReturnType<typeof kelompokTemplate>;
+type MuridRow = {
+	nama: string;
+	mapelId: number | null;
+	naLingkup?: number | null;
+	sts?: number | null;
+	sas?: number | null;
+	nilaiRevisi?: number | null;
+	tpScores?: Record<number, number | null>;
 };
 
-export async function createTemplateXLSX(options: TemplateOptions) {
-	const { mapelName = 'Nama Mata Pelajaran', daftarMurid, kelasName = 'Nama Kelas' } = options;
-	const ExcelJS = (await import('exceljs')).default ?? (await import('exceljs'));
-	const groups = options.kelompok.map(({ label, cols }) => ({
-		name: label,
-		tpCount: cols.length,
-		tpLabels: cols.map((col) => col.subLabel)
-	}));
+type TemplateOptions = {
+	modeNa: ModeNa;
+	mapelName?: string;
+	kelasName?: string;
+	daftarMurid: MuridRow[];
+	kelompok: KelompokNilai[];
+	bobot: BobotNilai;
+	bobotPerMapel?: Record<number, BobotNilai>;
+};
 
-	const totalCols = 1 + groups.reduce((s, g) => s + (g.tpCount ?? 0), 0);
-
-	const ws_data: Array<Array<string | null>> = [];
-
-	// Row 0: merged subject title across all columns
-	const firstRow: Array<string | null> = Array(totalCols).fill(null);
-	firstRow[0] = safeExcelText(mapelName);
-	ws_data.push(firstRow);
-
-	// Row 1: class name (merged across)
-	const classRow: Array<string | null> = Array(totalCols).fill(null);
-	classRow[0] = safeExcelText(kelasName);
-	ws_data.push(classRow);
-
-	// Row 2: Nama Murid + Lingkup Materi headings
-	const secondRow: Array<string | null> = Array(totalCols).fill(null);
-	secondRow[0] = 'Nama Murid';
-	// place each group's name at its starting column
-	let colCursor = 1; // 0 is Nama Murid
-	for (let i = 0; i < groups.length; i++) {
-		secondRow[colCursor] = safeExcelText(groups[i].name);
-		colCursor += groups[i].tpCount;
-	}
-	ws_data.push(secondRow);
-
-	// Row 3: TP headers (short codes TP1, TP2...)
-	const thirdRow: Array<string | null> = Array(totalCols).fill(null);
-	// TP headers per group. Use group-specific labels when provided.
-	colCursor = 0; // counts TP columns placed so far
-	for (let i = 0; i < groups.length; i++) {
-		const tpCount = groups[i].tpCount;
-		for (let t = 0; t < tpCount; t++) {
-			thirdRow[1 + colCursor + t] = groups[i].tpLabels[t];
-		}
-		colCursor += tpCount;
-	}
-	ws_data.push(thirdRow);
-
-	// Student rows
-	for (const murid of daftarMurid) {
-		const row: Array<string | null> = Array(totalCols).fill(null);
-		row[0] = safeExcelText(formatNamaPeserta(murid.nama));
-		for (let c = 1; c < totalCols; c++) row[c] = '';
-		ws_data.push(row);
-	}
-
-	type WorkbookLike = {
-		addWorksheet(name: string): {
-			getRow(n: number): { values: unknown };
-			mergeCells(range: string): void;
-			columns?: unknown;
-		};
-		xlsx: { writeBuffer(): Promise<ArrayBuffer> };
+const sections = [
+	{ jenis: 'F', label: 'FORMATIF (F)', key: 'lingkup', bg: 'EFF6FF', ink: '1C398E' },
+	{ jenis: 'S', label: 'SUMATIF (S)', key: 'sts', bg: 'FFFBEB', ink: '7B3306' },
+	{ jenis: 'AS', label: 'SUMATIF AKHIR (AS)', key: 'sas', bg: 'F0F9FF', ink: '0C4A6E' }
+] as const;
+const teal = '00786F';
+const short = (text: string, limit: number) =>
+	text.length > limit ? text.slice(0, limit - 1).trimEnd() + '…' : text;
+const percent = (value: number) => String(Math.round(value * 100) / 100).replace('.', ',') + '%';
+const color = (hex: string) => ({ argb: 'FF' + hex });
+const line = { style: 'thin', color: color('DCE5F0') } as const;
+const numberFormat = '0.00';
+function style(cell: Cell, background: string, ink: string, bold = false, left = false) {
+	cell.fill = { type: 'pattern', pattern: 'solid', fgColor: color(background) };
+	cell.font = { name: 'Calibri', size: 10, bold, color: color(ink) };
+	cell.alignment = {
+		horizontal: left ? 'left' : 'center',
+		vertical: 'middle',
+		wrapText: true,
+		indent: left ? 1 : 0
 	};
-	const ExcelJSImport = ExcelJS as unknown as { Workbook: { new (): WorkbookLike } };
-	const workbook = new ExcelJSImport.Workbook();
-	const sheet = workbook.addWorksheet('Template');
+	cell.border = { top: line, right: line, bottom: line, left: line };
+}
 
-	// Build rows into the worksheet
-	// Using 1-based Excel indexing for rows/columns
-	// Row 1: subject title (we'll set value in A1 and merge across)
-	sheet.getRow(1).values = ws_data[0];
+// COUNT includes numeric zero and omits blanks, including empty formula results.
+type WeightedRef = { ref: string; weight: number };
+function mean(refs: WeightedRef[], round = false) {
+	const numerator = refs.map(({ ref, weight }) => 'SUM(' + ref + ')*' + weight).join('+');
+	const denominator = refs.map(({ ref, weight }) => 'COUNT(' + ref + ')*' + weight).join('+');
+	const average = '(' + numerator + ')/(' + denominator + ')';
+	const result = round ? 'ROUND(' + average + ',2)' : average;
+	const fallback = refs.some((r) => r.weight === 0)
+		? 'IFERROR(ROUND(AVERAGE(' + refs.map((r) => r.ref).join(',') + '),2),"")'
+		: '""';
+	// Keep ROUND inside the numeric branch. Some readers coerce an empty string to zero.
+	return 'IF(' + denominator + '>0,' + result + ',' + fallback + ')';
+}
 
-	// Row 2 and 3: class name and headings
-	sheet.getRow(2).values = ws_data[1];
-	sheet.getRow(3).values = ws_data[2];
-	sheet.getRow(4).values = ws_data[3];
-
-	// Student rows start at row 5
-	for (let i = 0; i < daftarMurid.length; i++) {
-		const rowValues = ws_data[4 + i];
-		sheet.getRow(5 + i).values = rowValues;
-	}
-
-	// Apply merges: subject row across all columns
-	const lastColLetter = (colNum: number) => {
-		let n = colNum;
-		let s = '';
-		while (n > 0) {
-			const m = (n - 1) % 26;
-			s = String.fromCharCode(65 + m) + s;
-			n = Math.floor((n - 1) / 26);
-		}
-		return s;
+function scoreCell(cell: Cell) {
+	cell.dataValidation = {
+		type: 'decimal',
+		operator: 'between',
+		allowBlank: true,
+		formulae: [0, 100],
+		showErrorMessage: true,
+		errorStyle: 'stop',
+		errorTitle: 'Nilai tidak valid',
+		error: 'Masukkan angka 0 sampai 100 atau kosongkan sel.'
 	};
+}
 
-	const lastCol = totalCols;
-	sheet.mergeCells(`A1:${lastColLetter(lastCol)}1`);
-	// Merge the class name row across the same columns as the title
-	sheet.mergeCells(`A2:${lastColLetter(lastCol)}2`);
-	sheet.mergeCells('A3:A4');
-	// merge per-group header ranges
-	let cursor = 2; // Excel column index for first TP column (B=2)
-	for (let i = 0; i < groups.length; i++) {
-		const tpCount = groups[i].tpCount;
-		const startC = cursor;
-		const endC = cursor + tpCount - 1;
-		// group header row is now row 3
-		const startCellRow = `${lastColLetter(startC)}3`;
-		const endCellRow = `${lastColLetter(endC)}3`;
-		if (tpCount > 1) sheet.mergeCells(`${startCellRow}:${endCellRow}`);
-		cursor = endC + 1;
-	}
+type Positioned = {
+	group: KelompokNilai;
+	columns: { item: KolomNilai; index: number }[];
+};
 
-	// Style subject title: larger font, bold, and centered vertically/horizontally
-	const sheetStyled = sheet as unknown as {
-		getRow(n: number): {
-			getCell(c: number): { font?: unknown; alignment?: unknown };
-			height?: number;
-		};
-	};
-	const titleCell = sheetStyled.getRow(1).getCell(1);
-	titleCell.font = { name: 'Calibri', size: 16, bold: true };
-	titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
-	sheetStyled.getRow(1).height = 26;
-
-	// Style class name row (row 2): bold, centered, slightly smaller
-	const classCell = sheetStyled.getRow(2).getCell(1);
-	classCell.font = { name: 'Calibri', size: 12, bold: true };
-	classCell.alignment = { horizontal: 'center', vertical: 'middle' };
-	sheetStyled.getRow(2).height = 20;
-
-	// Style merged A3:A4 (Nama Murid) - center vertically and horizontally
-	const namaCell = sheetStyled.getRow(3).getCell(1);
-	namaCell.font = { bold: true };
-	namaCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-
-	// Column widths
-	const cols = [{ width: 30 }];
-	for (let c = 1; c < totalCols; c++) cols.push({ width: 12 });
-	sheet.columns = cols as unknown;
-
-	// Apply thin borders around the block from the "Nama Murid" header row
-	// through the last student row. In this sheet: row 1 = subject, row 2 =
-	// class name, row 3 = nama murid + lingkup headers, row 4 = TP headers,
-	// student rows start at 5. We start at row 3 to include the "Nama Murid"
-	// header row as requested.
-	const firstDataRow = 3; // Nama Murid row
-	const lastDataRow = 4 + daftarMurid.length; // last student row
-	if (lastDataRow >= firstDataRow) {
-		const borderDef = {
-			top: { style: 'thin' },
-			left: { style: 'thin' },
-			bottom: { style: 'thin' },
-			right: { style: 'thin' }
-		};
-
-		const sheetAny = sheet as unknown as {
-			getRow(n: number): { getCell(c: number): { border: unknown } };
-		};
-
-		for (let r = firstDataRow; r <= lastDataRow; r++) {
-			const rowObj = sheetAny.getRow(r);
-			for (let c = 1; c <= totalCols; c++) {
-				const cell = rowObj.getCell(c);
-				cell.border = borderDef;
+export function fillTemplate(wb: Workbook, options: TemplateOptions) {
+	const { daftarMurid, kelompok, bobot } = options;
+	const langsung = options.modeNa === 'langsung';
+	const totalCols = 7 + kelompok.reduce((n, g) => n + g.cols.length, 0);
+	const sheet = wb.addWorksheet('Nilai', {
+		pageSetup: {
+			orientation: 'landscape',
+			fitToPage: true,
+			fitToWidth: 1,
+			fitToHeight: 0,
+			printTitlesRow: '1:4',
+			margins: { top: 0.25, bottom: 0.25, left: 0.25, right: 0.25, header: 0.1, footer: 0.1 }
+		},
+		views: [
+			{
+				state: 'frozen',
+				xSplit: 2,
+				ySplit: MATRIX_KEYS_ROW,
+				showGridLines: false,
+				zoomScale: totalCols > 12 ? 85 : 95
 			}
-		}
-	}
-	const buffer = await workbook.xlsx.writeBuffer();
-	const blob = new Blob([buffer], {
-		type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+		]
 	});
-	// Build a filename using only the subject and class names. Sanitize to
-	// avoid invalid filename characters. Do NOT append numeric IDs to the names.
-	const sanitize = (s: string) =>
-		String(s)
-			.replace(/[\\/:*?"<>|]/g, '-')
-			.trim();
-	const filename = `Nilai ${sanitize(mapelName)} - ${sanitize(kelasName)}.xlsx`;
-	return { blob, filename };
+	const guide = wb.addWorksheet('Petunjuk', { views: [{ showGridLines: false }] });
+	const calc = wb.addWorksheet('Hitung', { state: 'veryHidden' });
+	wb.calcProperties.fullCalcOnLoad = true;
+	const perMapel = options.bobotPerMapel ?? {};
+	const header = (
+		r: number,
+		c: number,
+		endRow: number,
+		endCol: number,
+		text: string,
+		bg = 'F1F5F9',
+		ink = '334155'
+	) => {
+		if (r !== endRow || c !== endCol) sheet.mergeCells(r, c, endRow, endCol);
+		const cell = sheet.getCell(r, c);
+		cell.value = text;
+		style(cell, bg, ink, true);
+	};
+	// Keep class and subject identifiers in the same cells as older uploads.
+	header(1, 1, 1, 2, options.mapelName ?? '', 'FFFFFF', '0F172A');
+	header(2, 1, 2, 2, options.kelasName ?? '');
+	sheet.getRow(1).height = Math.max(25, 15 * Math.ceil((options.mapelName?.length ?? 1) / 28));
+	sheet.getRow(2).height = 34;
+	sheet.getRow(3).height = 44;
+	sheet.getRow(4).height = 36;
+	// Machine keys travel with their columns. The server validates them against the class and subject.
+	const keys = sheet.getRow(MATRIX_KEYS_ROW);
+	keys.hidden = true;
+	keys.getCell(1).value = MATRIX_VERSION;
+	keys.getCell(2).value = 'nama';
+	header(3, 1, 4, 1, 'No');
+	header(3, 2, 4, 2, 'Nama Peserta Didik');
+	sheet.getColumn(1).width = 6;
+	sheet.getColumn(2).width = 29;
+
+	guide.columns = [{ width: 14 }, { width: 29 }, { width: 22 }, { width: 52 }];
+	const addNote = (text: string, title = false) => {
+		const row = guide.addRow([text]);
+		guide.mergeCells(row.number, 1, row.number, 4);
+		style(row.getCell(1), title ? '1E3A8A' : 'F8FAFC', title ? 'FFFFFF' : '334155', title, true);
+		row.height = 30;
+	};
+	addNote(
+		[options.mapelName, options.kelasName].filter(Boolean).join('  ·  ') ||
+			'Petunjuk pengisian nilai',
+		true
+	);
+	addNote(
+		'Isi sel putih dengan angka 0 sampai 100. Sel kosong mempertahankan nilai yang sudah tersimpan saat impor.'
+	);
+	addNote(
+		'Gunakan (F) untuk umpan balik, (S) untuk hasil sumatif satu atau beberapa TP, dan (AS) untuk sumatif akhir semester.'
+	);
+	addNote(
+		langsung
+			? 'Bobot langsung. NA sudah dikalikan bobot tiap kelompok. Masukkan nilai asli pada kolom asesmen.'
+			: 'Bobot di akhir. NA menampilkan rata-rata tiap kelompok. Bobot dihitung di kolom Akhir.'
+	);
+	const varies = Object.values(perMapel).some((entry) =>
+		sections.some(({ key }) => entry[key] !== bobot[key] || !!entry.merdeka !== !!bobot.merdeka)
+	);
+	const summary = varies
+		? 'Bobot mengikuti mapel masing-masing murid.'
+		: bobot.merdeka
+			? bobot.sas === 0
+				? 'Formatif untuk umpan balik. Nilai rapor hanya memakai Sumatif (S).'
+				: 'Formatif untuk umpan balik. Nilai akhir muncul setelah S dan AS terisi.'
+			: 'Nilai akhir mengikuti bobot mapel. Isi Revisi bila nilai rapor perlu diganti.';
+	header(1, 3, 1, totalCols, summary, 'FFFFFF', '475569');
+	addNote(
+		varies
+			? 'Bobot nilai akhir mengikuti mata pelajaran masing-masing peserta didik.'
+			: 'Bobot nilai akhir   ' +
+					sections.map(({ jenis, key }) => jenis + ' ' + percent(bobot[key])).join('   ·   ')
+	);
+	addNote(
+		'Isi Revisi hanya untuk mengganti nilai akhir di rapor. Untuk menghapus revisi, gunakan halaman Penilaian.'
+	);
+	addNote(
+		'Pertahankan baris judul, nama murid, dan susunan kolom. Jika TP berubah, unduh template baru.'
+	);
+	const guideHeader = guide.addRow(['Kolom', 'Materi', 'Bobot', 'Keterangan']);
+	guideHeader.height = 26;
+	guideHeader.eachCell((c) => style(c, teal, 'FFFFFF', true, true));
+	const positioned: Positioned[] = [];
+	const results = new Map<JenisKolom, number>();
+	let col = 3;
+	for (const { jenis, label, key, bg, ink } of sections) {
+		const start = col;
+		for (const group of kelompok.filter((g) => g.jenis === jenis)) {
+			const first = col;
+			const columns = group.cols.map((item) => {
+				const index = col++;
+				const isF = jenis === 'F';
+				const width = isF
+					? group.cols.length === 1
+						? 21
+						: 18
+					: Math.max(17, Math.min(23, item.label.length + 3));
+				sheet.getColumn(index).width = width;
+				const name = isF ? group.label + '\n' + item.label : item.label;
+				const text = short(item.label, isF ? width - 2 : Math.floor(width * 2.2));
+				const share = percent(item.share);
+				header(
+					isF ? 4 : 3,
+					index,
+					4,
+					index,
+					text + '\n' + (isF ? 'Bobot TP ' : 'Bobot ') + share,
+					'F8FAFC',
+					'1E293B'
+				);
+				const idCell = keys.getCell(index);
+				idCell.value = [jenis, item.mapelId, item.id].join(':');
+				const detail = item.deskripsi || group.label;
+				const weights = isF ? 'Lingkup ' + percent(group.bobot) + '\nTP ' + share : share;
+				const row = guide.addRow([idCell.address.replace(/\d+$/, ''), name, weights, detail]);
+				row.height = Math.min(
+					400,
+					Math.max(
+						45,
+						Math.ceil(detail.length / 42) * 16 + 16,
+						Math.ceil(name.length / 22) * 16 + 20
+					)
+				);
+				row.eachCell((c) => style(c, 'FFFFFF', '334155', false, true));
+				return { item, index };
+			});
+			if (jenis === 'F' && columns.length) {
+				const maxText = columns.length === 1 ? 18 : columns.length * 15;
+				header(
+					3,
+					first,
+					3,
+					col - 1,
+					short(group.label, maxText) + '\nBobot Lingkup ' + percent(group.bobot),
+					'F8FAFC',
+					'1E293B'
+				);
+			}
+			positioned.push({ group, columns });
+		}
+		const weight = varies ? 'Per mapel' : percent(bobot[key]);
+		header(2, start, 2, col, label + '\n' + weight, bg, ink);
+		header(
+			3,
+			col,
+			4,
+			col,
+			'NA (' + jenis + ')\n' + (langsung ? weight : 'Rata-rata'),
+			teal,
+			'FFFFFF'
+		);
+		keys.getCell(col).value = 'na-' + jenis;
+		sheet.getColumn(col).width = col === start ? 21 : 12;
+		results.set(jenis, col++);
+	}
+	const final = col++;
+	const revision = col;
+	header(2, final, 4, final, 'Akhir', teal, 'FFFFFF');
+	header(2, revision, 4, revision, 'Revisi\nOpsional');
+	keys.getCell(final).value = 'akhir';
+	keys.getCell(revision).value = 'revisi';
+	sheet.getColumn(final).width = 11;
+	sheet.getColumn(revision).width = 13;
+
+	for (const [i, murid] of daftarMurid.entries()) {
+		const row = sheet.getRow(MATRIX_FIRST_ROW + i);
+		row.height = Math.max(28, Math.ceil(murid.nama.length / 24) * 15 + 5);
+		const stripe = i % 2 ? 'F8FAFC' : 'FFFFFF';
+		const resultColor = i % 2 ? 'E5F6F3' : 'F0FDFA';
+		row.getCell(1).value = i + 1;
+		row.getCell(2).value = formatNamaPeserta(murid.nama);
+		style(row.getCell(1), stripe, '53657D');
+		style(row.getCell(2), stripe, '172B46', false, true);
+		const weights = perMapel[murid.mapelId ?? 0] ?? bobot;
+		const total = weights.lingkup + weights.sts + weights.sas;
+		const contributions: string[] = [];
+		const averages: string[] = [];
+		let helperIndex = 0;
+		for (const { jenis, key } of sections) {
+			const refs: WeightedRef[] = [];
+			for (const { columns, group } of positioned) {
+				if (group.jenis !== jenis) continue;
+				const inputs: WeightedRef[] = [];
+				for (const { item, index } of columns) {
+					const cell = row.getCell(index);
+					if (item.mapelId !== murid.mapelId) {
+						style(cell, 'E2E8F0', '64748B');
+						continue;
+					}
+					style(cell, 'FFFFFF', '243844');
+					scoreCell(cell);
+					cell.value =
+						(item.id ? murid.tpScores?.[item.id] : jenis === 'S' ? murid.sts : murid.sas) ?? null;
+					inputs.push({
+						ref: langsung && jenis !== 'F' ? 'Nilai!' + cell.address : cell.address,
+						weight: item.weight
+					});
+				}
+				if (!inputs.length) continue;
+				if (jenis === 'F') {
+					// Keep each group's unrounded mean separate to avoid long, repeated formulas.
+					const helper = calc.getCell(row.number, ++helperIndex);
+					helper.value = {
+						formula: mean(inputs.map(({ ref, weight }) => ({ ref: 'Nilai!' + ref, weight })))
+					};
+					refs.push({ ref: 'Hitung!' + helper.address, weight: group.bobot });
+				} else refs.push(...inputs);
+			}
+			const cell = row.getCell(results.get(jenis)!);
+			style(cell, resultColor, '143C46', true);
+			cell.numFmt = numberFormat;
+			// Keep the unweighted means available for the final formula in both views.
+			const raw = langsung ? calc.getCell(row.number, ++helperIndex) : cell;
+			const ref = langsung ? 'Hitung!' + raw.address : raw.address;
+			averages.push(ref);
+			if (langsung && total > 0) {
+				cell.value = {
+					formula:
+						'IF(COUNT(' + ref + ')=1,ROUND(' + ref + '*' + weights[key] + '/' + total + ',2),"")'
+				};
+			}
+			contributions.push(`ROUND(SUM(${ref})*${weights[key]}/${total},2)`);
+			if (!refs.length) {
+				if (jenis === 'F') raw.value = murid.naLingkup ?? null;
+				continue;
+			}
+			raw.value = { formula: mean(refs, true) };
+		}
+		const last = row.getCell(final);
+		style(last, 'CCFBF1', '134E4A', true);
+		last.numFmt = numberFormat;
+		if (weights.merdeka) {
+			const [, s, as] = averages;
+			last.value = {
+				formula:
+					weights.sas === 0
+						? `IF(COUNT(${s})=1,${s},"")`
+						: `IF(COUNT(${s},${as})=2,ROUND((${s}*${weights.sts}+${as}*${weights.sas})/100,2),"")`
+			};
+		} else if (total > 0) {
+			last.value = {
+				formula: `IF(COUNT(${averages.join(',')})=0,"",ROUND(${contributions.join('+')},2))`
+			};
+		}
+		const override = row.getCell(revision);
+		style(override, 'FFFFFF', '243844');
+		override.value = murid.nilaiRevisi ?? null;
+		scoreCell(override);
+	}
+	return wb;
 }
 
 export async function downloadTemplateXLSX(options: TemplateOptions) {
-	const { blob, filename } = await createTemplateXLSX(options);
+	const mod = await import('exceljs');
+	const Excel = mod.default ?? mod;
+	const wb = fillTemplate(new Excel.Workbook(), options);
+	const buffer = await wb.xlsx.writeBuffer();
+	const blob = new Blob([buffer as ArrayBuffer], {
+		type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+	});
+	const sanitize = (s: string) => s.replace(/[\\/:*?"<>|]/g, '-').trim();
 	const url = URL.createObjectURL(blob);
 	const a = document.createElement('a');
 	a.href = url;
-	a.download = filename;
+	a.download =
+		'Nilai ' +
+		sanitize(options.mapelName || 'Mapel') +
+		' - ' +
+		sanitize(options.kelasName || 'Kelas') +
+		'.xlsx';
 	document.body.appendChild(a);
 	a.click();
 	a.remove();

@@ -177,7 +177,10 @@ export async function load({ depends, url, parent }) {
 		const mapelIds = mapel.map((item) => item.id);
 		const tujuanList = await db.query.tableTujuanPembelajaran.findMany({
 			columns: { mataPelajaranId: true },
-			where: inArray(tableTujuanPembelajaran.mataPelajaranId, mapelIds)
+			where: and(
+				inArray(tableTujuanPembelajaran.mataPelajaranId, mapelIds),
+				eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
+			)
 		});
 		for (const entry of tujuanList) {
 			const current = tpCountByMapelId.get(entry.mataPelajaranId) ?? 0;
@@ -612,7 +615,10 @@ export const actions = {
 
 					const existingTp = await tx.query.tableTujuanPembelajaran.findMany({
 						columns: { lingkupMateri: true, deskripsi: true },
-						where: eq(tableTujuanPembelajaran.mataPelajaranId, mapelId)
+						where: and(
+							eq(tableTujuanPembelajaran.mataPelajaranId, mapelId),
+							eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
+						)
 					});
 					const existingKeys = new Set(
 						existingTp.map(
@@ -718,9 +724,12 @@ export const actions = {
 
 		const tpRows = mapelRows.length
 			? await db.query.tableTujuanPembelajaran.findMany({
-					where: inArray(
-						tableTujuanPembelajaran.mataPelajaranId,
-						mapelRows.map((m) => m.id)
+					where: and(
+						inArray(
+							tableTujuanPembelajaran.mataPelajaranId,
+							mapelRows.map((m) => m.id)
+						),
+						eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif')
 					),
 					orderBy: [asc(tableTujuanPembelajaran.mataPelajaranId), asc(tableTujuanPembelajaran.id)]
 				})

@@ -1,4 +1,9 @@
-﻿import db from '$lib/server/db';
+import {
+	computeLingkupWeightedAverage,
+	groupFormatifByLingkup,
+	tpShares
+} from '$lib/nilai-sumatif-lingkup';
+import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { formatNamaPeserta } from '$lib/nama-peserta';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
@@ -80,6 +85,13 @@ function normalizeScore(value: number | null | undefined) {
 	return Math.round(Number(value) * 100) / 100;
 }
 
+// Never reintroduce an old Non-Tes value after the matrix has set a different total.
+function scoreParts(total?: number | null, tes?: number | null, nonTes?: number | null) {
+	const average = hitungRataBerbobot([{ nilai: tes }, { nilai: nonTes }]);
+	if (normalizeScore(total) !== average) return { tes: normalizeScore(total), nonTes: null };
+	return { tes: normalizeScore(tes), nonTes: normalizeScore(nonTes) };
+}
+
 function parseScore(raw: unknown, label: string, errors: string[]) {
 	if (raw == null) return null;
 	const text = typeof raw === 'string' ? raw.trim() : String(raw).trim();
@@ -96,65 +108,6 @@ function parseScore(raw: unknown, label: string, errors: string[]) {
 		return null;
 	}
 	return Math.round(score * 100) / 100;
-}
-
-const BOBOT_TOTAL = 100;
-
-function sanitizeBobot(value: number | null | undefined) {
-	if (value == null || Number.isNaN(value)) return 0;
-	const finite = Number(value);
-	if (!Number.isFinite(finite) || finite <= 0) return 0;
-	return Math.round(finite * 100) / 100;
-}
-
-function deriveLingkupBobot(
-	tujuanList: Array<{ lingkupMateri: string | null; bobot: number | null }>
-) {
-	const groups = new Map<string, { bobot: number; isManual: boolean }>();
-
-	for (const tujuan of tujuanList) {
-		const lingkup = normalizeLingkup(tujuan.lingkupMateri);
-		const sanitized = sanitizeBobot(tujuan.bobot);
-		const existing = groups.get(lingkup);
-		if (!existing) {
-			groups.set(lingkup, { bobot: sanitized, isManual: sanitized > 0 });
-			continue;
-		}
-		if (!existing.isManual && sanitized > 0) {
-			existing.bobot = sanitized;
-			existing.isManual = true;
-		}
-	}
-
-	let manualSum = 0;
-	const autoKeys: string[] = [];
-
-	for (const [key, entry] of groups.entries()) {
-		if (entry.isManual && entry.bobot > 0) {
-			manualSum += entry.bobot;
-		} else {
-			autoKeys.push(key);
-		}
-	}
-
-	let remaining = BOBOT_TOTAL - manualSum;
-	if (!Number.isFinite(remaining) || remaining < 0) {
-		remaining = 0;
-	}
-
-	const autoValue = autoKeys.length > 0 ? Math.round((remaining / autoKeys.length) * 100) / 100 : 0;
-
-	const result = new Map<string, number>();
-
-	for (const [key, entry] of groups.entries()) {
-		if (entry.isManual && entry.bobot > 0) {
-			result.set(key, entry.bobot);
-		} else {
-			result.set(key, autoKeys.length > 0 ? autoValue : 0);
-		}
-	}
-
-	return result;
 }
 
 export async function load({ url, locals, depends, parent }) {
@@ -210,6 +163,7 @@ export async function load({ url, locals, depends, parent }) {
 			nama: true,
 			kelasId: true,
 			kkm: true,
+			bobotSumatifMerdeka: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
 			bobotAs: true
@@ -288,6 +242,7 @@ export async function load({ url, locals, depends, parent }) {
 			deskripsi: true,
 			lingkupMateri: true,
 			bobot: true,
+			bobotTp: true,
 			teknikPenilaianId: true,
 			jenisAsesmen: true
 		},
@@ -311,7 +266,13 @@ export async function load({ url, locals, depends, parent }) {
 	);
 
 	const tujuanIds = tujuanPembelajaran.map((item) => item.id);
-	const lingkupBobotMap = deriveLingkupBobot(tujuanPembelajaran);
+	const tpInfo = new Map<number, { bobot: number; share: number }>();
+	for (const group of groupFormatifByLingkup(tujuanPembelajaran)) {
+		const shares = tpShares(group.cols);
+		for (const item of group.cols) {
+			tpInfo.set(item.id, { bobot: group.bobot, share: shares.get(item.id) ?? 100 });
+		}
+	}
 
 	const nilaiTujuan = tujuanIds.length
 		? await db.query.tableAsesmenSumatifTujuan.findMany({
@@ -345,15 +306,20 @@ export async function load({ url, locals, depends, parent }) {
 		)
 	});
 
+	const stsParts = scoreParts(sumatifRecord?.sts, sumatifRecord?.stsTes, sumatifRecord?.stsNonTes);
+	const sasParts = scoreParts(sumatifRecord?.sas, sumatifRecord?.sasTes, sumatifRecord?.sasNonTes);
 	const entries = tujuanPembelajaran.map((item, index) => {
 		const lingkupMateri = normalizeLingkup(item.lingkupMateri);
-		const bobot = lingkupBobotMap.get(lingkupMateri) ?? null;
+		const info = tpInfo.get(item.id);
 		return {
 			index: index + 1,
 			tujuanPembelajaranId: item.id,
 			deskripsi: item.deskripsi,
 			lingkupMateri,
-			bobot,
+			bobot: info?.bobot ?? null,
+			bobotLingkupRaw: item.bobot,
+			bobotTp: item.bobotTp,
+			porsiTp: info?.share ?? 100,
 			teknikPenilaianId: item.teknikPenilaianId ?? null,
 			teknikPenilaian: item.teknikPenilaian ?? null,
 			nilai: nilaiMap.has(item.id) ? (nilaiMap.get(item.id) ?? null) : null
@@ -379,22 +345,15 @@ export async function load({ url, locals, depends, parent }) {
 		hasTujuan: entries.length > 0,
 		hasLingkupComplete,
 		entries,
-		sumatifWeights: {
-			lingkup: mapelBobot.bobotAkhir.lingkup,
-			sts: mapelBobot.bobotAkhir.sts,
-			sas: mapelBobot.bobotAkhir.sas
-		},
-		sumatifWeightsRts: {
-			lingkup: mapelBobot.bobotRts.lingkup,
-			sts: mapelBobot.bobotRts.sts
-		},
+		sumatifWeights: mapelBobot.bobotAkhir,
+		sumatifWeightsRts: mapelBobot.bobotRts,
 		initialScores: {
 			naLingkup: normalizeScore(sumatifRecord?.naLingkup ?? null),
-			stsTes: normalizeScore(sumatifRecord?.stsTes ?? null),
-			stsNonTes: normalizeScore(sumatifRecord?.stsNonTes ?? null),
+			stsTes: stsParts.tes,
+			stsNonTes: stsParts.nonTes,
 			sts: normalizeScore(sumatifRecord?.sts ?? null),
-			sasTes: normalizeScore(sumatifRecord?.sasTes ?? null),
-			sasNonTes: normalizeScore(sumatifRecord?.sasNonTes ?? null),
+			sasTes: sasParts.tes,
+			sasNonTes: sasParts.nonTes,
 			sas: normalizeScore(sumatifRecord?.sas ?? null),
 			nilaiAkhir: normalizeScore(sumatifRecord?.nilaiAkhir ?? null)
 		}
@@ -459,6 +418,7 @@ export const actions = {
 				id: true,
 				kelasId: true,
 				nama: true,
+				bobotSumatifMerdeka: true,
 				bobotFormatif: true,
 				bobotSumatif: true,
 				bobotAs: true
@@ -507,7 +467,17 @@ export const actions = {
 
 		// Nilai akhir lama dicatat untuk jejak audit & mempertahankan nilaiRevisi jika sudah ada.
 		const nilaiSebelum = await db.query.tableAsesmenSumatif.findFirst({
-			columns: { id: true, nilaiAkhir: true, nilaiRevisi: true },
+			columns: {
+				id: true,
+				nilaiAkhir: true,
+				nilaiRevisi: true,
+				sts: true,
+				stsTes: true,
+				stsNonTes: true,
+				sas: true,
+				sasTes: true,
+				sasNonTes: true
+			},
 			where: and(
 				eq(tableAsesmenSumatif.muridId, murid.id),
 				eq(tableAsesmenSumatif.mataPelajaranId, mapel.id)
@@ -515,7 +485,7 @@ export const actions = {
 		});
 
 		const allTujuanList = await db.query.tableTujuanPembelajaran.findMany({
-			columns: { id: true, lingkupMateri: true, bobot: true, jenisAsesmen: true },
+			columns: { id: true, lingkupMateri: true, bobot: true, bobotTp: true, jenisAsesmen: true },
 			where: eq(tableTujuanPembelajaran.mataPelajaranId, mapel.id),
 			orderBy: [asc(tableTujuanPembelajaran.lingkupMateri), asc(tableTujuanPembelajaran.id)]
 		});
@@ -541,7 +511,6 @@ export const actions = {
 			});
 		}
 
-		const lingkupBobotMap = deriveLingkupBobot(tujuanList);
 		const tujuanSet = new Set(tujuanList.map((item) => item.id));
 		const rawEntries = Object.values(formPayload.entries ?? {});
 		const entriesByTujuan = new Map<number, { nilai?: string }>();
@@ -576,59 +545,11 @@ export const actions = {
 			return fail(400, { fail: errors[0] });
 		}
 
-		const grouped = new Map<
-			string,
-			{
-				bobot: number | null;
-				values: number[];
-			}
-		>();
-
-		for (const tujuan of tujuanList) {
-			const lingkup = normalizeLingkup(tujuan.lingkupMateri);
-			let group = grouped.get(lingkup);
-			if (!group) {
-				group = {
-					bobot: lingkupBobotMap.get(lingkup) ?? null,
-					values: []
-				};
-				grouped.set(lingkup, group);
-			} else if (group.bobot == null) {
-				const derivedBobot = lingkupBobotMap.get(lingkup);
-				if (derivedBobot != null) {
-					group.bobot = derivedBobot;
-				}
-			}
-			const nilai = nilaiByTujuan.get(tujuan.id) ?? null;
-			if (nilai != null) {
-				group.values.push(nilai);
-			}
-		}
-
-		let weightedSum = 0;
-		let totalWeight = 0;
-		let averageSum = 0;
-		let averageCount = 0;
-
-		for (const group of grouped.values()) {
-			if (!group.values.length) continue;
-			const avg = group.values.reduce((total, value) => total + value, 0) / group.values.length;
-			const roundedAvg = Math.round(avg * 100) / 100;
-			averageSum += roundedAvg;
-			averageCount += 1;
-			const bobot = group.bobot ?? 0;
-			if (bobot > 0) {
-				weightedSum += roundedAvg * bobot;
-				totalWeight += bobot;
-			}
-		}
-
-		let naLingkup: number | null = null;
-		if (totalWeight > 0) {
-			naLingkup = Math.round((weightedSum / totalWeight) * 100) / 100;
-		} else if (averageCount > 0) {
-			naLingkup = Math.round((averageSum / averageCount) * 100) / 100;
-		}
+		const naLingkup = computeLingkupWeightedAverage(tujuanList, (id) => nilaiByTujuan.get(id));
+		const savedS = scoreParts(nilaiSebelum?.sts, nilaiSebelum?.stsTes, nilaiSebelum?.stsNonTes);
+		const savedAs = scoreParts(nilaiSebelum?.sas, nilaiSebelum?.sasTes, nilaiSebelum?.sasNonTes);
+		const changedS = savedS.tes !== stsTes || savedS.nonTes !== stsNonTes;
+		const changedAs = savedAs.tes !== sasTes || savedAs.nonTes !== sasNonTes;
 
 		const stsValues = [stsTes, stsNonTes].filter((value): value is number => value != null);
 		let sts: number | null = null;
@@ -775,11 +696,9 @@ export const actions = {
 					target: [tableAsesmenSumatif.muridId, tableAsesmenSumatif.mataPelajaranId],
 					set: {
 						naLingkup,
-						stsTes,
-						stsNonTes,
+						...(changedS ? { stsTes, stsNonTes } : {}),
 						sts,
-						sasTes,
-						sasNonTes,
+						...(changedAs ? { sasTes, sasNonTes } : {}),
 						sas,
 						nilaiAkhirAsli,
 						nilaiAkhir,

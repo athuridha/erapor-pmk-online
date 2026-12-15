@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNiy } from '$lib/niy';
 	import { goto, invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
@@ -360,7 +361,7 @@
 											{#each waliOptions.filter((o) => o.isWaliKelas) as opsi (opsi.id)}
 												<option value={opsi.id}>
 													{opsi.nama}
-													{opsi.nip ? `(${opsi.nip})` : ''}
+													{formatNiy(opsi.nip) ? `(${formatNiy(opsi.nip)})` : ''}
 												</option>
 											{/each}
 										</optgroup>
@@ -370,7 +371,7 @@
 											{#each waliOptions.filter((o) => !o.isWaliKelas) as opsi (opsi.id)}
 												<option value={opsi.id}>
 													{opsi.nama}
-													{opsi.nip ? `(${opsi.nip})` : ''}
+													{formatNiy(opsi.nip) ? `(${formatNiy(opsi.nip)})` : ''}
 												</option>
 											{/each}
 										</optgroup>
@@ -387,7 +388,7 @@
 							</span>
 						</div>
 						<p class="text-[11px] text-slate-500 dark:text-zinc-400">
-							NIP harus ditulis lengkap (NIP, NIPPPK, NIY, atau NIPY) pada data pegawai.
+							Isi nomor induk di data pegawai. Awalan NIY. ditambahkan otomatis saat dicetak.
 						</p>
 					</div>
 				</div>

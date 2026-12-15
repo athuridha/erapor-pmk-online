@@ -9,6 +9,8 @@
 	} from '$lib/components/global-modal.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import ForcedPasswordChangeBody from '$lib/components/settings/forced-password-change-body.svelte';
+	import Changelog, { releaseId, releaseTitle } from '$lib/components/modals/changelog.svelte';
+	import PenilaianReminderModal from '$lib/components/modals/penilaian-reminder-modal.svelte';
 	import ProfileReminderModal from '$lib/components/modals/profile-reminder-modal.svelte';
 	import WaliReminderModal from '$lib/components/modals/wali-reminder-modal.svelte';
 	import Menu from '$lib/components/menu.svelte';
@@ -199,6 +201,73 @@
 			page.url.pathname !== '/pengaturan/profil'
 	);
 
+	let lastReleaseKey: string | undefined;
+	function unreadReleaseKey() {
+		if (!data.user || data.impersonator || page.url.pathname !== '/') return;
+		const key = 'erapor-pmk-changelog:' + data.user.id;
+		if (lastReleaseKey === key) return;
+		try {
+			if (window.localStorage.getItem(key) === releaseId) return;
+		} catch {
+			/* Fall back to this page load. */
+		}
+		return key;
+	}
+	function markReleaseRead(key: string) {
+		lastReleaseKey = key;
+		try {
+			window.localStorage.setItem(key, releaseId);
+		} catch {
+			/* Storage can be blocked. */
+		}
+	}
+	function showChangelog() {
+		return showModalIfIdle({
+			title: releaseTitle,
+			body: Changelog,
+			onPositive: { label: 'Tutup' }
+		});
+	}
+	function showPenilaianReminder(subjects: typeof data.penilaianReminder, withChangelog: boolean) {
+		let selected = subjects[0];
+		const switchModule = data.activeModul === 'wali_kelas';
+		return showModalIfIdle({
+			title: withChangelog ? releaseTitle : 'Periksa nilai Sumatif',
+			body: PenilaianReminderModal,
+			bodyProps: {
+				subjects,
+				withChangelog,
+				switchModule,
+				onSelect: (subject: typeof selected) => {
+					selected = subject;
+				}
+			},
+			onNegative: { label: 'Nanti' },
+			onPositive: {
+				label: 'Buka penilaian',
+				action: async ({ close }) => {
+					const { id, kelasId } = selected;
+					try {
+						if (switchModule) {
+							const response = await fetch('/api/modul', {
+								method: 'POST',
+								headers: { 'Content-Type': 'application/json' },
+								body: JSON.stringify({ modul: 'guru' })
+							});
+							if (!response.ok) throw new Error('Module switch failed');
+						}
+						close();
+						await goto(`/asesmen-sumatif?kelas=${kelasId}&mapel_id=${id}&fokus=sumatif`, {
+							invalidateAll: true
+						});
+					} catch {
+						toast('Halaman penilaian belum bisa dibuka. Coba lagi dari menu Penilaian.', 'error');
+					}
+				}
+			}
+		});
+	}
+
 	let lastProfileReminder: string | undefined;
 
 	function showProfileReminder(info: NonNullable<typeof data.profileReminder>): boolean {
@@ -275,12 +344,32 @@
 
 	$effect(() => {
 		if (!remindersEligible) return;
+		if (
+			page.url.pathname === '/asesmen-sumatif' &&
+			page.url.searchParams.get('fokus') === 'sumatif'
+		)
+			return;
+		const subjects = data.penilaianReminder;
 		const profile = data.profileReminder;
 		const info = data.waliReminder;
-		if (!profile && (!info?.eligible || isReminderDismissed(info))) return;
+		const releaseKey = unreadReleaseKey();
+		if (
+			!releaseKey &&
+			!subjects.length &&
+			!profile &&
+			(!info?.eligible || isReminderDismissed(info))
+		)
+			return;
 
 		const timer = window.setTimeout(() => {
 			if (!remindersEligible) return;
+			if (subjects.length || releaseKey) {
+				const shown = subjects.length
+					? showPenilaianReminder(subjects, Boolean(releaseKey))
+					: showChangelog();
+				if (shown && releaseKey) markReleaseRead(releaseKey);
+				return;
+			}
 			if (profile && showProfileReminder(profile)) return;
 			if (!info?.eligible || isReminderDismissed(info)) return;
 			showModalIfIdle({
@@ -577,6 +666,7 @@
 				{mobileMenuOpen}
 				{sidebarCollapsed}
 				onToggleSidebar={toggleSidebar}
+				onShowChangelog={showChangelog}
 			/>
 
 			{#if data.impersonator}

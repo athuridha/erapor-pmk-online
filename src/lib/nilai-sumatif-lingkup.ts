@@ -7,7 +7,72 @@ export type FormatifLingkupItem = {
 	mataPelajaranId?: number;
 	lingkupMateri: string | null | undefined;
 	bobot?: number | null;
+	bobotTp?: number | null;
 };
+
+type TpWeight = { id: number; bobotTp?: number | null };
+
+/** An empty field means automatic. Only manual percentages are persisted. */
+export function parseTpWeights(inputs: { id: number; value: string }[]) {
+	const weights = new Map<number, number>();
+	let total = 0;
+	let automatic = 0;
+	for (const { id, value } of inputs) {
+		if (!Number.isSafeInteger(id) || id <= 0 || weights.has(id)) {
+			return { error: 'Daftar TP tidak valid.' } as const;
+		}
+		const raw = value.trim().replace(',', '.');
+		if (!raw) {
+			automatic++;
+			weights.set(id, 0);
+			continue;
+		}
+		const weight = Number(raw);
+		if (!/^\d+(?:\.\d{1,2})?$/.test(raw) || weight <= 0 || weight > 100) {
+			return {
+				error:
+					'Isi bobot 0,01 sampai 100% dengan maksimal dua angka desimal, atau kosongkan untuk otomatis.'
+			} as const;
+		}
+		total += Math.round(weight * 100);
+		weights.set(id, weight);
+	}
+	if (automatic && total >= 10000) {
+		return { error: 'Sisakan sebagian dari 100% untuk TP otomatis.' } as const;
+	}
+	if (!automatic && total !== 10000) {
+		return {
+			error: 'Jumlah bobot harus 100%. Kosongkan salah satu TP untuk mengisi sisanya otomatis.'
+		} as const;
+	}
+	return { weights, error: null, automatic, remaining: (10000 - total) / 100 } as const;
+}
+
+/** Calculate full-precision percentages before filtering missing scores. */
+export function tpShares(cols: TpWeight[]): Map<number, number> {
+	const shares = new Map<number, number>();
+	if (!cols.length) return shares;
+	let manualTotal = 0;
+	let automatic = 0;
+	for (const col of cols) {
+		const weight = sanitizeRawBobot(col.bobotTp);
+		if (weight) manualTotal += Math.round(weight * 100);
+		else automatic++;
+		shares.set(col.id, weight);
+	}
+	// Adding, moving or deleting a TP can invalidate a previously complete distribution.
+	// Give new automatic items an equal share when no remainder is available,
+	// preserving the relative proportions of the remaining manual items.
+	const autoShare =
+		automatic && manualTotal < 10000
+			? (10000 - manualTotal) / (100 * automatic)
+			: 100 / cols.length;
+	const manualShare = 100 - autoShare * automatic;
+	for (const [id, weight] of shares) {
+		shares.set(id, weight ? (weight * 100 * manualShare) / manualTotal : autoShare);
+	}
+	return shares;
+}
 
 export type FormatifLingkupGroup<T extends FormatifLingkupItem> = {
 	key: string;
@@ -189,11 +254,24 @@ export function deriveColumnShareMap<T extends { id: number; bobot?: number | nu
 	return result;
 }
 
-/**
- * Compute Formatif (F) average using per-Lingkup-Materi weighting:
- * average filled TP scores (0..100) per Lingkup Materi first, then compute the
- * weighted average across Lingkup Materi groups using each group's 100%-distributed bobot.
- */
+/** Keep full precision until the final average across groups. */
+export function computeTpAverage(
+	cols: FormatifLingkupItem[],
+	getScore: (tpId: number) => number | null | undefined
+): number | null {
+	const shares = cols.some((col) => col.bobotTp) ? tpShares(cols) : null;
+	let sum = 0;
+	let totalWeight = 0;
+	for (const col of cols) {
+		const score = getScore(col.id);
+		if (score == null || !Number.isFinite(score) || score < 0 || score > 100) continue;
+		const weight = shares?.get(col.id) ?? 1;
+		sum += score * weight;
+		totalWeight += weight;
+	}
+	return totalWeight > 0 ? sum / totalWeight : null;
+}
+
 export function computeLingkupWeightedAverage<T extends FormatifLingkupItem>(
 	items: T[],
 	getScore: (tpId: number) => number | null | undefined
@@ -207,16 +285,8 @@ export function computeLingkupWeightedAverage<T extends FormatifLingkupItem>(
 	let unweightedCount = 0;
 
 	for (const group of groups) {
-		let sum = 0;
-		let count = 0;
-		for (const col of group.cols) {
-			const val = getScore(col.id);
-			if (val == null || !Number.isFinite(val) || val < 0 || val > 100) continue;
-			sum += val;
-			count += 1;
-		}
-		if (count === 0) continue;
-		const groupAvg = sum / count;
+		const groupAvg = computeTpAverage(group.cols, getScore);
+		if (groupAvg == null) continue;
 		unweightedSum += groupAvg;
 		unweightedCount += 1;
 		if (group.bobot > 0) {

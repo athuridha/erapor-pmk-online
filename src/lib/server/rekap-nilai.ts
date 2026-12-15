@@ -109,6 +109,7 @@ export async function refreshRekapKelas(params: {
 				id: true,
 				nama: true,
 				kategori: true,
+				bobotSumatifMerdeka: true,
 				bobotFormatif: true,
 				bobotSumatif: true,
 				bobotAs: true

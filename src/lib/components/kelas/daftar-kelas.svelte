@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNiy } from '$lib/niy';
 	import Icon from '$lib/components/icon.svelte';
 	import type { RingkasanKelasRow } from '$lib/server/statistik-kelas';
 
@@ -218,7 +219,7 @@
 						id="cari-kelas"
 						type="search"
 						class="class-input"
-						placeholder="Nama kelas, wali kelas, atau NIP…"
+						placeholder="Nama kelas, wali kelas, atau NIY…"
 						bind:value={pencarian}
 					/>
 				</div>
@@ -312,10 +313,10 @@
 							>
 								{kelas.waliKelas}
 							</p>
-							{#if kelas.waliKelasNip}<p
+							{#if formatNiy(kelas.waliKelasNip)}<p
 									class="mt-1 break-all text-[11px] text-slate-400 dark:text-zinc-500"
 								>
-									NIP {kelas.waliKelasNip}
+									{formatNiy(kelas.waliKelasNip)}
 								</p>{/if}{:else if bisaKelola}<a
 								href={`/master-data/kelas/form/${kelas.id}`}
 								class="text-xs font-medium text-amber-700 underline-offset-4 hover:underline dark:text-amber-400"

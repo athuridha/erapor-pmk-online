@@ -24,7 +24,7 @@ import {
 	tablePklMurid,
 	tablePklNilai
 } from '$lib/server/db/schema';
-import { parseRaporPeriode } from '$lib/rapor-params';
+import { parseRaporPeriode, parseTPMode } from '$lib/rapor-params';
 import {
 	jenisMapel,
 	agamaMapelNames,
@@ -184,9 +184,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		throw error(403, 'Anda tidak berwenang mengakses rapor murid ini.');
 	}
 
-	const fullTPParam = url.searchParams.get('full_tp');
-	const tpMode: 'compact' | 'full-desc' =
-		fullTPParam === 'desc' || fullTPParam === 'full-desc' ? 'full-desc' : 'compact';
+	const tpMode = parseTPMode(url.searchParams.get('full_tp'));
 
 	// read optional intrakurikuler criteria overrides from query params
 	// read optional rapor periode (rts = rapor tengah semester, ras = rapor akhir semester)
@@ -282,10 +280,20 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		nilaiKosongMap.set(setting.ekstrakurikulerId, Boolean(setting.nilaiKosong));
 	}
 
+	const tanpaAs = new Set(
+		asesmenSumatif
+			.filter((item) => item.mataPelajaran?.bobotSumatifMerdeka === 100)
+			.map((item) => item.mataPelajaranId)
+	);
 	const tujuanScoresByMapel = new Map<number, TujuanScoreEntry[]>();
 	const nonAsTujuanByMapel = new Map<number, TujuanScoreEntry[]>();
 
 	for (const item of asesmenSumatifTujuan) {
+		if (
+			(isRTS || tanpaAs.has(item.mataPelajaranId)) &&
+			item.tujuanPembelajaran?.jenisAsesmen === 'as'
+		)
+			continue;
 		const deskripsi = item.tujuanPembelajaran?.deskripsi?.trim();
 		if (!deskripsi) continue;
 		const nilai = typeof item.nilai === 'number' && Number.isFinite(item.nilai) ? item.nilai : null;
@@ -299,7 +307,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		allList.push(entry);
 		tujuanScoresByMapel.set(item.mataPelajaranId, allList);
 
-		if (item.tujuanPembelajaran?.jenisAsesmen !== 'as') {
+		if (tpMode === 'compact' && item.tujuanPembelajaran?.jenisAsesmen !== 'as') {
 			const nonAsList = nonAsTujuanByMapel.get(item.mataPelajaranId) ?? [];
 			nonAsList.push(entry);
 			nonAsTujuanByMapel.set(item.mataPelajaranId, nonAsList);
@@ -425,14 +433,17 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 				dapodikIndukPembelajaranId: mapel.dapodikIndukPembelajaranId ?? null,
 				groupOrder: resolveRaporGroupMeta(mapel, isSmk).order,
 				nilaiAkhir: formatNilai(isRTS ? efektif.nilaiAkhirRts : efektif.nilaiAkhir),
-				deskripsi: buildCapaianKompetensi(
-					muridNama,
-					tujuanScores,
-					mapel.kkm,
-					tpMode,
-					kritCukup,
-					kritBaik
-				)
+				deskripsi:
+					mapel.bobotSumatifMerdeka != null && !tujuanScores.length
+						? '—'
+						: buildCapaianKompetensi(
+								muridNama,
+								tujuanScores,
+								mapel.kkm,
+								tpMode,
+								kritCukup,
+								kritBaik
+							)
 			};
 		})
 		.sort((a, b) => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { nomorNiy } from '$lib/niy';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import type { PageData } from './$types';
@@ -50,7 +51,7 @@
 					>
 						<tr>
 							<th class="px-3.5 py-2.5">Guru</th>
-							<th class="px-3.5 py-2.5">NIP</th>
+							<th class="px-3.5 py-2.5">NIY</th>
 							<th class="w-72 px-3.5 py-2.5">Kelas Wali</th>
 						</tr>
 					</thead>
@@ -62,7 +63,7 @@
 									{guru.nama}
 								</td>
 								<td class="px-3.5 py-3 text-xs text-slate-600 tabular-nums dark:text-zinc-300">
-									{guru.nip || '-'}
+									{nomorNiy(guru.nip) || '-'}
 								</td>
 								<td class="px-3.5 py-2.5">
 									<FormEnhance action="?/setWali" showToast={true}>

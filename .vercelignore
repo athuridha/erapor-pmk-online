@@ -1,4 +1,6 @@
 .agents
+.pnpm-store/
+.svelte-kit/
 .claude
 .env
 .env.*

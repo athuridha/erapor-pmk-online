@@ -180,12 +180,12 @@
 
 				<label class="flex flex-col gap-1.5">
 					<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300"
-						>NIP Kepala Sekolah</span
+						>NIY Kepala Sekolah</span
 					>
 					<input
 						type="text"
 						class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-						placeholder="Kosongkan jika tidak ada NIP"
+						placeholder="Kosongkan jika tidak ada NIY"
 						name="kepalaSekolah.nip"
 						bind:value={kepalaNip}
 					/>

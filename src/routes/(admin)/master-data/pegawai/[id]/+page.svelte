@@ -158,12 +158,12 @@
 							/>
 						</label>
 						<label class="flex flex-col gap-1.5">
-							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">NIP</span>
+							<span class="text-xs font-semibold text-slate-700 dark:text-zinc-300">NIY</span>
 							<input
 								name="nip"
 								value={p.nip}
 								inputmode="numeric"
-								placeholder="Nomor Induk Pegawai"
+								placeholder="Nomor Induk Yayasan"
 								class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
 							/>
 						</label>
@@ -277,7 +277,7 @@
 								<option value="">Belum diisi</option>
 								<option value="PNS">PNS</option>
 								<option value="PPPK">PPPK</option>
-								<option value="GTY">GTY</option>
+								<option value="Guru Tetap Yayasan">Guru Tetap Yayasan</option>
 								<option value="GTT">GTT</option>
 								<option value="Honor">Honor</option>
 								<option value="Lainnya">Lainnya</option>

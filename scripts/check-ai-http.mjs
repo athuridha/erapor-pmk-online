@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseAiHttpBody, parseJsonFromModelText } from '../src/lib/server/ai-http.ts';
+import { enqueueAi } from '../src/lib/server/ai-queue.ts';
+import {
+	parseAiHttpBody,
+	parseJsonFromModelText,
+	readAiResponseJson
+} from '../src/lib/server/ai-http.ts';
 
 test('parseAiHttpBody parses JSON with trailing Codzy data: [DONE] marker', () => {
 	const raw =
@@ -29,4 +34,61 @@ test('parseJsonFromModelText strips <think> tags and code fences', () => {
 		'<think>Mari susun TP sesuai taksonomi SOLO.</think>\n```json\n{"lingkupMateri":[{"nama":"Algoritma","tujuanPembelajaran":["menyusun pseudocode sederhana",]}]}\n```';
 	const obj = parseJsonFromModelText(raw);
 	assert.equal(obj.lingkupMateri[0].nama, 'Algoritma');
+});
+
+test('a provider DONE marker terminates reading even if HTTP stays open', async () => {
+	let cancelled = false;
+	const response = new Response(
+		new ReadableStream({
+			start(controller) {
+				const encode = new TextEncoder();
+				controller.enqueue(
+					encode.encode(
+						'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"length"}]}\n\ndata: [DO'
+					)
+				);
+				controller.enqueue(encode.encode('NE]\n\n'));
+			},
+			cancel() {
+				cancelled = true;
+			}
+		})
+	);
+	const data = await readAiResponseJson(response);
+	assert.equal(data.choices[0].message.content, 'ok');
+	assert.equal(data.choices[0].finish_reason, 'length');
+	assert.equal(cancelled, true);
+});
+
+test('a usage-only event never replaces an earlier complete message', () => {
+	const data = parseAiHttpBody(
+		'data: {"choices":[{"message":{"content":"complete"}}]}\n\ndata: {"choices":[],"usage":{"completion_tokens":8192}}\n\ndata: [DONE]'
+	);
+	assert.equal(data.choices[0].message.content, 'complete');
+});
+
+test('aborting a queued generation prevents any call to the provider', async () => {
+	const ctrl = new AbortController();
+	let release;
+	const lane = 'test-cancel';
+	const first = enqueueAi(
+		lane,
+		() =>
+			new Promise((resolve) => {
+				release = resolve;
+			})
+	);
+	let called = false;
+	const blocked = enqueueAi(
+		lane,
+		async () => {
+			called = true;
+		},
+		ctrl.signal
+	);
+	ctrl.abort();
+	await assert.rejects(blocked, { name: 'AbortError' });
+	release();
+	await first;
+	assert.equal(called, false);
 });

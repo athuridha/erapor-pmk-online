@@ -1,3 +1,4 @@
+import { readGradeLayout } from '$lib/server/import-data/matriks-nilai';
 import type { RequestHandler } from '@sveltejs/kit';
 import { catatAudit } from '$lib/admin/audit.server';
 import db from '$lib/server/db';
@@ -53,7 +54,7 @@ function resolvePksVariantName(agama: string | null | undefined) {
 async function loadGradeData(mapelId: number) {
 	const [tujuan, nilai, rincian] = await Promise.all([
 		db.query.tableTujuanPembelajaran.findMany({
-			columns: { id: true, lingkupMateri: true, bobot: true, jenisAsesmen: true },
+			columns: { id: true, lingkupMateri: true, bobot: true, bobotTp: true, jenisAsesmen: true },
 			where: eq(tableTujuanPembelajaran.mataPelajaranId, mapelId),
 			orderBy: asc(tableTujuanPembelajaran.id)
 		}),
@@ -122,7 +123,8 @@ async function saveGrades(scores: ScoreRow[], grades: GradeRow[]) {
 						sasNonTes: sql`excluded.sas_non_tes`,
 						sas: sql`excluded.sas`,
 						nilaiAkhirAsli: sql`excluded.nilai_akhir_asli`,
-						nilaiAkhir: sql`coalesce(asesmen_sumatif.nilai_revisi, excluded.nilai_akhir_asli)`,
+						nilaiRevisi: sql`coalesce(excluded.nilai_revisi, asesmen_sumatif.nilai_revisi)`,
+						nilaiAkhir: sql`coalesce(excluded.nilai_revisi, asesmen_sumatif.nilai_revisi, excluded.nilai_akhir_asli)`,
 						nilaiAkhirRts: sql`excluded.nilai_akhir_rts`,
 						updatedAt: sql`excluded.updated_at`
 					}
@@ -203,9 +205,6 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		return new Response(JSON.stringify({ error: loaded.error }), { status: loaded.status });
 	}
 	const sheetAny = loaded.sheet;
-	const headerRowGroups = sheetAny.getRow(3);
-	let lastCol = sheetAny.getRow(4).cellCount;
-	while (lastCol > 1 && !excelCellText(sheetAny.getRow(4).getCell(lastCol).value)) lastCol--;
 	const kelasExcel = excelCellText(sheetAny.getCell('A2').value);
 	if (kelasExcel && normalizeText(kelasExcel) !== normalizeText(kelasRow.nama)) {
 		return Response.json(
@@ -214,60 +213,17 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		);
 	}
 
-	// Build group name per column by scanning row 3 left-to-right.
-	const groupNameByCol: string[] = [];
-	let currentGroupName = '';
-	for (let c = 2; c <= lastCol; c++) {
-		const val = excelCellText(headerRowGroups.getCell(c).value);
-		if (val) currentGroupName = val;
-		groupNameByCol[c] = currentGroupName;
-	}
-
-	type Group = { name: string; start: number; end: number };
-	const groups: Group[] = [];
-	let gStart = 2;
-	let gName = groupNameByCol[2] || '';
-	for (let c = 3; c <= lastCol + 1; c++) {
-		const name = groupNameByCol[c] ?? '';
-		if (name !== gName || c === lastCol + 1) {
-			groups.push({ name: gName, start: gStart, end: c - 1 });
-			gStart = c;
-			gName = name;
-		}
-	}
-
-	if (groups.length < 2) {
-		return new Response(
-			JSON.stringify({ error: 'Format sheet tidak sesuai: tidak ada group TP yang valid.' }),
+	const layout = readGradeLayout(sheetAny);
+	if (!layout)
+		return Response.json(
+			{ error: 'Format kolom tidak dikenali. Unduh ulang template dari halaman Penilaian.' },
 			{ status: 400 }
 		);
-	}
-
-	const stsGroupIndex = groups.findLastIndex((g) => /^Sumatif Tengah Semester$/i.test(g.name));
-	const sasGroupIndex = groups.findLastIndex((g) => /^Sumatif Akhir Semester$/i.test(g.name));
-	if (stsGroupIndex === -1 || sasGroupIndex === -1) {
-		return new Response(
-			JSON.stringify({
-				error: 'Format sheet tidak sesuai: tidak menemukan grup Sumatif Tengah/Akhir Semester.'
-			}),
-			{ status: 400 }
-		);
-	}
-
-	const stsGroup = groups[stsGroupIndex];
-	const sasGroup = groups[sasGroupIndex];
-	const lingkupGroups = groups.filter((_, idx) => idx !== stsGroupIndex && idx !== sasGroupIndex);
-
-	const tpColumnIndices: number[] = [];
-	for (const g of lingkupGroups) {
-		for (let c = g.start; c <= g.end; c++) tpColumnIndices.push(c);
-	}
-
-	const startRow = 5;
+	const { startRow, nameIndex } = layout;
 	const students: { rowIndex: number; name: string }[] = [];
 	for (let r = startRow; r <= sheetAny.rowCount; r++) {
 		const row = sheetAny.getRow(r);
-		const name = excelCellText(row.getCell(1).value);
+		const name = excelCellText(row.getCell(nameIndex).value);
 		if (!name) continue;
 		students.push({ rowIndex: r, name });
 	}
@@ -282,8 +238,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		db.query.tableMataPelajaran.findMany({
 			columns: {
 				id: true,
+				kelasId: true,
 				nama: true,
 				namaLokal: true,
+				bobotSumatifMerdeka: true,
 				bobotFormatif: true,
 				bobotSumatif: true,
 				bobotAs: true
@@ -433,6 +391,14 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			bundle = await loadGradeData(targetMapelId);
 			tujuanCache.set(targetMapelId, bundle);
 		}
+		const columns = layout.columnsFor(targetMapelId, bundle);
+		if (!columns) {
+			results.skipped++;
+			results.errors.push(
+				`Susunan TP pada baris ${s.rowIndex} berbeda dari matriks. Unduh ulang template.`
+			);
+			continue;
+		}
 		const muridId = muridRecord.id;
 		const existing = bundle.nilai.get(muridId);
 		const scores = new Map(bundle.scores.get(muridId));
@@ -455,7 +421,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			changes.set(id, value);
 		}
 
-		for (const [i, col] of tpColumnIndices.entries()) {
+		for (const [i, col] of columns.formatif.entries()) {
 			const value = readScore(col);
 			if (value == null) continue;
 			const tp = bundle.formatif[i];
@@ -468,36 +434,37 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			setScore(tp.id, value);
 		}
 
+		const isMatrix = columns.revisi != null;
 		// Older files have two Tes/Non-Tes columns even for a single matrix column.
 		function readSumatif(
-			group: Group,
+			indices: number[],
 			cols: { id: number; bobot: number }[],
 			previous: number | null | undefined,
 			tes: number | null = null,
 			nonTes: number | null = null
 		) {
-			const values = Array.from({ length: group.end - group.start + 1 }, (_, i) =>
-				readScore(group.start + i)
-			);
+			const values = indices.map(readScore);
 			const filled = values.some((v) => v != null);
-			const legacy = /^(tes|non[ -]?tes)$/i.test(
-				excelCellText(sheetAny.getRow(4).getCell(group.start).value)
-			);
 			if (cols.length === 0) {
+				if (!filled) return { total: previous ?? null, tes, nonTes, filled };
+				if (isMatrix) {
+					// A matrix value is already the total. Preserve any historical breakdown.
+					return { total: values[0], tes: nonTes == null ? values[0] : tes, nonTes, filled };
+				}
 				if (values.slice(2).some((v) => v != null))
-					errors.push(`kolom ${group.name} tidak sesuai matriks`);
-				tes = values[0] ?? tes;
-				nonTes = values[1] ?? nonTes;
-				const total = filled
-					? hitungRataBerbobot([{ nilai: tes }, { nilai: nonTes }])
-					: (previous ?? null);
-				return { total, tes, nonTes, filled };
+					errors.push(`kolom sumatif tidak sesuai matriks`);
+				// Only average parts explicitly provided together in this file.
+				const total = hitungRataBerbobot(values.map((nilai) => ({ nilai })));
+				return { total, tes: values[0] ?? tes, nonTes: values[1] ?? nonTes, filled };
 			}
+			const legacy =
+				!isMatrix &&
+				/^(tes|non[ -]?tes)$/i.test(excelCellText(sheetAny.getRow(4).getCell(indices[0]).value));
 			if (legacy && cols.length === 1 && values.length === 2) {
 				setScore(cols[0].id, hitungRataBerbobot(values.map((nilai) => ({ nilai }))));
 			} else {
 				if (values.slice(cols.length).some((v) => v != null)) {
-					errors.push(`kolom ${group.name} tidak sesuai matriks. Unduh ulang template`);
+					errors.push(`kolom sumatif tidak sesuai matriks. Unduh ulang template`);
 				}
 				cols.forEach((col, i) => setScore(col.id, values[i] ?? null));
 			}
@@ -508,25 +475,26 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		}
 
 		const tengah = readSumatif(
-			stsGroup,
+			columns.sumatif,
 			bundle.sumatif,
 			existing?.sts,
 			existing?.stsTes,
 			existing?.stsNonTes
 		);
 		const akhir = readSumatif(
-			sasGroup,
+			columns.as,
 			bundle.as,
 			existing?.sas,
 			existing?.sasTes,
 			existing?.sasNonTes
 		);
+		const revisi = columns.revisi != null ? readScore(columns.revisi) : null;
 		if (errors.length) {
 			results.skipped++;
 			results.errors.push(`Baris ${s.rowIndex} (${s.name}): ${errors[0]}.`);
 			continue;
 		}
-		if (!changes.size && !tengah.filled && !akhir.filled) {
+		if (!changes.size && !tengah.filled && !akhir.filled && revisi == null) {
 			results.skipped++;
 			continue;
 		}
@@ -541,7 +509,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 				updatedAt: now
 			});
 		}
-		const naLingkup = computeLingkupWeightedAverage(bundle.formatif, (id) => scores.get(id));
+		const naLingkup = bundle.formatif.length
+			? computeLingkupWeightedAverage(bundle.formatif, (id) => scores.get(id))
+			: (existing?.naLingkup ?? null);
 		const komponen = { naLingkup, sts: tengah.total, sas: akhir.total };
 		const bobot = bobotMapelEfektif(targetMapelObj, konfigurasi);
 		const nilaiAkhirAsli = hitungNilaiAkhirSumatif(komponen, bobot.bobotAkhir);
@@ -554,7 +524,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			sasTes: akhir.tes,
 			sasNonTes: akhir.nonTes,
 			nilaiAkhirAsli,
-			nilaiAkhir: nilaiEfektifAkhir(nilaiAkhirAsli, existing?.nilaiRevisi),
+			nilaiRevisi: revisi,
+			nilaiAkhir: nilaiEfektifAkhir(nilaiAkhirAsli, revisi ?? existing?.nilaiRevisi),
 			nilaiAkhirRts: hitungNilaiAkhirRts(komponen, bobot.bobotRts),
 			updatedAt: now
 		});
@@ -564,7 +535,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		return Response.json(
 			{
 				error:
-					results.errors[0] ?? 'Tidak ada nilai yang terisi. Isi angka 0–100 mulai baris ke-5.',
+					results.errors[0] ??
+					`Tidak ada nilai yang terisi. Isi angka 0–100 mulai baris ke-${startRow}.`,
 				details: results
 			},
 			{ status: 400 }

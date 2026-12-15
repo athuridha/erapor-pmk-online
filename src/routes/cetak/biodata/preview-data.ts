@@ -8,6 +8,7 @@ import { readMuridPhotoDataUri } from '$lib/server/murid-photo';
 import { canAccessKelas } from '$lib/server/kelas-akses';
 import { jenisKelamin } from '$lib/statics';
 import { isAdminUser } from '../../pengguna/permissions';
+import { composeOrangTuaAlamat } from '$lib/server/pdf/alamat-biodata';
 import {
 	requireInteger,
 	optionalInteger,
@@ -23,8 +24,6 @@ type BiodataContext = {
 };
 
 type AlamatPayload = BiodataPrintData['murid']['alamat'];
-
-type OrangTuaAlamatPayload = BiodataPrintData['orangTua']['alamat'];
 
 type MuridJenisKelamin = keyof typeof jenisKelamin;
 
@@ -59,29 +58,6 @@ function mapAlamat(alamat: GenericAlamatRecord | null | undefined): AlamatPayloa
 		kecamatan: alamat.kecamatan ?? '',
 		kabupaten: alamat.kabupaten ?? '',
 		provinsi: alamat.provinsi ?? ''
-	};
-}
-
-function composeOrangTuaAlamat(
-	raw: string | null | undefined,
-	fallback: AlamatPayload
-): OrangTuaAlamatPayload {
-	if (!raw) {
-		return { ...fallback };
-	}
-	const parts = raw
-		.split(',')
-		.map((part) => part.trim())
-		.filter(Boolean);
-
-	const [jalan, kelurahan, kecamatan, kabupaten, provinsi] = parts;
-
-	return {
-		jalan: jalan ?? fallback.jalan,
-		kelurahan: kelurahan ?? fallback.kelurahan,
-		kecamatan: kecamatan ?? fallback.kecamatan,
-		kabupaten: kabupaten ?? fallback.kabupaten,
-		provinsi: provinsi ?? fallback.provinsi
 	};
 }
 
@@ -138,7 +114,7 @@ export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) 
 
 	const alamatMurid = mapAlamat(murid.alamat ?? null);
 	const alamatOrangTua = composeOrangTuaAlamat(
-		murid.ayah?.alamat || murid.ibu?.alamat || null,
+		murid.ayah?.alamat?.trim() || murid.ibu?.alamat,
 		alamatMurid
 	);
 
@@ -169,6 +145,7 @@ export async function getBiodataPreviewPayload({ locals, url }: BiodataContext) 
 			jenisKelamin: mapJenisKelamin(murid.jenisKelamin),
 			agama: murid.agama,
 			pendidikanSebelumnya: murid.pendidikanSebelumnya,
+			tanggalMasuk: formatTanggal(murid.tanggalMasuk, '2-digit'),
 			alamat: alamatMurid
 		},
 		orangTua: {

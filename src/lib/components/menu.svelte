@@ -273,7 +273,9 @@
 				'/rpm'
 			]);
 
-			if (
+			if (pathname === '/tutorial') {
+				await goto('/tutorial', { replaceState: true, invalidateAll: true });
+			} else if (
 				(modul === 'guru' && (isWaliOnly || isAdminOnly)) ||
 				(modul === 'wali_kelas' && (isAdminOnly || isGuruFocusedOnly))
 			) {

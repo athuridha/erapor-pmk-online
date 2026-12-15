@@ -2,7 +2,7 @@ import { invalidateSessionCache } from '$lib/server/auth';
 import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import db from '$lib/server/db';
 import { tableAuthUser, tablePegawai } from '$lib/server/db/schema';
-import { statusKepegawaianOptions } from '$lib/profile';
+import { normalizeEmploymentStatus, statusKepegawaianOptions } from '$lib/profile';
 import { eq } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -38,7 +38,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 		meta: {
 			title: 'Profil Saya'
 		},
-		profile
+		profile: profile && {
+			...profile,
+			statusKepegawaian: normalizeEmploymentStatus(profile.statusKepegawaian)
+		}
 	};
 };
 
@@ -55,7 +58,9 @@ export const actions: Actions = {
 		const jenisKelamin = toNullableString(formData.get('jenisKelamin'));
 		const ijazah = toNullableString(formData.get('ijazah'));
 		const tahunIjazahRaw = toNullableString(formData.get('tahunIjazah'));
-		const statusRaw = toNullableString(formData.get('statusKepegawaian'));
+		const statusRaw = normalizeEmploymentStatus(
+			toNullableString(formData.get('statusKepegawaian'))
+		);
 		const statusKepegawaian =
 			statusKepegawaianOptions.find((status) => status === statusRaw) ?? null;
 

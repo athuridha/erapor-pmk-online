@@ -196,15 +196,3 @@ export function hitungRingkasanProgramUnggulan(
 		perMateri
 	};
 }
-
-/**
- * Format NIY/NIP cleanly for Program Unggulan report signatures.
- */
-export function formatNiyNip(raw: string | null | undefined): string {
-	const cleaned = (raw ?? '').trim();
-	if (!cleaned || cleaned === '-' || /^0+$/.test(cleaned)) return '';
-	if (/^(?:niy|nip)\b/i.test(cleaned)) return cleaned;
-	const digitsOnly = cleaned.replace(/\D/g, '');
-	if (digitsOnly.length === 18) return `NIP. ${cleaned}`;
-	return `NIY. ${cleaned}`;
-}

@@ -1,3 +1,4 @@
+import { formatNiy } from '$lib/niy';
 import {
 	sharedStyles,
 	formatValue,
@@ -25,6 +26,7 @@ interface BiodataPrintData {
 		jenisKelamin: string;
 		agama: string;
 		pendidikanSebelumnya: string;
+		tanggalMasuk: string;
 		alamat: {
 			jalan: string;
 			kelurahan: string;
@@ -62,7 +64,7 @@ function colItem(no: string, label: string, value: string, uppercase = false): s
 		<td class="cell-no">${no}</td>
 		<td class="cell-label">${label}</td>
 		<td class="cell-colon">:</td>
-		<td class="cell-value"><span class="font-bold">${v}</span></td>
+		<td class="cell-value">${v}</td>
 	</tr>`;
 }
 
@@ -72,7 +74,7 @@ function colSub(letter: string, label: string, value: string, uppercase = false)
 		<td></td>
 		<td class="cell-label sub"><span class="sub-letter">${letter}.</span> ${label}</td>
 		<td class="cell-colon">:</td>
-		<td class="cell-value"><span class="font-bold">${v}</span></td>
+		<td class="cell-value">${v}</td>
 	</tr>`;
 }
 
@@ -127,6 +129,7 @@ ${sharedStyles()}
 
 .cell-value {
 	vertical-align: top;
+	font-weight: normal;
 }
 
 .identity-table {
@@ -213,7 +216,7 @@ ${custom.tampilkanLogo && sekolah.logoSrc ? `<img class="document-logo" src="${e
 ${custom.kopBaris.map((line) => `<div class="document-kop-line">${escHtml(line)}</div>`).join('')}
 <div class="header-title">${formatValue(custom.judul || 'IDENTITAS MURID')}</div>
 ${custom.subjudul ? `<div class="document-kop-line">${escHtml(custom.subjudul)}</div>` : ''}
-<div class="header-school">${formatValue(custom.kopNama || sekolah.nama)}${custom.kopAlamat ? `<br>${escHtml(custom.kopAlamat)}` : ''}</div>
+<div class="header-school"><span class="font-bold">${formatValue(custom.kopNama || sekolah.nama)}</span>${custom.kopAlamat ? `<br>${escHtml(custom.kopAlamat)}` : ''}</div>
 
 <table class="identity-table">
 	<colgroup>
@@ -229,20 +232,21 @@ ${custom.subjudul ? `<div class="document-kop-line">${escHtml(custom.subjudul)}<
 		${colItem('4.', 'Jenis Kelamin', murid.jenisKelamin)}
 		${colItem('5.', 'Agama', murid.agama)}
 		${colItem('6.', 'Pendidikan Sebelumnya', murid.pendidikanSebelumnya)}
-		${colItem('7.', 'Alamat Murid', `${formatValue(murid.alamat.jalan)}, ${formatValue(murid.alamat.kelurahan)}, ${formatValue(murid.alamat.kecamatan)}, ${formatValue(murid.alamat.kabupaten)}, ${formatValue(murid.alamat.provinsi)}`)}
-		${colEmpty('8.', 'Nama Orang Tua')}
+		${colItem('7.', 'Tanggal Diterima di SMK', murid.tanggalMasuk)}
+		${colItem('8.', 'Alamat Murid', `${formatValue(murid.alamat.jalan)}, ${formatValue(murid.alamat.kelurahan)}, ${formatValue(murid.alamat.kecamatan)}, ${formatValue(murid.alamat.kabupaten)}, ${formatValue(murid.alamat.provinsi)}`)}
+		${colEmpty('9.', 'Nama Orang Tua')}
 		${colSub('a', 'Ayah', orangTua.ayah.nama, true)}
 		${colSub('b', 'Ibu', orangTua.ibu.nama, true)}
-		${colEmpty('9.', 'Pekerjaan Orang Tua')}
+		${colEmpty('10.', 'Pekerjaan Orang Tua')}
 		${colSub('a', 'Ayah', orangTua.ayah.pekerjaan)}
 		${colSub('b', 'Ibu', orangTua.ibu.pekerjaan)}
-		${colEmpty('10.', 'Alamat Orang Tua')}
+		${colEmpty('11.', 'Alamat Orang Tua')}
 		${colSub('a', 'Jalan', orangTua.alamat.jalan)}
 		${colSub('b', 'Kelurahan/Desa', orangTua.alamat.kelurahan)}
 		${colSub('c', 'Kecamatan', orangTua.alamat.kecamatan)}
 		${colSub('d', 'Kabupaten/Kota', orangTua.alamat.kabupaten)}
 		${colSub('e', 'Provinsi', orangTua.alamat.provinsi)}
-		${colEmpty('11.', 'Wali Murid')}
+		${colEmpty('12.', 'Wali Murid')}
 		${colSub('a', 'Nama Wali', wali.nama, true)}
 		${colSub('b', 'Pekerjaan Wali', wali.pekerjaan)}
 		${colSub('c', 'Alamat Wali', wali.alamat)}
@@ -261,7 +265,7 @@ ${custom.subjudul ? `<div class="document-kop-line">${escHtml(custom.subjudul)}<
 		</div>
 		<div class="ttd-bottom">
 			<p class="font-bold">${formatValue(ttd.kepalaSekolah)}</p>
-			<p>${formatValue(ttd.nip)}</p>
+			<p>${escHtml(formatNiy(ttd.nip))}</p>
 		</div>
 	</div>
 </div>

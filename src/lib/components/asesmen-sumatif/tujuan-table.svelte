@@ -293,7 +293,7 @@
 									</span>
 									{#if item.entry.bobot != null}
 										<span class="opacity-50">·</span>
-										<span class="font-medium">Bobot {formatScore(item.entry.bobot)}%</span>
+										<span class="font-medium">Bobot TP {formatScore(item.entry.porsiTp)}%</span>
 									{/if}
 								</div>
 								<input
@@ -411,6 +411,7 @@
 								<div
 									class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-zinc-400"
 								>
+									<span class="font-medium">Bobot TP {formatScore(item.entry.porsiTp)}%</span>
 									{#if item.entry.teknikPenilaian}
 										<span
 											class="inline-flex items-center gap-1 rounded-md border border-blue-200/80 bg-blue-50 px-1.5 py-0.5 font-semibold text-blue-700 dark:border-blue-900/50 dark:bg-blue-950/50 dark:text-blue-300"
@@ -505,7 +506,7 @@
 							</span>
 							{#if entry.bobot != null}
 								<span class="opacity-50">·</span>
-								<span class="font-medium">Bobot {formatScore(entry.bobot)}%</span>
+								<span class="font-medium">Bobot TP {formatScore(entry.porsiTp)}%</span>
 							{/if}
 							{#if entry.teknikPenilaian}
 								<span

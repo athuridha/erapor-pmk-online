@@ -3,6 +3,7 @@ export type TpSyncRow = {
 	lingkupMateri: string;
 	deskripsi: string;
 	bobot: number;
+	bobotTp: number;
 	teknikPenilaianId: number | null;
 	jenisAsesmen: string | null;
 	createdAt?: string | null;
@@ -12,6 +13,7 @@ export type TpSyncValues = {
 	lingkupMateri: string;
 	deskripsi: string;
 	bobot: number;
+	bobotTp: number;
 	teknikPenilaianId: number | null;
 	jenisAsesmen: 'formatif' | 'sumatif' | 'as';
 	createdAt: string;
@@ -35,6 +37,7 @@ function needsRowUpdate(existing: TpSyncRow, next: TpSyncValues, forceOrderSync:
 		existing.lingkupMateri !== next.lingkupMateri ||
 		existing.deskripsi !== next.deskripsi ||
 		existing.bobot !== next.bobot ||
+		(existing.bobotTp ?? 0) !== next.bobotTp ||
 		(existing.teknikPenilaianId ?? null) !== (next.teknikPenilaianId ?? null) ||
 		normJenisAsesmen(existing.jenisAsesmen) !== next.jenisAsesmen
 	);
@@ -69,6 +72,7 @@ export function planTpSync({
 		lingkupMateri: src.lingkupMateri.trim(),
 		deskripsi: src.deskripsi.trim(),
 		bobot: src.bobot,
+		bobotTp: src.bobotTp ?? 0,
 		teknikPenilaianId: src.teknikPenilaianId ?? null,
 		jenisAsesmen: normJenisAsesmen(src.jenisAsesmen),
 		createdAt: new Date(baseEpochMs + index * 10).toISOString()

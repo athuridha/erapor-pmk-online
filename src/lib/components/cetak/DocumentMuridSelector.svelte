@@ -96,7 +96,7 @@
 		onSetKriteria = () => {},
 		kritCukup = 85,
 		kritBaik = 95,
-		tpMode = 'compact',
+		tpMode = 'full-desc',
 		onToggleFullTP = () => {},
 		kelasId = null,
 		showBgLogo = false,
@@ -167,7 +167,7 @@
 	const raporOptions = $derived.by(() => {
 		const params = new URLSearchParams();
 		if (kelasId != null && String(kelasId).trim() !== '') params.set('kelas_id', String(kelasId));
-		if (tpMode === 'full-desc') params.set('full_tp', 'desc');
+		params.set('full_tp', tpMode === 'compact' ? 'compact' : 'desc');
 		params.set('krit_cukup', String(kritCukup));
 		params.set('krit_baik', String(kritBaik));
 		params.set('show_pkl', showPkl ? '1' : '0');

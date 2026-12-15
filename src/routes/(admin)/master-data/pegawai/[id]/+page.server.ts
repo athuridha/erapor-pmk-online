@@ -1,3 +1,4 @@
+import { normalizeEmploymentStatus } from '$lib/profile';
 import { urutanNama } from '$lib/server/urutan-nama';
 import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import {
@@ -139,7 +140,7 @@ export async function load({ params, locals }) {
 			alamat: pegawai.alamat,
 			noHp: pegawai.noHp,
 			email: pegawai.email,
-			statusKepegawaian: pegawai.statusKepegawaian,
+			statusKepegawaian: normalizeEmploymentStatus(pegawai.statusKepegawaian),
 			jabatan: pegawai.jabatan,
 			pangkatGolongan: pegawai.pangkatGolongan,
 			statusAktif: pegawai.statusAktif ?? 'aktif',
@@ -224,7 +225,7 @@ export const actions = {
 		if (!nama) return fail(400, { message: 'Nama wajib diisi.' });
 		if (nik && !/^\d{16}$/.test(nik)) return fail(400, { message: 'NIK harus 16 digit angka.' });
 		if (nip && !/^\d{8,18}$/.test(nip)) {
-			return fail(400, { message: 'NIP harus berisi 8-18 digit angka.' });
+			return fail(400, { message: 'NIY harus berisi 8-18 digit angka.' });
 		}
 		if (nuptk && !/^\d{16}$/.test(nuptk)) {
 			return fail(400, { message: 'NUPTK harus 16 digit angka.' });
@@ -309,7 +310,7 @@ export const actions = {
 				alamat: nullable(teks(form, 'alamat')),
 				noHp: nullable(noHp),
 				email: nullable(email),
-				statusKepegawaian: nullable(teks(form, 'statusKepegawaian')),
+				statusKepegawaian: normalizeEmploymentStatus(teks(form, 'statusKepegawaian')),
 				jabatan: nullable(teks(form, 'jabatan')),
 				pangkatGolongan: nullable(teks(form, 'pangkatGolongan')),
 				statusAktif,

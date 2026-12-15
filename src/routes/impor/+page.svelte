@@ -85,7 +85,7 @@
 			kategori: 'Data Induk & Akun',
 			judul: 'Daftar Guru & Akun',
 			ringkas:
-				'Buat atau perbarui akun beserta profil lengkap guru (NIK, NIP, NUPTK, TTL, kontak, kepegawaian, pendidikan, dan peran) dari Excel atau CSV.',
+				'Buat atau perbarui akun beserta profil lengkap guru (NIK, NIY, NUPTK, TTL, kontak, kepegawaian, pendidikan, dan peran) dari Excel atau CSV.',
 			format: '.xlsx / .csv',
 			icon: 'user',
 			halamanTujuan: '/master-data/pengguna/guru',

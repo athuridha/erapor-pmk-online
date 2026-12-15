@@ -9,6 +9,7 @@ import { parseJsonFromModelText, readAiResponseJson } from '$lib/server/ai-http'
 import { tableAiSettings } from '$lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 import { isIP } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 export type AiSettings = {
 	apiKey: string;
@@ -22,14 +23,15 @@ export type GeneratedTpItem = {
 	teknikPenilaianLabel?: string | null;
 };
 
+type GeneratedSumatif = GeneratedTpItem & { contohTugas?: string };
 export type GeneratedGroup = {
 	lingkupMateri: string;
 	deskripsi: string[];
-	items: GeneratedTpItem[];
+	items: (GeneratedTpItem & { sumatif?: GeneratedSumatif })[];
+	sumatif?: GeneratedSumatif;
 };
 
 export const DEFAULT_AI_MODEL = 'gemini-3.6-flash';
-const REQUEST_TIMEOUT_MS = 120_000;
 
 /**
  * Read only the DB-stored AI settings (no env fallback). Used by /pengaturan to
@@ -170,6 +172,7 @@ export function parseGeneratedTpPayload(
 			lingkupMateri?: unknown;
 			materi?: unknown;
 			tujuanPembelajaran?: unknown;
+			sumatif?: unknown;
 			deskripsi?: unknown;
 			tp?: unknown;
 			items?: unknown;
@@ -190,20 +193,20 @@ export function parseGeneratedTpPayload(
 					: Array.isArray(obj.tp)
 						? obj.tp
 						: [];
-		const items: GeneratedTpItem[] = [];
-		for (const entry of rawTps) {
+		const items: GeneratedGroup['items'] = [];
+		function parseItem(entry: unknown): GeneratedTpItem | undefined {
 			if (typeof entry === 'string') {
 				const clean = normalizeGeneratedText(entry);
 				if (clean) {
-					items.push({ deskripsi: clean, teknikPenilaianId: null, teknikPenilaianLabel: null });
+					return { deskripsi: clean, teknikPenilaianId: null, teknikPenilaianLabel: null };
 				}
-				continue;
+				return;
 			}
 			if (entry && typeof entry === 'object') {
 				const itemObj = entry as Record<string, unknown>;
 				const rawText = itemObj.deskripsi ?? itemObj.tujuan ?? itemObj.nama ?? itemObj.text;
 				const clean = typeof rawText === 'string' ? normalizeGeneratedText(rawText) : '';
-				if (!clean) continue;
+				if (!clean) return;
 				const rawTeknik =
 					itemObj.teknikPenilaianId ??
 					itemObj.teknikPenilaian ??
@@ -215,16 +218,30 @@ export function parseGeneratedTpPayload(
 					teknikOptions
 				);
 				const matchedOpt = resolvedId != null ? teknikById.get(resolvedId) : undefined;
-				items.push({
+				return {
 					deskripsi: clean,
 					teknikPenilaianId: resolvedId,
 					teknikPenilaianLabel: matchedOpt ? `${matchedOpt.nama} (${matchedOpt.singkatan})` : null
-				});
+				};
 			}
+		}
+		function parseSumatif(entry: unknown): GeneratedSumatif | undefined {
+			const assessment = parseItem(entry);
+			if (!assessment) return;
+			const task = (entry as { contohTugas?: unknown }).contohTugas;
+			return {
+				...assessment,
+				contohTugas: typeof task === 'string' ? task.trim().slice(0, 200) : undefined
+			};
+		}
+		for (const entry of rawTps) {
+			const item = parseItem(entry);
+			if (item) items.push({ ...item, sumatif: parseSumatif(entry?.sumatif) });
 		}
 		if (items.length === 0) continue;
 
 		groups.push({
+			sumatif: parseSumatif(obj.sumatif),
 			lingkupMateri,
 			deskripsi: items.map((item) => item.deskripsi),
 			items
@@ -240,16 +257,12 @@ export function parseGeneratedTpPayload(
 /** Delays between automatic retries when the provider responds with 429. */
 const RETRY_DELAYS_MS = [8_000, 16_000, 30_000];
 
-function sleep(ms: number) {
-	return new Promise<void>((resolve) => setTimeout(resolve, ms));
-}
-
 /**
  * Run `task`, retrying up to 3 times (with backoff) when the provider signals
  * rate limiting (HTTP 429). Intended to run inside an `enqueueAi` lane so the
  * backoff also holds the lane's spacing for other waiters.
  */
-export async function withAi429Retry<T>(task: () => Promise<T>): Promise<T> {
+export async function withAi429Retry<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
 	let lastErr: unknown;
 	for (let attempt = 0; ; attempt++) {
 		try {
@@ -257,7 +270,7 @@ export async function withAi429Retry<T>(task: () => Promise<T>): Promise<T> {
 		} catch (err) {
 			lastErr = err;
 			if ((err as { status?: number }).status !== 429 || attempt >= RETRY_DELAYS_MS.length) break;
-			await sleep(RETRY_DELAYS_MS[attempt]);
+			await sleep(RETRY_DELAYS_MS[attempt], undefined, { signal });
 		}
 	}
 	throw lastErr;
@@ -270,12 +283,35 @@ export type GenerateTujuanPembelajaranInput = GenerateTpPromptInput & {
 };
 
 export async function generateTujuanPembelajaran(
-	input: GenerateTujuanPembelajaranInput
-): Promise<GeneratedGroup[]> {
+	input: GenerateTujuanPembelajaranInput,
+	signal: AbortSignal
+) {
+	signal.throwIfAborted();
 	const { apiKey, model, baseUrl } = input;
 	const userPrompt = buildGenerateTpPrompt(input);
 
 	const hasTeknikOptions = (input.teknikPenilaianOptions?.length ?? 0) > 0;
+	const assessmentSchema = {
+		type: 'object',
+		properties: { deskripsi: { type: 'string' }, teknikPenilaian: { type: 'string' } },
+		required: ['deskripsi', 'teknikPenilaian']
+	};
+	const perTp = input.sertakanSumatif && input.sumatifPerTp;
+	const perLingkup = input.sertakanSumatif && !perTp;
+	const sumatifSchema = {
+		type: 'object',
+		properties: { ...assessmentSchema.properties, contohTugas: { type: 'string' } },
+		required: [...assessmentSchema.required, 'contohTugas']
+	};
+	const tpSchema = perTp
+		? {
+				type: 'object',
+				properties: { ...assessmentSchema.properties, sumatif: sumatifSchema },
+				required: [...assessmentSchema.required, 'sumatif']
+			}
+		: hasTeknikOptions
+			? assessmentSchema
+			: { type: 'string' };
 	const responseSchema = {
 		type: 'object',
 		properties: {
@@ -287,30 +323,22 @@ export async function generateTujuanPembelajaran(
 						nama: { type: 'string' },
 						tujuanPembelajaran: {
 							type: 'array',
-							items: hasTeknikOptions
-								? {
-										type: 'object',
-										properties: {
-											deskripsi: { type: 'string' },
-											teknikPenilaian: { type: 'string' }
-										},
-										required: ['deskripsi', 'teknikPenilaian']
-									}
-								: { type: 'string' }
-						}
+							items: tpSchema
+						},
+						...(perLingkup ? { sumatif: sumatifSchema } : {})
 					},
-					required: ['nama', 'tujuanPembelajaran']
+					required: perLingkup
+						? ['nama', 'tujuanPembelajaran', 'sumatif']
+						: ['nama', 'tujuanPembelajaran']
 				}
 			}
 		},
 		required: ['lingkupMateri']
-	} as const;
+	};
 
 	const base = resolveBaseUrl(baseUrl);
 	const isGeminiNative = base.includes('generativelanguage.googleapis.com');
 
-	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 	let response: Response;
 	try {
 		if (isGeminiNative) {
@@ -321,7 +349,7 @@ export async function generateTujuanPembelajaran(
 					'Content-Type': 'application/json',
 					'x-goog-api-key': apiKey
 				},
-				signal: controller.signal,
+				signal,
 				body: JSON.stringify({
 					contents: [{ parts: [{ text: userPrompt }] }],
 					generationConfig: {
@@ -339,7 +367,7 @@ export async function generateTujuanPembelajaran(
 						'Content-Type': 'application/json',
 						Authorization: `Bearer ${apiKey}`
 					},
-					signal: controller.signal,
+					signal,
 					body: JSON.stringify({
 						model,
 						messages: [{ role: 'user', content: userPrompt }],
@@ -348,12 +376,12 @@ export async function generateTujuanPembelajaran(
 				});
 
 			response = await doFetch(true);
-			if (response.status === 400 || response.status >= 500) {
+			if (response.status === 400) {
+				void response.body?.cancel().catch(() => {});
 				response = await doFetch(false);
 			}
 		}
 	} catch (err) {
-		clearTimeout(timeout);
 		if (err instanceof Error && err.name === 'AbortError') {
 			throw new Error(
 				'Waktu permintaan AI habis. Coba lagi dengan lingkup materi yang lebih kecil.',
@@ -362,7 +390,6 @@ export async function generateTujuanPembelajaran(
 		}
 		throw new Error(`Gagal menghubungi layanan AI: ${(err as Error).message}`, { cause: err });
 	}
-	clearTimeout(timeout);
 
 	if (!response.ok) {
 		let detail = '';
@@ -409,25 +436,68 @@ export async function generateTujuanPembelajaran(
 
 	const data = await readAiResponseJson(response);
 
-	let text: string;
-	if (isGeminiNative) {
-		const geminiData = data as {
-			candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-		};
-		text = geminiData.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-	} else {
-		const chatData = data as {
-			choices?: Array<{ message?: { content?: string | null; reasoning?: string | null } }>;
-		};
-		const msg = chatData.choices?.[0]?.message;
-		text = (msg?.content ?? '').trim() || (msg?.reasoning ?? '');
+	const payload = data as {
+		candidates?: Array<{
+			finishReason?: string;
+			content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+		}>;
+		choices?: Array<{
+			finish_reason?: string;
+			message?: { content?: string | Array<{ text?: string }> | null };
+		}>;
+	};
+	const candidate = payload?.candidates?.[0];
+	const choice = payload?.choices?.[0];
+	const content = choice?.message?.content;
+	const text = (
+		isGeminiNative
+			? candidate?.content?.parts
+					?.filter((p) => !p.thought)
+					.map((p) => p.text ?? '')
+					.join('')
+			: Array.isArray(content)
+				? content.map((p) => p.text ?? '').join('')
+				: content
+	)?.trim();
+	const truncated = candidate?.finishReason === 'MAX_TOKENS' || choice?.finish_reason === 'length';
+	const cutOff =
+		'Jawaban AI terpotong. Kurangi jumlah lingkup atau TP per lingkup, lalu coba lagi.';
+	if (!text)
+		throw new Error(
+			truncated ? cutOff : 'AI tidak mengirim hasil TP. Coba lagi dengan cakupan yang lebih kecil.'
+		);
+	// On truncation, never repair a half-written description into a finished TP.
+	const end = truncated ? text.lastIndexOf('}') + 1 : text.length;
+	if (!end) throw new Error(cutOff);
+	let groups: GeneratedGroup[];
+	try {
+		groups = parseGeneratedTpPayload(text.slice(0, end), input.teknikPenilaianOptions ?? []);
+	} catch (error) {
+		if (truncated) throw new Error(cutOff, { cause: error });
+		throw error;
 	}
-
-	if (!text.trim()) {
-		throw new Error('AI tidak mengembalikan hasil apapun.');
-	}
-
-	return parseGeneratedTpPayload(text, input.teknikPenilaianOptions ?? []);
+	const limited =
+		groups.length > input.maxLingkupMateri ||
+		groups.some((g) => g.items.length > input.maxTujuanPembelajaran);
+	groups = groups.slice(0, input.maxLingkupMateri).map((g) => {
+		const items = g.items
+			.slice(0, input.maxTujuanPembelajaran)
+			.map((item) => ({ ...item, sumatif: perTp ? item.sumatif : undefined }));
+		return {
+			...g,
+			sumatif: perLingkup ? g.sumatif : undefined,
+			items,
+			deskripsi: items.map((item) => item.deskripsi)
+		};
+	});
+	return {
+		groups,
+		warning: truncated
+			? 'Jawaban AI terpotong. Hanya TP yang lengkap ditampilkan. Periksa sebelum menyimpan.'
+			: limited
+				? 'Hasil dibatasi sesuai jumlah lingkup dan TP yang dipilih.'
+				: null
+	};
 }
 
 export function resolveBaseUrl(baseUrl: string | null): string {

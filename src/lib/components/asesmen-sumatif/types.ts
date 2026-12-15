@@ -4,6 +4,9 @@ export type TujuanEntry = {
 	deskripsi: string;
 	lingkupMateri: string;
 	bobot: number | null;
+	bobotLingkupRaw: number;
+	bobotTp: number;
+	porsiTp: number;
 	nilai: number | null;
 	teknikPenilaianId?: number | null;
 	teknikPenilaian?: {

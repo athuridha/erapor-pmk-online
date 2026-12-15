@@ -1,4 +1,9 @@
+import { bacaBobotRapor, kolomBobotMapel, snapshotBobot } from '$lib/penilaian-merdeka';
 import { catatAudit } from '$lib/admin/audit.server';
+import { getAiSettings } from '$lib/server/ai';
+import { formatAiApiError } from '$lib/server/ai-assist';
+import { generateDeskripsiSumatif } from '$lib/server/ai-sumatif';
+import { isAuthorizedUser } from '../../pengguna/permissions';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { ensureAsesmenSumatifSchema } from '$lib/server/db/ensure-asesmen-sumatif';
@@ -6,6 +11,7 @@ import { markRekapKelasStale } from '$lib/server/rekap-nilai';
 import { queryInChunks, chunk } from '$lib/server/db/chunk';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import {
+	tableKunciNilai,
 	tableAsesmenSumatif,
 	tableAsesmenSumatifTujuan,
 	tableKelas,
@@ -33,7 +39,11 @@ import {
 	recalcMapelSumatifScores,
 	type JenisAsesmen
 } from '$lib/server/nilai-sumatif';
-import { computeLingkupWeightedAverage, normalizeLingkupKey } from '$lib/nilai-sumatif-lingkup';
+import {
+	computeLingkupWeightedAverage,
+	normalizeLingkupKey,
+	parseTpWeights
+} from '$lib/nilai-sumatif-lingkup';
 
 const PKS_BASE_SUBJECT = 'Pendalaman Kitab Suci';
 const PKS_MAPEL_VALUE = 'pks';
@@ -161,6 +171,7 @@ async function assertCanEditMapels(locals: ActionLocals, mapelIds: number[]) {
 				id: tableMataPelajaran.id,
 				nama: tableMataPelajaran.nama,
 				kelasId: tableMataPelajaran.kelasId,
+				bobotSumatifMerdeka: tableMataPelajaran.bobotSumatifMerdeka,
 				bobotFormatif: tableMataPelajaran.bobotFormatif,
 				bobotSumatif: tableMataPelajaran.bobotSumatif,
 				bobotAs: tableMataPelajaran.bobotAs
@@ -177,6 +188,8 @@ async function assertCanEditMapels(locals: ActionLocals, mapelIds: number[]) {
 		db
 			.select({
 				id: tableKelas.id,
+				nama: tableKelas.nama,
+				fase: tableKelas.fase,
 				sekolahId: tableKelas.sekolahId,
 				semesterId: tableKelas.semesterId,
 				waliKelasId: tableKelas.waliKelasId
@@ -279,6 +292,7 @@ export async function load({ parent, url, depends, locals }) {
 			nama: true,
 			namaLokal: true,
 			kkm: true,
+			bobotSumatifMerdeka: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
 			bobotAs: true
@@ -588,6 +602,7 @@ export async function load({ parent, url, depends, locals }) {
 			deskripsi: t.deskripsi,
 			lingkupMateri: t.lingkupMateri,
 			// Formatif preserves raw DB bobot (0 = auto-distributed out of 100% per Lingkup Materi, matching tp-rl).
+			bobotTp: t.bobotTp,
 			bobot: jenisAsesmen === 'formatif' ? Number(t.bobot ?? 0) : effectiveColumnBobot(t.bobot),
 			jenisAsesmen,
 			teknikPenilaianId: t.teknikPenilaianId,
@@ -623,7 +638,7 @@ export async function load({ parent, url, depends, locals }) {
 	const tujuanColsByMapel = new Map<
 		number,
 		{
-			formatif: Array<{ id: number; lingkupMateri: string; bobot: number }>;
+			formatif: Array<{ id: number; lingkupMateri: string; bobot: number; bobotTp: number }>;
 			sumatif: Array<{ id: number; bobot: number }>;
 			as: Array<{ id: number; bobot: number }>;
 		}
@@ -638,7 +653,8 @@ export async function load({ parent, url, depends, locals }) {
 			bucket.formatif.push({
 				id: t.id,
 				lingkupMateri: t.lingkupMateri,
-				bobot: t.bobot
+				bobot: t.bobot,
+				bobotTp: t.bobotTp
 			});
 		} else {
 			bucket[t.jenisAsesmen].push({ id: t.id, bobot: t.bobot });
@@ -700,7 +716,7 @@ export async function load({ parent, url, depends, locals }) {
 		const effectiveNaLingkup =
 			mapelCols.formatif.length > 0
 				? computeLingkupWeightedAverage(mapelCols.formatif, (tpId) => muridTpScores[tpId])
-				: null;
+				: (sumatif?.naLingkup ?? null);
 		const effectiveSts =
 			mapelCols.sumatif.length > 0
 				? hitungRataBerbobot(
@@ -762,7 +778,13 @@ export async function load({ parent, url, depends, locals }) {
 		};
 	});
 
-	if (needsDbRecalc && relevantMapelIds.length > 0) {
+	// Opening the login reminder must not trigger grade changes.
+	if (
+		needsDbRecalc &&
+		relevantMapelIds.length > 0 &&
+		!isTerkunci &&
+		url.searchParams.get('fokus') !== 'sumatif'
+	) {
 		await recalcMapelSumatifScores(relevantMapelIds, locals.sekolah ?? null);
 	}
 
@@ -782,7 +804,14 @@ export async function load({ parent, url, depends, locals }) {
 			locals.user && !locals.impersonator && locals.sekolah && activeSemesterId
 				? `erapor:sumatif-draft:v1:${locals.user.id}:${locals.sekolah.id}:${activeSemesterId}:${kelasKontenAktif.id}:${selectedMapelValue}`
 				: null,
+		bobotPerMapel: Object.fromEntries(
+			relevantMapelIds.map((id) => [
+				id,
+				bobotMapelEfektif(mapelById.get(id), konfigurasiSekolah).bobotAkhir
+			])
+		),
 		sumatifWeights: {
+			merdeka: primaryBobot.bobotAkhir.merdeka,
 			lingkup: primaryBobot.bobotAkhir.lingkup,
 			sts: primaryBobot.bobotAkhir.sts,
 			sas: primaryBobot.bobotAkhir.sas,
@@ -829,6 +858,92 @@ const BULK_KOMPONEN_LABEL: Record<'lingkup' | 'sts' | 'sas', string> = {
 };
 
 export const actions = {
+	generateSumatif: async ({ request, locals }) => {
+		if (!locals.user || !isAuthorizedUser(['input_nilai_asesmen_sumatif'], locals.user))
+			return fail(403, { fail: 'Anda tidak memiliki akses ke penilaian.' });
+		const form = await request.formData();
+		const mapelId = Number(form.get('mapelId'));
+		const tpIds = [
+			...new Set(
+				form
+					.getAll('tpId')
+					.map(Number)
+					.filter((id) => id !== 0)
+			)
+		];
+		const teknikId = Number(form.get('teknikId') || 0);
+		const lingkup = String(form.get('lingkup') ?? '').trim();
+		const fokus = String(form.get('fokus') ?? '').trim();
+		if (
+			!Number.isSafeInteger(teknikId) ||
+			teknikId < 0 ||
+			tpIds.some((n) => !Number.isSafeInteger(n) || n <= 0) ||
+			tpIds.length > 400 ||
+			!Number.isSafeInteger(mapelId) ||
+			mapelId <= 0 ||
+			lingkup.length > 250 ||
+			fokus.length > 1500
+		)
+			return fail(400, { fail: 'Periksa kembali mata pelajaran, lingkup, dan acuan asesmen.' });
+		const auth = await assertCanEditMapels(locals as ActionLocals, [mapelId]);
+		if (auth.error) return auth.error;
+		const [mapel] = auth.mapelRows;
+		const [settings, tujuan, teknik] = await Promise.all([
+			getAiSettings(locals.user),
+			db.query.tableTujuanPembelajaran.findMany({
+				columns: { deskripsi: true, lingkupMateri: true },
+				where: and(
+					eq(tableTujuanPembelajaran.mataPelajaranId, mapelId),
+					eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif'),
+					tpIds.length ? inArray(tableTujuanPembelajaran.id, tpIds) : undefined
+				),
+				orderBy: asc(tableTujuanPembelajaran.id)
+			}),
+			db.query.tableTeknikPenilaian.findMany({
+				columns: { id: true, nama: true, singkatan: true },
+				where: and(
+					eq(tableTeknikPenilaian.sekolahId, auth.sekolahId),
+					teknikId ? eq(tableTeknikPenilaian.id, teknikId) : undefined
+				),
+				orderBy: asc(tableTeknikPenilaian.urutan)
+			})
+		]);
+		if ((tpIds.length && tujuan.length !== tpIds.length) || (teknikId && !teknik.length))
+			return fail(400, {
+				fail: 'TP atau teknik penilaian tidak tersedia untuk mata pelajaran ini.'
+			});
+		if (!settings)
+			return fail(400, { fail: 'AI belum aktif. Minta admin mengatur kunci API di Pengaturan.' });
+		if (!tujuan.length && !fokus)
+			return fail(400, { fail: 'Tulis materi yang ingin dinilai sebagai acuan AI.' });
+		const acuan = tujuan.map((t) => [t.lingkupMateri, t.deskripsi].filter(Boolean).join(' — '));
+		if (acuan.join('\n').length > 12000)
+			return fail(400, { fail: 'Daftar TP terlalu panjang. Pilih lebih sedikit TP acuan.' });
+		try {
+			const saran = await generateDeskripsiSumatif(settings, {
+				mapel: mapel.nama,
+				fase: auth.kelasById.get(mapel.kelasId)?.fase ?? null,
+				kelas: auth.kelasById.get(mapel.kelasId)?.nama ?? null,
+				lingkup,
+				teknik,
+				tujuan: acuan,
+				fokus
+			});
+			if (!saran.length)
+				return fail(502, {
+					fail: 'AI belum menghasilkan deskripsi yang sesuai. Perjelas materi lalu coba lagi.'
+				});
+			return { saran };
+		} catch (err) {
+			const { status } = formatAiApiError(err);
+			return fail(status, {
+				fail:
+					status === 429
+						? 'AI sedang sibuk. Coba lagi dalam beberapa saat.'
+						: 'Gagal membuat deskripsi. Coba lagi atau isi deskripsi secara manual.'
+			});
+		}
+	},
 	/**
 	 * Simpan seluruh nilai matriks terpadu satu kelas (Formatif F, Sumatif S,
 	 * Sumatif AS, dan kolom Revisi).
@@ -876,7 +991,8 @@ export const actions = {
 					mataPelajaranId: tableTujuanPembelajaran.mataPelajaranId,
 					lingkupMateri: tableTujuanPembelajaran.lingkupMateri,
 					jenisAsesmen: tableTujuanPembelajaran.jenisAsesmen,
-					bobot: tableTujuanPembelajaran.bobot
+					bobot: tableTujuanPembelajaran.bobot,
+					bobotTp: tableTujuanPembelajaran.bobotTp
 				})
 				.from(tableTujuanPembelajaran)
 				.where(inArray(tableTujuanPembelajaran.mataPelajaranId, ids))
@@ -887,7 +1003,7 @@ export const actions = {
 			number,
 			{
 				allIds: Set<number>;
-				formatif: Array<{ id: number; lingkupMateri: string; bobot: number }>;
+				formatif: Array<{ id: number; lingkupMateri: string; bobot: number; bobotTp: number }>;
 				sumatif: Array<{ id: number; bobot: number }>;
 				as: Array<{ id: number; bobot: number }>;
 			}
@@ -904,7 +1020,8 @@ export const actions = {
 				bucket.formatif.push({
 					id: t.id,
 					lingkupMateri: t.lingkupMateri ?? '',
-					bobot: t.bobot ?? 0
+					bobot: t.bobot ?? 0,
+					bobotTp: t.bobotTp
 				});
 			} else {
 				bucket[jenis].push({ id: t.id, bobot: t.bobot ?? 0 });
@@ -1269,9 +1386,7 @@ export const actions = {
 							mataPelajaranId: mapelId,
 							lingkupMateri: jenisAsesmen === 'sumatif' ? 'Sumatif 1' : 'AS 1',
 							deskripsi:
-								jenisAsesmen === 'sumatif'
-									? 'Sumatif Tengah Semester / Lingkup'
-									: 'Sumatif Akhir Semester',
+								jenisAsesmen === 'sumatif' ? 'Sumatif lingkup materi' : 'Sumatif Akhir Semester',
 							bobot: 1,
 							jenisAsesmen,
 							createdAt: nowIso,
@@ -1420,6 +1535,77 @@ export const actions = {
 			success: true,
 			message: 'Kolom penilaian berhasil diperbarui.'
 		};
+	},
+
+	ubahBobotTp: async ({ request, locals }) => {
+		await ensureAsesmenSumatifSchema();
+		const form = await request.formData();
+		const mapelId = Number(form.get('mapelId'));
+		const targetId = Number(form.get('tpId'));
+		if (
+			!Number.isSafeInteger(mapelId) ||
+			mapelId <= 0 ||
+			!Number.isSafeInteger(targetId) ||
+			targetId <= 0
+		) {
+			return fail(400, { fail: 'Mata pelajaran atau TP tidak valid.' });
+		}
+		const auth = await assertCanEditMapels(locals as ActionLocals, [mapelId]);
+		if (auth.error) return auth.error;
+
+		const inputs = [];
+		for (const [key, value] of form) {
+			if (!key.startsWith('tp.')) continue;
+			if (typeof value !== 'string') return fail(400, { fail: 'Bobot TP tidak valid.' });
+			inputs.push({ id: Number(key.slice(3)), value });
+		}
+		const result = parseTpWeights(inputs);
+		if (result.error !== null) return fail(400, { fail: result.error });
+		const { weights } = result;
+
+		const saved = await db.transaction(async (tx) => {
+			const rows = await tx.query.tableTujuanPembelajaran.findMany({
+				columns: { id: true, lingkupMateri: true, jenisAsesmen: true, bobotTp: true },
+				where: eq(tableTujuanPembelajaran.mataPelajaranId, mapelId)
+			});
+			const formatif = rows.filter((row) => parseJenisAsesmen(row.jenisAsesmen) === 'formatif');
+			const target = formatif.find((row) => row.id === targetId);
+			if (!target) return false;
+			const key = normalizeLingkupKey(target.lingkupMateri);
+			const group = formatif.filter((row) => normalizeLingkupKey(row.lingkupMateri) === key);
+			if (group.length !== weights.size || group.some((row) => !weights.has(row.id))) return false;
+
+			const changes = new Map<number, number[]>();
+			for (const row of group) {
+				const weight = weights.get(row.id)!;
+				if (weight === row.bobotTp) continue;
+				const ids = changes.get(weight) ?? [];
+				ids.push(row.id);
+				changes.set(weight, ids);
+			}
+			const updatedAt = new Date().toISOString();
+			for (const [bobotTp, ids] of changes) {
+				await tx
+					.update(tableTujuanPembelajaran)
+					.set({ bobotTp, updatedAt })
+					.where(inArray(tableTujuanPembelajaran.id, ids));
+			}
+			return true;
+		});
+		if (!saved)
+			return fail(409, { fail: 'Daftar TP berubah. Muat ulang halaman dan periksa bobotnya.' });
+
+		await recalcMapelSumatifScores([mapelId], locals.sekolah ?? null);
+		await catatAudit({
+			sekolahId: auth.sekolahId,
+			userId: locals.user?.id,
+			aktor: locals.user?.username,
+			aksi: 'update_nilai',
+			entitas: 'asesmen_sumatif',
+			ringkasan: 'Ubah bobot TP formatif',
+			detail: { mapelId, bobotTp: Object.fromEntries(weights) }
+		});
+		return { success: true };
 	},
 
 	/**
@@ -1614,92 +1800,109 @@ export const actions = {
 		};
 	},
 
-	/**
-	 * Simpan bobot kelompok Formatif (F) / Sumatif (S) / Sumatif AS (AS) khusus mapel ini,
-	 * atau reset ke default sekolah.
-	 */
+	// Only the calculated report columns change. The original components and revisions stay intact.
 	simpanBobotMapel: async ({ request, locals }) => {
 		await ensureAsesmenSumatifSchema();
-		const formData = await request.formData();
-
-		let mapelIds: number[] = [];
-		const mapelIdsRaw = formData.get('mapelIds');
-		if (mapelIdsRaw) {
-			try {
-				const parsed = JSON.parse(String(mapelIdsRaw));
-				if (Array.isArray(parsed)) {
-					mapelIds = parsed.map(Number).filter((n) => Number.isInteger(n) && n > 0);
-				}
-			} catch {
-				// fall back to single mapelId
-			}
+		const form = await request.formData();
+		const bobot = bacaBobotRapor(form);
+		if (form.get('konfirmasi') !== '1' || !bobot) {
+			return fail(400, { fail: 'Isi dan konfirmasi bobot F, S, dan AS dengan total 100%.' });
 		}
-		if (!mapelIds.length) {
-			const single = Number(formData.get('mapelId'));
-			if (Number.isInteger(single) && single > 0) mapelIds = [single];
-		}
-
-		const auth = await assertCanEditMapels(locals as ActionLocals, mapelIds);
+		const mapelId = Number(form.get('mapelId'));
+		const auth = await assertCanEditMapels(locals as ActionLocals, [mapelId]);
 		if (auth.error) return auth.error;
-
-		const reset = String(formData.get('reset') ?? '') === '1';
-		const nowIso = new Date().toISOString();
-
-		if (reset) {
-			await db
+		const mapel = auth.mapelRows[0];
+		const kelas = auth.kelasById.get(mapel.kelasId);
+		if (!auth.activeSemesterId || kelas?.semesterId !== auth.activeSemesterId) {
+			return fail(403, { fail: 'Pilih mapel pada semester aktif.' });
+		}
+		const snapshot = String(form.get('snapshot') ?? '');
+		const sekarang = new Date().toISOString();
+		const konfigurasi = konfigurasiNilaiDariSekolah(locals.sekolah ?? null);
+		const result = await db.transaction(async (tx) => {
+			const [current] = await tx
+				.select()
+				.from(tableMataPelajaran)
+				.where(eq(tableMataPelajaran.id, mapelId));
+			const [lock] = await tx
+				.select({ id: tableKunciNilai.id })
+				.from(tableKunciNilai)
+				.where(eq(tableKunciNilai.mataPelajaranId, mapelId));
+			if (!current || lock || current.kelasId !== mapel.kelasId) return null;
+			const t = tableAsesmenSumatif;
+			const peserta = tx
+				.select({ id: tableMurid.id })
+				.from(tableMurid)
+				.where(
+					and(
+						eq(tableMurid.sekolahId, auth.sekolahId),
+						eq(tableMurid.kelasId, current.kelasId),
+						eq(tableMurid.semesterId, kelas.semesterId!),
+						muridAktifDiKelas()
+					)
+				);
+			const grades = await tx
+				.select()
+				.from(t)
+				.where(and(eq(t.mataPelajaranId, mapelId), inArray(t.muridId, peserta)));
+			const old = bobotMapelEfektif(current, konfigurasi).bobotAkhir;
+			const rows = grades.map((g) => ({ ...g, id: g.muridId }));
+			if (snapshot !== snapshotBobot(rows, old)) return null;
+			const fields = kolomBobotMapel(bobot);
+			const next = bobotMapelEfektif(fields, konfigurasi);
+			// Keep historical marks imported as final-only values intact.
+			const updates = grades
+				.filter((g) => g.naLingkup != null || g.sts != null || g.sas != null)
+				.map((g) => {
+					const asli = hitungNilaiAkhirSumatif(g, next.bobotAkhir);
+					const rts = hitungNilaiAkhirRts(g, next.bobotRts);
+					return { id: g.id, asli, akhir: nilaiEfektifAkhir(asli, g.nilaiRevisi), rts };
+				});
+			await tx
 				.update(tableMataPelajaran)
-				.set({
-					bobotFormatif: null,
-					bobotSumatif: null,
-					bobotAs: null,
-					updatedAt: nowIso
-				})
-				.where(inArray(tableMataPelajaran.id, mapelIds));
-
-			await recalcMapelSumatifScores(mapelIds, locals.sekolah ?? null);
-			return {
-				success: true,
-				message: 'Bobot mapel dikembalikan mengikuti default sekolah.'
-			};
-		}
-
-		const bobotFormatif = Math.round(Number(formData.get('bobotFormatif')));
-		const bobotSumatif = Math.round(Number(formData.get('bobotSumatif')));
-		const bobotAs = Math.round(Number(formData.get('bobotAs')));
-
-		if (
-			!Number.isFinite(bobotFormatif) ||
-			!Number.isFinite(bobotSumatif) ||
-			!Number.isFinite(bobotAs) ||
-			bobotFormatif < 0 ||
-			bobotSumatif < 0 ||
-			bobotAs < 0
-		) {
-			return fail(400, { fail: 'Semua nilai bobot harus angka 0 sampai 100.' });
-		}
-
-		if (bobotFormatif + bobotSumatif + bobotAs !== 100) {
-			return fail(400, {
-				fail: `Jumlah bobot F + S + AS harus 100% (saat ini ${bobotFormatif + bobotSumatif + bobotAs}%).`
+				.set({ ...fields, updatedAt: sekarang })
+				.where(eq(tableMataPelajaran.id, mapelId));
+			for (const part of chunk(updates, 12)) {
+				const scores = (key: 'asli' | 'akhir' | 'rts') =>
+					sql<number | null>`case ${t.id} ${sql.join(
+						part.map((g) => sql`when ${g.id} then ${g[key]}`),
+						sql` `
+					)} end`;
+				await tx
+					.update(t)
+					.set({
+						nilaiAkhirAsli: scores('asli'),
+						nilaiAkhir: scores('akhir'),
+						nilaiAkhirRts: scores('rts'),
+						updatedAt: sekarang
+					})
+					.where(
+						and(
+							eq(t.mataPelajaranId, mapelId),
+							inArray(
+								t.id,
+								part.map((g) => g.id)
+							)
+						)
+					);
+			}
+			return { old, count: updates.length };
+		});
+		if (!result)
+			return fail(409, {
+				fail: 'Data nilai, bobot, atau kunci mapel berubah. Muat ulang halaman dan periksa bobot lagi.'
 			});
-		}
-
-		await db
-			.update(tableMataPelajaran)
-			.set({
-				bobotFormatif,
-				bobotSumatif,
-				bobotAs,
-				updatedAt: nowIso
-			})
-			.where(inArray(tableMataPelajaran.id, mapelIds));
-
-		await recalcMapelSumatifScores(mapelIds, locals.sekolah ?? null);
-
-		return {
-			success: true,
-			message: `Bobot mapel diperbarui (${bobotFormatif}% F / ${bobotSumatif}% S / ${bobotAs}% AS).`
-		};
+		await markRekapKelasStale(mapel.kelasId, auth.activeSemesterId);
+		await catatAudit({
+			sekolahId: auth.sekolahId,
+			userId: locals.user?.id,
+			aktor: locals.user?.username,
+			aksi: 'update_nilai',
+			entitas: 'asesmen_sumatif',
+			ringkasan: `Ubah bobot rapor ${mapel.nama} ke F ${bobot.lingkup}%, S ${bobot.sts}%, AS ${bobot.sas}%`,
+			detail: { mapelId, sebelumnya: result.old, bobot, jumlah: result.count }
+		});
+		return { success: true, message: 'Bobot rapor disimpan.' };
 	},
 
 	/**

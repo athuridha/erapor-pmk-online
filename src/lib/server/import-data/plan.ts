@@ -3,6 +3,7 @@
 //   - simpan: menjalankan fungsi `jalankan` di dalam satu transaksi
 // Dengan begitu hasil pratinjau dan hasil simpan tidak mungkin berbeda aturan.
 
+import { normalizeEmploymentStatus } from '$lib/profile';
 import db from '$lib/server/db/index.js';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { DEFAULT_SMK_JURUSAN_MAP, ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
@@ -348,7 +349,7 @@ export async function susunRencana(
 				const nip = (nilai.nip ?? '').trim();
 				const nama = (nilai.nama ?? '').trim();
 				if (!nip) {
-					baris.push(gagal(sheet.key, no, nama || '-', 'NIP wajib diisi untuk mencocokkan data.'));
+					baris.push(gagal(sheet.key, no, nama || '-', 'NIY wajib diisi untuk mencocokkan data.'));
 					continue;
 				}
 				if (!nama) {
@@ -356,7 +357,7 @@ export async function susunRencana(
 					continue;
 				}
 				if (tandaiDuplikat('guru', normalKolom(nip))) {
-					baris.push(gagal(sheet.key, no, `${nip} · ${nama}`, 'NIP ganda di berkas ini.'));
+					baris.push(gagal(sheet.key, no, `${nip} · ${nama}`, 'NIY ganda di berkas ini.'));
 					continue;
 				}
 				const nik = (nilai.nik ?? '').trim() || null;
@@ -375,7 +376,7 @@ export async function susunRencana(
 				const alamat = (nilai.alamat ?? '').trim() || null;
 				const noHp = (nilai.no_hp ?? '').trim() || null;
 				const email = (nilai.email ?? '').trim() || null;
-				const statusKepegawaian = (nilai.status_kepegawaian ?? '').trim() || null;
+				const statusKepegawaian = normalizeEmploymentStatus(nilai.status_kepegawaian);
 				const jabatan = (nilai.jabatan ?? '').trim() || null;
 				const pangkatGolongan = (nilai.pangkat_golongan ?? '').trim() || null;
 				const statusAktifRaw = (nilai.status_aktif ?? '').trim().toLowerCase();
@@ -594,7 +595,7 @@ export async function susunRencana(
 								'kelas',
 								no,
 								nama,
-								`NIP wali kelas ${nipWali} tidak ada di sheet Guru dan belum terdaftar.`
+								`NIY wali kelas ${nipWali} tidak ada di sheet Guru dan belum terdaftar.`
 							)
 						);
 						continue;
@@ -952,7 +953,7 @@ export async function susunRencana(
 						'mapel',
 						no,
 						kunci,
-						`NIP pengampu ${nipPengampu} tidak ada di sheet Guru dan belum terdaftar.`
+						`NIY pengampu ${nipPengampu} tidak ada di sheet Guru dan belum terdaftar.`
 					)
 				);
 				continue;

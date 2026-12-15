@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { page } from '$app/state';
+	import { modeNaTersimpan } from '$lib/tampilan-na';
 	import { deserialize } from '$app/forms';
 	import { invalidate } from '$app/navigation';
 	import Icon from '$lib/components/icon.svelte';
@@ -216,7 +218,7 @@
 				return;
 			}
 			await unduhBlobGet(
-				`/api/asesmen-sumatif/template?kelas_id=${selectedKelasId}&mapel_id=${selectedItemId}`,
+				`/api/asesmen-sumatif/template?mode_na=${modeNaTersimpan(page.data.user?.id)}&kelas_id=${selectedKelasId}&mapel_id=${selectedItemId}`,
 				'Template Penilaian Mapel.xlsx'
 			);
 			return;
@@ -734,7 +736,7 @@
 					</p>
 					<p class="mt-0.5 text-[11px] leading-relaxed text-slate-600 dark:text-zinc-400">
 						Template baru memuat 20 kolom lengkap: <strong>Username</strong>,
-						<strong>Nama Lengkap</strong>, NIK, NIP, NUPTK, JK, TTL, Alamat, No HP, Email, Status
+						<strong>Nama Lengkap</strong>, NIK, NIY, NUPTK, JK, TTL, Alamat, No HP, Email, Status
 						Kepegawaian, Jabatan, Golongan, Status Aktif, TMT, Pendidikan, Prodi, Peran, dan Kata
 						Sandi. Berkas 2 kolom lama dan ekspor GTK Dapodik juga tetap diterima.
 					</p>

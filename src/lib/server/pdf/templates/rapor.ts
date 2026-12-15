@@ -1,4 +1,5 @@
 import { formatNamaPeserta } from '$lib/nama-peserta';
+import { formatNiy } from '$lib/niy';
 import {
 	sharedStyles,
 	formatValue,
@@ -137,6 +138,8 @@ export function renderRaporHTML(data: RaporPrintData): string {
 
 	const kepalaStatus =
 		data.kepalaSekolah.statusKepalaSekolah === 'plt' ? 'Plt. Kepala Sekolah' : 'Kepala Sekolah';
+	const nomorWali = formatNiy(data.waliKelas.nip);
+	const nomorKepala = formatNiy(data.kepalaSekolah.nip);
 
 	const hasKeputusan = isGenap && data.raporPeriode !== 'rts';
 	const pklItems = (data.showPkl ?? custom.tampilkanPkl) && data.pkl?.length ? data.pkl : null;
@@ -673,11 +676,11 @@ ${
 				<td class="text-center font-bold underline">${formatValue(data.waliKelas.nama)}</td>
 			</tr>
 			${
-				data.waliKelas.nip
+				nomorWali
 					? `
 			<tr>
 				<td></td>
-				<td class="text-center">${escHtml(data.waliKelas.nip)}</td>
+				<td class="text-center">${escHtml(nomorWali)}</td>
 			</tr>`
 					: ''
 			}
@@ -699,10 +702,10 @@ ${
 				<td colspan="2" class="text-center font-bold underline">${formatValue(data.kepalaSekolah.nama)}</td>
 			</tr>
 			${
-				data.kepalaSekolah.nip
+				nomorKepala
 					? `
 			<tr>
-				<td colspan="2" class="text-center">${escHtml(data.kepalaSekolah.nip)}</td>
+				<td colspan="2" class="text-center">${escHtml(nomorKepala)}</td>
 			</tr>`
 					: ''
 			}

@@ -61,6 +61,13 @@ export default defineConfig(({ mode }) => {
 		// Drop local installer paths before Vercel traces runtime dependencies.
 		define: isVercelBuild ? { 'process.env.VERCEL': JSON.stringify('1') } : undefined,
 		plugins: [tailwindcss(), sveltekit(), devtoolsJson(), pagedjsPolyfillPlugin()],
+		server: {
+			watch: {
+				// Keep local package stores, deployment copies and generated files out of HMR.
+				ignored:
+					/[/\\](?:\.pnpm-store|\.tmp-[^/\\]+|\.vercel|\.agents|\.claude|video-tutorial|static[/\\]media[/\\]tutorial|build)(?:[/\\]|$)/
+			}
+		},
 		build: {
 			minify: isProd ? 'esbuild' : false,
 			cssMinify: isProd

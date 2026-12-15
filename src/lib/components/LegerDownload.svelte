@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatNiy } from '$lib/niy';
 	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from './icon.svelte';
 
@@ -244,11 +245,11 @@
 			rows.push([]);
 			// Printed name of kepala (also show wali kelas name at the rightmost cell)
 			rows.push([String(kepala || ''), ...Array(8).fill(''), String(wali || '')]);
-			// NIP line for kepala (also show wali kelas NIP at the rightmost cell)
+			// NIY line for kepala (also show wali kelas NIY at the rightmost cell)
 			rows.push([
-				`NIP ${String(meta?.kepalaSekolah?.nip || '')}`,
+				formatNiy(meta?.kepalaSekolah?.nip),
 				...Array(8).fill(''),
-				`NIP ${String(meta?.waliKelas?.nip || '')}`
+				formatNiy(meta?.waliKelas?.nip)
 			]);
 
 			// Add rows to worksheet (add all at once)
@@ -678,11 +679,11 @@
 						// Offsets based on how rows were pushed after RATA-RATA above:
 						// +1: blank, +2: blank, +3: blank, +4: 'Mengetahui' row
 						// +5: kepala/wali row, +6: blank, +7: 'Kepala <Sekolah>' row
-						// +8..+10: gap rows, +11: printed kepala name, +12: NIP row
+						// +8..+10: gap rows, +11: printed kepala name, +12: NIY row
 						const mengetahuiRow = rataRowNum + 4;
 						// based on how rows are pushed above, Kepala <Sekolah> is immediately after 'Mengetahui'
 						const kepalaSekolahTitleRow = rataRowNum + 5;
-						// printed kepala name and NIP are further down (see rows pushed above)
+						// printed kepala name and NIY are further down (see rows pushed above)
 						const printedKepalaRow = rataRowNum + 9;
 						const nipRow = rataRowNum + 10;
 						const toMerge = [mengetahuiRow, kepalaSekolahTitleRow, printedKepalaRow, nipRow];

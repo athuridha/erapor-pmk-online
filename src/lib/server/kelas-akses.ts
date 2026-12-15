@@ -222,6 +222,24 @@ export async function canAccessKelas(
 	return false;
 }
 
+export function filterMapelDiampu(user: {
+	id?: number;
+	pegawaiId?: number | null;
+	mataPelajaranId?: number | null;
+}) {
+	const orConditions = [];
+	if (user.pegawaiId) orConditions.push(eq(tableMataPelajaran.pengampuId, user.pegawaiId));
+	if (user.mataPelajaranId) orConditions.push(eq(tableMataPelajaran.id, user.mataPelajaranId));
+	if (user.id) {
+		const assignedMapel = db
+			.select({ id: tableAuthUserMataPelajaran.mataPelajaranId })
+			.from(tableAuthUserMataPelajaran)
+			.where(eq(tableAuthUserMataPelajaran.authUserId, user.id));
+		orConditions.push(inArray(tableMataPelajaran.id, assignedMapel));
+	}
+	return or(...orConditions);
+}
+
 export type KelasLite = { id: number; nama: string; fase: string | null };
 
 /**
@@ -249,23 +267,14 @@ export async function kelasDiampuSet(
 	const kelasSekolahFilter = effectiveSemesterId
 		? and(eq(tableKelas.sekolahId, sekolahId), eq(tableKelas.semesterId, effectiveSemesterId))
 		: eq(tableKelas.sekolahId, sekolahId);
-	const orConditions = [];
-	if (user.pegawaiId) orConditions.push(eq(tableMataPelajaran.pengampuId, user.pegawaiId));
-	if (user.mataPelajaranId) orConditions.push(eq(tableMataPelajaran.id, user.mataPelajaranId));
-	if (user.id) {
-		const assignedMapel = db
-			.select({ id: tableAuthUserMataPelajaran.mataPelajaranId })
-			.from(tableAuthUserMataPelajaran)
-			.where(eq(tableAuthUserMataPelajaran.authUserId, user.id));
-		orConditions.push(inArray(tableMataPelajaran.id, assignedMapel));
-	}
-	if (!orConditions.length) return new Set();
+	const assignment = filterMapelDiampu(user);
+	if (!assignment) return new Set();
 
 	const rows = await db
 		.selectDistinct({ kelasId: tableMataPelajaran.kelasId })
 		.from(tableMataPelajaran)
 		.innerJoin(tableKelas, eq(tableKelas.id, tableMataPelajaran.kelasId))
-		.where(and(kelasSekolahFilter, or(...orConditions)));
+		.where(and(kelasSekolahFilter, assignment));
 	return new Set(rows.map(({ kelasId }) => kelasId));
 }
 

@@ -34,10 +34,10 @@ export const SHEETS: Record<SheetKey, SheetSpec> = {
 		sheet: 'Guru',
 		judul: 'Guru dan Pegawai',
 		ringkas: 'Data induk guru dan pegawai.',
-		kunci: 'NIP',
+		kunci: 'NIY',
 		kolom: [
 			{ key: 'nama', label: 'Nama', wajib: true, contoh: 'Budi Santoso, S.Pd.', lebar: 32 },
-			{ key: 'nip', label: 'NIP', wajib: true, contoh: '198501012010011001', lebar: 22 },
+			{ key: 'nip', label: 'NIY', wajib: true, contoh: '202001001', lebar: 22 },
 			{ key: 'nik', label: 'NIK', contoh: '3215010101850001', lebar: 20 },
 			{ key: 'nuptk', label: 'NUPTK', contoh: '1234567890123456', lebar: 20 },
 			{
@@ -61,8 +61,8 @@ export const SHEETS: Record<SheetKey, SheetSpec> = {
 			{
 				key: 'status_kepegawaian',
 				label: 'Status Kepegawaian',
-				contoh: 'GTY',
-				petunjuk: 'PNS, PPPK, GTY, GTT, Honor, atau Lainnya.',
+				contoh: 'Guru Tetap Yayasan',
+				petunjuk: 'PNS, PPPK, Guru Tetap Yayasan, GTT, Honor, atau Lainnya.',
 				lebar: 20
 			},
 			{ key: 'jabatan', label: 'Jabatan', contoh: 'Guru', lebar: 20 },
@@ -115,8 +115,8 @@ export const SHEETS: Record<SheetKey, SheetSpec> = {
 			{ key: 'fase', label: 'Fase', contoh: 'E', lebar: 10 },
 			{
 				key: 'wali_kelas_nip',
-				label: 'NIP Wali Kelas',
-				contoh: '198501012010011001',
+				label: 'NIY Wali Kelas',
+				contoh: '202001001',
 				petunjuk: 'Harus ada di sheet Guru atau sudah terdaftar. Kosongkan kalau belum ditetapkan.',
 				lebar: 22
 			}
@@ -198,8 +198,8 @@ export const SHEETS: Record<SheetKey, SheetSpec> = {
 			},
 			{
 				key: 'pengampu_nip',
-				label: 'NIP Pengampu',
-				contoh: '198501012010011001',
+				label: 'NIY Pengampu',
+				contoh: '202001001',
 				petunjuk: 'Harus ada di sheet Guru atau sudah terdaftar.',
 				lebar: 22
 			}
