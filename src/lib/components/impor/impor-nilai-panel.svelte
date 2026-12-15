@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { PerubahanNilai } from '$lib/riwayat-nilai';
+	import PerbandinganNilai from '$lib/components/asesmen-sumatif/PerbandinganNilai.svelte';
 	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { deserialize } from '$app/forms';
 	import Icon from '$lib/components/icon.svelte';
@@ -12,6 +14,7 @@
 		masalah: string[];
 	};
 	type PreviewNilai = {
+		comparison?: { token: string; rows: PerubahanNilai[] };
 		ok: boolean;
 		jenis: 'sumatif' | 'formatif';
 		kelasId: number;
@@ -86,6 +89,8 @@
 			fd.set('kelasId', kelasId);
 			fd.set('jenis', jenis);
 			fd.set('berkas', berkas);
+			if (mode === 'apply' && preview?.comparison) fd.set('konfirmasi', preview.comparison.token);
+			preview = null;
 			const url =
 				mode === 'preview'
 					? '/nilai-akhir/impor-nilai?/preview'
@@ -303,6 +308,17 @@
 				{/if}
 			</div>
 
+			{#if preview.comparison?.rows.length}
+				<p>
+					{preview.comparison.rows.length} perubahan nilai murid per mapel. Buka nama murid untuk membandingkan
+					rinciannya.
+				</p>
+				{#if preview.jenis === 'sumatif'}<p>
+						Jika komponen nilai sudah terisi, perubahan nilai akhir masuk ke kolom Revisi. Nilai TP
+						tetap tersimpan.
+					</p>{/if}
+				<PerbandinganNilai rows={preview.comparison.rows} />
+			{:else if preview.ok}<p>Tidak ada perubahan yang bisa disimpan.</p>{/if}
 			{#if preview.pesanUmum.length > 0}
 				<ul class="list-disc space-y-1 pl-5 text-red-700 dark:text-red-300">
 					{#each preview.pesanUmum as pesan, i (i)}
@@ -338,8 +354,8 @@
 				<button
 					type="button"
 					onclick={() => void jalankan('apply')}
-					disabled={isBusy || !preview.ok || preview.totalNilai === 0}
-					aria-disabled={isBusy || !preview.ok || preview.totalNilai === 0}
+					disabled={isBusy || !preview.ok || !preview.comparison?.rows.length}
+					aria-disabled={isBusy || !preview.ok || !preview.comparison?.rows.length}
 					class="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:min-h-0"
 				>
 					{#if loading === 'apply'}
@@ -347,7 +363,7 @@
 						Menyimpan nilai...
 					{:else}
 						<span aria-hidden="true"><Icon name="save" class="h-3.5 w-3.5" /></span>
-						Simpan {preview.totalNilai} Nilai
+						Simpan {preview.comparison?.rows.length ?? 0} perubahan
 					{/if}
 				</button>
 			</div>

@@ -3,6 +3,7 @@
 	import { modeNaTersimpan } from '$lib/tampilan-na';
 	import { deserialize } from '$app/forms';
 	import { invalidate } from '$app/navigation';
+	import ImportModalBody from '$lib/components/asesmen-sumatif/ImportModalBody.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import MuridBulkPhotoUploadModal from '$lib/components/murid-bulk-photo-upload-modal.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -350,19 +351,6 @@
 				const fd = new FormData();
 				fd.append('file', selectedFile);
 				await kirimSvelteAction(`/intrakurikuler/${selectedItemId}/tp-rl?/import`, fd);
-				return;
-			}
-
-			if (jenis === 'nilai_asesmen') {
-				if (!selectedKelasId || !selectedItemId) {
-					errorMessage = 'Pilih kelas dan mata pelajaran terlebih dahulu.';
-					return;
-				}
-				const fd = new FormData();
-				fd.append('kelas_id', selectedKelasId);
-				fd.append('mapel_id', selectedItemId);
-				fd.append('file', selectedFile);
-				await kirimJsonApi('/api/asesmen-sumatif/import', fd);
 				return;
 			}
 
@@ -1160,40 +1148,52 @@
 				</div>
 			{/if}
 
-			<div>
-				<label
-					for="impor-lainnya-file"
-					class="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
-				>
-					{jenis === 'guru' ? 'Pilih berkas (.xlsx atau .csv)' : 'Pilih berkas Excel (.xlsx)'}
-				</label>
-				<input
-					id="impor-lainnya-file"
-					bind:this={fileInput}
-					type="file"
-					accept={acceptAttr}
-					onchange={handleFileChange}
-					disabled={isBusy}
-					class="file-input file-input-bordered min-h-[44px] w-full cursor-pointer rounded-xl border-[#7e8b9b] bg-white text-xs text-slate-900 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none sm:min-h-0 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-				/>
-			</div>
+			{#if jenis === 'nilai_asesmen'}
+				{#key selectedKelasId + '-' + selectedItemId}
+					<ImportModalBody
+						kelasId={Number(selectedKelasId)}
+						mapelId={String(selectedItemId)}
+						selesai={() => {
+							void invalidate('app:impor');
+						}}
+					/>
+				{/key}
+			{:else}
+				<div>
+					<label
+						for="impor-lainnya-file"
+						class="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+					>
+						{jenis === 'guru' ? 'Pilih berkas (.xlsx atau .csv)' : 'Pilih berkas Excel (.xlsx)'}
+					</label>
+					<input
+						id="impor-lainnya-file"
+						bind:this={fileInput}
+						type="file"
+						accept={acceptAttr}
+						onchange={handleFileChange}
+						disabled={isBusy}
+						class="file-input file-input-bordered min-h-[44px] w-full cursor-pointer rounded-xl border-[#7e8b9b] bg-white text-xs text-slate-900 focus:border-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none sm:min-h-0 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+					/>
+				</div>
 
-			<div class="flex justify-end">
-				<button
-					type="submit"
-					disabled={!canSubmit}
-					aria-disabled={!canSubmit}
-					class="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:min-h-0"
-				>
-					{#if loading === 'upload'}
-						<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
-						Mengimpor...
-					{:else}
-						<span aria-hidden="true"><Icon name="import" class="h-3.5 w-3.5" /></span>
-						Mulai Impor
-					{/if}
-				</button>
-			</div>
+				<div class="flex justify-end">
+					<button
+						type="submit"
+						disabled={!canSubmit}
+						aria-disabled={!canSubmit}
+						class="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:min-h-0"
+					>
+						{#if loading === 'upload'}
+							<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+							Mengimpor...
+						{:else}
+							<span aria-hidden="true"><Icon name="import" class="h-3.5 w-3.5" /></span>
+							Mulai Impor
+						{/if}
+					</button>
+				</div>
+			{/if}
 		</form>
 	</div>
 {/if}

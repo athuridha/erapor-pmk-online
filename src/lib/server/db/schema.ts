@@ -1747,6 +1747,66 @@ export const tablePortalSesi = sqliteTable('portal_sesi', {
 });
 
 /** The published PDF is immutable until a staff member explicitly replaces it. */
+// Historical PDFs keep their original enrollment metadata after a roster change.
+export const tableArsipRapor = sqliteTable(
+	'arsip_rapor',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.notNull()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' }),
+		kelasId: int().notNull(),
+		kelasNama: text(),
+		semesterNama: text(),
+		tahunNama: text(),
+		muridId: int().notNull(),
+		semesterId: int().notNull(),
+		periode: text({ enum: ['ras', 'rts'] }).notNull(),
+		muridNama: text().notNull(),
+		nis: text(),
+		nisn: text(),
+		tanggalLahir: text(),
+		blobUrl: text().notNull().unique(),
+		namaFile: text().notNull(),
+		ukuran: int().notNull(),
+		sha256: text().notNull(),
+		publishedBy: int(),
+		publishedAt: text().notNull(),
+		portal: int({ mode: 'boolean' }).notNull()
+	},
+	(t) => [index('arsip_rapor_siswa_idx').on(t.sekolahId, t.muridId, t.semesterId, t.periode)]
+);
+
+export const tableRiwayatNilai = sqliteTable(
+	'riwayat_nilai',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.notNull()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' }),
+		kelasId: int().notNull(),
+		semesterId: int().notNull(),
+		mapelId: int()
+			.notNull()
+			.references(() => tableMataPelajaran.id, { onDelete: 'cascade' }),
+		muridId: int()
+			.notNull()
+			.references(() => tableMurid.id, { onDelete: 'cascade' }),
+		userId: int().notNull(),
+		aktor: text().notNull(),
+		kelompok: text().notNull(),
+		sumber: text({ enum: ['manual', 'massal', 'excel', 'pulihkan'] }).notNull(),
+		sebelum: text().notNull(),
+		sesudah: text().notNull(),
+		rincian: text().notNull(),
+		createdAt: text().notNull()
+	},
+	(t) => [
+		index('riwayat_nilai_mapel_idx').on(t.sekolahId, t.mapelId, t.id),
+		index('riwayat_nilai_kelompok_idx').on(t.kelompok, t.mapelId)
+	]
+);
+
 export const tablePortalRaporPdf = sqliteTable(
 	'portal_rapor_pdf',
 	{

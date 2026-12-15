@@ -457,6 +457,7 @@
 
 	<DocumentMuridSelector
 		canPublishReports={data.canPublishReports}
+		canArchiveReports={data.canArchiveReports}
 		bind:selectedDocument
 		bind:selectedTemplate
 		bind:selectedRaporPeriode

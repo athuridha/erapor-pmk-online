@@ -1,4 +1,5 @@
-﻿import {
+import { createHash } from 'node:crypto';
+import {
 	daftarKelasImporUntukUser,
 	parseBerkasNilai,
 	resolveAksesImporNilaiKelas,
@@ -6,7 +7,7 @@
 	type JenisImpor
 } from '$lib/admin/impor-nilai.server';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { fail } from '@sveltejs/kit';
+import { fail, isHttpError } from '@sveltejs/kit';
 import { isAdminUser, isAuthorizedUser } from '../../../pengguna/permissions';
 
 const MAX_GRADE_WORKBOOK_BYTES = 2 * 1024 * 1024;
@@ -73,8 +74,21 @@ export const actions = {
 				buffer,
 				akses.allowedMapelIds
 			);
-			return { preview: hasil, kelasId, jenis };
+			const review =
+				hasil.ok && locals.user
+					? await simpanImporNilai(
+							sekolahId,
+							kelasId,
+							jenis,
+							hasil,
+							{ userId: locals.user.id, nama: locals.user.username },
+							akses.allowedMapelIds,
+							{ preview: true, fileHash: createHash('sha256').update(buffer).digest('hex') }
+						)
+					: null;
+			return { preview: { ...hasil, comparison: review?.comparison }, kelasId, jenis };
 		} catch (error) {
+			if (isHttpError(error)) return fail(error.status, { fail: error.body.message });
 			console.warn('[impor-nilai] parse gagal:', error);
 			return fail(400, { fail: 'Berkas tidak bisa dibaca. Pastikan format .xlsx.' });
 		}
@@ -110,20 +124,30 @@ export const actions = {
 			});
 		}
 
-		const { tersimpan, dilewati } = await simpanImporNilai(
-			sekolahId,
-			kelasId,
-			jenis,
-			hasil,
-			{
-				userId: user.id,
-				nama: user.username
-			},
-			akses.allowedMapelIds
-		);
+		try {
+			const { tersimpan, dilewati } = await simpanImporNilai(
+				sekolahId,
+				kelasId,
+				jenis,
+				hasil,
+				{
+					userId: user.id,
+					nama: user.username
+				},
+				akses.allowedMapelIds,
+				{
+					preview: false,
+					token: String(formData.get('konfirmasi') ?? ''),
+					fileHash: createHash('sha256').update(buffer).digest('hex')
+				}
+			);
 
-		return {
-			message: `Import selesai: ${tersimpan} nilai tersimpan${dilewati ? `, ${dilewati} dilewati` : ''}.`
-		};
+			return {
+				message: `Impor selesai. ${tersimpan} nilai tersimpan${dilewati ? `, ${dilewati} dilewati` : ''}.`
+			};
+		} catch (e) {
+			if (isHttpError(e)) return fail(e.status, { fail: e.body.message });
+			throw e;
+		}
 	}
 };

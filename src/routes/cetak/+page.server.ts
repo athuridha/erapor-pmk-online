@@ -108,6 +108,7 @@ export async function load({ locals, url, depends, parent }) {
 		return {
 			academicContext,
 			canPublishReports: false,
+			canArchiveReports: isAdminUser(locals.user),
 			kelasId,
 			daftarMurid: [],
 			muridCount: 0,
@@ -318,15 +319,15 @@ export async function load({ locals, url, depends, parent }) {
 
 	return {
 		academicContext,
-		canPublishReports:
-			getPortalTargetMode() === 'libsql' &&
-			(isAdminUser(locals.user) ||
-				Boolean(
-					locals.user?.pegawaiId &&
-					parentData.daftarKelas?.some(
-						(item) => item.id === Number(kelasId) && item.waliKelas?.id === locals.user?.pegawaiId
-					)
-				)),
+		canPublishReports: getPortalTargetMode() === 'libsql',
+		canArchiveReports:
+			isAdminUser(locals.user) ||
+			Boolean(
+				locals.user?.pegawaiId &&
+				parentData.daftarKelas?.some(
+					(item) => item.id === Number(kelasId) && item.waliKelas?.id === locals.user?.pegawaiId
+				)
+			),
 		kelasId,
 		daftarMurid,
 		muridCount: daftarMurid.length,

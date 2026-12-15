@@ -1,3 +1,4 @@
+import { saveGradeChanges } from '$lib/server/riwayat-nilai';
 import {
 	computeLingkupWeightedAverage,
 	groupFormatifByLingkup,
@@ -623,89 +624,31 @@ export const actions = {
 			naLingkup != null ||
 			nilaiAkhir != null;
 
-		const now = new Date().toISOString();
-
-		await db.transaction(async (tx) => {
-			for (const tujuan of tujuanList) {
-				const nilai = nilaiByTujuan.get(tujuan.id) ?? null;
-				if (nilai == null) {
-					await tx
-						.delete(tableAsesmenSumatifTujuan)
-						.where(
-							and(
-								eq(tableAsesmenSumatifTujuan.muridId, murid.id),
-								eq(tableAsesmenSumatifTujuan.tujuanPembelajaranId, tujuan.id)
-							)
-						);
-					continue;
-				}
-
-				await tx
-					.insert(tableAsesmenSumatifTujuan)
-					.values({
-						muridId: murid.id,
-						mataPelajaranId: mapel.id,
-						tujuanPembelajaranId: tujuan.id,
-						nilai,
-						updatedAt: now
-					})
-					.onConflictDoUpdate({
-						target: [
-							tableAsesmenSumatifTujuan.muridId,
-							tableAsesmenSumatifTujuan.tujuanPembelajaranId
-						],
-						set: {
-							nilai,
-							mataPelajaranId: mapel.id,
-							updatedAt: now
-						}
-					});
-			}
-
-			if (!shouldPersistAggregate) {
-				await tx
-					.delete(tableAsesmenSumatif)
-					.where(
-						and(
-							eq(tableAsesmenSumatif.muridId, murid.id),
-							eq(tableAsesmenSumatif.mataPelajaranId, mapel.id)
-						)
-					);
-				return;
-			}
-
-			await tx
-				.insert(tableAsesmenSumatif)
-				.values({
+		await saveGradeChanges({
+			sekolahId,
+			semesterId: kelasRow.semesterId,
+			user: locals.user!,
+			sumber: 'manual',
+			patches: [
+				{
 					muridId: murid.id,
-					mataPelajaranId: mapel.id,
-					naLingkup,
-					stsTes,
-					stsNonTes,
-					sts,
-					sasTes,
-					sasNonTes,
-					sas,
-					nilaiAkhirAsli,
-					nilaiRevisi,
-					nilaiAkhir,
-					nilaiAkhirRts,
-					updatedAt: now
-				})
-				.onConflictDoUpdate({
-					target: [tableAsesmenSumatif.muridId, tableAsesmenSumatif.mataPelajaranId],
-					set: {
-						naLingkup,
-						...(changedS ? { stsTes, stsNonTes } : {}),
-						sts,
-						...(changedAs ? { sasTes, sasNonTes } : {}),
-						sas,
-						nilaiAkhirAsli,
-						nilaiAkhir,
-						nilaiAkhirRts,
-						updatedAt: now
-					}
-				});
+					mapelId: mapel.id,
+					tp: Object.fromEntries(tujuanList.map((t) => [t.id, nilaiByTujuan.get(t.id) ?? null])),
+					nilai: shouldPersistAggregate
+						? {
+								naLingkup,
+								sts,
+								sas,
+								nilaiAkhirAsli,
+								nilaiRevisi,
+								nilaiAkhir,
+								nilaiAkhirRts,
+								...(changedS || !nilaiSebelum ? { stsTes, stsNonTes } : {}),
+								...(changedAs || !nilaiSebelum ? { sasTes, sasNonTes } : {})
+							}
+						: null
+				}
+			]
 		});
 
 		await markRekapKelasStale(murid.kelasId, kelasRow.semesterId);

@@ -1,4 +1,6 @@
 ﻿<script lang="ts">
+	import type { PerubahanNilai } from '$lib/riwayat-nilai';
+	import PerbandinganNilai from '$lib/components/asesmen-sumatif/PerbandinganNilai.svelte';
 	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { deserialize, enhance } from '$app/forms';
 	import Icon from '$lib/components/icon.svelte';
@@ -21,6 +23,7 @@
 		masalah: string[];
 	}
 	interface PreviewImpor {
+		comparison?: { token: string; rows: PerubahanNilai[] };
 		ok: boolean;
 		jenis: 'sumatif' | 'formatif';
 		kelasId: number;
@@ -34,7 +37,15 @@
 	}
 
 	const daftarKelas = $derived(data.daftarKelas ?? []);
-	const preview = $derived((form as { preview?: PreviewImpor })?.preview ?? null);
+	let reviewed = $state<File | null>(null);
+	const preview = $derived(
+		reviewed &&
+			reviewed === berkas &&
+			form?.preview?.kelasId === Number(kelasId) &&
+			form?.preview?.jenis === jenis
+			? (form as { preview: PreviewImpor }).preview
+			: null
+	);
 	const gagal = $derived((form as { fail?: string })?.fail ?? null);
 	const sukses = $derived((form as { message?: string })?.message ?? null);
 
@@ -71,6 +82,7 @@
 			dataForm.set('kelasId', String(preview.kelasId));
 			dataForm.set('jenis', preview.jenis);
 			dataForm.set('berkas', berkas);
+			if (preview.comparison) dataForm.set('konfirmasi', preview.comparison.token);
 			const response = await fetch('?/simpan', {
 				method: 'POST',
 				headers: { Accept: 'application/json' },
@@ -79,9 +91,11 @@
 			const hasil = deserialize(await response.text());
 			if (hasil.type === 'success') {
 				const msg = (hasil.data as { message?: string } | undefined)?.message;
+				reviewed = null;
 				toast(msg ?? 'Nilai tersimpan.', 'success');
 			} else if (hasil.type === 'failure') {
 				const err = (hasil.data as { fail?: string } | undefined)?.fail;
+				reviewed = null;
 				toast(err ?? 'Gagal menyimpan nilai.', 'error');
 			} else {
 				toast('Gagal menyimpan nilai.', 'error');
@@ -190,9 +204,12 @@
 		enctype="multipart/form-data"
 		use:enhance={() => {
 			submitting = true;
+			const selected = berkas;
+			reviewed = null;
 			return async ({ update }) => {
 				submitting = false;
-				await update();
+				await update({ reset: false, invalidateAll: false });
+				reviewed = selected;
 			};
 		}}
 	>
@@ -244,6 +261,16 @@
 {/if}
 
 {#if preview}
+	{#if preview.comparison?.rows.length}
+		<h3 class="mb-2 font-semibold">Perubahan sebelum dan sesudah impor</h3>
+		{#if preview.jenis === 'sumatif'}<p class="mb-2 text-sm">
+				Jika komponen nilai sudah terisi, perubahan nilai akhir masuk ke kolom Revisi. Nilai TP
+				tetap tersimpan.
+			</p>{/if}
+		<PerbandinganNilai rows={preview.comparison.rows} />
+	{:else if preview.ok}
+		<p>Tidak ada nilai yang berubah atau dapat disimpan.</p>
+	{/if}
 	<div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
 		<div
 			class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900"
@@ -345,7 +372,7 @@
 		<button
 			type="button"
 			class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-500 dark:hover:bg-blue-600"
-			disabled={!preview?.ok || submitting || !berkas}
+			disabled={!preview?.ok || submitting || !berkas || !preview.comparison?.rows.length}
 			onclick={simpanNilai}
 		>
 			{#if submitting}
@@ -353,7 +380,7 @@
 			{:else}
 				<Icon name="save" class="h-4 w-4" />
 			{/if}
-			Simpan {preview?.barisValid ?? 0} Baris ke Database
+			Simpan {preview.comparison?.rows.length ?? 0} perubahan
 		</button>
 		<p class="text-[11px] text-slate-500 dark:text-zinc-400">
 			Baris bermasalah dilewati. Setiap penyimpanan dicatat di jejak audit.

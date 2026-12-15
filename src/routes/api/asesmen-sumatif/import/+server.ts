@@ -1,3 +1,5 @@
+import { saveGradeChanges, type GradePatch } from '$lib/server/riwayat-nilai';
+import { createHash } from 'node:crypto';
 import { readGradeLayout } from '$lib/server/import-data/matriks-nilai';
 import type { RequestHandler } from '@sveltejs/kit';
 import { catatAudit } from '$lib/admin/audit.server';
@@ -13,9 +15,7 @@ import {
 	tableMurid,
 	tableSekolah
 } from '$lib/server/db/schema';
-import { eq, and, asc, sql } from 'drizzle-orm';
-import type { BatchItem } from 'drizzle-orm/batch';
-import { chunk } from '$lib/server/db/chunk';
+import { eq, and, asc } from 'drizzle-orm';
 import { muridAktifDiKelas } from '$lib/server/route-utils';
 import { canAccessKelas, managedWaliKelasIdSet } from '$lib/server/kelas-akses';
 import { bolehAksesMapel, needsMapelFilter } from '$lib/server/mapel-access';
@@ -81,58 +81,6 @@ async function loadGradeData(mapelId: number) {
 		nilai: new Map(nilai.map((n) => [n.muridId, n])),
 		scores
 	};
-}
-
-type ScoreRow = typeof tableAsesmenSumatifTujuan.$inferInsert;
-type GradeRow = typeof tableAsesmenSumatif.$inferInsert;
-
-async function saveGrades(scores: ScoreRow[], grades: GradeRow[]) {
-	// Batch the class in one libSQL call. Keep each statement below D1's parameter limit.
-	const writes: BatchItem<'sqlite'>[] = [];
-	for (const rows of chunk(scores, 15)) {
-		writes.push(
-			db
-				.insert(tableAsesmenSumatifTujuan)
-				.values(rows)
-				.onConflictDoUpdate({
-					target: [
-						tableAsesmenSumatifTujuan.muridId,
-						tableAsesmenSumatifTujuan.tujuanPembelajaranId
-					],
-					set: {
-						mataPelajaranId: sql`excluded.mata_pelajaran_id`,
-						nilai: sql`excluded.nilai`,
-						updatedAt: sql`excluded.updated_at`
-					}
-				})
-		);
-	}
-	for (const rows of chunk(grades, 5)) {
-		writes.push(
-			db
-				.insert(tableAsesmenSumatif)
-				.values(rows)
-				.onConflictDoUpdate({
-					target: [tableAsesmenSumatif.muridId, tableAsesmenSumatif.mataPelajaranId],
-					set: {
-						naLingkup: sql`excluded.na_lingkup`,
-						stsTes: sql`excluded.sts_tes`,
-						stsNonTes: sql`excluded.sts_non_tes`,
-						sts: sql`excluded.sts`,
-						sasTes: sql`excluded.sas_tes`,
-						sasNonTes: sql`excluded.sas_non_tes`,
-						sas: sql`excluded.sas`,
-						nilaiAkhirAsli: sql`excluded.nilai_akhir_asli`,
-						nilaiRevisi: sql`coalesce(excluded.nilai_revisi, asesmen_sumatif.nilai_revisi)`,
-						nilaiAkhir: sql`coalesce(excluded.nilai_revisi, asesmen_sumatif.nilai_revisi, excluded.nilai_akhir_asli)`,
-						nilaiAkhirRts: sql`excluded.nilai_akhir_rts`,
-						updatedAt: sql`excluded.updated_at`
-					}
-				})
-		);
-	}
-	const [first, ...rest] = writes;
-	if (first) await db.batch([first, ...rest]);
 }
 
 export const POST: RequestHandler = async ({ request, locals }) => {
@@ -307,10 +255,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	};
 
 	const tujuanCache = new Map<number, Awaited<ReturnType<typeof loadGradeData>>>();
-	const scoreRows: ScoreRow[] = [];
-	const gradeRows: GradeRow[] = [];
+	const patches: GradePatch[] = [];
 	const seen = new Set<number>();
-	const now = new Date().toISOString();
 	for (const s of students) {
 		const matched = studentMatcher.match({ nama: s.name });
 		const muridRecord = matched.murid;
@@ -500,38 +446,31 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		}
 
 		seen.add(muridId);
-		for (const [tujuanPembelajaranId, nilai] of changes) {
-			scoreRows.push({
-				muridId,
-				mataPelajaranId: targetMapelId,
-				tujuanPembelajaranId,
-				nilai,
-				updatedAt: now
-			});
-		}
 		const naLingkup = bundle.formatif.length
 			? computeLingkupWeightedAverage(bundle.formatif, (id) => scores.get(id))
 			: (existing?.naLingkup ?? null);
 		const komponen = { naLingkup, sts: tengah.total, sas: akhir.total };
 		const bobot = bobotMapelEfektif(targetMapelObj, konfigurasi);
 		const nilaiAkhirAsli = hitungNilaiAkhirSumatif(komponen, bobot.bobotAkhir);
-		gradeRows.push({
+		patches.push({
 			muridId,
-			mataPelajaranId: targetMapelId,
-			...komponen,
-			stsTes: tengah.tes,
-			stsNonTes: tengah.nonTes,
-			sasTes: akhir.tes,
-			sasNonTes: akhir.nonTes,
-			nilaiAkhirAsli,
-			nilaiRevisi: revisi,
-			nilaiAkhir: nilaiEfektifAkhir(nilaiAkhirAsli, revisi ?? existing?.nilaiRevisi),
-			nilaiAkhirRts: hitungNilaiAkhirRts(komponen, bobot.bobotRts),
-			updatedAt: now
+			mapelId: targetMapelId,
+			tp: Object.fromEntries(changes),
+			nilai: {
+				...komponen,
+				stsTes: tengah.tes,
+				stsNonTes: tengah.nonTes,
+				sasTes: akhir.tes,
+				sasNonTes: akhir.nonTes,
+				nilaiAkhirAsli,
+				nilaiRevisi: revisi ?? existing?.nilaiRevisi ?? null,
+				nilaiAkhir: nilaiEfektifAkhir(nilaiAkhirAsli, revisi ?? existing?.nilaiRevisi),
+				nilaiAkhirRts: hitungNilaiAkhirRts(komponen, bobot.bobotRts)
+			}
 		});
 	}
 
-	if (!gradeRows.length) {
+	if (!patches.length) {
 		return Response.json(
 			{
 				error:
@@ -542,8 +481,25 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			{ status: 400 }
 		);
 	}
-	await saveGrades(scoreRows, gradeRows);
-	results.imported = gradeRows.length;
+	const confirmation = String(formData.get('konfirmasi') ?? '');
+	const result = await saveGradeChanges({
+		sekolahId,
+		semesterId: kelasRow.semesterId,
+		user: currentUser,
+		sumber: 'excel',
+		patches,
+		preview: !confirmation,
+		token: confirmation,
+		fileHash: createHash('sha256')
+			.update(new Uint8Array(await file.arrayBuffer()))
+			.digest('hex')
+	});
+	if (!confirmation)
+		return Response.json(
+			{ preview: { ...result, errors: results.errors, skipped: results.skipped } },
+			{ headers: { 'Cache-Control': 'private, no-store' } }
+		);
+	results.imported = result.rows.length;
 
 	await catatAudit({
 		sekolahId,

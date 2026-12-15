@@ -5,6 +5,8 @@
 	import { searchQueryMarker } from '$lib/utils';
 	import { buildPageNumbers } from '$lib/utils/pagination';
 	import PreviewFooter from './PreviewFooter.svelte';
+	import { periksaRapor } from './PeriksaRapor.svelte';
+	import ArsipRapor from './ArsipRapor.svelte';
 	import PublishPortalReport from './PublishPortalReport.svelte';
 
 	type DocumentType =
@@ -81,6 +83,7 @@
 		downloadDisabled = false,
 		downloadLoading = false,
 		canPublishReports = false,
+		canArchiveReports = false,
 		jurnalTanggalMulai = $bindable(''),
 		jurnalTanggalSelesai = $bindable(''),
 		jurnalMapelId = $bindable(''),
@@ -131,6 +134,7 @@
 		downloadDisabled?: boolean;
 		downloadLoading?: boolean;
 		canPublishReports?: boolean;
+		canArchiveReports?: boolean;
 		jurnalTanggalMulai?: string;
 		jurnalTanggalSelesai?: string;
 		jurnalMapelId?: string;
@@ -767,7 +771,16 @@
 					type="button"
 					disabled={downloadDisabled}
 					aria-disabled={downloadDisabled}
-					onclick={onBulkDownload}
+					onclick={() =>
+						selectedDocument === 'rapor'
+							? periksaRapor({
+									ids: daftarMurid.map((m) => m.id),
+									periode: selectedRaporPeriode || 'ras',
+									kelasId,
+									label: 'Unduh PDF',
+									lanjut: onBulkDownload
+								})
+							: onBulkDownload()}
 					title="Download semua murid"
 				>
 					{#if downloadLoading}
@@ -808,9 +821,11 @@
 		{isDaftarHadirRapor}
 	/>
 
-	{#if canPublishReports && isRaporSelected && selectedRaporPeriode && hasMurid}
+	{#if canArchiveReports && isRaporSelected}<ArsipRapor />{/if}
+	{#if canArchiveReports && isRaporSelected && selectedRaporPeriode && hasMurid}
 		{#key String(kelasId) + '-' + selectedRaporPeriode}
 			<PublishPortalReport
+				{canPublishReports}
 				students={daftarMurid}
 				options={raporOptions}
 				disabled={downloadLoading}
@@ -934,6 +949,17 @@
 											<form
 												method="POST"
 												action="/cetak/rapor.pdf"
+												onsubmit={(event) => {
+													event.preventDefault();
+													const form = event.currentTarget;
+													periksaRapor({
+														ids: [murid.id],
+														periode: selectedRaporPeriode || 'ras',
+														kelasId,
+														label: 'Buka pratinjau',
+														lanjut: () => form.submit()
+													});
+												}}
 												target="_blank"
 												rel="noopener"
 												data-sveltekit-reload

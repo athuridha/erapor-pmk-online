@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { periksaRapor } from './PeriksaRapor.svelte';
 	import { onDestroy } from 'svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import { formatNamaPeserta } from '$lib/nama-peserta';
@@ -6,10 +7,12 @@
 	type Student = { id: number; nama: string; nis?: string | null };
 	let {
 		students,
+		canPublishReports,
 		options,
 		disabled
 	}: {
 		students: Student[];
+		canPublishReports: boolean;
 		options: [string, string][];
 		disabled: boolean;
 	} = $props();
@@ -34,7 +37,8 @@
 		message = '';
 	}
 
-	async function publish(retry = false) {
+	let archivedOnly = $state(false);
+	function publish(retry = false, only = false) {
 		if (running || disabled) return;
 		const selected = retry
 			? [...failed]
@@ -44,13 +48,28 @@
 		if (!selected.length) return;
 		const target =
 			selected.length === 1 ? formatNamaPeserta(selected[0].nama) : selected.length + ' siswa';
-		if (
-			!window.confirm(
-				`Terbitkan rapor ${period} untuk ${target}?\n\nSiswa dan orang tua yang terhubung bisa langsung mengunduh PDF. Rapor yang sudah terbit untuk periode ini akan diganti.`
-			)
-		)
-			return;
 		const settings = { ...params };
+		periksaRapor({
+			ids: selected.map((s) => s.id),
+			periode: settings.rapor_periode,
+			kelasId: settings.kelas_id,
+			label: only ? 'Simpan PDF final' : 'Terbitkan ke portal',
+			info: only
+				? 'Simpan rapor ' +
+					period +
+					' untuk ' +
+					target +
+					' ke arsip privat sekolah. Portal tetap seperti semula.'
+				: 'Terbitkan rapor ' +
+					period +
+					' untuk ' +
+					target +
+					' ke portal orang tua. PDF lama tetap tersimpan di arsip sekolah.',
+			lanjut: () => void finalize(selected, settings, only)
+		});
+	}
+	async function finalize(selected: Student[], settings: Record<string, string>, only: boolean) {
+		archivedOnly = only;
 		reset();
 		total = selected.length;
 		running = true;
@@ -59,7 +78,7 @@
 			for (const student of selected) {
 				if (stopped) break;
 				try {
-					const response = await fetch('/cetak/rapor/terbitkan', {
+					const response = await fetch(only ? '/cetak/rapor/arsip' : '/cetak/rapor/terbitkan', {
 						method: 'POST',
 						headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
 						body: JSON.stringify({ ...settings, murid_id: student.id }),
@@ -78,7 +97,13 @@
 				}
 				completed++;
 			}
-			if (!stopped && !failed.length) toast('Rapor sudah terbit di portal.', 'success');
+			if (!stopped && !failed.length)
+				toast(
+					only
+						? 'PDF final tersimpan di arsip sekolah.'
+						: 'Rapor tersimpan di arsip dan terbit di portal.',
+					'success'
+				);
 			if (completed < total) failed.push(...selected.slice(completed));
 		} finally {
 			running = false;
@@ -90,10 +115,11 @@
 	class="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm dark:border-zinc-700 dark:bg-zinc-800"
 >
 	<summary class="cursor-pointer font-semibold text-blue-700 dark:text-blue-300">
-		Terbitkan rapor ke portal
+		Finalisasi rapor
 	</summary>
 	<p class="mt-2 text-slate-600 dark:text-zinc-300">
-		PDF rapor {period} mengikuti pengaturan cetak di atas. Periksa pratinjau sebelum menerbitkan.
+		PDF rapor {period} mengikuti pengaturan cetak di atas. Setiap versi disimpan terpisah. Pilih Arsipkan
+		PDF jika rapor belum akan dibagikan.
 	</p>
 	<div class="mt-3 flex flex-col gap-2 sm:flex-row">
 		<select
@@ -125,12 +151,17 @@
 		{:else}
 			<button
 				type="button"
-				class="btn btn-primary"
+				class="btn btn-outline"
 				disabled={!selection || disabled}
-				onclick={() => publish()}
-			>
-				Terbitkan PDF
-			</button>
+				onclick={() => publish(false, true)}>Arsipkan PDF</button
+			>{#if canPublishReports}<button
+					type="button"
+					class="btn btn-primary"
+					disabled={!selection || disabled}
+					onclick={() => publish()}
+				>
+					Terbitkan ke portal</button
+				>{/if}
 		{/if}
 	</div>
 	{#if !params.kelas_id}
@@ -142,7 +173,9 @@
 				<progress class="progress progress-primary w-full" value={completed} max={total}></progress>
 				Memproses {Math.min(completed + 1, total)} dari {total} siswa. Biarkan halaman ini terbuka.
 			{:else}
-				{total - failed.length} dari {total} rapor sudah terbit.
+				{total - failed.length} dari {total} rapor {archivedOnly
+					? 'sudah diarsipkan'
+					: 'sudah diterbitkan'}.
 				{#if failed.length}
 					<p class="mt-1 text-red-700 dark:text-red-300">{message}</p>
 					<p class="my-2">
@@ -154,7 +187,7 @@
 						class="btn btn-outline btn-sm"
 						type="button"
 						{disabled}
-						onclick={() => publish(true)}
+						onclick={() => publish(true, archivedOnly)}
 					>
 						Coba lagi ({failed.length})
 					</button>

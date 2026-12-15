@@ -28,6 +28,7 @@ import { ensureMuridArsipSchema } from './ensure-murid-arsip';
 import { ensureSppdSchema } from './ensure-sppd';
 import { ensurePortalOrangtuaSchema } from './ensure-portal-orangtua';
 import { ensurePortalRaporSchema } from './ensure-portal-rapor';
+import { ensureRaporHistory } from './ensure-rapor-history';
 import { ensureAuditLogSchema } from './ensure-audit-log';
 import { ensurePerformaIndexSchema } from './ensure-performa-index';
 import { ensureRekapSchema } from './ensure-rekap';
@@ -199,6 +200,7 @@ async function applyStartupEnsures() {
 	await ensureSppdSchema();
 	await ensurePortalOrangtuaSchema();
 	await ensurePortalRaporSchema();
+	await ensureRaporHistory();
 	await ensureAuditLogSchema();
 	await ensureRekapSchema();
 	await ensurePerformaIndexSchema();

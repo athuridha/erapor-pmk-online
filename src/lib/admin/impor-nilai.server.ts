@@ -1,8 +1,8 @@
-﻿import db from '$lib/server/db';
+import { saveGradeChanges, type GradePatch } from '$lib/server/riwayat-nilai';
+import type { PerubahanNilai } from '$lib/riwayat-nilai';
+import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import {
-	tableAsesmenFormatif,
-	tableAsesmenSumatif,
 	tableKelas,
 	tableMataPelajaran,
 	tableMurid,
@@ -514,14 +514,18 @@ export async function simpanImporNilai(
 	jenis: JenisImpor,
 	hasil: HasilImpor,
 	aktor: { userId?: number | null; nama?: string | null },
-	allowedMapelIds: Set<number> | null = null
-): Promise<{ tersimpan: number; dilewati: number }> {
+	allowedMapelIds: Set<number> | null = null,
+	review?: { preview: boolean; token?: string; fileHash: string }
+): Promise<{
+	tersimpan: number;
+	dilewati: number;
+	comparison?: { token: string; rows: PerubahanNilai[] };
+}> {
 	const kelas = await ambilKelas(sekolahId, kelasId);
 	if (!kelas) {
 		return { tersimpan: 0, dilewati: hasil.totalNilai };
 	}
-	const now = new Date().toISOString();
-	let tersimpan = 0;
+	const patches: GradePatch[] = [];
 	let dilewati = 0;
 	const kunciMapel = hasil.mapel.length
 		? await loadKunciNilai(hasil.mapel.map((m) => m.id))
@@ -560,60 +564,12 @@ export async function simpanImporNilai(
 					dilewati += 1;
 					continue;
 				}
-				const sebelumnya = await db.query.tableAsesmenSumatif.findFirst({
-					columns: { id: true, nilaiAkhir: true },
-					where: and(
-						eq(tableAsesmenSumatif.muridId, baris.muridId),
-						eq(tableAsesmenSumatif.mataPelajaranId, mapelId)
-					)
+				patches.push({
+					muridId: baris.muridId,
+					mapelId,
+					nilai: { nilaiAkhir: nilai },
+					rekap: true
 				});
-				await db
-					.insert(tableAsesmenSumatif)
-					.values({
-						muridId: baris.muridId,
-						mataPelajaranId: mapelId,
-						naLingkup: null,
-						sts: null,
-						sas: null,
-						nilaiAkhirAsli: nilai,
-						nilaiRevisi: null,
-						nilaiAkhir: nilai,
-						nilaiAkhirRts: null,
-						updatedAt: now
-					})
-					.onConflictDoUpdate({
-						target: [tableAsesmenSumatif.muridId, tableAsesmenSumatif.mataPelajaranId],
-						set: {
-							naLingkup: null,
-							sts: null,
-							sas: null,
-							nilaiAkhirAsli: nilai,
-							nilaiRevisi: null,
-							nilaiAkhir: nilai,
-							nilaiAkhirRts: null,
-							updatedAt: now
-						}
-					});
-				tersimpan += 1;
-				if (sebelumnya && sebelumnya.nilaiAkhir !== nilai) {
-					await catatAudit({
-						sekolahId,
-						userId: aktor.userId ?? null,
-						aktor: aktor.nama ?? null,
-						aksi: 'import_nilai',
-						entitas: 'asesmen_sumatif',
-						entitasId: mapelId,
-						ringkasan: `Nilai akhir ${hasil.kelasNama} - ${
-							hasil.mapel.find((m) => m.id === mapelId)?.nama ?? 'mapel'
-						} (${baris.muridNama || baris.nis})`,
-						detail: {
-							muridId: baris.muridId,
-							nilaiLama: sebelumnya?.nilaiAkhir ?? null,
-							nilaiBaru: nilai,
-							sumber: 'excel'
-						}
-					});
-				}
 			}
 		} else {
 			for (const [mapelId, nilai] of baris.nilai) {
@@ -627,29 +583,32 @@ export async function simpanImporNilai(
 					continue;
 				}
 				const tujuanIds = tujuanPerMapel.get(mapelId) ?? [];
-				for (const tujuanId of tujuanIds) {
-					await db
-						.insert(tableAsesmenFormatif)
-						.values({
-							muridId: baris.muridId,
-							mataPelajaranId: mapelId,
-							tujuanPembelajaranId: tujuanId,
-							tuntas: nilai,
-							updatedAt: now
-						})
-						.onConflictDoUpdate({
-							target: [tableAsesmenFormatif.muridId, tableAsesmenFormatif.tujuanPembelajaranId],
-							set: { tuntas: nilai, updatedAt: now }
-						});
-					tersimpan += 1;
+
+				if (!tujuanIds.length) {
+					dilewati++;
+					continue;
 				}
+				patches.push({
+					muridId: baris.muridId,
+					mapelId,
+					nilai: null,
+					tuntas: Object.fromEntries(tujuanIds.map((id) => [id, nilai]))
+				});
 			}
 		}
 	}
-
-	if (jenis === 'sumatif' && tersimpan > 0) {
-		await markRekapKelasStale(kelasId, kelas.semesterId);
-	}
+	if (!aktor.userId || !review || !patches.length) return { tersimpan: 0, dilewati };
+	const comparison = await saveGradeChanges({
+		sekolahId,
+		semesterId: kelas.semesterId,
+		user: { id: aktor.userId, username: aktor.nama ?? '' },
+		sumber: 'excel',
+		patches,
+		...review
+	});
+	if (review.preview) return { comparison, tersimpan: 0, dilewati };
+	const tersimpan = comparison.rows.length;
+	await markRekapKelasStale(kelasId, kelas.semesterId);
 
 	await catatAudit({
 		sekolahId,

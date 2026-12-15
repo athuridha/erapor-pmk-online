@@ -86,6 +86,7 @@
 		kkm?: number;
 		isTerkunci?: boolean;
 		canEdit?: boolean;
+		onDirtyChange?: (value: boolean) => void;
 		draftKey?: string | null;
 		sumatifWeights?: SumatifWeightsInfo;
 		bobotPerMapel?: Record<number, SumatifWeightsInfo>;
@@ -107,6 +108,7 @@
 		kkm = 75,
 		isTerkunci = false,
 		canEdit = true,
+		onDirtyChange,
 		draftKey = null,
 		bobotPerMapel = {},
 		sumatifWeights = { lingkup: 60, sts: 20, sas: 20 },
@@ -316,6 +318,10 @@
 	});
 	const dirtyCount = $derived(draftCells.length);
 	const isDirty = $derived(dirtyCount > 0);
+	$effect(() => {
+		onDirtyChange?.(unsavedCount > 0);
+		return () => onDirtyChange?.(false);
+	});
 	const pendingConflicts = $derived.by(() => {
 		const edited = new Set(draftCells.map(cellKey));
 		return blockedDraft.filter((cell) => !edited.has(cellKey(cell)));

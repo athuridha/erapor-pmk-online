@@ -1,3 +1,6 @@
+import type { Snapshot, PerubahanNilai } from '$lib/riwayat-nilai';
+import { tableRiwayatNilai as history } from '$lib/server/db/schema';
+import { saveGradeChanges, type GradePatch } from '$lib/server/riwayat-nilai';
 import { bacaBobotRapor, kolomBobotMapel, snapshotBobot } from '$lib/penilaian-merdeka';
 import { catatAudit } from '$lib/admin/audit.server';
 import { getAiSettings } from '$lib/server/ai';
@@ -20,13 +23,13 @@ import {
 	tableTeknikPenilaian,
 	tableTujuanPembelajaran
 } from '$lib/server/db/schema';
-import { fail } from '@sveltejs/kit';
+import { fail, isHttpError } from '@sveltejs/kit';
 import { urutkanPeserta } from '$lib/nilai-sumatif-peserta';
 import { bolehAksesMapel, getAksesMapelUser, needsMapelFilter } from '$lib/server/mapel-access';
 import { canAccessKelas, ownedKelasIdSet } from '$lib/server/kelas-akses';
 import { labelVarianUntukMurid, muridAgamaKey } from '$lib/server/mapel-picker';
 import { pksMapelOptions } from '$lib/statics';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { loadKunciNilai } from '$lib/server/nilai-kunci';
 import {
 	bobotMapelEfektif,
@@ -150,7 +153,7 @@ type ActionLocals = {
 	user?: App.Locals['user'];
 };
 
-async function assertCanEditMapels(locals: ActionLocals, mapelIds: number[]) {
+async function assertCanEditMapels(locals: ActionLocals, mapelIds: number[], checkLocks = true) {
 	const sekolahId = locals.sekolah?.id ?? null;
 	if (!sekolahId) return { error: fail(401, { fail: 'Sekolah aktif tidak ditemukan.' }) };
 
@@ -240,7 +243,7 @@ async function assertCanEditMapels(locals: ActionLocals, mapelIds: number[]) {
 		}
 	}
 
-	for (const part of chunk(uniqueIds, 90)) {
+	for (const part of checkLocks ? chunk(uniqueIds, 90) : []) {
 		const kunci = await loadKunciNilai(part);
 		for (const [lockedId, info] of kunci) {
 			const lockedMapel = mapelRows.find((m) => m.id === lockedId);
@@ -849,8 +852,6 @@ function parseBulkItems(raw: FormDataEntryValue | null): BulkNilaiItem[] {
 	return items;
 }
 
-const BULK_LOCK_CHECK_INTERVAL = 10;
-
 const BULK_KOMPONEN_LABEL: Record<'lingkup' | 'sts' | 'sas', string> = {
 	lingkup: 'Formatif (F)',
 	sts: 'Sumatif (S)',
@@ -858,6 +859,138 @@ const BULK_KOMPONEN_LABEL: Record<'lingkup' | 'sts' | 'sas', string> = {
 };
 
 export const actions = {
+	riwayatNilai: async ({ request, locals }) => {
+		if (!locals.user || !isAuthorizedUser(['input_nilai_asesmen_sumatif'], locals.user))
+			return fail(403, { fail: 'Akses penilaian diperlukan.' });
+		const form = await request.formData();
+		const mapelIds = form.getAll('mapelId').map(Number);
+		const auth = await assertCanEditMapels(locals, mapelIds, false);
+		if (auth.error) return auth.error;
+		if (!auth.activeSemesterId) return fail(400, { fail: 'Semester belum dipilih.' });
+		const scope = and(
+			eq(history.sekolahId, auth.sekolahId),
+			eq(history.semesterId, auth.activeSemesterId),
+			inArray(
+				history.mapelId,
+				auth.mapelRows.map((m) => m.id)
+			),
+			inArray(history.kelasId, [...auth.kelasById.keys()])
+		);
+		const group = String(form.get('kelompok') ?? '');
+		if (!group) {
+			const cursor = Number(form.get('sebelum'));
+			const id = sql<number>`max(${history.id})`;
+			const list = await db
+				.select({
+					id,
+					kelompok: history.kelompok,
+					sumber: history.sumber,
+					aktor: history.aktor,
+					waktu: history.createdAt,
+					jumlah: sql<number>`count(*)`
+				})
+				.from(history)
+				.where(scope)
+				.groupBy(history.kelompok)
+				.having(cursor > 0 ? sql`${id} < ${cursor}` : undefined)
+				.orderBy(desc(id))
+				.limit(15);
+			return { list };
+		}
+		const entries = await db
+			.select({ item: history, nama: tableMurid.nama })
+			.from(history)
+			.innerJoin(
+				tableMurid,
+				and(
+					eq(tableMurid.id, history.muridId),
+					eq(tableMurid.sekolahId, history.sekolahId),
+					eq(tableMurid.semesterId, history.semesterId),
+					eq(tableMurid.kelasId, history.kelasId)
+				)
+			)
+			.where(and(scope, eq(history.kelompok, group)))
+			.orderBy(tableMurid.nama);
+		return {
+			rows: entries.map(({ item, nama }) => ({
+				id: item.id,
+				nama,
+				mapel: auth.mapelById.get(item.mapelId)!.nama,
+				lama: (JSON.parse(item.sebelum) as Snapshot).nilai?.nilaiAkhir ?? null,
+				baru: (JSON.parse(item.sesudah) as Snapshot).nilai?.nilaiAkhir ?? null,
+				rincian: JSON.parse(item.rincian) as PerubahanNilai['rincian']
+			}))
+		};
+	},
+	pulihkanNilai: async ({ request, locals }) => {
+		if (!locals.user || !isAuthorizedUser(['input_nilai_asesmen_sumatif'], locals.user))
+			return fail(403, { fail: 'Akses penilaian diperlukan.' });
+		const form = await request.formData();
+		const group = String(form.get('kelompok') ?? '');
+		const ids = [...new Set(form.getAll('id').map(Number))];
+		if (
+			!group ||
+			!ids.length ||
+			ids.length > 500 ||
+			ids.some((i) => !Number.isSafeInteger(i) || i <= 0)
+		)
+			return fail(400, { fail: 'Pilih 1–500 perubahan.' });
+		const auth = await assertCanEditMapels(locals, form.getAll('mapelId').map(Number));
+		if (auth.error) return auth.error;
+		if (!auth.activeSemesterId) return fail(400, { fail: 'Pilih semester.' });
+		const entries = await db
+			.select()
+			.from(history)
+			.where(
+				and(
+					eq(history.sekolahId, auth.sekolahId),
+					eq(history.semesterId, auth.activeSemesterId),
+					eq(history.kelompok, group),
+					inArray(history.id, ids),
+					inArray(
+						history.mapelId,
+						auth.mapelRows.map((m) => m.id)
+					)
+				)
+			);
+		if (
+			entries.length !== ids.length ||
+			entries.some((e) => auth.mapelById.get(e.mapelId)?.kelasId !== e.kelasId)
+		)
+			return fail(409, { fail: 'Riwayat tidak cocok dengan kelas ini.' });
+		try {
+			await saveGradeChanges({
+				sekolahId: auth.sekolahId,
+				semesterId: auth.activeSemesterId,
+				user: locals.user,
+				sumber: 'pulihkan',
+				patches: entries.map((e) => ({
+					muridId: e.muridId,
+					mapelId: e.mapelId,
+					nilai: null,
+					restore: { expected: e.sesudah, target: JSON.parse(e.sebelum) }
+				}))
+			});
+		} catch (e) {
+			if (isHttpError(e)) return fail(e.status, { fail: e.body.message });
+			throw e;
+		}
+		await Promise.all(
+			[...new Set(entries.map((e) => e.kelasId))].map((id) =>
+				markRekapKelasStale(id, auth.activeSemesterId!)
+			)
+		);
+		await catatAudit({
+			sekolahId: auth.sekolahId,
+			userId: locals.user.id,
+			aktor: locals.user.username,
+			aksi: 'update_nilai',
+			entitas: 'asesmen_sumatif',
+			ringkasan: 'Pulihkan ' + entries.length + ' baris nilai',
+			detail: { kelompok: group, riwayat: ids }
+		});
+		return { message: 'Berhasil memulihkan ' + entries.length + ' baris nilai.' };
+	},
 	generateSumatif: async ({ request, locals }) => {
 		if (!locals.user || !isAuthorizedUser(['input_nilai_asesmen_sumatif'], locals.user))
 			return fail(403, { fail: 'Anda tidak memiliki akses ke penilaian.' });
@@ -1047,33 +1180,9 @@ export const actions = {
 			: [];
 		const muridKelasById = new Map(validMuridRows.map((m) => [m.id, m.kelasId]));
 
-		const nowIso = new Date().toISOString();
 		const touchedKelasIds = new Set<number>();
-		let tersimpan = 0;
-
-		for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-			if (rowIndex % BULK_LOCK_CHECK_INTERVAL === 0) {
-				const batchMapelIds = [
-					...new Set(
-						rows
-							.slice(rowIndex, rowIndex + BULK_LOCK_CHECK_INTERVAL)
-							.map((item) => Number(item.mapelId))
-							.filter((id) => Number.isInteger(id) && id > 0)
-					)
-				];
-				const currentLocks = await loadKunciNilai(batchMapelIds);
-				const lockedId = currentLocks.keys().next().value;
-				if (lockedId != null) {
-					const lockedMapel = auth.mapelById.get(lockedId);
-					const progress = tersimpan ? `${tersimpan} baris sebelumnya sudah tersimpan. ` : '';
-					return fail(403, {
-						fail:
-							`${progress}Nilai ${lockedMapel?.nama ?? 'mata pelajaran'} dikunci saat penyimpanan. ` +
-							'Periksa nilai yang tersimpan lalu lanjutkan setelah operator membuka kunci.'
-					});
-				}
-			}
-			const row = rows[rowIndex];
+		const patches: GradePatch[] = [];
+		for (const row of rows) {
 			const muridId = Number(row.muridId);
 			const mapelId = Number(row.mapelId);
 			if (
@@ -1097,47 +1206,13 @@ export const actions = {
 				as: []
 			};
 			const parsedScores = new Map<number, number>();
-
-			if (row.tpScores && typeof row.tpScores === 'object') {
-				for (const [tpIdStr, scoreRaw] of Object.entries(row.tpScores)) {
-					const tpId = Number(tpIdStr);
-					if (!Number.isInteger(tpId) || !cols.allIds.has(tpId)) continue;
-					const score = sanitizeScore(scoreRaw);
-
-					if (score != null) {
-						parsedScores.set(tpId, score);
-						await db
-							.insert(tableAsesmenSumatifTujuan)
-							.values({
-								muridId,
-								mataPelajaranId: mapelId,
-								tujuanPembelajaranId: tpId,
-								nilai: score,
-								createdAt: nowIso,
-								updatedAt: nowIso
-							})
-							.onConflictDoUpdate({
-								target: [
-									tableAsesmenSumatifTujuan.muridId,
-									tableAsesmenSumatifTujuan.tujuanPembelajaranId
-								],
-								set: {
-									nilai: score,
-									mataPelajaranId: mapelId,
-									updatedAt: nowIso
-								}
-							});
-					} else {
-						await db
-							.delete(tableAsesmenSumatifTujuan)
-							.where(
-								and(
-									eq(tableAsesmenSumatifTujuan.muridId, muridId),
-									eq(tableAsesmenSumatifTujuan.tujuanPembelajaranId, tpId)
-								)
-							);
-					}
-				}
+			const tp: Record<number, number | null> = {};
+			for (const [tpIdStr, scoreRaw] of Object.entries(row.tpScores ?? {})) {
+				const tpId = Number(tpIdStr);
+				if (!Number.isInteger(tpId) || !cols.allIds.has(tpId)) continue;
+				const score = sanitizeScore(scoreRaw);
+				tp[tpId] = score;
+				if (score != null) parsedScores.set(tpId, score);
 			}
 
 			const naLingkup =
@@ -1168,38 +1243,22 @@ export const actions = {
 			const nilaiAkhir = nilaiEfektifAkhir(nilaiAkhirAsli, nilaiRevisi);
 			const nilaiAkhirRts = hitungNilaiAkhirRts({ naLingkup, sts }, mapelBobot.bobotRts);
 
-			await db
-				.insert(tableAsesmenSumatif)
-				.values({
-					muridId,
-					mataPelajaranId: mapelId,
-					naLingkup,
-					sts,
-					sas,
-					nilaiAkhirAsli,
-					nilaiRevisi,
-					nilaiAkhir,
-					nilaiAkhirRts,
-					createdAt: nowIso,
-					updatedAt: nowIso
-				})
-				.onConflictDoUpdate({
-					target: [tableAsesmenSumatif.muridId, tableAsesmenSumatif.mataPelajaranId],
-					set: {
-						naLingkup,
-						sts,
-						sas,
-						nilaiAkhirAsli,
-						nilaiRevisi,
-						nilaiAkhir,
-						nilaiAkhirRts,
-						updatedAt: nowIso
-					}
-				});
-			tersimpan += 1;
+			patches.push({
+				muridId,
+				mapelId,
+				tp,
+				nilai: { naLingkup, sts, sas, nilaiAkhirAsli, nilaiRevisi, nilaiAkhir, nilaiAkhirRts }
+			});
 		}
-
+		const tersimpan = patches.length;
 		if (tersimpan > 0) {
+			await saveGradeChanges({
+				sekolahId: auth.sekolahId,
+				semesterId: auth.activeSemesterId,
+				user: locals.user!,
+				sumber: 'manual',
+				patches
+			});
 			await catatAudit({
 				sekolahId: auth.sekolahId,
 				userId: locals.user?.id,
@@ -2027,24 +2086,29 @@ export const actions = {
 			};
 		});
 
-		for (const part of chunk(values, 8)) {
-			await db
-				.insert(tableAsesmenSumatif)
-				.values(part)
-				.onConflictDoUpdate({
-					target: [tableAsesmenSumatif.muridId, tableAsesmenSumatif.mataPelajaranId],
-					set: {
-						naLingkup: sql`excluded.na_lingkup`,
-						sts: sql`excluded.sts`,
-						sas: sql`excluded.sas`,
-						nilaiAkhirAsli: sql`excluded.nilai_akhir_asli`,
-						nilaiAkhir: sql`excluded.nilai_akhir`,
-						nilaiAkhirRts: sql`excluded.nilai_akhir_rts`,
-						updatedAt: now
-					}
-				});
-		}
-
+		await saveGradeChanges({
+			sekolahId: auth.sekolahId,
+			semesterId: auth.activeSemesterId,
+			user: locals.user!,
+			sumber: 'massal',
+			patches: values.map(
+				({
+					muridId,
+					mataPelajaranId,
+					naLingkup,
+					sts,
+					sas,
+					nilaiAkhirAsli,
+					nilaiRevisi,
+					nilaiAkhir,
+					nilaiAkhirRts
+				}) => ({
+					muridId,
+					mapelId: mataPelajaranId,
+					nilai: { naLingkup, sts, sas, nilaiAkhirAsli, nilaiRevisi, nilaiAkhir, nilaiAkhirRts }
+				})
+			)
+		});
 		await catatAudit({
 			sekolahId: auth.sekolahId,
 			userId: locals.user?.id,

@@ -15,7 +15,8 @@
 	import { modeNaTersimpan, simpanModeNa, type ModeNa } from '$lib/tampilan-na';
 	import { downloadTemplateXLSX } from '$lib/excel/template';
 	import { kelompokTemplateKelas } from '$lib/excel/kolom-nilai';
-	import { showModal } from '$lib/components/global-modal.svelte';
+	import { showModal, hideModal } from '$lib/components/global-modal.svelte';
+	import RiwayatNilai from '$lib/components/asesmen-sumatif/RiwayatNilai.svelte';
 	import ImportModalBody from '$lib/components/asesmen-sumatif/ImportModalBody.svelte';
 	import MatriksTable from '$lib/components/asesmen-sumatif/matriks-table.svelte';
 	import UrutKolom from '$lib/components/asesmen-sumatif/urut-kolom.svelte';
@@ -134,8 +135,12 @@
 		}
 	}
 
+	let matrixDirty = $state(false);
 	function openImportModal() {
-		let dialog: { file: () => File | null; tampilkanError: (pesan: string) => void };
+		if (matrixDirty) {
+			toast('Simpan atau batalkan draf nilai dahulu.', 'warning');
+			return;
+		}
 		const kelasId = data.kelasKontenAktif?.id ?? data.kelasAktif?.id;
 		const mapelId = data.selectedMapelValue;
 		if (!kelasId || !mapelId) {
@@ -147,49 +152,12 @@
 			title: 'Impor Nilai dari Excel',
 			body: ImportModalBody,
 			bodyProps: {
-				onready: (api: typeof dialog) => (dialog = api)
-			},
-			onPositive: {
-				label: 'Impor',
-				icon: 'import',
-				action: async ({ close }: { close: () => void }) => {
-					const file = dialog.file();
-					if (!file) {
-						dialog.tampilkanError('Pilih berkas Excel terlebih dahulu.');
-						return;
-					}
-					dialog.tampilkanError('');
-					const form = new FormData();
-					form.append('file', file);
-					form.append('mapel_id', mapelId);
-					form.append('kelas_id', String(kelasId));
-					try {
-						const res = await fetch('/api/asesmen-sumatif/import', { method: 'POST', body: form });
-						const result = await res.json().catch(() => null);
-						const detail = result?.details;
-						if (!res.ok || !detail?.imported) {
-							dialog.tampilkanError(
-								result?.error ??
-									detail?.errors?.[0] ??
-									'Impor gagal. Periksa berkas Excel dan coba lagi.'
-							);
-							return;
-						}
-						const catatan = detail.errors?.[0];
-						toast({
-							message: catatan ? `${result.message} ${catatan}` : result.message,
-							type: catatan ? 'warning' : 'success',
-							persist: Boolean(catatan)
-						});
-						close();
-					} catch {
-						dialog.tampilkanError(
-							'Koneksi terputus. Periksa nilai yang sudah tersimpan sebelum mengimpor ulang.'
-						);
-						return;
-					}
-					await invalidate('app:asesmen-sumatif').catch(() =>
-						toast('Nilai sudah tersimpan. Muat ulang halaman untuk melihat hasilnya.', 'warning')
+				kelasId: Number(kelasId),
+				mapelId: String(mapelId),
+				selesai: () => {
+					hideModal();
+					void invalidate('app:asesmen-sumatif').catch(() =>
+						toast('Muat ulang halaman untuk melihat nilai baru.', 'warning')
 					);
 				}
 			},
@@ -527,6 +495,30 @@
 				<button
 					type="button"
 					class={toolButton}
+					onclick={() => {
+						if (matrixDirty) {
+							toast('Simpan atau batalkan draf nilai dahulu.', 'warning');
+							return;
+						}
+						const mapelIds = data.relevantMapelIds?.length
+							? data.relevantMapelIds
+							: [...new Set(data.daftarMurid.flatMap((m) => (m.mapelId ? [m.mapelId] : [])))];
+						if (!mapelIds.length) {
+							toast('Pilih mata pelajaran dahulu.', 'warning');
+							return;
+						}
+						showModal({
+							title: 'Riwayat Nilai',
+							body: RiwayatNilai,
+							bodyProps: { mapelIds, locked: !!data.isTerkunci },
+							onNeutral: { label: 'Tutup' },
+							dismissible: true
+						});
+					}}>Riwayat</button
+				>
+				<button
+					type="button"
+					class={toolButton}
 					onclick={openImportModal}
 					disabled={!canEdit}
 					aria-disabled={!canEdit}
@@ -576,6 +568,7 @@
 					isTerkunci={data.isTerkunci ?? false}
 					{canEdit}
 					draftKey={data.draftKey}
+					onDirtyChange={(v: boolean) => (matrixDirty = v)}
 					bobotPerMapel={data.bobotPerMapel}
 					sumatifWeights={data.sumatifWeights ?? { lingkup: 60, sts: 20, sas: 20 }}
 					mapelNama={data.selectedMapel?.nama ?? 'Mata Pelajaran'}
