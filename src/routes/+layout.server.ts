@@ -396,7 +396,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 	const hasMataPelajaran = user?.type === 'user' && Boolean(user.mataPelajaranId || hasMapelRecord);
 	const pegawaiId = user?.pegawaiId;
 	const reviewPending =
-		isTeacherOrWali &&
+		(isTeacherOrWali || user?.type === 'admin') &&
 		!locals.impersonator &&
 		!user.mustChangePassword &&
 		url.pathname !== '/login' &&
@@ -441,6 +441,7 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 					.limit(1)
 			: [],
 		reviewPending &&
+		isTeacherOrWali &&
 		semesterId &&
 		sekolah &&
 		isAuthorizedUser(['input_nilai_asesmen_sumatif'], user)
@@ -623,6 +624,13 @@ export const load: LayoutServerLoad = async ({ url, locals, cookies }) => {
 				? { userId: user.id, fields: locals.missingProfileFields, today: jakartaTodayYmd() }
 				: null,
 		penilaianReminder,
+		observasiReminder:
+			reviewPending &&
+			sekolah &&
+			semesterId &&
+			isAuthorizedUser(['input_nilai_asesmen_sumatif'], user)
+				? { sekolahId: sekolah.id, semesterId, admin: user.type === 'admin' }
+				: null,
 		waliReminder,
 		appVersion: getAppVersion(),
 		isCloudD1: isD1Runtime() || isVercel()

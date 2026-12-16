@@ -15,7 +15,7 @@ import {
 } from './customization';
 
 type PrintOwner = { sekolahId: number; userId: number };
-export type PersonalImageKind = 'logo' | 'watermark' | 'piagam-1' | 'piagam-2';
+export type PersonalImageKind = 'kop' | 'logo' | 'watermark' | 'piagam-1' | 'piagam-2';
 
 function documentText(custom: CustomCetak, doc: DokumenCetak) {
 	const { judul, subjudul, kopBaris, catatan, ...shared } = custom.teks;
@@ -90,6 +90,7 @@ export function applyPersonalPrint(
 		...documentText(shared, doc),
 		...personal.options?.teks
 	};
+	const kop = safeRasterSource(personal.gambar?.kop);
 	const logo = safeRasterSource(personal.gambar?.logo);
 	const watermark = safeRasterSource(personal.gambar?.watermark);
 	return normalisasiCustomCetak({
@@ -107,6 +108,7 @@ export function applyPersonalPrint(
 		},
 		gambar: {
 			...shared.gambar,
+			kopDokumen: { ...shared.gambar.kopDokumen, ...(kop ? { [doc]: kop } : {}) },
 			logoDokumen: { ...shared.gambar.logoDokumen, ...(logo ? { [doc]: logo } : {}) },
 			watermarkDokumen: {
 				...shared.gambar.watermarkDokumen,
@@ -194,7 +196,7 @@ export async function savePersonalPrintImage(
 ) {
 	const key = preferenceKey(owner, doc);
 	const previous = (await loadPersonalPrint(owner, doc)).gambar?.[kind];
-	const property = kind === 'logo' ? 'logoSource' : kind === 'watermark' ? 'watermarkSource' : null;
+	const property = kind === 'piagam-1' || kind === 'piagam-2' ? null : `${kind}Source`;
 	const imagePath = `$.gambar."${kind}"`;
 	const stylePath = `$.options.style.${property}`;
 	const now = new Date().toISOString();
@@ -205,6 +207,8 @@ export async function savePersonalPrintImage(
 		? withImage
 		: source
 			? sql`json_set(${withImage}, ${stylePath}, 'custom')`
+			: kind === 'kop'
+				? sql`json_remove(${withImage}, ${stylePath})`
 			: sql`CASE WHEN json_extract(${existingRecord}, ${stylePath}) = 'custom'
 			THEN json_remove(${withImage}, ${stylePath}) ELSE ${withImage} END`;
 	const initial = {

@@ -3,7 +3,7 @@ import { tableAuthSession, tableAuthUser, tablePegawai } from '$lib/server/db/sc
 import { userPermissions } from '../../routes/pengguna/permissions';
 import { cookieNames } from '$lib/utils';
 import type { Cookies } from '@sveltejs/kit';
-import { eq, or, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
@@ -54,6 +54,37 @@ export function hashPassword(password: string, salt?: string) {
 /** Generate an unguessable one-time credential that satisfies the shared policy. */
 export function generateTemporaryPassword() {
 	return `${randomBytes(24).toString('base64url')}A1`;
+}
+
+// New resets last until first use. Keep the deadline on previously issued resets.
+export function hashNiyReset(niy: string) {
+	const { hash, salt } = hashPassword(niy);
+	return { hash: `niy:once:${hash}`, salt };
+}
+
+async function verifyLoginPassword(user: typeof tableAuthUser.$inferSelect, password: string) {
+	if (!user.passwordHash.startsWith('niy:')) {
+		return verifyPassword(password, user.passwordHash, user.passwordSalt);
+	}
+	const [, validity, hash] = user.passwordHash.split(':');
+	if (!user.mustChangePassword || !hash) return false;
+	if (validity !== 'once' && !(Number(validity) > Date.now())) return false;
+	if (!verifyPassword(password, hash, user.passwordSalt)) return false;
+
+	// Consume the temporary password atomically even across Vercel instances.
+	const replacement = hashPassword(generateTemporaryPassword());
+	const used = await db
+		.update(tableAuthUser)
+		.set({ passwordHash: replacement.hash, passwordSalt: replacement.salt })
+		.where(
+			and(
+				eq(tableAuthUser.id, user.id),
+				eq(tableAuthUser.passwordHash, user.passwordHash),
+				eq(tableAuthUser.mustChangePassword, true)
+			)
+		)
+		.returning({ id: tableAuthUser.id });
+	return used.length === 1;
 }
 
 export function verifyPassword(password: string, hash: string, salt: string) {
@@ -121,7 +152,7 @@ export async function authenticateUser(username: string, password: string) {
 		where: eq(tableAuthUser.usernameNormalized, normalized)
 	});
 	if (user) {
-		const valid = verifyPassword(password, user.passwordHash, user.passwordSalt);
+		const valid = await verifyLoginPassword(user, password);
 		return valid ? user : null;
 	}
 
@@ -139,11 +170,7 @@ export async function authenticateUser(username: string, password: string) {
 			.where(or(...lookupConditions))
 			.limit(1);
 		if (!byPegawai?.user) return null;
-		const valid = verifyPassword(
-			password,
-			byPegawai.user.passwordHash,
-			byPegawai.user.passwordSalt
-		);
+		const valid = await verifyLoginPassword(byPegawai.user, password);
 		return valid ? byPegawai.user : null;
 	} catch (error) {
 		// Kolom pegawai.nik mungkin belum ada pada proses startup yang sangat awal.

@@ -14,7 +14,7 @@ import { tableEkstrakurikuler, tableKokurikuler } from '$lib/server/db/schema';
 import { assertKelasParamAccess } from '$lib/server/route-utils';
 import { isSecureRequest, resolveRequestProtocol } from '$lib/server/http';
 import { cookieNames } from '$lib/utils';
-import { error, redirect, type Handle } from '@sveltejs/kit';
+import { error, json, redirect, type Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import { eq } from 'drizzle-orm';
 import {
@@ -95,6 +95,8 @@ const parseTrustedOrigins = async () => {
 };
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const LEGACY_ERAPOR_HOST = 'erapor-pmk.titipit.id';
+const SCHOOL_ORIGIN = 'https://erapor.smkpratamamulyakarawang.sch.id';
 
 function hasValidInternalReloadSecret(event: Parameters<Handle>[0]['event']): boolean {
 	if (event.url.pathname !== '/api/internal/db/reload') return false;
@@ -273,6 +275,19 @@ const authGuard: Handle = async ({ event, resolve }) => {
 	} else {
 		event.locals.user = undefined;
 		event.locals.session = undefined;
+	}
+
+	// A login redirect would navigate away from the unsaved form in an old tab.
+	if (
+		event.url.hostname === LEGACY_ERAPOR_HOST &&
+		MUTATING_METHODS.has(event.request.method) &&
+		(!event.locals.user || event.route.id === '/login')
+	) {
+		const message = `Buka ${SCHOOL_ORIGIN} di tab baru untuk masuk. Salin isian yang belum tersimpan sebelum menutup tab ini.`;
+		return json(
+			{ type: 'error', status: 401, error: { message }, success: false, message },
+			{ status: 401, headers: { 'Cache-Control': 'no-store' } }
+		);
 	}
 
 	await assertKelasParamAccess(event, event.url.searchParams);
@@ -482,6 +497,23 @@ function parseAsBytes(value: string | undefined, fallback = '512K') {
 // parsing limits follow the .env configuration in dev and prod.
 const _composed = sequence(csrfGuard, authGuard, cookieParser);
 export const handle: Handle = async ({ event, resolve }) => {
+	// Only redirect document visits. Open tabs still need same-origin form
+	// actions, API calls and SvelteKit data reloads after a successful save.
+	if (
+		event.url.hostname === LEGACY_ERAPOR_HOST &&
+		(event.request.method === 'GET' || event.request.method === 'HEAD') &&
+		!event.isDataRequest &&
+		!event.url.pathname.startsWith('/api/')
+	) {
+		return new Response(null, {
+			status: 301,
+			headers: {
+				Location: SCHOOL_ORIGIN + event.url.pathname + event.url.search,
+				'Cache-Control': 'no-store'
+			}
+		});
+	}
+
 	// Catat aktivitas setiap request — dipakai deteksi "aplikasi menganggur"
 	// oleh mesin auto update sebelum installer dijalankan otomatis.
 	markActivity();

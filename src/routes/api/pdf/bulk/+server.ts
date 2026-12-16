@@ -1,3 +1,4 @@
+import { pdfResponse } from '$lib/server/pdf/response';
 import { error } from '@sveltejs/kit';
 import { generateBulkPDF, type DocumentType } from '$lib/server/pdf/generate';
 import { assertCanPreviewMuridPdf } from '$lib/server/route-utils';
@@ -124,10 +125,5 @@ export const POST = (async ({ locals, request, url }) => {
 	const kelasLabel = body.kelasLabel || 'Semua-Kelas';
 	const filename = `${docLabel}-${kelasLabel}-${body.muridIds.length}murid.pdf`;
 
-	return new Response(new Blob([pdfBuffer as unknown as BlobPart], { type: 'application/pdf' }), {
-		headers: {
-			'Content-Disposition': `attachment; filename="${filename}"`,
-			'Cache-Control': 'private, no-store'
-		}
-	});
+	return pdfResponse(pdfBuffer, filename, 'attachment');
 }) satisfies RequestHandler;

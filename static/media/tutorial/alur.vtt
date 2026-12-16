@@ -1,171 +1,205 @@
 WEBVTT
 
-1
-00:00:00.000 --> 00:00:04.583
-Bagaimana satu nilai dari guru bisa
-sampai ke rapor murid?
+00:00:00.000 --> 00:00:02.233
+Mulai dari semester aktif.
 
-2
-00:00:04.583 --> 00:00:09.208
-Mari ikuti alurnya, dari pengaturan
-semester sampai cetak rapor.
+00:00:02.233 --> 00:00:05.800
+Operator menyiapkan data, guru mengisi penilaian,
 
-3
-00:00:09.208 --> 00:00:14.792
-Operator memulai dari Identitas Sekolah.
-Cocokkan nama dan logo dengan kop resmi.
+00:00:05.800 --> 00:00:08.333
+dan wali kelas memeriksa rapor.
 
-4
-00:00:14.792 --> 00:00:18.750
-Buka Tahun Ajaran dan pilih periode
-yang akan dipakai.
+00:00:08.400 --> 00:00:11.833
+Gunakan menu kiri atau pintasan di beranda guru.
 
-5
-00:00:18.750 --> 00:00:22.917
-Di menu Semester, pastikan hanya
-semester yang dituju yang aktif.
+00:00:11.833 --> 00:00:15.133
+Pilihan yang muncul mengikuti akses akun.
 
-6
-00:00:22.917 --> 00:00:26.500
-Masukkan hari pertama belajar sesuai
-kalender sekolah.
+00:00:15.200 --> 00:00:17.967
+Operator memeriksa tahun ajaran.
 
-7
-00:00:26.500 --> 00:00:31.667
-Periksa tanggal pembagian rapor. Tanggal ini
-juga menjadi batas rekap semester.
+00:00:17.967 --> 00:00:22.333
+Gunakan Tambah jika tahun yang dibutuhkan belum tersedia.
 
-8
-00:00:31.667 --> 00:00:36.000
-Tentukan siapa yang mencatat kehadiran,
-lalu simpan pengaturannya.
+00:00:22.400 --> 00:00:26.233
+Cocokkan semester ganjil atau genap dengan tahun ajaran.
 
-9
-00:00:36.000 --> 00:00:39.208
-Daftarkan jurusan sebelum membuat
-kelas.
+00:00:26.233 --> 00:00:29.933
+Pastikan periode yang akan diisi berstatus aktif.
 
-10
-00:00:39.208 --> 00:00:43.708
-Pilih jurusan tadi saat menambahkan
-kelas, lalu tentukan fasenya.
+00:00:30.000 --> 00:00:32.133
+Buka Manajemen Akademik.
 
-11
-00:00:43.708 --> 00:00:48.000
-Di Data Murid, pastikan setiap anak
-masuk ke kelas yang benar.
+00:00:32.133 --> 00:00:35.667
+Cocokkan sekolah, semester, tanggal masuk,
 
-12
-00:00:48.000 --> 00:00:51.750
-Buat akun guru dan periksa izin yang
-diperlukan.
+00:00:35.667 --> 00:00:37.733
+dan tanggal pembagian rapor.
 
-13
-00:00:51.750 --> 00:00:55.375
-Di menu Wali Kelas, pilih guru yang
-mendampingi kelas ini.
+00:00:37.800 --> 00:00:41.600
+Periksa pengaturan presensi dengan membuka Kehadiran Murid.
 
-14
-00:00:55.375 --> 00:01:00.125
-Di Guru Pengampu, hubungkan guru dengan
-kelas dan mata pelajarannya.
+00:00:41.600 --> 00:00:44.933
+Lihat jenis presensi dan tanggal di atas daftar.
 
-15
-00:01:00.125 --> 00:01:04.333
-Guru memilih mata pelajaran, lalu
-menyiapkan lingkup materi.
+00:00:45.000 --> 00:00:46.700
+Periksa daftar kelas.
 
-16
-00:01:04.333 --> 00:01:09.125
-Tambahkan tujuan yang bisa dinilai,
-misalnya mengidentifikasi komponen.
+00:00:46.700 --> 00:00:49.167
+Tambahkan rombel sesuai tingkat dan jurusan
 
-17
-00:01:09.125 --> 00:01:13.083
-Pilih teknik penilaian yang dipakai
-untuk mengukur tujuan tersebut.
+00:00:49.167 --> 00:00:50.933
+sebelum memasukkan murid.
 
-18
-00:01:13.083 --> 00:01:18.000
-Buka Input Nilai Mapel dan cocokkan
-kelas serta mata pelajarannya.
+00:00:51.000 --> 00:00:53.833
+Bingung memasukkan murid satu per satu?
 
-19
-00:01:18.000 --> 00:01:22.208
-Cari nama murid. Isikan nilai pada
-kolom tujuan yang sesuai.
+00:00:53.833 --> 00:00:58.933
+Di Pusat Impor, pilih Impor Siswa dan unduh template yang sesuai.
 
-20
-00:01:22.208 --> 00:01:26.292
-Klik Simpan Nilai. Tunggu sampai semua
-perubahan tersimpan.
+00:00:59.000 --> 00:01:02.033
+Sesudah impor, periksa kembali jumlah murid aktif
 
-21
-00:01:26.292 --> 00:01:30.500
-Di Jurnal Mengajar, catat tanggal dan
-materi pertemuan.
+00:01:02.033 --> 00:01:04.733
+dan kelas setiap murid di Data Murid.
 
-22
-00:01:30.500 --> 00:01:35.125
-Pembina ekskul membuka Atur Peserta
-untuk memeriksa daftar anggota.
+00:01:04.800 --> 00:01:08.267
+Pilih kelas perwalian pada baris guru yang bertugas.
 
-23
-00:01:35.125 --> 00:01:40.333
-Klik Isi Nilai, pilih kategori untuk tiap
-anggota, lalu tulis deskripsinya.
+00:01:08.267 --> 00:01:11.333
+Pastikan semester di atas daftar sudah benar.
 
-24
-00:01:40.333 --> 00:01:44.250
-Wali kelas memeriksa rekap kehadiran
-dan data pribadi murid.
+00:01:11.400 --> 00:01:14.667
+Di Guru Pengampu, pilih Tugaskan Guru.
 
-25
-00:01:44.250 --> 00:01:48.708
-Buka Legger. Jika ada nilai yang
-kosong, hubungi guru pengampunya.
+00:01:14.667 --> 00:01:20.133
+Cocokkan guru, mapel, dan rombel agar kelas muncul di akun guru.
 
-26
-00:01:48.708 --> 00:01:53.333
-Tuliskan catatan yang spesifik.
-Lengkapi keputusan jika diperlukan.
+00:01:20.200 --> 00:01:23.733
+Guru memilih kelas dan mapel di Intrakurikuler.
 
-27
-00:01:53.333 --> 00:01:58.417
-Setelah koreksi selesai, pilih kelas
-pada halaman Kunci Nilai.
+00:01:23.733 --> 00:01:27.533
+Buka tujuan pembelajaran untuk memeriksa daftar TP.
 
-28
-00:01:58.417 --> 00:02:03.208
-Cocokkan mata pelajaran dan
-pengampunya, lalu klik Kunci.
+00:01:27.600 --> 00:01:29.367
+Periksa pembagian bobot.
 
-29
-00:02:03.208 --> 00:02:06.750
-Konfirmasi hanya untuk nilai yang sudah
-disetujui.
+00:01:29.367 --> 00:01:32.500
+Jika suatu lingkup berbobot nol, tinjau pengaruhnya
 
-30
-00:02:06.750 --> 00:02:13.292
-Di Cetak Dokumen, pilih Rapor, tentukan
-periode, lalu periksa kelasnya.
+00:01:32.500 --> 00:01:34.133
+sebelum menyimpan.
 
-31
-00:02:13.292 --> 00:02:20.500
-Klik Preview di baris satu murid. Periksa nama,
-nilai akhir, dan tanda tangan pada PDF.
+00:01:34.200 --> 00:01:38.333
+Isi nilai sesuai baris murid dan kolom asesmen di matriks.
 
-32
-00:02:20.500 --> 00:02:24.917
-Jika contoh sudah sesuai, lanjutkan
-mencetak rapor kelas.
+00:01:38.400 --> 00:01:41.100
+Untuk mengisi banyak nilai lewat Excel,
 
-33
-00:02:24.917 --> 00:02:29.500
-Pastikan semester, daftar murid, dan
-nilai sudah benar.
+00:01:41.100 --> 00:01:43.500
+pilih Penilaian Mapel di Pusat Impor.
 
-34
-00:02:29.500 --> 00:02:35.208
-Simpan hasil cetak di tempat yang hanya
-bisa diakses petugas berwenang.
+00:01:43.500 --> 00:01:46.733
+Unduh template untuk kelas dan mapel yang sama.
+
+00:01:46.800 --> 00:01:49.467
+Tinjau nilai lama dan baru di pratinjau.
+
+00:01:49.467 --> 00:01:53.733
+Simpan jika sudah cocok, lalu periksa transaksi di Riwayat.
+
+00:01:53.800 --> 00:01:57.667
+Guru mencatat tanggal, materi, dan tujuan pertemuan
+
+00:01:57.667 --> 00:01:59.533
+melalui Tambah Jurnal.
+
+00:01:59.600 --> 00:02:02.600
+Pembina ekstrakurikuler memeriksa keanggotaan
+
+00:02:02.600 --> 00:02:06.333
+lalu mengisi predikat dan deskripsi setiap peserta.
+
+00:02:06.400 --> 00:02:09.867
+Wali kelas membuka Legger dan memilih Satu Kelas.
+
+00:02:09.867 --> 00:02:13.267
+Perhatikan persentase kelengkapan dan telusuri nilai yang
+
+00:02:13.267 --> 00:02:14.533
+masih kosong.
+
+00:02:14.600 --> 00:02:16.767
+Lengkapi catatan wali kelas.
+
+00:02:16.767 --> 00:02:19.367
+Jika catatan sudah disiapkan di Excel,
+
+00:02:19.367 --> 00:02:22.533
+gunakan Template Excel dan Impor Excel.
+
+00:02:22.600 --> 00:02:26.233
+Untuk menelusuri perubahan, buka Jejak Audit.
+
+00:02:26.233 --> 00:02:30.533
+Periksa jenis kegiatan, akun, dan waktu penyimpanan.
+
+00:02:30.600 --> 00:02:33.467
+Sesudah guru dan wali kelas menyetujui hasil,
+
+00:02:33.467 --> 00:02:36.933
+kunci mapel yang sudah selesai sesuai kewenangan Anda.
+
+00:02:37.000 --> 00:02:39.633
+Pilih Rapor dan periode yang sesuai.
+
+00:02:39.633 --> 00:02:43.333
+Klik Preview untuk memeriksa satu murid terlebih dahulu.
+
+00:02:43.400 --> 00:02:45.233
+Baca temuan pemeriksaan.
+
+00:02:45.233 --> 00:02:47.033
+Contoh ini perlu melengkapi capaian
+
+00:02:47.033 --> 00:02:49.733
+dan kehadiran sebelum cetak final.
+
+00:02:49.800 --> 00:02:51.633
+Periksa PDF contoh.
+
+00:02:51.633 --> 00:02:54.333
+Cocokkan nilai, deskripsi kompetensi,
+
+00:02:54.333 --> 00:02:57.733
+ekstrakurikuler, dan catatan wali kelas.
+
+00:02:57.800 --> 00:03:01.400
+Periksa arsip PDF sesuai periode dan nama murid.
+
+00:03:01.400 --> 00:03:04.733
+Pastikan Anda memakai versi yang sudah disetujui.
+
+00:03:04.800 --> 00:03:07.400
+Jika sekolah memakai Portal Orang Tua,
+
+00:03:07.400 --> 00:03:10.333
+pastikan koneksinya aktif dan semester sudah benar
+
+00:03:10.333 --> 00:03:12.533
+sebelum memublikasikan data.
+
+00:03:12.600 --> 00:03:15.167
+Klik AI Assist di bagian atas.
+
+00:03:15.167 --> 00:03:19.533
+Pilih pertanyaan atau cari menu di modul yang bisa Anda akses.
+
+00:03:19.600 --> 00:03:23.533
+Coba tanyakan “Impor nilai di mana?” Ikuti petunjuk
+
+00:03:23.533 --> 00:03:25.500
+dan buka menu yang disarankan.
+
+00:03:25.500 --> 00:03:29.133
+Panduan bawaan tersedia saat AI belum aktif.

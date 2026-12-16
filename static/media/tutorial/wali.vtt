@@ -1,141 +1,220 @@
 WEBVTT
 
-1
-00:00:00.000 --> 00:00:05.917
-Ada satu nilai yang kosong di rekap. Apa yang
-perlu diperiksa sebelum mencetak rapor?
+00:00:00.000 --> 00:00:02.433
+Pastikan modul Wali Kelas aktif.
 
-2
-00:00:05.917 --> 00:00:10.375
-Mari telusuri data kelas, lalu periksa
-satu contoh hasil cetak.
+00:00:02.433 --> 00:00:05.867
+Periksa kelas, semester, dan jadwal pembagian rapor yang
 
-3
-00:00:10.375 --> 00:00:14.708
-Jika Anda juga mengajar, beralihlah ke
-modul Wali Kelas.
+00:00:05.867 --> 00:00:07.933
+terlihat di beranda.
 
-4
-00:00:14.708 --> 00:00:18.125
-Periksa nama kelas perwalian pada
-pemilih kelas.
+00:00:08.000 --> 00:00:10.633
+Lihat kelas di bagian atas beranda.
 
-5
-00:00:18.125 --> 00:00:21.708
-Pastikan semester sudah sesuai sebelum
-mengubah data.
+00:00:10.633 --> 00:00:14.933
+Jika rombel tidak sesuai, minta operator memeriksa penugasan.
 
-6
-00:00:21.708 --> 00:00:26.708
-Buka Data Murid. Cari satu nama dan
-cocokkan dengan dokumen sekolah.
+00:00:15.000 --> 00:00:16.433
+Buka Data Murid.
 
-7
-00:00:26.708 --> 00:00:31.375
-Periksa ejaan nama dan semua digit
-NISN, termasuk nol di depan.
+00:00:16.433 --> 00:00:19.233
+Gunakan filter kelas dan status Aktif.
 
-8
-00:00:31.375 --> 00:00:36.042
-Jika ada murid di kelas yang salah,
-koordinasikan perbaikannya dengan operator.
+00:00:19.233 --> 00:00:22.733
+Cocokkan jumlah murid dengan daftar perwalian.
 
-9
-00:00:36.042 --> 00:00:41.500
-Di Presensi Murid, periksa tanggal dan
-sesi sesuai pengaturan sekolah.
+00:00:22.800 --> 00:00:26.200
+Cari murid berdasarkan nama atau nomor induk.
 
-10
-00:00:41.500 --> 00:00:47.083
-Misalnya, Aditya menyerahkan surat sakit.
-Pilih Sakit pada baris namanya.
+00:00:26.200 --> 00:00:30.033
+Cocokkan ejaan nama, NIS, NISN, dan kelas
 
-11
-00:00:47.083 --> 00:00:52.875
-Sesudah menyimpan, cocokkan jumlah sakit,
-izin, dan alfa di rekap semester.
+00:00:30.033 --> 00:00:32.133
+sebelum mencetak biodata.
 
-12
-00:00:52.875 --> 00:00:56.542
-Periksa riwayat Poin Siswa sebelum
-menulis catatan.
+00:00:32.200 --> 00:00:35.300
+Untuk murid baru, periksa kolom identitas
 
-13
-00:00:56.542 --> 00:01:00.958
-Bagi peserta PKL, periksa tempat
-praktik dan kelengkapan nilainya.
+00:00:35.300 --> 00:00:36.433
+dan data orang tua.
 
-14
-00:01:00.958 --> 00:01:06.208
-Periksa kegiatan kokurikuler, projek, dan
-nilai ekskul yang diikuti murid.
+00:00:36.433 --> 00:00:38.900
+Koordinasikan penambahan dengan operator
 
-15
-00:01:06.208 --> 00:01:09.875
-Buka Legger kelas dan cari nama murid
-pada baris kiri.
+00:00:38.900 --> 00:00:41.333
+untuk menghindari data ganda.
 
-16
-00:01:09.875 --> 00:01:15.375
-Ikuti baris Afif hingga kolom yang
-kosong. Catat nama mata pelajarannya.
+00:00:41.400 --> 00:00:43.733
+Pilih tanggal dan tab Harian.
 
-17
-00:01:15.375 --> 00:01:20.208
-Hubungi guru pengampu, lalu buka kembali
-Legger setelah guru menyimpan nilai.
+00:00:43.733 --> 00:00:47.067
+Sesuaikan isian dengan pengaturan presensi sekolah.
 
-18
-00:01:20.208 --> 00:01:25.250
-Buka Catatan Wali Kelas. Cari nama
-murid dan pilih Edit.
+00:00:47.067 --> 00:00:49.333
+Pilih Edit pada baris murid.
 
-19
-00:01:25.250 --> 00:01:30.500
-Sebutkan satu kekuatan yang terlihat.
-Misalnya, teliti saat praktik mesin.
+00:00:49.400 --> 00:00:52.400
+Tandai kehadiran sesuai catatan hari itu.
 
-20
-00:01:30.500 --> 00:01:34.083
-Tambahkan saran yang bisa dilakukan,
-lalu klik Simpan.
+00:00:52.400 --> 00:00:56.133
+Bedakan Hadir, Sakit, Izin, dan TK.
 
-21
-00:01:34.083 --> 00:01:38.875
-Saat menu keputusan berlaku, gunakan
-hasil rapat sekolah.
+00:00:56.200 --> 00:00:58.767
+Buka Bulanan untuk meninjau rekap.
 
-22
-00:01:38.875 --> 00:01:42.042
-Periksa nama setiap murid sebelum
-memilih statusnya.
+00:00:58.767 --> 00:01:02.933
+Gunakan Download Rekap untuk memeriksa data lewat Excel.
 
-23
-00:01:42.042 --> 00:01:48.458
-Untuk kelas akhir pilih status kelulusan. Untuk
-kelas lain, pilih status kenaikan lalu simpan.
+00:01:03.000 --> 00:01:06.300
+Periksa daftar kegiatan kokurikuler beserta pembina
 
-24
-00:01:48.458 --> 00:01:52.500
-Buka Tanda Tangan dan periksa tanda
-tangan Anda.
+00:01:06.300 --> 00:01:08.133
+dan dimensi yang dinilai.
 
-25
-00:01:52.500 --> 00:01:58.792
-Di Daftar dan Cetak Dokumen, pilih Rapor dan
-periodenya. Klik Preview pada satu nama.
+00:01:08.200 --> 00:01:11.833
+Untuk ekstrakurikuler, minta pembina memeriksa predikat
 
-26
-00:01:58.792 --> 00:02:04.500
-Cocokkan nilai, presensi, dan catatan pada
-PDF sebelum mencetak seluruh kelas.
+00:01:11.833 --> 00:01:15.133
+dan deskripsi tiap anggota melalui akun pembina.
 
-27
-00:02:04.500 --> 00:02:07.500
-Cocokkan jumlah rapor dengan daftar
-murid.
+00:01:15.200 --> 00:01:18.567
+Jika kelas mengikuti PKL, cocokkan kelompok,
 
-28
-00:02:07.500 --> 00:02:14.375
-Saat membagikan rapor, pastikan setiap
-keluarga menerima dokumen anaknya sendiri.
+00:01:18.567 --> 00:01:23.133
+tempat praktik, dan peserta sebelum membuka Cetak Rapor PKL.
+
+00:01:23.200 --> 00:01:26.867
+Pilih Satu Kelas di Legger untuk melihat kelengkapan rombel.
+
+00:01:26.867 --> 00:01:29.333
+Klik nama murid yang perlu ditelusuri.
+
+00:01:29.400 --> 00:01:32.300
+Di tampilan Per Siswa, cocokkan nilai tiap mapel
+
+00:01:32.300 --> 00:01:34.033
+dengan semester yang benar.
+
+00:01:34.033 --> 00:01:37.133
+Hubungi guru pengampu jika ada nilai kosong.
+
+00:01:37.200 --> 00:01:40.033
+Pilih Edit di samping nama murid.
+
+00:01:40.033 --> 00:01:43.133
+Periksa jumlah catatan yang belum diisi.
+
+00:01:43.200 --> 00:01:46.467
+Tulis kemajuan yang sudah terlihat dan satu saran yang
+
+00:01:46.467 --> 00:01:47.767
+bisa dilakukan murid.
+
+00:01:47.767 --> 00:01:50.333
+Periksa nama murid sebelum menyimpan.
+
+00:01:50.400 --> 00:01:52.767
+Bingung mengisi banyak catatan?
+
+00:01:52.767 --> 00:01:55.533
+Pilih Catatan Wali Kelas di Pusat Impor.
+
+00:01:55.533 --> 00:02:00.533
+Pilih kelas, unduh template, isi, dan unggah kembali.
+
+00:02:00.600 --> 00:02:02.367
+Cek semester aktif.
+
+00:02:02.367 --> 00:02:05.033
+Jika menu keputusan belum terlihat,
+
+00:02:05.033 --> 00:02:07.733
+pastikan periode kenaikan kelas sudah dibuka
+
+00:02:07.733 --> 00:02:10.533
+dan Anda berada di modul Wali Kelas.
+
+00:02:10.600 --> 00:02:12.900
+Periksa kelengkapan nilai seluruh kelas
+
+00:02:12.900 --> 00:02:16.533
+sebelum mencatat keputusan sesuai hasil rapat sekolah.
+
+00:02:16.600 --> 00:02:19.833
+Pilih Rapor dan periode penilaian.
+
+00:02:19.833 --> 00:02:24.467
+Periksa pengaturan capaian kompetensi serta watermark.
+
+00:02:24.467 --> 00:02:27.133
+Pilih Preview pada satu murid.
+
+00:02:27.200 --> 00:02:28.567
+Periksa temuan.
+
+00:02:28.567 --> 00:02:34.267
+Di contoh ini, satu capaian dan catatan kehadiran perlu ditinjau.
+
+00:02:34.267 --> 00:02:37.333
+Pilih Kembali untuk melengkapi data.
+
+00:02:37.400 --> 00:02:39.200
+Buka pratinjau PDF.
+
+00:02:39.200 --> 00:02:42.700
+Cocokkan nama, mapel, nilai, ekstrakurikuler,
+
+00:02:42.700 --> 00:02:45.533
+kehadiran, dan catatan wali kelas.
+
+00:02:45.600 --> 00:02:49.333
+Pilih dokumen yang ingin diatur dan lihat pratinjau PDF
+
+00:02:49.333 --> 00:02:50.533
+sebelum menyimpan.
+
+00:02:50.533 --> 00:02:53.733
+Perubahan pribadi hanya dipakai oleh akun Anda.
+
+00:02:53.800 --> 00:02:57.733
+Di Tanda Tangan, gambar atau unggah tanda tangan Anda,
+
+00:02:57.733 --> 00:03:00.133
+lalu pilih Simpan Tanda Tangan.
+
+00:03:00.200 --> 00:03:03.467
+Periksa posisi nama wali kelas, kepala sekolah,
+
+00:03:03.467 --> 00:03:06.133
+dan NIY di halaman tanda tangan.
+
+00:03:06.200 --> 00:03:08.767
+Buka ikon kilau AI Assist.
+
+00:03:08.767 --> 00:03:12.033
+Ketik pertanyaan tentang menu yang sedang digunakan.
+
+00:03:12.033 --> 00:03:14.933
+Hindari menyertakan nama atau data murid.
+
+00:03:15.000 --> 00:03:17.600
+Untuk catatan dalam Excel, pilih jenis data
+
+00:03:17.600 --> 00:03:19.667
+dan kelas tujuan dengan benar.
+
+00:03:19.667 --> 00:03:23.533
+Sesudah impor, periksa lagi jumlah catatan yang terisi.
+
+00:03:23.600 --> 00:03:26.833
+Setelah seluruh data diperiksa dan disetujui,
+
+00:03:26.833 --> 00:03:28.733
+buka Arsip PDF rapor.
+
+00:03:28.733 --> 00:03:32.100
+Cari nama atau nomor induk untuk memeriksa dokumen yang
+
+00:03:32.100 --> 00:03:33.933
+sudah difinalisasi.

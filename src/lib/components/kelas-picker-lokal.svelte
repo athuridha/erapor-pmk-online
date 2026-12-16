@@ -11,7 +11,7 @@
 		jurusan?: { id?: number | null; kode?: string | null; nama?: string | null } | null;
 	};
 
-	let { variant = 'navbar' }: { variant?: 'navbar' | 'mobile' } = $props();
+	let { variant = 'navbar' }: { variant?: 'navbar' | 'mobile' | 'field' } = $props();
 
 	/**
 	 * Local class selector: updates `?kelas_id=` for the active route without
@@ -35,7 +35,11 @@
 		groupedPilihan.length > 1 || (groupedPilihan.length === 1 && groupedPilihan[0].kode != null)
 	);
 	const selectId = $derived(
-		variant === 'mobile' ? 'kelas-picker-lokal-mobile' : 'kelas-picker-lokal'
+		variant === 'field'
+			? 'kelas-picker-field'
+			: variant === 'mobile'
+				? 'kelas-picker-lokal-mobile'
+				: 'kelas-picker-lokal'
 	);
 
 	async function pilihKelas(event: Event) {
@@ -55,13 +59,17 @@
 </script>
 
 {#if picker?.tampil && pilihan.length > 0}
-	{#if variant === 'mobile'}
-		<div class="flex w-full items-center gap-2">
+	{#if variant !== 'navbar'}
+		<div class={variant === 'field' ? 'grid min-w-0 gap-1.5' : 'flex w-full items-center gap-2'}>
 			<label
 				for={selectId}
-				class="flex shrink-0 items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-300"
+				class={variant === 'field'
+					? 'text-sm font-medium'
+					: 'flex shrink-0 items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-zinc-300'}
 			>
-				<span aria-hidden="true"><Icon name="users" class="h-3.5 w-3.5" /></span>
+				{#if variant === 'mobile'}<span aria-hidden="true"
+						><Icon name="users" class="h-3.5 w-3.5" /></span
+					>{/if}
 				<span>Kelas</span>
 			</label>
 			<div class="relative min-w-0 flex-1">
@@ -103,7 +111,7 @@
 					aria-hidden="true"
 					class="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
 				>
-					<Icon name="down" class="h-3.5 w-3.5" />
+					<Icon name="down" class={variant === 'field' ? 'size-4' : 'h-3.5 w-3.5'} />
 				</span>
 			</div>
 		</div>

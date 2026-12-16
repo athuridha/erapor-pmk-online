@@ -6,7 +6,7 @@ import db from '$lib/server/db';
 import { resolveSekolahAcademicContext, type AcademicContext } from '$lib/server/db/academic';
 import { queryInChunks } from '$lib/server/db/chunk';
 import { ensureJurusanSchema } from '$lib/server/db/ensure-jurusan';
-import { contentDispositionForFilename } from '$lib/server/http';
+import { pdfResponse } from '$lib/server/pdf/response';
 import { tablePklKelompok, tablePklNilai, tablePklTujuan } from '$lib/server/db/schema';
 import { loadCustomCetak, type CustomCetak } from '$lib/server/cetak/customization';
 import { computeRaporAttendance } from '$lib/server/pdf/attendance-utils';
@@ -463,12 +463,7 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 
 	const filename = `Rapor_PKL_${loaded.singleTitle}.pdf`;
 
-	return new Response(new Blob([finalPdf as BlobPart], { type: 'application/pdf' }), {
-		headers: {
-			'Content-Disposition': contentDispositionForFilename(filename),
-			'Cache-Control': 'no-store, no-cache, must-revalidate'
-		}
-	});
+	return pdfResponse(finalPdf, filename);
 }
 
 export const GET = (async (event) => handle(event)) satisfies RequestHandler;

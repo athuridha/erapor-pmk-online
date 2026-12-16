@@ -3,6 +3,7 @@
 
 	let {
 		settings = $bindable(),
+		kopAktif,
 		defaults,
 		doc,
 		baseMargin,
@@ -11,6 +12,7 @@
 		onEditGambar
 	}: {
 		settings: CustomDocumentStyle;
+		kopAktif: boolean;
 		defaults: CustomDocumentStyle;
 		doc: DokumenCetak;
 		baseMargin: string;
@@ -96,6 +98,7 @@
 		</button>
 	</div>
 
+	{#if !kopAktif}
 	<fieldset class="rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
 		<legend class="px-1.5 text-sm font-semibold">Logo sekolah</legend>
 		<div class="grid gap-3 sm:grid-cols-2">
@@ -142,6 +145,7 @@
 			>
 		{/if}
 	</fieldset>
+	{/if}
 
 	<fieldset class="rounded-xl border border-slate-200 p-3 dark:border-zinc-700">
 		<legend class="px-1.5 text-sm font-semibold"

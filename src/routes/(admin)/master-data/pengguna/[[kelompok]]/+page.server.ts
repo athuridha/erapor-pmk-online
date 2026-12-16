@@ -1,4 +1,5 @@
 import { menurutNamaKelas } from '$lib/tingkat';
+import { nomorNiy } from '$lib/niy';
 import { urutanNamaAkun } from '$lib/server/urutan-nama';
 import { invalidatePegawaiMasterCache } from '$lib/server/cache';
 import { error, fail } from '@sveltejs/kit';
@@ -24,6 +25,7 @@ import { hapusMasterData } from '$lib/admin/master-data.server';
 import {
 	deleteSessionsForUser,
 	generateTemporaryPassword,
+	hashNiyReset,
 	hashPassword,
 	invalidateSessionCache
 } from '$lib/server/auth';
@@ -63,6 +65,33 @@ const KELOMPOK = {
 } as const;
 
 const GURU_TYPES = ['user', 'wali_kelas'] as const;
+
+type AkunReset = Pick<
+	typeof tableAuthUser.$inferSelect,
+	'type' | 'roles' | 'operatorLevel' | 'sekolahId'
+> & {
+	pegawai: Pick<typeof tablePegawai.$inferSelect, 'nip' | 'sekolahId'> | null;
+};
+
+function kebijakanReset(akun: AkunReset, sekolahId: number) {
+	// Some older rows contain the JSON string "null" instead of a role array.
+	const roles = Array.isArray(akun.roles) ? akun.roles : [];
+	if (
+		!GURU_TYPES.some((role) => role === akun.type) ||
+		akun.operatorLevel ||
+		roles.some((role) => ['admin', 'operator', 'kepala_sekolah'].includes(role))
+	)
+		return { jenis: 'umum' } as const;
+	const niy = nomorNiy(akun.pegawai?.nip).replace(/\s+/g, '');
+	if (
+		akun.sekolahId !== sekolahId ||
+		akun.pegawai?.sekolahId !== sekolahId ||
+		!/^\d+$/.test(niy) ||
+		/^0+$/.test(niy)
+	)
+		return { jenis: 'tanpa-niy' } as const;
+	return { jenis: 'niy', niy } as const;
+}
 
 type KunciKelompok = keyof typeof KELOMPOK;
 
@@ -154,7 +183,7 @@ export const load = async ({ params, locals, url }) => {
 	}
 	if (q) {
 		kondisi.push(
-			sql`(lower(auth_user.username) like ${like} or lower(coalesce(auth_user.nama_lengkap, '')) like ${like} or lower(coalesce(pegawai.nama, '')) like ${like} or lower(coalesce(pegawai.nik, '')) like ${like})`
+			sql`(lower(auth_user.username) like ${like} or lower(coalesce(auth_user.nama_lengkap, '')) like ${like} or lower(coalesce(pegawai.nama, '')) like ${like} or lower(coalesce(pegawai.nik, '')) like ${like} or lower(coalesce(pegawai.nip, '')) like ${like})`
 		);
 	}
 
@@ -187,6 +216,8 @@ export const load = async ({ params, locals, url }) => {
 				: sql<number>`exists(select 1 from kelas k3 where k3.wali_kelas_id = auth_user.pegawai_id and k3.sekolah_id = ${sekolahId})`,
 			kepsekAktif: sql<number>`exists(select 1 from sekolah s3 where s3.kepala_sekolah_id = auth_user.pegawai_id and s3.id = ${sekolahId})`,
 			pegawaiNama: tablePegawai.nama,
+			sekolahId: tableAuthUser.sekolahId,
+			pegawai: { sekolahId: tablePegawai.sekolahId, nip: tablePegawai.nip },
 			nik: tablePegawai.nik,
 			// Kelas ampu pada semester aktif.
 			kelasDiampu: activeSemesterId
@@ -249,6 +280,7 @@ export const load = async ({ params, locals, url }) => {
 			pegawaiId: row.pegawaiId,
 			bisaHapus: row.id !== 1 && row.username.trim().toLowerCase() !== 'admin',
 			bisaReset: row.id !== user.id,
+			jenisReset: kebijakanReset({ ...row, type: row.role }, sekolahId).jenis,
 			nik: row.nik,
 			nik_username: row.nik || row.username,
 			kelasDiampu: row.kelasDiampu,
@@ -852,6 +884,7 @@ export const actions = {
 				sekolahId: true,
 				pegawaiId: true
 			},
+			with: { pegawai: { columns: { nip: true, sekolahId: true } } },
 			where: eq(tableAuthUser.id, id)
 		});
 		if (!target) {
@@ -879,12 +912,23 @@ export const actions = {
 			}
 		}
 
-		const mode = String(formData.get('mode') ?? 'random') === 'custom' ? 'custom' : 'random';
+		const policy = kebijakanReset(target, sekolahId);
+		if (policy.jenis === 'tanpa-niy') {
+			return fail(400, { fail: 'Lengkapi NIY di profil guru sebelum mereset kata sandi.' });
+		}
+		const mode = String(formData.get('mode') ?? (policy.jenis === 'niy' ? 'niy' : 'random'));
+		if (policy.jenis === 'niy' ? mode !== 'niy' : !['random', 'custom'].includes(mode)) {
+			return fail(400, {
+				fail: 'Cara reset tidak sesuai dengan akun. Muat ulang daftar pengguna.'
+			});
+		}
 		const passwordBaru = String(formData.get('password_baru') ?? '').trim();
-		const resetIzin = formData.get('reset_izin') === 'ya';
+		const resetIzin = policy.jenis === 'umum' && formData.get('reset_izin') === 'ya';
 
-		let sandiSementara = generateTemporaryPassword();
-		if (mode === 'custom') {
+		let sandiSementara: string;
+		if (policy.jenis === 'niy') {
+			sandiSementara = policy.niy;
+		} else if (mode === 'custom') {
 			if (!passwordBaru) {
 				return fail(400, { fail: 'Kata sandi baru wajib diisi.' });
 			}
@@ -894,9 +938,12 @@ export const actions = {
 				return fail(400, { fail: 'Kata sandi tidak boleh sama dengan username.' });
 			}
 			sandiSementara = passwordBaru;
+		} else {
+			sandiSementara = generateTemporaryPassword();
 		}
 
-		const { hash, salt } = hashPassword(sandiSementara);
+		const { hash, salt } =
+			mode === 'niy' ? hashNiyReset(sandiSementara) : hashPassword(sandiSementara);
 		const nowIso = new Date().toISOString();
 
 		const patch: Partial<typeof tableAuthUser.$inferInsert> = {
@@ -923,6 +970,11 @@ export const actions = {
 		invalidateSessionCache(target.id);
 
 		const namaLabel = target.namaLengkap || target.username;
+		if (mode === 'niy') {
+			return {
+				message: `Akun ${namaLabel} direset. Gunakan NIY untuk masuk sekali, lalu buat kata sandi baru.`
+			};
+		}
 		return {
 			message: `Akun ${namaLabel} (@${target.username}) berhasil direset. Kata sandi sementara ditampilkan sekali pada daftar ini; pengguna wajib menggantinya saat login.${resetIzin ? ' Hak akses dikembalikan ke bawaan.' : ''}`,
 			kredensialSementara: [{ username: target.username, password: sandiSementara }]
@@ -961,10 +1013,12 @@ export const actions = {
 				roles: true,
 				sekolahId: true
 			},
+			with: { pegawai: { columns: { nip: true, sekolahId: true } } },
 			where: inArray(tableAuthUser.id, ids)
 		});
 
 		let direset = 0;
+		let jumlahNiy = 0;
 		const gagal: string[] = [];
 		const kredensialSementara: Array<{ username: string; password: string }> = [];
 
@@ -997,8 +1051,14 @@ export const actions = {
 				}
 			}
 
-			const passwordSementara = generateTemporaryPassword();
-			const { hash, salt } = hashPassword(passwordSementara);
+			const policy = kebijakanReset(target, sekolahId);
+			if (policy.jenis === 'tanpa-niy') {
+				gagal.push(`@${target.username} belum memiliki NIY yang valid di sekolah ini`);
+				continue;
+			}
+			const passwordSementara = policy.jenis === 'niy' ? policy.niy : generateTemporaryPassword();
+			const { hash, salt } =
+				policy.jenis === 'niy' ? hashNiyReset(passwordSementara) : hashPassword(passwordSementara);
 			const patch: Partial<typeof tableAuthUser.$inferInsert> = {
 				passwordHash: hash,
 				passwordSalt: salt,
@@ -1006,7 +1066,7 @@ export const actions = {
 				mustChangePassword: true,
 				updatedAt: nowIso
 			};
-			if (resetIzin) {
+			if (resetIzin && policy.jenis === 'umum') {
 				const basePerms =
 					defaultPermissionsByType[target.type as keyof typeof defaultPermissionsByType] ?? [];
 				const opPerms = target.operatorLevel
@@ -1020,7 +1080,8 @@ export const actions = {
 			await db.update(tableAuthUser).set(patch).where(eq(tableAuthUser.id, target.id));
 			await deleteSessionsForUser(target.id);
 			invalidateSessionCache(target.id);
-			kredensialSementara.push({ username: target.username, password: passwordSementara });
+			if (policy.jenis === 'niy') jumlahNiy += 1;
+			else kredensialSementara.push({ username: target.username, password: passwordSementara });
 			direset += 1;
 		}
 
@@ -1028,8 +1089,12 @@ export const actions = {
 			return fail(400, { fail: gagal[0] ?? 'Tidak ada akun yang berhasil direset.' });
 		}
 
+		const pesan = [`${direset} akun direset. Kata sandi wajib diganti saat masuk.`];
+		if (jumlahNiy) pesan.push(`${jumlahNiy} guru bisa masuk sekali dengan NIY masing-masing.`);
+		if (kredensialSementara.length) pesan.push('Sandi acak akun lain ditampilkan sekali.');
+		if (gagal.length) pesan.push(`${gagal.length} akun dilewati. ${gagal[0]}.`);
 		return {
-			message: `${direset} akun berhasil direset dengan kata sandi acak sementara dan wajib diganti saat login${gagal.length ? `. ${gagal.length} akun dilewati: ${gagal[0]}` : '.'}`,
+			message: pesan.join(' '),
 			kredensialSementara
 		};
 	}

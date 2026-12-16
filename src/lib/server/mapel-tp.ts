@@ -304,6 +304,7 @@ export async function syncTujuanPembelajaran({
 		values: {
 			lingkupMateri: string;
 			deskripsi: string;
+			deskripsiDiRapor: boolean;
 			bobot: number;
 			bobotTp: number;
 			teknikPenilaianId: number | null;
@@ -315,6 +316,7 @@ export async function syncTujuanPembelajaran({
 		mataPelajaranId: number;
 		lingkupMateri: string;
 		deskripsi: string;
+		deskripsiDiRapor: boolean;
 		bobot: number;
 		bobotTp: number;
 		teknikPenilaianId: number | null;
@@ -360,7 +362,7 @@ export async function syncTujuanPembelajaran({
 		}
 
 		if (allToInsert.length > 0) {
-			await insertInChunks(allToInsert, 8, (part) =>
+			await insertInChunks(allToInsert, 9, (part) =>
 				tx.insert(tableTujuanPembelajaran).values(part)
 			);
 		}

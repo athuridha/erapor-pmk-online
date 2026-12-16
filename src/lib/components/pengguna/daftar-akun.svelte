@@ -9,6 +9,7 @@
 		pegawaiId?: number | null;
 		bisaHapus: boolean;
 		bisaReset?: boolean;
+		jenisReset: 'niy' | 'tanpa-niy' | 'umum';
 		nik: string | null;
 		nik_username: string;
 		kelasDiampu: string | null;
@@ -198,7 +199,7 @@
 				oncari(pencarian);
 			}}
 		>
-			<label class="sr-only" for="cari-akun">Cari nama, NIK, atau username</label>
+			<label class="sr-only" for="cari-akun">Cari nama, NIY, NIK, atau username</label>
 			<span class="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-slate-400"
 				><Icon name="search" class="h-4 w-4" /></span
 			>
@@ -207,7 +208,7 @@
 				type="search"
 				name="q"
 				class="account-search"
-				placeholder="Cari nama, NIK, atau username…"
+				placeholder="Cari nama, NIY, NIK, atau username…"
 				autocomplete="off"
 				spellcheck="false"
 				bind:value={pencarian}

@@ -1,3 +1,5 @@
+import { midScores, weightedSts, readStsPlan } from '$lib/penilaian-sts';
+import { isObservasiFormatif } from '$lib/rapor-modes';
 import type { Snapshot, PerubahanNilai } from '$lib/riwayat-nilai';
 import { tableRiwayatNilai as history } from '$lib/server/db/schema';
 import { saveGradeChanges, type GradePatch } from '$lib/server/riwayat-nilai';
@@ -5,7 +7,7 @@ import { bacaBobotRapor, kolomBobotMapel, snapshotBobot } from '$lib/penilaian-m
 import { catatAudit } from '$lib/admin/audit.server';
 import { getAiSettings } from '$lib/server/ai';
 import { formatAiApiError } from '$lib/server/ai-assist';
-import { generateDeskripsiSumatif } from '$lib/server/ai-sumatif';
+import { generateDeskripsiSumatif, suggestLingkupWeights } from '$lib/server/ai-sumatif';
 import { isAuthorizedUser } from '../../pengguna/permissions';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
@@ -45,6 +47,9 @@ import {
 import {
 	computeLingkupWeightedAverage,
 	normalizeLingkupKey,
+	groupFormatifByLingkup,
+	lingkupWeightSnapshot,
+	parseLingkupWeights,
 	parseTpWeights
 } from '$lib/nilai-sumatif-lingkup';
 
@@ -81,6 +86,38 @@ function sanitizeScore(raw: unknown): number | null {
 function parseJenisAsesmen(raw: unknown): JenisAsesmen {
 	if (raw === 'sumatif' || raw === 'as') return raw;
 	return 'formatif';
+}
+
+async function resolveColumnDescription(
+	sekolahId: number,
+	jenis: JenisAsesmen,
+	teknikId: number | null,
+	form: FormData,
+	existing?: { deskripsi: string; deskripsiDiRapor: boolean }
+) {
+	const choice = form.get('deskripsiDiRapor');
+	if (choice != null && (jenis !== 'formatif' || (choice !== '0' && choice !== '1'))) {
+		return fail(400, { fail: 'Pilihan deskripsi rapor tidak valid.' });
+	}
+	let deskripsi = String(form.get('deskripsi') ?? existing?.deskripsi ?? '').trim();
+	let observasi = false;
+	if (teknikId != null) {
+		const teknik = await db.query.tableTeknikPenilaian.findFirst({
+			columns: { nama: true, singkatan: true },
+			where: and(
+				eq(tableTeknikPenilaian.id, teknikId),
+				eq(tableTeknikPenilaian.sekolahId, sekolahId)
+			)
+		});
+		if (!teknik) return fail(400, { fail: 'Teknik penilaian tidak ditemukan di sekolah ini.' });
+		observasi = isObservasiFormatif(jenis, teknik);
+	}
+	const deskripsiDiRapor =
+		choice == null ? (existing?.deskripsiDiRapor ?? !observasi) : choice === '1';
+	// A blank observation still needs an internal label for the gradebook and Excel.
+	if (!deskripsi && observasi && !deskripsiDiRapor) deskripsi = 'Observasi';
+	if (!deskripsi) return fail(400, { fail: 'Deskripsi tujuan pembelajaran wajib diisi.' });
+	return { deskripsi, deskripsiDiRapor };
 }
 
 async function syncFormatifLingkupBobot(
@@ -125,6 +162,9 @@ type MuridRow = {
 	/** mapelId efektif baris ini (varian agama/PKS sudah di-resolve) — dipakai isi massal & simpan. */
 	mapelId: number | null;
 	nilaiAkhirRts: number | null;
+	nilaiUts?: number | null;
+	fRts?: number | null;
+	sRts?: number | null;
 	nilaiAkhirAsli: number | null;
 	nilaiRevisi: number | null;
 	nilaiAkhir: number | null;
@@ -174,6 +214,7 @@ async function assertCanEditMapels(locals: ActionLocals, mapelIds: number[], che
 				id: tableMataPelajaran.id,
 				nama: tableMataPelajaran.nama,
 				kelasId: tableMataPelajaran.kelasId,
+				pengaturanSts: tableMataPelajaran.pengaturanSts,
 				bobotSumatifMerdeka: tableMataPelajaran.bobotSumatifMerdeka,
 				bobotFormatif: tableMataPelajaran.bobotFormatif,
 				bobotSumatif: tableMataPelajaran.bobotSumatif,
@@ -267,6 +308,24 @@ async function assertCanEditMapels(locals: ActionLocals, mapelIds: number[], che
 	};
 }
 
+function lingkupQuery(mapelId: number) {
+	return {
+		columns: {
+			id: true,
+			jenisAsesmen: true,
+			lingkupMateri: true,
+			deskripsi: true,
+			bobot: true,
+			bobotTp: true
+		} as const,
+		where: eq(tableTujuanPembelajaran.mataPelajaranId, mapelId),
+		orderBy: asc(tableTujuanPembelajaran.id)
+	};
+}
+
+const staleLingkup = () =>
+	fail(409, { fail: 'TP atau bobot sudah berubah. Muat ulang halaman lalu tinjau kembali.' });
+
 export async function load({ parent, url, depends, locals }) {
 	depends('app:asesmen-sumatif');
 	await ensureAsesmenSumatifSchema();
@@ -295,6 +354,7 @@ export async function load({ parent, url, depends, locals }) {
 			nama: true,
 			namaLokal: true,
 			kkm: true,
+			pengaturanSts: true,
 			bobotSumatifMerdeka: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
@@ -539,6 +599,7 @@ export async function load({ parent, url, depends, locals }) {
 							muridId: true,
 							mataPelajaranId: true,
 							naLingkup: true,
+							nilaiUts: true,
 							sts: true,
 							sas: true,
 							nilaiAkhirAsli: true,
@@ -602,7 +663,9 @@ export async function load({ parent, url, depends, locals }) {
 			id: t.id,
 			no: idx + 1,
 			mataPelajaranId: t.mataPelajaranId,
+			mapelNama: isPksSelected ? mapelById.get(t.mataPelajaranId)?.nama : undefined,
 			deskripsi: t.deskripsi,
+			deskripsiDiRapor: t.deskripsiDiRapor,
 			lingkupMateri: t.lingkupMateri,
 			// Formatif preserves raw DB bobot (0 = auto-distributed out of 100% per Lingkup Materi, matching tp-rl).
 			bobotTp: t.bobotTp,
@@ -744,27 +807,28 @@ export async function load({ parent, url, depends, locals }) {
 
 		const studentMapel = targetMapelId ? mapelById.get(targetMapelId) : primaryMapel;
 		const studentBobot = bobotMapelEfektif(studentMapel, konfigurasiSekolah);
+		const nilaiUts = sumatif?.nilaiUts ?? null;
+		const plan = studentBobot.bobotAkhir.pengaturanSts;
 		const computedAsli = hitungNilaiAkhirSumatif(
-			{
-				naLingkup: effectiveNaLingkup,
-				sts: effectiveSts,
-				sas: effectiveSas
-			},
+			{ nilaiUts, naLingkup: effectiveNaLingkup, sts: effectiveSts, sas: effectiveSas },
 			studentBobot.bobotAkhir
 		);
 		const revisi = sumatif?.nilaiRevisi ?? null;
 		const efektifAkhir = nilaiEfektifAkhir(computedAsli, revisi);
-		const computedRts = hitungNilaiAkhirRts(
-			{ naLingkup: effectiveNaLingkup, sts: effectiveSts },
-			studentBobot.bobotRts
-		);
-
+		const raw = { naLingkup: effectiveNaLingkup, sts: effectiveSts, nilaiUts };
+		const mid = plan ? midScores(plan, raw, mapelCols, (id) => muridTpScores[id]) : raw;
+		const computedRts = plan
+			? weightedSts(mid, plan.tengah)
+			: hitungNilaiAkhirRts(raw, studentBobot.bobotRts);
 		return {
 			id: murid.id,
 			no: index + 1,
 			nama: murid.nama,
 			agamaLabel,
 			mapelId: targetMapelId,
+			nilaiUts,
+			fRts: mid.naLingkup ?? null,
+			sRts: mid.sts ?? null,
 			nilaiAkhirRts: formatScore(computedRts),
 			nilaiAkhirAsli: formatScore(computedAsli),
 			nilaiRevisi: formatScore(revisi),
@@ -810,10 +874,18 @@ export async function load({ parent, url, depends, locals }) {
 		bobotPerMapel: Object.fromEntries(
 			relevantMapelIds.map((id) => [
 				id,
-				bobotMapelEfektif(mapelById.get(id), konfigurasiSekolah).bobotAkhir
+				{
+					...bobotMapelEfektif(mapelById.get(id), konfigurasiSekolah).bobotAkhir,
+					legacy: bobotMapelEfektif(
+						{ ...mapelById.get(id), pengaturanSts: null },
+						konfigurasiSekolah
+					).bobotAkhir
+				}
 			])
 		),
 		sumatifWeights: {
+			pengaturanSts: primaryBobot.bobotAkhir.pengaturanSts,
+			uts: primaryBobot.bobotAkhir.uts,
 			merdeka: primaryBobot.bobotAkhir.merdeka,
 			lingkup: primaryBobot.bobotAkhir.lingkup,
 			sts: primaryBobot.bobotAkhir.sts,
@@ -852,9 +924,10 @@ function parseBulkItems(raw: FormDataEntryValue | null): BulkNilaiItem[] {
 	return items;
 }
 
-const BULK_KOMPONEN_LABEL: Record<'lingkup' | 'sts' | 'sas', string> = {
+const BULK_KOMPONEN_LABEL: Record<'lingkup' | 'sts' | 'uts' | 'sas', string> = {
 	lingkup: 'Formatif (F)',
 	sts: 'Sumatif (S)',
+	uts: 'Sumatif Tengah Semester (STS)',
 	sas: 'Sumatif AS (AS)'
 };
 
@@ -1092,6 +1165,7 @@ export const actions = {
 			muridId: number;
 			mapelId: number;
 			tpScores?: Record<string, number | null>;
+			nilaiUts?: number | null;
 			legacySts?: number | null;
 			legacySas?: number | null;
 			sts?: number | null;
@@ -1234,6 +1308,17 @@ export const actions = {
 						)
 					: sanitizeScore(row.legacySas !== undefined ? row.legacySas : row.sas);
 
+			const stsEnabled = !!mapel.pengaturanSts;
+			if (stsEnabled !== (row.nilaiUts !== undefined))
+				return fail(409, { fail: 'Pengaturan STS berubah. Muat ulang halaman sebelum menyimpan.' });
+			if (
+				row.nilaiUts != null &&
+				(typeof row.nilaiUts !== 'number' ||
+					!Number.isFinite(row.nilaiUts) ||
+					row.nilaiUts < 0 ||
+					row.nilaiUts > 100)
+			)
+				return fail(400, { fail: 'Nilai STS harus 0 sampai 100.' });
 			const mapelBobot = bobotMapelEfektif(mapel, konfigurasiSekolah);
 			const nilaiAkhirAsli = hitungNilaiAkhirSumatif(
 				{ naLingkup, sts, sas },
@@ -1247,7 +1332,16 @@ export const actions = {
 				muridId,
 				mapelId,
 				tp,
-				nilai: { naLingkup, sts, sas, nilaiAkhirAsli, nilaiRevisi, nilaiAkhir, nilaiAkhirRts }
+				nilai: {
+					...(stsEnabled ? { nilaiUts: sanitizeScore(row.nilaiUts) } : {}),
+					naLingkup,
+					sts,
+					sas,
+					nilaiAkhirAsli,
+					nilaiRevisi,
+					nilaiAkhir,
+					nilaiAkhirRts
+				}
 			});
 		}
 		const tersimpan = patches.length;
@@ -1296,7 +1390,6 @@ export const actions = {
 		const mapelId = Number(formData.get('mapelId'));
 		const jenisAsesmen = parseJenisAsesmen(formData.get('jenisAsesmen'));
 		const lingkupMateri = String(formData.get('lingkupMateri') ?? '').trim();
-		const deskripsi = String(formData.get('deskripsi') ?? '').trim();
 		const bobotEntry = formData.get('bobot');
 		const bobotText = bobotEntry != null ? String(bobotEntry).trim().replace(',', '.') : '';
 		const bobotRaw =
@@ -1315,9 +1408,6 @@ export const actions = {
 		if (!Number.isInteger(mapelId) || mapelId <= 0) {
 			return fail(400, { fail: 'Pilih mata pelajaran terlebih dahulu.' });
 		}
-		if (!deskripsi) {
-			return fail(400, { fail: 'Deskripsi tujuan pembelajaran / keterangan wajib diisi.' });
-		}
 		if (jenisAsesmen === 'formatif') {
 			if (!Number.isFinite(bobotRaw) || bobotRaw < 0 || bobotRaw > 100) {
 				return fail(400, { fail: 'Bobot lingkup materi harus antara 0 sampai 100%.' });
@@ -1328,16 +1418,14 @@ export const actions = {
 
 		const auth = await assertCanEditMapels(locals as ActionLocals, [mapelId]);
 		if (auth.error) return auth.error;
-		if (teknikPenilaianId != null) {
-			const teknik = await db.query.tableTeknikPenilaian.findFirst({
-				columns: { id: true },
-				where: and(
-					eq(tableTeknikPenilaian.id, teknikPenilaianId),
-					eq(tableTeknikPenilaian.sekolahId, locals.sekolah!.id)
-				)
-			});
-			if (!teknik) return fail(400, { fail: 'Teknik penilaian tidak ditemukan di sekolah ini.' });
-		}
+		const description = await resolveColumnDescription(
+			locals.sekolah!.id,
+			jenisAsesmen,
+			teknikPenilaianId,
+			formData
+		);
+		if (!('deskripsi' in description)) return description;
+		const { deskripsi, deskripsiDiRapor } = description;
 
 		const defaultLabel =
 			jenisAsesmen === 'sumatif' ? 'Sumatif' : jenisAsesmen === 'as' ? 'AS' : 'Formatif';
@@ -1475,6 +1563,7 @@ export const actions = {
 				mataPelajaranId: mapelId,
 				lingkupMateri: finalLabel,
 				deskripsi,
+				deskripsiDiRapor,
 				bobot,
 				jenisAsesmen,
 				teknikPenilaianId,
@@ -1542,17 +1631,12 @@ export const actions = {
 		}
 
 		const lingkupRaw = formData.get('lingkupMateri');
-		const deskripsiRaw = formData.get('deskripsi');
 		const teknikRaw = formData.get('teknikPenilaianId');
 
 		const lingkupMateri =
 			lingkupRaw != null
 				? String(lingkupRaw).trim() || existing.lingkupMateri
 				: existing.lingkupMateri;
-		const deskripsi = deskripsiRaw != null ? String(deskripsiRaw).trim() : existing.deskripsi;
-		if (!deskripsi) {
-			return fail(400, { fail: 'Deskripsi tujuan pembelajaran wajib diisi.' });
-		}
 
 		const teknikPenilaianId =
 			teknikRaw !== null
@@ -1560,16 +1644,14 @@ export const actions = {
 					? Number(teknikRaw)
 					: null
 				: existing.teknikPenilaianId;
-		if (teknikPenilaianId != null) {
-			const teknik = await db.query.tableTeknikPenilaian.findFirst({
-				columns: { id: true },
-				where: and(
-					eq(tableTeknikPenilaian.id, teknikPenilaianId),
-					eq(tableTeknikPenilaian.sekolahId, locals.sekolah!.id)
-				)
-			});
-			if (!teknik) return fail(400, { fail: 'Teknik penilaian tidak ditemukan di sekolah ini.' });
-		}
+		const description = await resolveColumnDescription(
+			locals.sekolah!.id,
+			existingJenis,
+			teknikPenilaianId,
+			formData,
+			existing
+		);
+		if (!('deskripsi' in description)) return description;
 
 		const nowIso = new Date().toISOString();
 
@@ -1577,7 +1659,7 @@ export const actions = {
 			.update(tableTujuanPembelajaran)
 			.set({
 				lingkupMateri,
-				deskripsi,
+				...description,
 				bobot: roundedBobot,
 				teknikPenilaianId,
 				updatedAt: nowIso
@@ -1588,7 +1670,14 @@ export const actions = {
 			await syncFormatifLingkupBobot(existing.mataPelajaranId, lingkupMateri, roundedBobot, nowIso);
 		}
 
-		await recalcMapelSumatifScores([existing.mataPelajaranId], locals.sekolah ?? null);
+		// Narrative-only edits must not rewrite grades or their revision history.
+		if (
+			hasExplicitBobot ||
+			lingkupMateri !== existing.lingkupMateri ||
+			roundedBobot !== existing.bobot
+		) {
+			await recalcMapelSumatifScores([existing.mataPelajaranId], locals.sekolah ?? null);
+		}
 
 		return {
 			success: true,
@@ -1667,139 +1756,121 @@ export const actions = {
 		return { success: true };
 	},
 
-	/**
-	 * Simpan bobot persentase (total 100%) seluruh Lingkup Materi (Formatif) satu mapel,
-	 * atau reset ke bagi rata otomatis (bobot = 0) agar sinkron dengan /intrakurikuler/[id]/tp-rl.
-	 */
-	ubahBobotLingkup: async ({ request, locals }) => {
-		await ensureAsesmenSumatifSchema();
-		const formData = await request.formData();
-
-		const mapelId = Number(formData.get('mapelId'));
-		if (!Number.isInteger(mapelId) || mapelId <= 0) {
-			return fail(400, { fail: 'Mata pelajaran tidak valid.' });
-		}
-
+	saranBobotLingkup: async ({ request, locals }) => {
+		if (!locals.user || !isAuthorizedUser(['input_nilai_asesmen_sumatif'], locals.user))
+			return fail(403, { fail: 'Anda tidak memiliki akses ke penilaian.' });
+		const form = await request.formData();
+		const mapelId = Number(form.get('mapelId'));
 		const auth = await assertCanEditMapels(locals as ActionLocals, [mapelId]);
 		if (auth.error) return auth.error;
-
-		const mapelTpRows = await db
-			.select({
-				id: tableTujuanPembelajaran.id,
-				lingkupMateri: tableTujuanPembelajaran.lingkupMateri,
-				jenisAsesmen: tableTujuanPembelajaran.jenisAsesmen
-			})
-			.from(tableTujuanPembelajaran)
-			.where(eq(tableTujuanPembelajaran.mataPelajaranId, mapelId));
-
-		const formatifRows = mapelTpRows.filter(
-			(row) => parseJenisAsesmen(row.jenisAsesmen) === 'formatif'
-		);
-		if (formatifRows.length === 0) {
-			return fail(404, { fail: 'Belum ada Lingkup Materi Formatif pada mata pelajaran ini.' });
-		}
-
-		const nowIso = new Date().toISOString();
-		const resetAuto = String(formData.get('reset') ?? '') === '1';
-
-		if (resetAuto) {
-			const allFormatifIds = formatifRows.map((row) => row.id);
-			await db
-				.update(tableTujuanPembelajaran)
-				.set({ bobot: 0, updatedAt: nowIso })
-				.where(inArray(tableTujuanPembelajaran.id, allFormatifIds));
-
-			await recalcMapelSumatifScores([mapelId], locals.sekolah ?? null);
-			return {
-				success: true,
-				message: 'Bobot lingkup materi dikembalikan ke pembagian rata otomatis (100%).'
-			};
-		}
-
-		let items: Array<{ tpIds: number[]; bobot: number }> = [];
-		const itemsRaw = formData.get('items');
-		if (itemsRaw) {
-			try {
-				const parsed = JSON.parse(String(itemsRaw));
-				if (Array.isArray(parsed)) {
-					for (const entry of parsed) {
-						const rawIds = Array.isArray(entry?.tpIds) ? entry.tpIds : [];
-						const cleanIds = Array.from(
-							new Set<number>(
-								rawIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0)
-							)
-						);
-						const b = Number(String(entry?.bobot ?? '').replace(',', '.'));
-						if (cleanIds.length > 0 && Number.isFinite(b)) {
-							items.push({ tpIds: cleanIds, bobot: Math.round(b * 100) / 100 });
-						}
-					}
-				}
-			} catch {
-				items = [];
-			}
-		}
-
-		if (items.length === 0) {
-			return fail(400, { fail: 'Daftar bobot lingkup materi tidak valid.' });
-		}
-
-		for (const item of items) {
-			if (!Number.isFinite(item.bobot) || item.bobot < 0 || item.bobot > 100) {
-				return fail(400, { fail: 'Setiap bobot lingkup materi harus antara 0 sampai 100%.' });
-			}
-		}
-
-		const totalBobot = Math.round(items.reduce((sum, item) => sum + item.bobot, 0) * 100) / 100;
-		if (Math.abs(totalBobot - 100) > 0.05) {
+		const [settings, rows] = await Promise.all([
+			getAiSettings(locals.user),
+			db.query.tableTujuanPembelajaran.findMany(lingkupQuery(mapelId))
+		]);
+		if (!settings)
 			return fail(400, {
-				fail: `Total bobot seluruh lingkup materi harus 100% (saat ini ${totalBobot}%).`
+				fail: 'AI belum aktif. Minta admin mengatur kunci API atau pilih Bagi rata.'
+			});
+		const formatif = rows.filter((row) => parseJenisAsesmen(row.jenisAsesmen) === 'formatif');
+		if (form.get('snapshot') !== lingkupWeightSnapshot(formatif)) return staleLingkup();
+		const groups = groupFormatifByLingkup(formatif);
+		const lingkup = groups.map((group, i) => ({
+			nomor: i + 1,
+			materi: group.lingkupMateri,
+			tujuan: group.cols.map((col) => col.deskripsi)
+		}));
+		if (lingkup.length < 2 || lingkup.length > 100 || JSON.stringify(lingkup).length > 12000)
+			return fail(400, {
+				fail: 'Saran AI membutuhkan 2–100 lingkup dengan maksimal 12.000 karakter materi dan TP. Gunakan Bagi rata atau Manual.'
+			});
+		try {
+			const suggestions = await suggestLingkupWeights(settings, auth.mapelRows[0].nama, lingkup);
+			if (!suggestions)
+				return fail(502, {
+					fail: 'AI belum memberi bobot lengkap dengan total 100%. Coba lagi atau pilih Bagi rata.'
+				});
+			return { saran: suggestions.map((item, i) => ({ ...item, tpId: groups[i].tpIds[0] })) };
+		} catch (err) {
+			const { status } = formatAiApiError(err);
+			return fail(status, {
+				fail:
+					status === 429
+						? 'AI sedang sibuk. Coba lagi nanti.'
+						: 'Saran AI belum tersedia. Coba lagi atau pilih Bagi rata.'
 			});
 		}
+	},
 
-		const byLingkupKey = new Map<string, number[]>();
-		const keyByTpId = new Map<number, string>();
-		for (const row of formatifRows) {
-			const key = normalizeLingkupKey(row.lingkupMateri);
-			keyByTpId.set(row.id, key);
-			let list = byLingkupKey.get(key);
-			if (!list) {
-				list = [];
-				byLingkupKey.set(key, list);
+	ubahBobotLingkup: async ({ request, locals }) => {
+		if (!isAuthorizedUser(['input_nilai_asesmen_sumatif'], locals.user))
+			return fail(403, { fail: 'Anda tidak memiliki akses ke penilaian.' });
+		await ensureAsesmenSumatifSchema();
+		const form = await request.formData();
+		const mapelId = Number(form.get('mapelId'));
+		const auth = await assertCanEditMapels(locals as ActionLocals, [mapelId]);
+		if (auth.error) return auth.error;
+		const reset = form.get('reset') === '1';
+
+		const result = await db.transaction(async (tx) => {
+			const rows = await tx.query.tableTujuanPembelajaran.findMany(lingkupQuery(mapelId));
+			const formatif = rows.filter((row) => parseJenisAsesmen(row.jenisAsesmen) === 'formatif');
+			if (!formatif.length || form.get('snapshot') !== lingkupWeightSnapshot(formatif))
+				return { error: staleLingkup() };
+			const locked = await tx.query.tableKunciNilai.findFirst({
+				columns: { mataPelajaranId: true },
+				where: eq(tableKunciNilai.mataPelajaranId, mapelId)
+			});
+			if (locked) return { error: fail(403, { fail: 'Nilai mata pelajaran ini sudah dikunci.' }) };
+
+			const groups = groupFormatifByLingkup(formatif);
+			const fields = Array.from(form.keys()).filter((key) => key.startsWith('bobot.'));
+			if (fields.length !== (reset ? 0 : groups.length))
+				return { error: fail(400, { fail: 'Daftar bobot lingkup tidak lengkap atau ganda.' }) };
+			const parsed = reset
+				? { error: null, weights: groups.map(() => 0) }
+				: parseLingkupWeights(
+						groups.map((group) => String(form.get('bobot.' + group.tpIds[0]) ?? ''))
+					);
+			if (parsed.error !== null) return { error: fail(400, { fail: parsed.error }) };
+
+			const changes = new Map<number, number[]>();
+			for (const [i, group] of groups.entries()) {
+				const weight = parsed.weights[i];
+				for (const col of group.cols) {
+					if (col.bobot === weight) continue;
+					const ids = changes.get(weight) ?? [];
+					ids.push(col.id);
+					changes.set(weight, ids);
+				}
 			}
-			list.push(row.id);
-		}
-
-		let updatedCount = 0;
-		for (const item of items) {
-			const keys = new Set<string>();
-			for (const tpId of item.tpIds) {
-				const k = keyByTpId.get(tpId);
-				if (k) keys.add(k);
+			const updatedAt = new Date().toISOString();
+			for (const [bobot, ids] of changes) {
+				await tx
+					.update(tableTujuanPembelajaran)
+					.set({ bobot, updatedAt })
+					.where(inArray(tableTujuanPembelajaran.id, ids));
 			}
-			const targetIds: number[] = [];
-			for (const k of keys) {
-				const ids = byLingkupKey.get(k);
-				if (ids) targetIds.push(...ids);
-			}
-			if (targetIds.length === 0) continue;
-			await db
-				.update(tableTujuanPembelajaran)
-				.set({ bobot: item.bobot, updatedAt: nowIso })
-				.where(inArray(tableTujuanPembelajaran.id, targetIds));
-			updatedCount += targetIds.length;
-		}
-
-		if (updatedCount === 0) {
-			return fail(404, { fail: 'Lingkup materi tidak ditemukan pada mata pelajaran ini.' });
-		}
-
+			return {
+				error: null,
+				weights: groups.map((g, i) => ({
+					tpIds: g.tpIds,
+					before: g.rawBobot,
+					after: parsed.weights[i]
+				}))
+			};
+		});
+		if (result.error) return result.error;
 		await recalcMapelSumatifScores([mapelId], locals.sekolah ?? null);
-
-		return {
-			success: true,
-			message: 'Bobot lingkup materi berhasil diperbarui.'
-		};
+		await catatAudit({
+			sekolahId: auth.sekolahId,
+			userId: locals.user?.id,
+			aktor: locals.user?.username,
+			aksi: 'update_nilai',
+			entitas: 'asesmen_sumatif',
+			ringkasan: reset ? 'Bagi rata bobot lingkup formatif' : 'Ubah bobot lingkup formatif',
+			detail: { mapelId, otomatis: reset, lingkup: result.weights }
+		});
+		return { success: true };
 	},
 
 	/**
@@ -1863,7 +1934,12 @@ export const actions = {
 	simpanBobotMapel: async ({ request, locals }) => {
 		await ensureAsesmenSumatifSchema();
 		const form = await request.formData();
-		const bobot = bacaBobotRapor(form);
+		const plan = readStsPlan(form.get('pengaturanSts'));
+		if (plan === undefined)
+			return fail(400, {
+				fail: 'Periksa pilihan TP dan pastikan bobot setiap periode berjumlah 100%.'
+			});
+		const bobot = plan?.akhir ?? bacaBobotRapor(form);
 		if (form.get('konfirmasi') !== '1' || !bobot) {
 			return fail(400, { fail: 'Isi dan konfirmasi bobot F, S, dan AS dengan total 100%.' });
 		}
@@ -1907,14 +1983,66 @@ export const actions = {
 			const old = bobotMapelEfektif(current, konfigurasi).bobotAkhir;
 			const rows = grades.map((g) => ({ ...g, id: g.muridId }));
 			if (snapshot !== snapshotBobot(rows, old)) return null;
-			const fields = kolomBobotMapel(bobot);
-			const next = bobotMapelEfektif(fields, konfigurasi);
+			// Keep a school-level fallback on deactivation unless the teacher also changed those weights.
+			const legacy = bobotMapelEfektif({ ...current, pengaturanSts: null }, konfigurasi).bobotAkhir;
+			const resume =
+				!!current.pengaturanSts &&
+				bobot.lingkup === legacy.lingkup &&
+				bobot.sts === legacy.sts &&
+				bobot.sas === legacy.sas;
+			const fields =
+				plan || resume
+					? { pengaturanSts: plan }
+					: { ...kolomBobotMapel(bobot), pengaturanSts: null };
+			const goals = tableTujuanPembelajaran,
+				points = tableAsesmenSumatifTujuan;
+			const goalsList = plan?.tpIds
+				? await tx
+						.select()
+						.from(goals)
+						.where(eq(goals.mataPelajaranId, mapelId))
+						.orderBy(asc(goals.id))
+				: [];
+			const cols = {
+				formatif: goalsList.filter((t) => parseJenisAsesmen(t.jenisAsesmen) === 'formatif'),
+				sumatif: goalsList.filter((t) => t.jenisAsesmen === 'sumatif')
+			};
+			const eligible = [...cols.formatif, ...cols.sumatif];
+			if (
+				plan?.tpIds &&
+				(plan.tpIds.some((id) => !eligible.some((t) => t.id === id)) ||
+					(['formatif', 'sumatif'] as const).some(
+						(k) =>
+							plan.tengah[k === 'formatif' ? 'lingkup' : 'sts'] > 0 &&
+							cols[k].length &&
+							!cols[k].some((t) => plan.tpIds?.includes(t.id))
+					))
+			)
+				return null;
+			const pointsList = plan?.tpIds
+				? await tx
+						.select({
+							student: points.muridId,
+							tp: points.tujuanPembelajaranId,
+							value: points.nilai
+						})
+						.from(points)
+						.where(and(eq(points.mataPelajaranId, mapelId), inArray(points.muridId, peserta)))
+				: [];
+			const byTp = new Map(pointsList.map((r) => [r.student + '-' + r.tp, r.value]));
+
+			const next = bobotMapelEfektif({ ...current, ...fields }, konfigurasi);
 			// Keep historical marks imported as final-only values intact.
 			const updates = grades
-				.filter((g) => g.naLingkup != null || g.sts != null || g.sas != null)
+				.filter((g) => g.naLingkup != null || g.sts != null || g.sas != null || g.nilaiUts != null)
 				.map((g) => {
 					const asli = hitungNilaiAkhirSumatif(g, next.bobotAkhir);
-					const rts = hitungNilaiAkhirRts(g, next.bobotRts);
+					const rts = plan
+						? weightedSts(
+								midScores(plan, g, cols, (id) => byTp.get(g.muridId + '-' + id)),
+								plan.tengah
+							)
+						: hitungNilaiAkhirRts(g, next.bobotRts);
 					return { id: g.id, asli, akhir: nilaiEfektifAkhir(asli, g.nilaiRevisi), rts };
 				});
 			await tx
@@ -1958,8 +2086,16 @@ export const actions = {
 			aktor: locals.user?.username,
 			aksi: 'update_nilai',
 			entitas: 'asesmen_sumatif',
-			ringkasan: `Ubah bobot rapor ${mapel.nama} ke F ${bobot.lingkup}%, S ${bobot.sts}%, AS ${bobot.sas}%`,
-			detail: { mapelId, sebelumnya: result.old, bobot, jumlah: result.count }
+			ringkasan: plan
+				? 'Atur STS untuk ' +
+					mapel.nama +
+					' · tengah ' +
+					plan.tengah.uts +
+					'%, akhir ' +
+					plan.akhir.uts +
+					'%'
+				: `Ubah bobot rapor ${mapel.nama} ke F ${bobot.lingkup}%, S ${bobot.sts}%, AS ${bobot.sas}%`,
+			detail: { mapelId, sebelumnya: result.old, bobot, pengaturanSts: plan, jumlah: result.count }
 		});
 		return { success: true, message: 'Bobot rapor disimpan.' };
 	},
@@ -1978,7 +2114,12 @@ export const actions = {
 		}
 
 		const komponenRaw = String(formData.get('komponen') ?? '');
-		if (komponenRaw !== 'lingkup' && komponenRaw !== 'sts' && komponenRaw !== 'sas') {
+		if (
+			komponenRaw !== 'lingkup' &&
+			komponenRaw !== 'sts' &&
+			komponenRaw !== 'uts' &&
+			komponenRaw !== 'sas'
+		) {
 			return fail(400, { fail: 'Komponen nilai tidak valid.' });
 		}
 		const komponen = komponenRaw;
@@ -2020,6 +2161,11 @@ export const actions = {
 			return fail(400, { fail: 'Tidak ada pasangan murid dan mata pelajaran yang valid.' });
 		}
 
+		if (
+			komponen === 'uts' &&
+			valid.some((item) => !auth.mapelById.get(item.mapelId)?.pengaturanSts)
+		)
+			return fail(409, { fail: 'STS belum aktif untuk semua mapel yang dipilih.' });
 		const uniqueMapelIds = [...new Set(valid.map((item) => item.mapelId))];
 		const nilaiLama = new Map<
 			string,
@@ -2105,7 +2251,10 @@ export const actions = {
 				}) => ({
 					muridId,
 					mapelId: mataPelajaranId,
-					nilai: { naLingkup, sts, sas, nilaiAkhirAsli, nilaiRevisi, nilaiAkhir, nilaiAkhirRts }
+					nilai:
+						komponen === 'uts'
+							? { nilaiUts: nilai }
+							: { naLingkup, sts, sas, nilaiAkhirAsli, nilaiRevisi, nilaiAkhir, nilaiAkhirRts }
 				})
 			)
 		});

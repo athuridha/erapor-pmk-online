@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { registerActions, type AgentAction } from '$lib/ai-agent';
+	import { tick } from 'svelte';
 	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { goto, invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
@@ -76,6 +78,40 @@
 			transfer = false;
 		}
 	}
+
+	registerActions({
+		dirty: () => dirty.length > 0 || transfer,
+		list: () => {
+			if (!data.pilihan || !data.peserta.length || transfer) return [];
+			const topics = ['/nilai-ekstrakurikuler'];
+			const tools: AgentAction[] = [{ label: 'Unduh template nilai ekskul', topics, run: unduh }];
+			const missing = data.peserta.filter((murid) => {
+				const nilai = perubahan[murid.id] ?? murid;
+				return !nilai.kategori || !nilai.deskripsi?.trim();
+			});
+			tools.push({
+				label: missing.length
+					? 'Periksa ' + missing.length + ' anggota yang belum lengkap'
+					: 'Periksa kelengkapan nilai ekskul',
+				topics,
+				run: async () => {
+					if (!missing.length) {
+						toast({ message: 'Semua anggota sudah memiliki predikat dan deskripsi.', type: 'success' });
+						return;
+					}
+					pencarian = '';
+					await tick();
+					const first = missing[0];
+					const nilai = perubahan[first.id] ?? first;
+					const field = nilai.kategori ? 'textarea' : 'select';
+					const control = document.querySelector<HTMLElement>('[data-eskul-member="' + first.id + '"] ' + field);
+					control?.focus();
+					control?.scrollIntoView({ block: 'center' });
+				}
+			});
+			return tools;
+		}
+	});
 </script>
 
 <div class="mx-auto max-w-5xl space-y-4">
@@ -164,7 +200,7 @@
 							{@const kategori = perubahan[murid.id]
 								? perubahan[murid.id].kategori
 								: murid.kategori}
-							<div class="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_9rem_minmax(0,2fr)]">
+							<div data-eskul-member={murid.id} class="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_9rem_minmax(0,2fr)]">
 								<div>
 									<p class="font-semibold">{namaPeserta}</p>
 									<p class="text-sm text-slate-600 dark:text-zinc-400">

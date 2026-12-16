@@ -1,4 +1,9 @@
 <script lang="ts">
+	import { downloadPdfParts } from '$lib/components/cetak/download-pdf';
+	import { untrack } from 'svelte';
+	import { isAuthorizedUser } from '../pengguna/permissions';
+	import { registerActions, type AgentAction } from '$lib/ai-agent';
+	import { periksaRapor } from '$lib/components/cetak/PeriksaRapor.svelte';
 	import { menurutNama } from '$lib/urutan-nama';
 	import { page } from '$app/state';
 	import PreviewHeader from '$lib/components/cetak/PreviewHeader.svelte';
@@ -64,14 +69,20 @@
 		return all;
 	});
 
-	let selectedDocument = $state<DocumentType | ''>('');
-
+	function initialDocument(): DocumentType {
+		const requested = page.url.searchParams.get('doc');
+		return (
+			documentOptions.find((option) => option.value === requested)?.value ??
+			(documentOptions.some((option) => option.value === 'rapor') ? 'rapor' : 'jurnal-mengajar')
+		);
+	}
+	let selectedDocument = $state<DocumentType>(untrack(initialDocument));
 	$effect(() => {
-		if (selectedDocument && !documentOptions.some((option) => option.value === selectedDocument)) {
-			selectedDocument = '';
+		if (!documentOptions.some((option) => option.value === selectedDocument)) {
+			selectedDocument = initialDocument();
 		}
 	});
-	let selectedRaporPeriode = $state<RaporPeriode | ''>('');
+	let selectedRaporPeriode = $state<RaporPeriode>('ras');
 	let daftarHadirPeriode = $state<'ras' | 'rts'>('ras');
 	let daftarHadirTanggal = $state('');
 	let daftarHadirIsiOrtu = $state<'0' | '1'>('0');
@@ -87,6 +98,7 @@
 	// svelte-ignore state_referenced_locally
 	let showPkl = $state<boolean>(data.defaultShowPkl ?? true);
 	let downloadLoading = $state(false);
+	let downloadProgress = $state('');
 
 	// show TP listing: 'compact' | 'full-desc'
 	let fullTP = $state<'compact' | 'full-desc'>('full-desc');
@@ -146,8 +158,6 @@
 		bukuTamuTanggalSelesai = data.tanggalBagiRaport || '';
 		daftarHadirTanggal = data.tanggalBagiRaport || '';
 	});
-	const isJurnalMengajar = $derived(selectedDocument === 'jurnal-mengajar');
-	const isBukuTamu = $derived(selectedDocument === 'buku-tamu');
 	const isPiagamSelected = $derived(selectedDocument === 'piagam');
 
 	const academicContext = $derived(data.academicContext ?? null);
@@ -179,25 +189,27 @@
 		}))
 	);
 
-	let appliedQueryKey = '';
+	// Keep the chosen document when the class picker updates only kelas_id.
+	const requestedDoc = $derived(page.url.searchParams.get('doc'));
 	$effect(() => {
-		const search = page.url.search;
-		if (search === appliedQueryKey) return;
-		appliedQueryKey = search;
-		const docParam = page.url.searchParams.get('doc') as DocumentType | null;
-		if (docParam && documentOptions.some((o) => o.value === docParam)) {
-			selectedDocument = docParam;
-		}
-		const kelompokParam = page.url.searchParams.get('kelompok');
-		if (kelompokParam && pklKelompokList.some((k) => String(k.id) === kelompokParam)) {
-			selectedPklKelompokId = kelompokParam;
-		}
-		const programParam = page.url.searchParams.get('program');
-		if (programParam && programUnggulanList.some((p) => String(p.id) === programParam)) {
-			selectedProgramUnggulanId = programParam;
+		const requested = requestedDoc;
+		if (requested && untrack(() => documentOptions.some((option) => option.value === requested))) {
+			selectedDocument = requested as DocumentType;
 		}
 	});
 
+	$effect(() => {
+		const group = page.url.searchParams.get('kelompok');
+		const program = page.url.searchParams.get('program');
+		selectedPklKelompokId = pklKelompokList.some((item) => String(item.id) === group)
+			? (group ?? '')
+			: '';
+		selectedProgramUnggulanId = programUnggulanList.some((item) => String(item.id) === program)
+			? (program ?? '')
+			: '';
+		selectedP5ProjekId = '';
+		searchTerm = '';
+	});
 	const piagamRankingOptions = $derived(data.piagamRankingOptions ?? []);
 	const hasPiagamRankingOptions = $derived(piagamRankingOptions.length > 0);
 	const baseDaftarMurid = $derived(data.daftarMurid ?? []);
@@ -270,71 +282,16 @@
 		}
 		return baseDaftarMurid;
 	});
-	const muridCount = $derived(daftarMurid.length);
-	const hasMurid = $derived(muridCount > 0);
-
-	const hasSelectionOptions = $derived(
-		isJurnalMengajar
-			? Boolean(jurnalTanggalMulai && jurnalTanggalSelesai)
-			: isBukuTamu
-				? Boolean(bukuTamuTanggalMulai && bukuTamuTanggalSelesai)
-				: isPiagamSelected
-					? hasPiagamRankingOptions
-					: hasMurid
+	const downloadDisabled = $derived(
+		downloadLoading || (isPiagamSelected ? !hasPiagamRankingOptions : !daftarMurid.length)
 	);
-
-	const downloadDisabled = $derived(!selectedDocument || !hasSelectionOptions || downloadLoading);
 
 	const selectedDocumentEntry = $derived(
 		documentOptions.find((option) => option.value === selectedDocument) ?? null
 	);
 
-	const headingTitle = $derived.by(() => {
-		const parts: string[] = ['Cetak'];
-		const label = selectedDocumentEntry?.label?.trim();
-		if (label) parts.push(label);
-		return parts.join(' - ');
-	});
-
-	function handlePreviewJurnal() {
-		if (!isJurnalMengajar) return;
-		if (!jurnalTanggalMulai || !jurnalTanggalSelesai) {
-			toast('Pilih rentang tanggal terlebih dahulu', 'warning');
-			return;
-		}
-		const params = new URLSearchParams({
-			tanggal_mulai: jurnalTanggalMulai,
-			tanggal_selesai: jurnalTanggalSelesai
-		});
-		if (data.kelasId != null && String(data.kelasId).trim() !== '') {
-			params.set('kelas_id', String(data.kelasId));
-		}
-		if (jurnalMapelId) {
-			params.set('mapel_id', jurnalMapelId);
-		}
-		window.open(`/api/pdf/jurnal-mengajar?${params}`, '_blank', 'noopener,noreferrer');
-	}
-
-	function handlePreviewBukuTamu() {
-		if (!isBukuTamu) return;
-		if (!bukuTamuTanggalMulai || !bukuTamuTanggalSelesai) {
-			toast('Pilih rentang tanggal terlebih dahulu', 'warning');
-			return;
-		}
-		const params = new URLSearchParams({
-			tanggal_mulai: bukuTamuTanggalMulai,
-			tanggal_selesai: bukuTamuTanggalSelesai
-		});
-		window.open(`/api/pdf/buku-tamu?${params}`, '_blank', 'noopener,noreferrer');
-	}
-
 	async function handleDownloadBulk() {
 		const documentType = selectedDocument;
-		if (!documentType) {
-			toast('Pilih dokumen terlebih dahulu', 'warning');
-			return;
-		}
-
 		let muridList: MuridData[];
 		if (isPiagamSelected) {
 			muridList = piagamRankingOptions.map((option) => ({
@@ -357,14 +314,15 @@
 
 		downloadLoading = true;
 		try {
-			let res: Response;
+			const requests: { url: string; body?: string }[] = [];
+			const filename = `${selectedDocumentEntry?.label || documentType}-${kelasAktifLabel ? kelasAktifLabel.replace(/\s+/g, '') : 'Semua-Kelas'}-${muridList.length}murid.pdf`;
 			if (documentType === 'rapor-pkl') {
 				const params = new URLSearchParams();
 				if (selectedPklKelompokId) params.set('kelompok', selectedPklKelompokId);
 				else params.set('semua', '1');
 				if (data.kelasId) params.set('kelas_id', String(data.kelasId));
 				params.set('bg_logo', showBgLogo ? '1' : '0');
-				res = await fetch(`/cetak/rapor-pkl.pdf?${params.toString()}`);
+				requests.push({ url: `/cetak/rapor-pkl.pdf?${params.toString()}` });
 			} else if (documentType === 'rapor-p5') {
 				const selectedP5Ids = (
 					selectedP5ProjekId
@@ -376,68 +334,64 @@
 					downloadLoading = false;
 					return;
 				}
-				res = await fetch(`/cetak/rapor-p5.pdf?projek=${selectedP5Ids.join(',')}`);
+				requests.push({ url: `/cetak/rapor-p5.pdf?projek=${selectedP5Ids.join(',')}` });
 			} else if (documentType === 'rapor-program-unggulan') {
-				const selectedProgramIds = (
-					selectedProgramUnggulanId
-						? programUnggulanList.filter((p) => String(p.id) === selectedProgramUnggulanId)
-						: programUnggulanList
-				).map((p) => p.id);
-				if (!selectedProgramIds.length) {
-					toast('Belum ada Program Unggulan untuk dicetak.', 'warning');
-					downloadLoading = false;
-					return;
+				// Omit programs with no members in the selected class. A request per
+				// program also bounds the number of sheets when printing across classes.
+				for (const program of programUnggulanList) {
+					if (
+						!program.anggota.length ||
+						(selectedProgramUnggulanId && String(program.id) !== selectedProgramUnggulanId)
+					)
+						continue;
+					const params = new URLSearchParams({
+						program: String(program.id),
+						bg_logo: showBgLogo ? '1' : '0',
+						download: '1'
+					});
+					if (data.kelasId) params.set('kelas_id', String(data.kelasId));
+					requests.push({ url: `/cetak/rapor-program-unggulan.pdf?${params}` });
 				}
-				const params = new URLSearchParams({
-					program: selectedProgramIds.join(','),
-					bg_logo: showBgLogo ? '1' : '0',
-					download: '1'
-				});
-				if (data.kelasId) params.set('kelas_id', String(data.kelasId));
-				res = await fetch(`/cetak/rapor-program-unggulan.pdf?${params.toString()}`);
 			} else {
-				res = await fetch('/api/pdf/bulk', {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({
-						docType: documentType,
-						muridIds: muridList.map((m) => m.id),
-						kelasId: data.kelasId ? Number(data.kelasId) : undefined,
-						tpMode: fullTP,
-						criteria: { kritCukup, kritBaik },
-						template: documentType === 'piagam' ? selectedTemplate : undefined,
-						docLabel: selectedDocumentEntry?.label ?? documentType,
-						kelasLabel: kelasAktifLabel ? kelasAktifLabel.replace(/\s+/g, '') : 'Semua-Kelas',
-						bgLogo: showBgLogo,
-						showPkl: documentType === 'rapor' ? showPkl : undefined,
-						raporPeriode:
-							documentType === 'rapor' && selectedRaporPeriode ? selectedRaporPeriode : undefined,
-						transkripMode: documentType === 'transkrip-nilai' ? selectedTranskripMode : undefined,
-						nomorTranskrip:
-							documentType === 'transkrip-nilai' && nomorTranskrip.trim()
-								? nomorTranskrip.trim()
-								: undefined,
-						tanggalTranskrip:
-							documentType === 'transkrip-nilai' && tanggalTranskrip.trim()
-								? tanggalTranskrip.trim()
-								: undefined
-					})
-				});
+				const size = 8;
+				for (let offset = 0; offset < muridList.length; offset += size) {
+					requests.push({
+						url: '/api/pdf/bulk',
+						body: JSON.stringify({
+							docType: documentType,
+							muridIds: muridList.slice(offset, offset + size).map((m) => m.id),
+							kelasId: data.kelasId ? Number(data.kelasId) : undefined,
+							tpMode: fullTP,
+							criteria: { kritCukup, kritBaik },
+							template: documentType === 'piagam' ? selectedTemplate : undefined,
+							docLabel: selectedDocumentEntry?.label ?? documentType,
+							kelasLabel: kelasAktifLabel ? kelasAktifLabel.replace(/\s+/g, '') : 'Semua-Kelas',
+							bgLogo: showBgLogo,
+							showPkl: documentType === 'rapor' ? showPkl : undefined,
+							raporPeriode:
+								documentType === 'rapor' && selectedRaporPeriode ? selectedRaporPeriode : undefined,
+							transkripMode: documentType === 'transkrip-nilai' ? selectedTranskripMode : undefined,
+							nomorTranskrip:
+								documentType === 'transkrip-nilai' && nomorTranskrip.trim()
+									? nomorTranskrip.trim()
+									: undefined,
+							tanggalTranskrip:
+								documentType === 'transkrip-nilai' && tanggalTranskrip.trim()
+									? tanggalTranskrip.trim()
+									: undefined
+						})
+					});
+				}
 			}
-
-			if (!res.ok) {
-				const errBody = await res.json().catch(() => ({}));
-				throw new Error(errBody?.message || 'Gagal membuat PDF bulk');
-			}
-
-			const blob = await res.blob();
-			const filename = `${selectedDocumentEntry?.label || documentType}-${kelasAktifLabel ? kelasAktifLabel.replace(/\s+/g, '') : 'Semua-Kelas'}-${muridList.length}murid.pdf`;
+			const blob = await downloadPdfParts(requests, (part, count) => {
+				downloadProgress = `${part}/${count}`;
+			});
 			const url = URL.createObjectURL(blob);
 			const a = document.createElement('a');
 			a.href = url;
 			a.download = filename;
 			a.click();
-			URL.revokeObjectURL(url);
+			setTimeout(() => URL.revokeObjectURL(url), 30_000);
 
 			toast('PDF berhasil dibuat!', 'success');
 		} catch (err) {
@@ -445,15 +399,58 @@
 			const errorMsg = err instanceof Error ? err.message : 'Gagal membuat PDF';
 			toast(errorMsg, 'error');
 		} finally {
+			downloadProgress = '';
 			downloadLoading = false;
 		}
 	}
+
+	registerActions({
+		dirty: () => downloadLoading,
+		list: () => {
+			if (downloadLoading) return [];
+			const tools: AgentAction[] = [];
+			const period = selectedRaporPeriode || 'ras';
+			if (
+				documentOptions.some((doc) => doc.value === 'rapor') &&
+				aktifKelasId &&
+				baseDaftarMurid.length
+			) {
+				tools.push({
+					label:
+						'Periksa rapor ' + (period === 'rts' ? 'tengah' : 'akhir') + ' semester satu kelas',
+					topics: ['/cetak', 'arsip', 'cek-rapor'],
+					run: () =>
+						periksaRapor({
+							ids: baseDaftarMurid.map((m: MuridData) => m.id),
+							kelasId: aktifKelasId,
+							periode: period,
+							label: 'Siapkan cetak',
+							lanjut: () => {
+								selectedDocument = 'rapor';
+								selectedRaporPeriode = period;
+							}
+						})
+				});
+			}
+			for (const doc of documentOptions) {
+				if (doc.value === selectedDocument) continue;
+				tools.push({
+					label: 'Siapkan ' + doc.label,
+					topics: ['/cetak'],
+					run: () => (selectedDocument = doc.value)
+				});
+			}
+			return tools;
+		}
+	});
 </script>
 
-<div
-	class="rounded-2xl border border-slate-200/75 bg-white p-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
->
-	<PreviewHeader {headingTitle} {kelasAktifLabel} {academicContext} />
+<div class="space-y-4 sm:space-y-5">
+	<PreviewHeader
+		{selectedDocument}
+		{academicContext}
+		canCustomize={isAuthorizedUser(['cetak_dokumen'], data.user ?? undefined)}
+	/>
 
 	<DocumentMuridSelector
 		canPublishReports={data.canPublishReports}
@@ -480,19 +477,13 @@
 		onBulkDownload={handleDownloadBulk}
 		{downloadDisabled}
 		{downloadLoading}
+		{downloadProgress}
 		bind:jurnalTanggalMulai
 		bind:jurnalTanggalSelesai
 		bind:jurnalMapelId
 		{daftarMapelJurnal}
 		bind:bukuTamuTanggalMulai
 		bind:bukuTamuTanggalSelesai
-		muridCount={daftarMurid.length}
-		isRaporSelected={selectedDocument === 'rapor'}
-		isRaporPklSelected={selectedDocument === 'rapor-pkl' ||
-			selectedDocument === 'rapor-program-unggulan'}
-		isBiodataSelected={selectedDocument === 'biodata'}
-		isBukuIndukSelected={selectedDocument === 'buku-induk'}
-		isTranskripSelected={selectedDocument === 'transkrip-nilai'}
 		{kritCukup}
 		{kritBaik}
 		tpMode={fullTP}
@@ -538,8 +529,5 @@
 		onToggleFullTP={(value: 'compact' | 'full-desc') => {
 			fullTP = value;
 		}}
-		onBgRefresh={() => {}}
-		onPreviewJurnal={handlePreviewJurnal}
-		onPreviewBukuTamu={handlePreviewBukuTamu}
 	/>
 </div>

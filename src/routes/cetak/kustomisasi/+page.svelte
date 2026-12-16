@@ -3,6 +3,7 @@
 	import { goto, invalidate, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
+	import KopProgramUnggulan from '$lib/components/cetak/KopProgramUnggulan.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 
@@ -27,6 +28,7 @@
 	let cakupanGambar = $state<'global' | 'dokumen'>('dokumen');
 	let mobilePanel = $state<'settings' | 'preview'>('settings');
 	let savingDraft = $state(false);
+	let savingKop = $state(false);
 	let changingDocument = $state(false);
 	const drafPribadi = new Map<DokumenCetak, { form: CustomCetak; dasar: CustomCetak }>();
 	const documentLabel = $derived(DOKUMEN.find((item) => item.value === dokumen)?.label ?? '');
@@ -79,6 +81,23 @@
 
 	let form = $state<CustomCetak>(untrack(() => buildInitialForm()));
 	let dasarPribadi = $state.raw<CustomCetak>(untrack(() => data.custom));
+	const kopAktif = $derived(dokumen === 'rapor-program-unggulan' &&
+		form.perDokumen[dokumen].kopSource === 'custom' && !!form.gambar.kopDokumen[dokumen]);
+	function syncKop() {
+		const doc = 'rapor-program-unggulan';
+		const source = data.custom.perDokumen[doc].kopSource;
+		form.perDokumen[doc].kopSource = source;
+		if (data.personal) {
+			dasarPribadi = {
+				...dasarPribadi,
+				perDokumen: {
+					...dasarPribadi.perDokumen,
+					[doc]: { ...dasarPribadi.perDokumen[doc], kopSource: source }
+				}
+			};
+		}
+		previewRetry += 1;
+	}
 	const standardGambar = [
 		{ jenis: 'logo', label: 'Logo sekolah', unggah: 'Unggah logo', hapus: 'Hapus logo', pakai: 'Pakai logo ini' },
 		{ jenis: 'watermark', label: 'Watermark', unggah: 'Unggah watermark', hapus: 'Hapus watermark', pakai: 'Pakai watermark ini' }
@@ -292,6 +311,7 @@
 		const body = previewBody;
 		void form.gambar.logo;
 		void form.gambar.logoDokumen[dokumen];
+		void form.gambar.kopDokumen[dokumen];
 		void form.gambar.watermark;
 		void form.gambar.watermarkDokumen[dokumen];
 		void form.gambar.piagamBg;
@@ -424,14 +444,14 @@
 			<div class="grid items-end gap-2 sm:shrink-0 sm:grid-cols-[minmax(10rem,1fr)_auto]">
 				<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium">
 					Dokumen
-					<select class={fieldClass} value={dokumen} disabled={changingDocument || savingDraft}
+					<select class={fieldClass} value={dokumen} disabled={changingDocument || savingDraft || savingKop}
 						onchange={(event) => gantiDokumen(event.currentTarget)}>
 						{#each DOKUMEN as item (item.value)}
 							<option value={item.value}>{item.label}</option>
 						{/each}
 					</select>
 				</label>
-				<button type="submit" form="print-customization" disabled={savingDraft || changingDocument}
+				<button type="submit" form="print-customization" disabled={savingDraft || changingDocument || savingKop}
 					class="inline-flex min-h-11 items-center justify-center gap-2 justify-self-end rounded-xl bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
 					{#if savingDraft}
 						<span class="loading loading-spinner loading-xs"></span>
@@ -461,7 +481,7 @@
 			<div role="group" aria-label="Bagian pengaturan cetak"
 				class="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 sm:grid-cols-4 dark:border-zinc-700 dark:bg-zinc-800/60">
 				{#each tabs as item (item.key)}
-					<button type="button" aria-pressed={tab === item.key}
+					<button type="button" aria-pressed={tab === item.key} disabled={savingKop}
 						class="min-h-11 rounded-lg px-2 text-sm font-semibold transition-colors {tab === item.key
 							? 'bg-white text-blue-800 shadow-2xs dark:bg-zinc-950 dark:text-blue-200'
 							: 'text-slate-700 hover:bg-white dark:text-zinc-300 dark:hover:bg-zinc-900'}"
@@ -471,6 +491,25 @@
 				{/each}
 			</div>
 
+		{#if dokumen === 'rapor-program-unggulan' && (tab === 'gaya' || tab === 'gambar')}
+			<KopProgramUnggulan
+				bind:settings={form.perDokumen[dokumen]}
+				image={form.gambar.kopDokumen[dokumen]}
+				personal={data.personal}
+				ownImage={Boolean(data.personal ? data.gambarPribadi?.kop : form.gambar.kopDokumen[dokumen])}
+				bind:busy={savingKop}
+				disabled={savingDraft || changingDocument}
+				onSaved={syncKop}
+			/>
+		{/if}
+		{#if kopAktif && (tab === 'teks' || tab === 'gambar')}
+			<p class="mb-4 text-sm text-slate-600 dark:text-zinc-400">
+				Kop gambar sedang aktif. Pilih
+				<button type="button" class="font-semibold text-blue-700 underline dark:text-blue-300" disabled={savingKop}
+					onclick={() => { form.perDokumen[dokumen].kopSource = 'template'; tab = 'gaya'; }}>Teks dan logo</button>
+				untuk kembali memakai kop bawaan.
+			</p>
+		{/if}
 		{#if tab === 'gambar'}
 			<div class="mb-4 space-y-4">
 				{#if data.personal}
@@ -628,7 +667,7 @@
 				{/if}
 
 				{#if tab === 'gaya'}
-					<GayaDokumen bind:settings={form.perDokumen[dokumen]} defaults={data.defaults.perDokumen[dokumen]}
+					<GayaDokumen bind:settings={form.perDokumen[dokumen]} defaults={data.defaults.perDokumen[dokumen]} {kopAktif}
 							doc={dokumen} baseMargin={form.layout.margin} baseWatermarkWidth={form.layout.watermarkWidth}
 							baseWatermarkOpacity={form.layout.watermarkOpacity} onEditGambar={() => { cakupanGambar = 'dokumen'; tab = 'gambar'; }} />
 				{:else if tab === 'teks'}
@@ -1666,7 +1705,7 @@
 				showToast={false} onsuccess={handleSimpan} submitStateChange={(submitting) => (savingDraft = submitting)}>
 				{#snippet children({ submitting })}
 					<input type="hidden" name="dokumen" value={dokumen} />
-					<button type="button" class="btn btn-outline min-h-11" disabled={savingDraft || submitting || changingDocument}
+					<button type="button" class="btn btn-outline min-h-11" disabled={savingDraft || submitting || changingDocument || savingKop}
 						onclick={(event) => {
 							if (confirm('Hapus pengaturan dan gambar pribadi untuk dokumen ini?')) event.currentTarget.form?.requestSubmit();
 						}}>

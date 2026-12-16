@@ -11,9 +11,18 @@ export type TujuanNilai = {
 	teknikSingkatan?: string | null;
 };
 
-export type BobotNilai = { merdeka?: boolean; lingkup: number; sts: number; sas: number };
+export type BobotNilai = {
+	uts?: number;
+	pengaturanSts?: import('$lib/penilaian-sts').StsPlan | null;
+	merdeka?: boolean;
+	lingkup: number;
+	sts: number;
+	sas: number;
+};
 export type JenisKolom = 'F' | 'S' | 'AS';
 export type KolomNilai = {
+	bobot?: number;
+	bobotTp?: number;
 	id: number;
 	mapelId: number;
 	label: string;
@@ -50,6 +59,8 @@ export function kelompokTemplateKelas(
 			bobot: group.bobot,
 			cols: group.cols.map((t, i) => ({
 				id: t.id,
+				bobot: t.bobot,
+				bobotTp: t.bobotTp,
 				mapelId: t.mataPelajaranId,
 				label: `TP ${i + 1}` + (t.teknikSingkatan ? ' · ' + t.teknikSingkatan : ''),
 				deskripsi: t.deskripsi,

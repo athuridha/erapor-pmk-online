@@ -78,6 +78,7 @@ export interface CustomLayout {
 }
 
 export interface CustomGambar {
+	kopDokumen: Partial<Record<DokumenCetak, string>>;
 	/** Logo kop (data URL). */
 	logo: string | null;
 	logoDokumen: Partial<Record<DokumenCetak, string>>;
@@ -157,6 +158,8 @@ export interface CustomTeks {
 }
 
 export interface CustomDocumentStyle {
+	kopSource: 'template' | 'custom';
+	kopWidth: number;
 	kopNama: string;
 	kopAlamat: string;
 	kopLogoSize: number | null;
@@ -216,6 +219,8 @@ export const DEFAULT_SUBJUDUL: Record<DokumenCetak, string> = {
 };
 
 const DEFAULT_DOCUMENT_STYLE: CustomDocumentStyle = {
+	kopSource: 'template',
+	kopWidth: 100,
 	kopNama: '',
 	kopAlamat: '',
 	kopLogoSize: null,
@@ -257,6 +262,8 @@ function documentStyles(
 			return [
 				doc,
 				{
+					kopSource: value.kopSource === 'custom' ? 'custom' : 'template',
+					kopWidth: optionalNumber(value.kopWidth, 50, 100) ?? 100,
 					kopNama: teks(value.kopNama).trim().slice(0, 160),
 					kopAlamat: teks(value.kopAlamat).trim().slice(0, 500),
 					kopLogoSize: optionalNumber(value.kopLogoSize, 8, doc === 'cover' ? 80 : 35),
@@ -374,6 +381,7 @@ export const DEFAULT_CUSTOM_CETAK: CustomCetak = {
 		piagamTampilkanBg: true
 	},
 	gambar: {
+		kopDokumen: {},
 		logo: null,
 		logoDokumen: {},
 		watermark: null,
@@ -413,7 +421,7 @@ function cssLineHeight(value: unknown, fallback: string): string {
 }
 
 export function isCustomCetakBlobUrl(value: string): boolean {
-	return /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/cetak-custom\/(logo|watermark|piagam-[12])-[a-z0-9-]+\.(png|jpg|webp)$/i.test(
+	return /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/cetak-custom\/(kop|logo|watermark|piagam-[12])-[a-z0-9-]+\.(png|jpg|webp)$/i.test(
 		value
 	);
 }
@@ -603,6 +611,7 @@ export function normalisasiCustomCetak(input: unknown): CustomCetak {
 			)
 		},
 		gambar: {
+			kopDokumen: documentRasterSources(gambar.kopDokumen),
 			logo: safeRasterSource(gambar.logo),
 			logoDokumen,
 			watermark: safeRasterSource(gambar.watermark),
@@ -648,12 +657,13 @@ export async function simpanCustomCetak(custom: CustomCetak): Promise<void> {
 }
 
 export async function simpanGambarCetak(
-	jenis: 'logo' | 'watermark',
+	jenis: 'logo' | 'watermark' | 'kop',
 	source: string | null,
 	doc?: DokumenCetak
 ) {
-	const documentField = jenis === 'logo' ? 'logoDokumen' : 'watermarkDokumen';
-	const sourceField = jenis === 'logo' ? 'logoSource' : 'watermarkSource';
+	if (jenis === 'kop' && doc !== 'rapor-program-unggulan') throw new Error('Dokumen tidak sesuai.');
+	const documentField = `${jenis}Dokumen`;
+	const sourceField = `${jenis}Source`;
 	const field = doc ? `$.gambar.${documentField}."${doc}"` : `$.gambar.${jenis}`;
 	const existing = await db
 		.select({
@@ -668,14 +678,15 @@ export async function simpanGambarCetak(
 	const timestamp = new Date().toISOString();
 	const withImage = sql`json_set(CASE WHEN json_valid(${tableAppMeta.value})
 		THEN ${tableAppMeta.value} ELSE '{}' END, ${field}, ${source})`;
-	const activateDocumentImage = doc && source;
+	const updateSource = doc && (source || jenis === 'kop');
+	const nextSource = source ? 'custom' : 'template';
 	await db
 		.insert(tableAppMeta)
 		.values({
 			key: META_KEY,
 			value: JSON.stringify({
 				gambar: doc ? { [documentField]: { [doc]: source } } : { [jenis]: source },
-				...(activateDocumentImage ? { perDokumen: { [doc]: { [sourceField]: 'custom' } } } : {})
+				...(updateSource && doc ? { perDokumen: { [doc]: { [sourceField]: nextSource } } } : {})
 			}),
 			createdAt: timestamp,
 			updatedAt: timestamp
@@ -683,8 +694,8 @@ export async function simpanGambarCetak(
 		.onConflictDoUpdate({
 			target: tableAppMeta.key,
 			set: {
-				value: activateDocumentImage
-					? sql`json_set(${withImage}, ${`$.perDokumen."${doc}".${sourceField}`}, 'custom')`
+				value: updateSource
+					? sql`json_set(${withImage}, ${`$.perDokumen."${doc}".${sourceField}`}, ${nextSource})`
 					: withImage,
 				updatedAt: timestamp
 			}
@@ -696,6 +707,9 @@ export async function simpanGambarCetak(
 
 function documentStyleCss(style: CustomDocumentStyle, doc: DokumenCetak): string {
 	const rules: string[] = [];
+	if (doc === 'rapor-program-unggulan' && style.kopSource === 'custom') {
+		rules.push(`.pu-kop-image { width: ${style.kopWidth}%; }`);
+	}
 	if (style.kopLogoSize != null) {
 		const size = `${style.kopLogoSize}mm`;
 		if (doc === 'cover') {
@@ -724,6 +738,14 @@ function documentStyleCss(style: CustomDocumentStyle, doc: DokumenCetak): string
 	if (edges) rules.push(`${doc === 'piagam' ? '.piagam-page, .piagam-page.has-bg' : '@page'} { ${edges} }`);
 	if (doc === 'rapor-program-unggulan' && (style.marginTop != null || style.marginBottom != null)) {
 		rules.push(`.pu-page { min-height: ${292 - (style.marginTop ?? 12) - (style.marginBottom ?? 12)}mm; }`);
+	}
+	if (doc === 'rapor-program-unggulan' && style.watermarkMode === 'page') {
+		// Native print clips fixed content to the page margins. Move those margins
+		// onto each student sheet when the watermark must reach the paper edges.
+		rules.push(`@page { margin: 0; }
+.pu-page { min-height: 292mm; box-decoration-break: clone;
+	padding: ${style.marginTop ?? 12}mm ${style.marginRight ?? 16}mm ${style.marginBottom ?? 12}mm ${style.marginLeft ?? 16}mm; }
+img.watermark { inset: 0; transform: none; width: 100% !important; height: 100%; object-fit: cover; }`);
 	}
 	if (style.fontFamily) {
 		const serif = style.fontFamily === 'serif';
@@ -1017,6 +1039,9 @@ export function terapkanCustom<T extends Record<string, unknown>>(
 	if (logo) {
 		overrideSekolah.logoSrc = logo;
 		overrideSekolah.logoUrl = logo;
+	}
+	if (docType === 'rapor-program-unggulan' && style.kopSource === 'custom') {
+		overrideSekolah.kopSrc = custom.gambar.kopDokumen[docType] ?? null;
 	}
 	if (docType === 'piagam') {
 		const backgrounds = custom.gambar.piagamBg;

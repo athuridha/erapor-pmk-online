@@ -1,185 +1,193 @@
 WEBVTT
 
-1
-00:00:00.000 --> 00:00:05.958
-Kelas belum muncul di akun guru? Mulai dari
-pengaturan semester dan penugasan.
+00:00:00.000 --> 00:00:04.333
+Periksa semester, jumlah rombel, dan murid aktif di beranda.
 
-2
-00:00:05.958 --> 00:00:10.167
-Kita akan menyiapkan satu kelas sampai
-siap menerima nilai.
+00:00:04.333 --> 00:00:07.733
+Mulai dari kelas dengan data yang belum lengkap.
 
-3
-00:00:10.167 --> 00:00:14.375
-Pilih Semua Kelas untuk melihat
-gambaran seluruh sekolah.
+00:00:07.800 --> 00:00:10.600
+Periksa daftar jurusan dan kode yang akan dipakai
 
-4
-00:00:14.375 --> 00:00:19.167
-Cocokkan periode di beranda dengan
-tahun ajaran yang akan dikelola.
+00:00:10.600 --> 00:00:12.333
+untuk membentuk rombel.
 
-5
-00:00:19.167 --> 00:00:24.208
-Sebelum mengimpor banyak data, pastikan
-sekolah memiliki cadangan terbaru.
+00:00:12.400 --> 00:00:15.567
+Di Mata Pelajaran, pilih tingkat dan jurusan.
 
-6
-00:00:24.208 --> 00:00:27.583
-Periksa nama resmi sekolah dan
-alamatnya.
+00:00:15.567 --> 00:00:19.133
+Pastikan mapel yang akan ditugaskan sudah tersedia.
 
-7
-00:00:27.583 --> 00:00:30.583
-Cek logo yang akan tampil pada dokumen.
+00:00:19.200 --> 00:00:22.833
+Cocokkan nama sekolah, NPSN, alamat,
 
-8
-00:00:30.583 --> 00:00:34.792
-Cocokkan nama serta gelar kepala
-sekolah dengan data resmi.
+00:00:22.833 --> 00:00:25.733
+dan kepala sekolah dengan data resmi sekolah.
 
-9
-00:00:34.792 --> 00:00:39.333
-Di Tahun Ajaran, tambahkan periode baru
-jika belum ada.
+00:00:25.800 --> 00:00:29.500
+Di PDF rapor, periksa ejaan nama, gelar,
 
-10
-00:00:39.333 --> 00:00:44.125
-Buka Semester. Pilih semester ganjil
-atau genap pada tahun tersebut.
+00:00:29.500 --> 00:00:32.333
+dan NIY pada halaman tanda tangan.
 
-11
-00:00:44.125 --> 00:00:48.083
-Periksa tanda aktif sebelum melanjutkan
-ke data kelas.
+00:00:32.400 --> 00:00:35.933
+Periksa daftar tahun ajaran sebelum menambah periode baru
 
-12
-00:00:48.083 --> 00:00:51.875
-Sesuaikan tanggal masuk dengan hari
-pertama belajar.
-
-13
-00:00:51.875 --> 00:00:55.250
-Isi tanggal bagi rapor sesuai kalender
-sekolah.
-
-14
-00:00:55.250 --> 00:01:01.083
-Buka pengaturan presensi. Pilih pencatatan
-oleh wali kelas atau per mata pelajaran.
-
-15
-00:01:01.083 --> 00:01:05.625
-Daftarkan jurusan dan singkatannya,
-misalnya T K R.
-
-16
-00:01:05.625 --> 00:01:10.292
-Buka Kelas. Masukkan nama rombongan
-belajar dan pilih jurusannya.
-
-17
-00:01:10.292 --> 00:01:14.917
-Pilih fase yang sesuai, lalu simpan dan
-cari kembali nama kelasnya.
-
-18
-00:01:14.917 --> 00:01:19.208
-Di Pusat Impor, pilih data murid dan
-unduh templatnya.
-
-19
-00:01:19.208 --> 00:01:24.292
-Isi satu baris per murid. Pertahankan
-angka nol di depan NISN.
-
-20
-00:01:24.292 --> 00:01:29.333
-Gunakan nama kelas yang sudah terdaftar.
-Periksa hasil impor di Data Murid.
-
-21
-00:01:29.333 --> 00:01:34.083
-Cari nama guru sebelum membuat akun
+00:00:35.933 --> 00:00:37.933
 agar tidak terjadi duplikasi.
 
-22
-00:01:34.083 --> 00:01:37.958
-Klik Kelola dan periksa hak akses
-sesuai tugas guru.
+00:00:38.000 --> 00:00:41.033
+Pilih semester yang sesuai dengan tahun ajaran.
 
-23
-00:01:37.958 --> 00:01:44.000
-Gunakan pengaturan ulang hanya saat diperlukan.
-Sampaikan sandi awal secara pribadi.
+00:00:41.033 --> 00:00:45.133
+Cek tanggal mulai dan status aktif sebelum guru mengisi nilai.
 
-24
-00:01:44.000 --> 00:01:49.292
-Di Wali Kelas, temukan rombongan belajar
-lalu pilih wali yang ditugaskan.
+00:00:45.200 --> 00:00:48.067
+Cocokkan sekolah aktif dan tahun ajaran.
 
-25
-00:01:49.292 --> 00:01:53.625
-Di Guru Pengampu, pilih mata pelajaran
-dan guru yang mengajarnya.
+00:00:48.067 --> 00:00:51.167
+Isi tanggal masuk semester dan tanggal pembagian rapor
 
-26
-00:01:53.625 --> 00:01:58.625
-Minta guru memeriksa apakah kelas dan
-mapel sudah muncul di akunnya.
+00:00:51.167 --> 00:00:53.133
+sesuai kalender sekolah.
 
-27
-00:01:58.625 --> 00:02:05.208
-Buka Bobot Penilaian. Misalnya, sekolah
-memberi porsi formatif lima puluh persen.
+00:00:53.200 --> 00:00:55.000
+Buka Cetak Dokumen.
 
-28
-00:02:05.208 --> 00:02:08.375
-Tambahkan dua puluh persen untuk
-sumatif.
+00:00:55.000 --> 00:00:57.367
+Pastikan semester yang muncul sudah sesuai
 
-29
-00:02:08.375 --> 00:02:14.917
-Sisanya tiga puluh persen untuk sumatif
-akhir. Pastikan totalnya seratus persen.
+00:00:57.367 --> 00:00:59.333
+sebelum melanjutkan.
 
-30
-00:02:14.917 --> 00:02:18.917
-Tunggu konfirmasi dari wali kelas
-sebelum mengunci nilai.
+00:00:59.400 --> 00:01:01.200
+Pilih Tambah Kelas.
 
-31
-00:02:18.917 --> 00:02:23.458
-Pilih kelas, lalu klik Kunci pada baris
-mata pelajaran yang siap.
+00:01:01.200 --> 00:01:05.333
+Hindari membuat kelas baru jika rombel yang sama sudah terdaftar.
 
-32
-00:02:23.458 --> 00:02:28.542
-Periksa status terkunci. Guru masih bisa
-mengisi penilaian formatif harian.
+00:01:05.400 --> 00:01:08.933
+Pilih tingkat dan jurusan, lalu isi nama rombel.
 
-33
-00:02:28.542 --> 00:02:32.500
-Atur urutan mata pelajaran sesuai
-ketentuan sekolah.
+00:01:08.933 --> 00:01:12.733
+Periksa fase dan wali kelas sebelum memilih Tambah.
 
-34
-00:02:32.500 --> 00:02:37.625
-Periksa kop dan margin di Kustomisasi
-Cetak, lalu lihat pratinjaunya.
+00:01:12.800 --> 00:01:15.967
+Di Pusat Impor, pilih Impor Siswa.
 
-35
-00:02:37.625 --> 00:02:43.250
-Cetak satu rapor sebagai uji coba. Periksa
-juga rapor PKL jika diperlukan.
+00:01:15.967 --> 00:01:19.667
+Unduh Template Siswa dan isi NIS, nama,
 
-36
-00:02:43.250 --> 00:02:47.167
-Periksa kembali periode dan jumlah
-murid setiap kelas.
+00:01:19.667 --> 00:01:21.333
+serta jenis kelamin.
 
-37
-00:02:47.167 --> 00:02:52.375
-Pastikan guru sudah bisa membuka kelas
-dan mata pelajaran yang diampu.
+00:01:21.400 --> 00:01:25.967
+Tentukan kelas bawaan dan cara menangani NIS yang sudah terdaftar.
+
+00:01:25.967 --> 00:01:29.133
+Pilih Pratinjau Data untuk memeriksa hasilnya.
+
+00:01:29.200 --> 00:01:32.267
+Sesudah menyimpan, pilih kelas di Data Murid.
+
+00:01:32.267 --> 00:01:35.733
+Cocokkan jumlah dan nama murid dengan daftar kelas.
+
+00:01:35.800 --> 00:01:38.200
+Cari nama guru lebih dulu.
+
+00:01:38.200 --> 00:01:41.333
+Jika belum terdaftar, pilih Tambah akun
+
+00:01:41.333 --> 00:01:44.933
+atau Impor guru untuk beberapa akun sekaligus.
+
+00:01:45.000 --> 00:01:48.700
+Di Wali Kelas, pilih kelas yang menjadi tanggung jawab
+
+00:01:48.700 --> 00:01:49.633
+setiap wali.
+
+00:01:49.633 --> 00:01:53.333
+Cek kembali nama dan NIY agar tidak tertukar.
+
+00:01:53.400 --> 00:01:55.200
+Pilih Tugaskan Guru.
+
+00:01:55.200 --> 00:01:58.333
+Cari nama guru yang diberi tanggung jawab mengajar.
+
+00:01:58.400 --> 00:02:02.367
+Pilih mapel tambahan, lalu tandai rombel yang diajar.
+
+00:02:02.367 --> 00:02:06.533
+Periksa jumlah penugasan dan pilih Simpan Penugasan.
+
+00:02:06.600 --> 00:02:10.700
+Atur bobot formatif, sumatif, dan sumatif akhir hingga
+
+00:02:10.700 --> 00:02:12.033
+totalnya 100 persen.
+
+00:02:12.033 --> 00:02:15.533
+Periksa jumlah mapel kosong sebelum menerapkan.
+
+00:02:15.600 --> 00:02:18.900
+Mapel yang sudah dinilai atau dikunci dilewati.
+
+00:02:18.900 --> 00:02:22.733
+Guru bisa memeriksa bobot mapel di halaman Penilaian.
+
+00:02:22.800 --> 00:02:24.000
+Pilih kelas.
+
+00:02:24.000 --> 00:02:26.800
+Gunakan Kunci pada mapel yang sudah diperiksa.
+
+00:02:26.800 --> 00:02:30.733
+Gunakan Kunci Semua hanya jika seluruh mapel sudah siap.
+
+00:02:30.800 --> 00:02:34.200
+Jika ada koreksi, telusuri akun dan waktu perubahan di
+
+00:02:34.200 --> 00:02:37.733
+Jejak Audit sebelum memutuskan untuk membuka kunci.
+
+00:02:37.800 --> 00:02:41.400
+Atur kelompok dan urutan mapel per tingkat dan jurusan.
+
+00:02:41.400 --> 00:02:43.733
+Periksa hasilnya di halaman cetak.
+
+00:02:43.800 --> 00:02:47.567
+Pilih dokumen, periksa pengaturan dan pratinjau PDF.
+
+00:02:47.567 --> 00:02:50.600
+Simpan untuk semua mengatur tampilan bawaan sekolah.
+
+00:02:50.600 --> 00:02:53.533
+Pengaturan pribadi guru tetap berlaku.
+
+00:02:53.600 --> 00:02:56.833
+Cek status koneksi, semester, dan jumlah akun.
+
+00:02:56.833 --> 00:02:59.500
+Jika belum terhubung seperti contoh ini,
+
+00:02:59.500 --> 00:03:02.933
+minta pengelola menyiapkan koneksi sebelum publikasi.
+
+00:03:03.000 --> 00:03:05.933
+Jika guru kesulitan menemukan menu,
+
+00:03:05.933 --> 00:03:08.233
+arahkan ke ikon kilau AI Assist.
+
+00:03:08.233 --> 00:03:11.933
+Pilih Jelajahi menu semua modul dan ketik “impor”.
+
+00:03:12.000 --> 00:03:14.700
+Jika kelas belum muncul, cek kembali guru pengampu
+
+00:03:14.700 --> 00:03:17.333
+dan penugasannya pada semester yang dipilih.

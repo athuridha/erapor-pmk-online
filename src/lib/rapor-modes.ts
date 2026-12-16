@@ -17,6 +17,27 @@ export type TujuanScoreEntry = {
 	nilai: number;
 };
 
+// Suggest a default for new TPs only. Reports use the teacher's saved choice.
+export function isObservasiFormatif(
+	jenisAsesmen: string | null | undefined,
+	teknik?: { singkatan?: string | null; nama?: string | null } | null
+): boolean {
+	return (
+		jenisAsesmen === 'formatif' &&
+		(teknik?.singkatan?.trim().toUpperCase() === 'OB' ||
+			teknik?.nama?.trim().toLowerCase() === 'observasi')
+	);
+}
+
+export function sembunyikanDeskripsiTp(
+	tp?: {
+		jenisAsesmen: string | null;
+		deskripsiDiRapor: boolean | null;
+	} | null
+): boolean {
+	return tp?.jenisAsesmen === 'formatif' && tp.deskripsiDiRapor === false;
+}
+
 export type CapaianDescriptor = TujuanScoreEntry & {
 	predikat: PredikatDetail;
 };

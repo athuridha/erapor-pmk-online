@@ -1,3 +1,4 @@
+import { midScores, weightedSts } from '$lib/penilaian-sts';
 import { saveGradeChanges } from '$lib/server/riwayat-nilai';
 import {
 	computeLingkupWeightedAverage,
@@ -20,7 +21,7 @@ import {
 } from '$lib/server/db/schema';
 import { unflattenFormData } from '$lib/utils';
 import { fail, error, redirect } from '@sveltejs/kit';
-import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { authority } from '../../../pengguna/utils.server';
 import {
 	buildGuruMapelPicker,
@@ -164,6 +165,7 @@ export async function load({ url, locals, depends, parent }) {
 			nama: true,
 			kelasId: true,
 			kkm: true,
+			pengaturanSts: true,
 			bobotSumatifMerdeka: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
@@ -237,7 +239,7 @@ export async function load({ url, locals, depends, parent }) {
 
 	await ensureAsesmenSumatifSchema();
 
-	const tujuanPembelajaran = await db.query.tableTujuanPembelajaran.findMany({
+	const allColumns = await db.query.tableTujuanPembelajaran.findMany({
 		columns: {
 			id: true,
 			deskripsi: true,
@@ -252,21 +254,21 @@ export async function load({ url, locals, depends, parent }) {
 				columns: { id: true, nama: true, singkatan: true, keterangan: true }
 			}
 		},
-		where: and(
-			eq(tableTujuanPembelajaran.mataPelajaranId, mapel.id),
-			or(
-				eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif'),
-				isNull(tableTujuanPembelajaran.jenisAsesmen)
-			)
-		),
+		where: eq(tableTujuanPembelajaran.mataPelajaranId, mapel.id),
 		orderBy: [asc(tableTujuanPembelajaran.lingkupMateri), asc(tableTujuanPembelajaran.id)]
 	});
 
+	const tujuanPembelajaran = allColumns.filter(
+		(t) => parseJenisAsesmen(t.jenisAsesmen) === 'formatif'
+	);
+	const selectedS = mapel.pengaturanSts?.tpIds
+		? allColumns.filter((t) => t.jenisAsesmen === 'sumatif')
+		: [];
 	const hasLingkupComplete = tujuanPembelajaran.every(
 		(t) => normalizeLingkup(t.lingkupMateri) !== DEFAULT_LINGKUP
 	);
 
-	const tujuanIds = tujuanPembelajaran.map((item) => item.id);
+	const tujuanIds = [...tujuanPembelajaran, ...selectedS].map((item) => item.id);
 	const tpInfo = new Map<number, { bobot: number; share: number }>();
 	for (const group of groupFormatifByLingkup(tujuanPembelajaran)) {
 		const shares = tpShares(group.cols);
@@ -294,6 +296,7 @@ export async function load({ url, locals, depends, parent }) {
 			naLingkup: true,
 			stsTes: true,
 			stsNonTes: true,
+			nilaiUts: true,
 			sts: true,
 			sasTes: true,
 			sasNonTes: true,
@@ -348,7 +351,13 @@ export async function load({ url, locals, depends, parent }) {
 		entries,
 		sumatifWeights: mapelBobot.bobotAkhir,
 		sumatifWeightsRts: mapelBobot.bobotRts,
+		selectedS: selectedS.map((t) => ({
+			id: t.id,
+			bobot: t.bobot,
+			nilai: nilaiMap.get(t.id) ?? null
+		})),
 		initialScores: {
+			nilaiUts: sumatifRecord?.nilaiUts ?? null,
 			naLingkup: normalizeScore(sumatifRecord?.naLingkup ?? null),
 			stsTes: stsParts.tes,
 			stsNonTes: stsParts.nonTes,
@@ -369,6 +378,7 @@ export const actions = {
 			entries?: Record<string, { tujuanPembelajaranId?: string; nilai?: string }>;
 			sasTes?: string;
 			sasNonTes?: string;
+			nilaiUts?: string;
 			stsTes?: string;
 			stsNonTes?: string;
 		}>(await request.formData());
@@ -419,6 +429,7 @@ export const actions = {
 				id: true,
 				kelasId: true,
 				nama: true,
+				pengaturanSts: true,
 				bobotSumatifMerdeka: true,
 				bobotFormatif: true,
 				bobotSumatif: true,
@@ -472,6 +483,7 @@ export const actions = {
 				id: true,
 				nilaiAkhir: true,
 				nilaiRevisi: true,
+				nilaiUts: true,
 				sts: true,
 				stsTes: true,
 				stsNonTes: true,
@@ -536,8 +548,13 @@ export const actions = {
 			nilaiByTujuan.set(tujuan.id, nilai);
 		});
 
-		const stsTes = parseScore(formPayload.stsTes, 'tes Sumatif Tengah Semester', errors);
-		const stsNonTes = parseScore(formPayload.stsNonTes, 'non tes Sumatif Tengah Semester', errors);
+		if (!!mapel.pengaturanSts !== (formPayload.nilaiUts !== undefined))
+			return fail(409, { fail: 'Pengaturan STS berubah. Muat ulang halaman.' });
+		const nilaiUts = mapel.pengaturanSts
+			? parseScore(formPayload.nilaiUts, 'STS / UTS', errors)
+			: null;
+		const stsTes = parseScore(formPayload.stsTes, 'tes Sumatif (S)', errors);
+		const stsNonTes = parseScore(formPayload.stsNonTes, 'non tes Sumatif (S)', errors);
 
 		const sasTes = parseScore(formPayload.sasTes, 'tes Sumatif Akhir Semester', errors);
 		const sasNonTes = parseScore(formPayload.sasNonTes, 'non tes Sumatif Akhir Semester', errors);
@@ -554,6 +571,17 @@ export const actions = {
 
 		const stsValues = [stsTes, stsNonTes].filter((value): value is number => value != null);
 		let sts: number | null = null;
+		const selectedS = new Map<number, number | null>();
+		if (mapel.pengaturanSts?.tpIds && customSumatifList.length) {
+			const scores = await db.query.tableAsesmenSumatifTujuan.findMany({
+				columns: { tujuanPembelajaranId: true, nilai: true },
+				where: and(
+					eq(tableAsesmenSumatifTujuan.muridId, murid.id),
+					eq(tableAsesmenSumatifTujuan.mataPelajaranId, mapel.id)
+				)
+			});
+			for (const score of scores) selectedS.set(score.tujuanPembelajaranId, score.nilai);
+		}
 		if (stsValues.length) {
 			const sum = stsValues.reduce((total, value) => total + value, 0);
 			sts = Math.round((sum / stsValues.length) * 100) / 100;
@@ -604,17 +632,30 @@ export const actions = {
 		const konfigurasi = konfigurasiNilaiDariSekolah(locals.sekolah ?? null);
 		const mapelBobot = bobotMapelEfektif(mapel, konfigurasi);
 
-		// Compute nilaiAkhirRTS using RTS bobot (Formatif + Sumatif saja, tanpa AS)
-		const nilaiAkhirRts = hitungNilaiAkhirRts({ naLingkup, sts }, mapelBobot.bobotRts);
+		const plan = mapel.pengaturanSts;
+		const raw = { naLingkup, sts, nilaiUts, sas };
+		const nilaiAkhirRts = plan
+			? weightedSts(
+					midScores(
+						plan,
+						raw,
+						{ formatif: tujuanList, sumatif: customSumatifList },
+						(id) => nilaiByTujuan.get(id) ?? selectedS.get(id)
+					),
+					plan.tengah
+				)
+			: hitungNilaiAkhirRts(raw, mapelBobot.bobotRts);
 
 		// Compute final nilaiAkhir preserving any existing manual nilaiRevisi
-		const nilaiAkhirAsli = hitungNilaiAkhirSumatif({ naLingkup, sts, sas }, mapelBobot.bobotAkhir);
+		const nilaiAkhirAsli = hitungNilaiAkhirSumatif(raw, mapelBobot.bobotAkhir);
 		const nilaiRevisi = nilaiSebelum?.nilaiRevisi ?? null;
 		const nilaiAkhir = nilaiEfektifAkhir(nilaiAkhirAsli, nilaiRevisi);
 
 		const hasTujuanScores = Array.from(nilaiByTujuan.values()).some((value) => value != null);
 		const shouldPersistAggregate =
 			hasTujuanScores ||
+			nilaiUts != null ||
+			(!mapel.pengaturanSts && nilaiSebelum?.nilaiUts != null) ||
 			stsTes != null ||
 			stsNonTes != null ||
 			sts != null ||
@@ -636,6 +677,7 @@ export const actions = {
 					tp: Object.fromEntries(tujuanList.map((t) => [t.id, nilaiByTujuan.get(t.id) ?? null])),
 					nilai: shouldPersistAggregate
 						? {
+								...(mapel.pengaturanSts ? { nilaiUts } : {}),
 								naLingkup,
 								sts,
 								sas,
@@ -679,6 +721,7 @@ export const actions = {
 					nilai: nilaiByTujuan.get(tujuan.id) ?? null
 				})),
 				aggregates: {
+					nilaiUts,
 					naLingkup,
 					stsTes,
 					stsNonTes,

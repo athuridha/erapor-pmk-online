@@ -189,6 +189,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 				kelasId: true,
 				nama: true,
 				namaLokal: true,
+				pengaturanSts: true,
 				bobotSumatifMerdeka: true,
 				bobotFormatif: true,
 				bobotSumatif: true,
@@ -434,13 +435,16 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			existing?.sasTes,
 			existing?.sasNonTes
 		);
+		const nilaiUts = columns.uts != null ? readScore(columns.uts) : null;
+		if (nilaiUts != null && !targetMapelObj.pengaturanSts)
+			errors.push('STS belum aktif untuk mapel ini. Periksa Bobot Mapel atau unduh template baru');
 		const revisi = columns.revisi != null ? readScore(columns.revisi) : null;
 		if (errors.length) {
 			results.skipped++;
 			results.errors.push(`Baris ${s.rowIndex} (${s.name}): ${errors[0]}.`);
 			continue;
 		}
-		if (!changes.size && !tengah.filled && !akhir.filled && revisi == null) {
+		if (!changes.size && !tengah.filled && !akhir.filled && nilaiUts == null && revisi == null) {
 			results.skipped++;
 			continue;
 		}
@@ -449,7 +453,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const naLingkup = bundle.formatif.length
 			? computeLingkupWeightedAverage(bundle.formatif, (id) => scores.get(id))
 			: (existing?.naLingkup ?? null);
-		const komponen = { naLingkup, sts: tengah.total, sas: akhir.total };
+		const komponen = {
+			...(nilaiUts != null ? { nilaiUts } : {}),
+			naLingkup,
+			sts: tengah.total,
+			sas: akhir.total
+		};
 		const bobot = bobotMapelEfektif(targetMapelObj, konfigurasi);
 		const nilaiAkhirAsli = hitungNilaiAkhirSumatif(komponen, bobot.bobotAkhir);
 		patches.push({

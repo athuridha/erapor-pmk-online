@@ -11,6 +11,10 @@
 	import ForcedPasswordChangeBody from '$lib/components/settings/forced-password-change-body.svelte';
 	import Changelog, { releaseId, releaseTitle } from '$lib/components/modals/changelog.svelte';
 	import PenilaianReminderModal from '$lib/components/modals/penilaian-reminder-modal.svelte';
+	import ObservasiRapor, {
+		reviewObservations,
+		type ObservationReview
+	} from '$lib/components/modals/observasi-rapor.svelte';
 	import ProfileReminderModal from '$lib/components/modals/profile-reminder-modal.svelte';
 	import WaliReminderModal from '$lib/components/modals/wali-reminder-modal.svelte';
 	import Menu from '$lib/components/menu.svelte';
@@ -26,6 +30,8 @@
 	import NavIndicator from '$lib/components/nav-indicator.svelte';
 	import ScrollToTop from '$lib/components/scroll-to-top.svelte';
 	import { isAdminUser } from './pengguna/permissions';
+	import type { GuidePage } from '$lib/ai-guide';
+	import { provideAgent } from '$lib/ai-agent';
 	import '../app.css';
 
 	let { data, children } = $props();
@@ -35,6 +41,8 @@
 	let loggingOut = $state(false);
 	let isStoppingImpersonation = $state(false);
 	let mobileMenuOpen = $state(false);
+	provideAgent();
+	let sidebarMenu = $state<{ agentMenu: () => GuidePage[] }>();
 	let mobileMenuCloseButton = $state<HTMLButtonElement>();
 	let mobileMenuTrigger: HTMLButtonElement;
 	let sidebarCollapsed = $state(false);
@@ -398,6 +406,39 @@
 		return () => window.clearTimeout(timer);
 	});
 
+	// Only a fresh login schedules this review. Never block login or replace another dialog.
+	let pendingObservation = $state.raw<ObservationReview | null>(null);
+	$effect(() => {
+		const scope = data.observasiReminder;
+		if (!scope || !remindersEligible) return;
+		const controller = new AbortController();
+		const timer = window.setTimeout(async () => {
+			try {
+				const review = await reviewObservations(scope, controller.signal);
+				if (!controller.signal.aborted) pendingObservation = review;
+			} catch {
+				// A failed suggestion must not interrupt the teacher.
+			}
+		}, 350);
+		return () => {
+			window.clearTimeout(timer);
+			controller.abort();
+			pendingObservation = null;
+		};
+	});
+	$effect(() => {
+		if (!pendingObservation || !remindersEligible || !data.observasiReminder) return;
+		if (
+			showModalIfIdle({
+				title: 'Tinjau deskripsi penilaian karakter',
+				body: ObservasiRapor,
+				bodyProps: pendingObservation,
+				dismissible: true
+			})
+		)
+			pendingObservation = null;
+	});
+
 	const hideTaskRail = $derived(page.data.meta?.hideTaskRail === true);
 	const showJadwalSidebar = $derived(
 		!hideTaskRail && isJadwalPage && Boolean(page.data.daftarKodeMapel)
@@ -615,7 +656,7 @@
 			</div>
 
 			<div class="flex min-h-0 flex-1 flex-col {sidebarCollapsed ? 'lg:overflow-visible' : ''}">
-				<Menu collapsed={sidebarCollapsed} />
+				<Menu bind:this={sidebarMenu} collapsed={sidebarCollapsed} />
 			</div>
 
 			<div class="mt-3 shrink-0 border-t border-slate-200/80 pt-3 dark:border-zinc-800">
@@ -660,6 +701,7 @@
 			</a>
 
 			<Navbar
+				getGuideMenu={() => sidebarMenu?.agentMenu() ?? []}
 				{logout}
 				{loggingOut}
 				onOpenMobileMenu={openMobileMenu}
@@ -726,7 +768,7 @@
 			>
 				<div class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 sm:gap-5 xl:flex-row">
 					<div class="min-w-0 flex-1 {disableInteraction ? 'is-readonly' : ''}">
-						{#if data.kelasPicker?.tampil}
+						{#if data.kelasPicker?.tampil && page.url.pathname !== '/cetak'}
 							<div
 								class="mb-3 flex items-center gap-2 rounded-xl border border-slate-200/75 bg-white px-2.5 py-1.5 shadow-2xs sm:max-w-sm dark:border-zinc-800 dark:bg-zinc-900"
 							>

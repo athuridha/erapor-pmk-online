@@ -112,6 +112,7 @@ export async function loadRaporProgramUnggulan({ locals, url }: { locals: App.Lo
 		columns: { programId: true, muridId: true, materiId: true, nilai: true },
 		where: and(
 			eq(tableProgramUnggulanNilai.sekolahId, sekolahId),
+			muridOnly ? eq(tableProgramUnggulanNilai.muridId, muridOnly) : undefined,
 			inArray(
 				tableProgramUnggulanNilai.programId,
 				allowedProgramRows.map((p) => p.id)
@@ -149,20 +150,17 @@ export async function loadRaporProgramUnggulan({ locals, url }: { locals: App.Lo
 		}
 	}
 
-	const [baseLogoSrc, kepalaTtd] = await Promise.all([
-		getLogoSrc(sekolah.id),
-		personSignatureDataUrl(sekolah.kepalaSekolah?.id ?? sekolah.kepalaSekolahId ?? null)
-	]);
-
 	const guruIds = [
 		...new Set(
 			allowedProgramRows.map((p) => p.guruPegawaiId).filter((id): id is number => id != null)
 		)
 	];
-	const guruTtdMap = new Map<number, string | null>();
-	for (const gid of guruIds) {
-		guruTtdMap.set(gid, await personSignatureDataUrl(gid));
-	}
+	const [baseLogoSrc, kepalaTtd, signatures] = await Promise.all([
+		getLogoSrc(sekolah.id),
+		personSignatureDataUrl(sekolah.kepalaSekolah?.id ?? sekolah.kepalaSekolahId ?? null),
+		Promise.all(guruIds.map(async (id) => [id, await personSignatureDataUrl(id)] as const))
+	]);
+	const guruTtdMap = new Map(signatures);
 
 	const showBgLogo = bgLogoParam !== '0';
 	const tanggalCetak = tanggalBagiRaportRaw

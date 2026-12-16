@@ -2,6 +2,8 @@
 	import { onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import DarkMode from '$lib/components/dark-mode.svelte';
+	import type { GuidePage } from '$lib/ai-guide';
+	import AiAssist from './ai-assist.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import TasksModal from '$lib/components/modal-tasks.svelte';
 	import SwitchUserModal from '$lib/components/switch-user-modal.svelte';
@@ -15,6 +17,7 @@
 	import type { Component } from 'svelte';
 
 	type NavbarProps = {
+		getGuideMenu: () => GuidePage[];
 		logout?: () => void;
 		loggingOut?: boolean;
 		onOpenMobileMenu?: (trigger: HTMLButtonElement) => void;
@@ -37,6 +40,7 @@
 	};
 
 	let {
+		getGuideMenu,
 		logout = () => {},
 		loggingOut = false,
 		onOpenMobileMenu = () => {},
@@ -301,6 +305,16 @@
 		</div>
 
 		<div class="flex shrink-0 items-center gap-0.5 min-[375px]:gap-1 sm:gap-1.5">
+			{#if user && !user.mustChangePassword}
+				{#key user.id}
+					<AiAssist
+						{getGuideMenu}
+						moduleId={page.data.activeModul ?? 'guru'}
+						pathname={page.url.pathname}
+						{videoHref}
+					/>
+				{/key}
+			{/if}
 			<!-- Menu Favorit Popover -->
 			<div class="navbar-favorites-dropdown sm:relative">
 				<button
@@ -425,7 +439,7 @@
 			<!-- Daftar Tugas Slide-over Drawer Trigger -->
 			<button
 				type="button"
-				class="inline-flex h-11 items-center gap-1.5 rounded-xl px-2.5 text-slate-500 transition-colors hover:bg-slate-100/80 hover:text-slate-900 max-sm:w-11 max-sm:justify-center max-sm:px-0 sm:h-8.5 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+				class="hidden h-8.5 items-center gap-1.5 rounded-xl px-2.5 text-slate-500 transition-colors hover:bg-slate-100/80 hover:text-slate-900 sm:inline-flex dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
 				aria-label="Buka panel daftar tugas"
 				title="Daftar Tugas"
 				onclick={() => tasksModalRef?.open()}
@@ -588,6 +602,20 @@
 										<Icon name="question" class="h-4 w-4" />
 									</span>
 									<span>Petunjuk Halaman</span>
+								</button>
+							</li>
+
+							<li class="sm:hidden">
+								<button
+									type="button"
+									class="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left font-medium text-slate-700 hover:bg-slate-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+									onclick={() => {
+										profileDropdownOpen = false;
+										tasksModalRef?.open();
+									}}
+								>
+									<Icon name="check-square" class="h-4 w-4" />
+									<span>Daftar Tugas</span>
 								</button>
 							</li>
 

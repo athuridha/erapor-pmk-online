@@ -1,3 +1,4 @@
+import { midScores, weightedSts } from '$lib/penilaian-sts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { error } from '@sveltejs/kit';
@@ -63,7 +64,8 @@ async function plan(reader: Pick<typeof db, 'select'>, opts: Options) {
 				f: subjects.bobotFormatif,
 				s: subjects.bobotSumatif,
 				a: subjects.bobotAs,
-				merdeka: subjects.bobotSumatifMerdeka
+				merdeka: subjects.bobotSumatifMerdeka,
+				pengaturanSts: subjects.pengaturanSts
 			})
 			.from(subjects)
 			.innerJoin(classes, eq(classes.id, subjects.kelasId))
@@ -127,7 +129,17 @@ async function plan(reader: Pick<typeof db, 'select'>, opts: Options) {
 				labels[t.id] =
 					prefix + ' ' + ++count[jenis] + ' · ' + (t.lingkup || t.deskripsi).slice(0, 60);
 			}
-			return [m.id, { ...m, labels, struktur: digest([m, tp]) }] as const;
+			const { pengaturanSts, ...legacy } = m;
+			const midColumns = {
+				formatif: tp
+					.filter((t) => (t.jenis ?? 'formatif') === 'formatif')
+					.map((t) => ({ id: t.id, lingkupMateri: t.lingkup, bobot: t.bobot, bobotTp: t.tp })),
+				sumatif: tp.filter((t) => t.jenis === 'sumatif')
+			};
+			return [
+				m.id,
+				{ ...m, midColumns, labels, struktur: digest([pengaturanSts ? m : legacy, tp]) }
+			] as const;
 		})
 	);
 	const byPair = new Map(values.map((g) => [pair(g.muridId, g.mataPelajaranId), g]));
@@ -170,7 +182,15 @@ async function plan(reader: Pick<typeof db, 'select'>, opts: Options) {
 			before.tuntas = {};
 			for (const [id, row] of statusRows ?? []) before.tuntas[id] = row.tuntas;
 		}
-		if (restore && JSON.stringify(before) !== restore.expected)
+		const previousShape =
+			before.nilai?.nilaiUts == null && before.nilai
+				? { ...before, nilai: { ...before.nilai, nilaiUts: undefined } }
+				: before;
+		if (
+			restore &&
+			JSON.stringify(before) !== restore.expected &&
+			JSON.stringify(previousShape) !== restore.expected
+		)
 			error(
 				409,
 				'Nilai atau susunan asesmen sudah berubah untuk ' +
@@ -188,11 +208,20 @@ async function plan(reader: Pick<typeof db, 'select'>, opts: Options) {
 			if (point === null) delete after.tp[id];
 			else after.tp[id] = point;
 		}
+		const config = subject.pengaturanSts;
+		if (config && after.nilai && !restore && !patch.rekap) {
+			const grade = after.nilai;
+			const mid = midScores(config, grade, subject.midColumns, (id) => after.tp[id]);
+			grade.nilaiAkhirRts = weightedSts(mid, config.tengah);
+			grade.nilaiAkhirAsli = weightedSts(grade, config.akhir);
+			grade.nilaiAkhir = grade.nilaiRevisi ?? grade.nilaiAkhirAsli;
+		}
 		// A class recap supplies only the final score. Keep existing assessment components intact.
 		if (patch.rekap && after.nilai && after.nilai.nilaiAkhir != null) {
 			const value = after.nilai.nilaiAkhir;
 			if (value === before.nilai?.nilaiAkhir) continue;
 			if (
+				old?.nilaiUts != null ||
 				old?.naLingkup != null ||
 				old?.sts != null ||
 				old?.sas != null ||
@@ -316,6 +345,7 @@ export async function saveGradeChanges(opts: Options) {
 				.onConflictDoUpdate({
 					target: [grades.muridId, grades.mataPelajaranId],
 					set: {
+						nilaiUts: sql`excluded.nilai_uts`,
 						naLingkup: sql`excluded.na_lingkup`,
 						stsTes: sql`excluded.sts_tes`,
 						stsNonTes: sql`excluded.sts_non_tes`,

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
+	import { isObservasiFormatif } from '$lib/rapor-modes';
 	import type { MapelKelasDiampu } from '$lib/server/mapel-tp';
 	import { onDestroy, onMount } from 'svelte';
 	import TargetKelasSyncPicker from './target-kelas-sync-picker.svelte';
@@ -13,6 +14,7 @@
 		onLingkupMateriInput: (value: string) => void;
 		onEntryInput: (index: number, value: string) => void;
 		onTeknikInput?: (index: number, value: number | null) => void;
+		onReportChoice: (index: number, value: boolean) => void;
 		onOpenDeleteEntry: (index: number) => void;
 		onSubmitSuccess: () => void;
 		onFormRegistered: (formId: string) => void;
@@ -29,6 +31,7 @@
 		onLingkupMateriInput,
 		onEntryInput,
 		onTeknikInput,
+		onReportChoice,
 		onOpenDeleteEntry,
 		onSubmitSuccess,
 		onFormRegistered,
@@ -116,6 +119,8 @@
 
 		<div class="flex flex-col gap-2.5">
 			{#each form.entries as entry, entryIndex (`${entry.id ?? 'new'}-${entryIndex}`)}
+				{@const teknik = teknikPenilaianList.find((t) => t.id === entry.teknikPenilaianId)}
+				{@const showInReport = entry.deskripsiDiRapor ?? !isObservasiFormatif('formatif', teknik)}
 				<input
 					type="hidden"
 					form={formId}
@@ -195,6 +200,26 @@
 									</div>
 								</div>
 							{/if}
+							<div class="flex flex-wrap items-center gap-2">
+								<label
+									class="text-xs font-medium text-slate-600 dark:text-zinc-400"
+									for={`tp-rapor-${entryIndex}`}
+								>
+									Masukkan TP ke deskripsi rapor?
+								</label>
+								<select
+									id={`tp-rapor-${entryIndex}`}
+									form={formId}
+									name={`entries.${entryIndex}.deskripsiDiRapor`}
+									class="app-select h-9 w-56 max-w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+									value={showInReport ? '1' : '0'}
+									onchange={(event) =>
+										onReportChoice(entryIndex, event.currentTarget.value === '1')}
+								>
+									<option value="1">Ya, gunakan deskripsi TP</option>
+									<option value="0">Tidak, hanya hitung nilainya</option>
+								</select>
+							</div>
 							<span class="text-[11px] text-slate-500 tabular-nums dark:text-zinc-400">
 								{entry.deskripsi.length}/95 karakter
 							</span>

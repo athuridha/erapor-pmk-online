@@ -1,3 +1,7 @@
+import { groupFormatifByLingkup, tpShares } from '$lib/nilai-sumatif-lingkup';
+import type { StsPlan } from '$lib/penilaian-sts';
+import type { Row } from 'exceljs';
+
 import type { ModeNa } from '$lib/tampilan-na';
 import type { Cell, Workbook } from 'exceljs';
 import { formatNamaPeserta } from '$lib/nama-peserta';
@@ -12,6 +16,7 @@ import {
 } from './kolom-nilai';
 
 type MuridRow = {
+	nilaiUts?: number | null;
 	nama: string;
 	mapelId: number | null;
 	naLingkup?: number | null;
@@ -87,10 +92,78 @@ type Positioned = {
 	columns: { item: KolomNilai; index: number }[];
 };
 
+function periodFormula(entries: WeightedRef[]) {
+	const counted = entries.filter((c) => c.weight > 0);
+	const refs = counted.map((c) => c.ref).join(',');
+	const sum = counted.map((c) => 'ROUND(' + c.ref + ',2)*' + c.weight).join('+');
+	return {
+		formula: 'IF(COUNT(' + refs + ')=' + counted.length + ',ROUND((' + sum + ')/100,2),"")'
+	};
+}
+
+// Rebuild the selected groups before averaging. Automatic TP shares depend on the subset.
+function selectedMidterm(columns: Positioned[], mapelId: number, ids: number[]) {
+	const chosen = new Set(ids);
+	const inputs = columns.flatMap(({ group, columns }) =>
+		columns
+			.filter(({ item }) => item.mapelId === mapelId)
+			.map(({ item, index }) => ({
+				...item,
+				index,
+				jenis: group.jenis,
+				lingkupMateri: group.label
+			}))
+	);
+	const f = inputs.filter((i) => i.jenis === 'F');
+	const s = inputs.filter((i) => i.jenis === 'S' && i.id);
+	const groups = groupFormatifByLingkup(f.filter((i) => chosen.has(i.id))).map((group) => {
+		const shares = tpShares(group.cols);
+		return {
+			weight: group.bobot,
+			cols: group.cols.map((i) => ({ index: i.index, weight: shares.get(i.id) ?? 0 }))
+		};
+	});
+	return { groups, sumatif: s.filter((i) => chosen.has(i.id)), hasF: !!f.length, hasS: !!s.length };
+}
+
+function midtermFormula(
+	row: Row,
+	plan: StsPlan,
+	selection: ReturnType<typeof selectedMidterm> | undefined,
+	averages: string[],
+	exam: string,
+	helper: () => Cell
+) {
+	let [f, s] = averages;
+	function averageRef(refs: WeightedRef[], round = true) {
+		const cell = helper();
+		if (refs.length) cell.value = { formula: mean(refs, round) };
+		return 'Hitung!' + cell.address;
+	}
+	const input = ({ index, weight }: { index: number; weight: number }) => ({
+		ref: 'Nilai!' + row.getCell(index).address,
+		weight
+	});
+	if (selection?.hasF && plan.tengah.lingkup) {
+		f = averageRef(
+			selection.groups.map((g) => ({ ref: averageRef(g.cols.map(input), false), weight: g.weight }))
+		);
+	}
+	if (selection?.hasS && plan.tengah.sts) s = averageRef(selection.sumatif.map(input));
+	return periodFormula([
+		{ ref: f, weight: plan.tengah.lingkup },
+		{ ref: s, weight: plan.tengah.sts },
+		{ ref: exam, weight: plan.tengah.uts }
+	]);
+}
+
 export function fillTemplate(wb: Workbook, options: TemplateOptions) {
 	const { daftarMurid, kelompok, bobot } = options;
 	const langsung = options.modeNa === 'langsung';
-	const totalCols = 7 + kelompok.reduce((n, g) => n + g.cols.length, 0);
+	const hasUts =
+		!!bobot.pengaturanSts ||
+		Object.values(options.bobotPerMapel ?? {}).some((w) => w.pengaturanSts);
+	const totalCols = (hasUts ? 9 : 7) + kelompok.reduce((n, g) => n + g.cols.length, 0);
 	const sheet = wb.addWorksheet('Nilai', {
 		pageSetup: {
 			orientation: 'landscape',
@@ -168,22 +241,28 @@ export function fillTemplate(wb: Workbook, options: TemplateOptions) {
 			? 'Bobot langsung. NA sudah dikalikan bobot tiap kelompok. Masukkan nilai asli pada kolom asesmen.'
 			: 'Bobot di akhir. NA menampilkan rata-rata tiap kelompok. Bobot dihitung di kolom Akhir.'
 	);
-	const varies = Object.values(perMapel).some((entry) =>
-		sections.some(({ key }) => entry[key] !== bobot[key] || !!entry.merdeka !== !!bobot.merdeka)
+	const varies = Object.values(perMapel).some(
+		(entry) =>
+			JSON.stringify(entry.pengaturanSts?.tengah) !== JSON.stringify(bobot.pengaturanSts?.tengah) ||
+			(entry.uts ?? 0) !== (bobot.uts ?? 0) ||
+			sections.some(({ key }) => entry[key] !== bobot[key] || !!entry.merdeka !== !!bobot.merdeka)
 	);
-	const summary = varies
-		? 'Bobot mengikuti mapel masing-masing murid.'
-		: bobot.merdeka
-			? bobot.sas === 0
-				? 'Formatif untuk umpan balik. Nilai rapor hanya memakai Sumatif (S).'
-				: 'Formatif untuk umpan balik. Nilai akhir muncul setelah S dan AS terisi.'
-			: 'Nilai akhir mengikuti bobot mapel. Isi Revisi bila nilai rapor perlu diganti.';
+	const summary = hasUts
+		? 'Isi nilai asli di kolom putih. Nilai Tengah Semester dan Akhir dihitung otomatis.'
+		: varies
+			? 'Bobot mengikuti mapel masing-masing murid.'
+			: bobot.merdeka
+				? bobot.sas === 0
+					? 'Formatif untuk umpan balik. Nilai rapor hanya memakai Sumatif (S).'
+					: 'Formatif untuk umpan balik. Nilai akhir muncul setelah S dan AS terisi.'
+				: 'Nilai akhir mengikuti bobot mapel. Isi Revisi bila nilai rapor perlu diganti.';
 	header(1, 3, 1, totalCols, summary, 'FFFFFF', '475569');
 	addNote(
 		varies
 			? 'Bobot nilai akhir mengikuti mata pelajaran masing-masing peserta didik.'
 			: 'Bobot nilai akhir   ' +
-					sections.map(({ jenis, key }) => jenis + ' ' + percent(bobot[key])).join('   ·   ')
+					sections.map(({ jenis, key }) => jenis + ' ' + percent(bobot[key])).join('   ·   ') +
+					(hasUts ? '   ·   STS ' + percent(bobot.uts ?? 0) : '')
 	);
 	addNote(
 		'Isi Revisi hanya untuk mengganti nilai akhir di rapor. Untuk menghapus revisi, gunakan halaman Penilaian.'
@@ -191,13 +270,58 @@ export function fillTemplate(wb: Workbook, options: TemplateOptions) {
 	addNote(
 		'Pertahankan baris judul, nama murid, dan susunan kolom. Jika TP berubah, unduh template baru.'
 	);
+	if (hasUts) {
+		addNote(
+			'Isi STS / UTS satu kali. Jangan masukkan ujian yang sama ke kolom S. Hasil menunggu semua komponen berbobot terisi.'
+		);
+		addNote(
+			'Nilai Tengah Semester mengikuti pilihan TP di Bobot Mapel. Saat impor, aplikasi menghitung ulang hasil dari kolom input.'
+		);
+		if (!varies && bobot.pengaturanSts) {
+			const w = bobot.pengaturanSts.tengah;
+			addNote(
+				'Tengah semester   F ' +
+					percent(w.lingkup) +
+					'   ·   S ' +
+					percent(w.sts) +
+					'   ·   STS ' +
+					percent(w.uts)
+			);
+		}
+	}
 	const guideHeader = guide.addRow(['Kolom', 'Materi', 'Bobot', 'Keterangan']);
 	guideHeader.height = 26;
 	guideHeader.eachCell((c) => style(c, teal, 'FFFFFF', true, true));
 	const positioned: Positioned[] = [];
 	const results = new Map<JenisKolom, number>();
 	let col = 3;
+	let uts = 0,
+		mid = 0;
 	for (const { jenis, label, key, bg, ink } of sections) {
+		if (hasUts && jenis === 'AS') {
+			uts = col++;
+			header(
+				2,
+				uts,
+				4,
+				uts,
+				'STS / UTS\n' +
+					(varies
+						? 'Per mapel'
+						: 'Tengah ' +
+							percent(bobot.pengaturanSts?.tengah.uts ?? 0) +
+							'\nAkhir ' +
+							percent(bobot.uts ?? 0)),
+				'EEF2FF',
+				'312E81'
+			);
+			keys.getCell(uts).value = 'uts';
+			sheet.getColumn(uts).width = 16;
+			mid = col++;
+			header(2, mid, 4, mid, 'Nilai Tengah Semester', '4338CA', 'FFFFFF');
+			keys.getCell(mid).value = 'rts';
+			sheet.getColumn(mid).width = 15;
+		}
 		const start = col;
 		for (const group of kelompok.filter((g) => g.jenis === jenis)) {
 			const first = col;
@@ -224,7 +348,17 @@ export function fillTemplate(wb: Workbook, options: TemplateOptions) {
 				);
 				const idCell = keys.getCell(index);
 				idCell.value = [jenis, item.mapelId, item.id].join(':');
-				const detail = item.deskripsi || group.label;
+				const plan = (perMapel[item.mapelId] ?? bobot).pengaturanSts;
+				const included =
+					plan &&
+					jenis !== 'AS' &&
+					(plan.tpIds === null || item.id === 0 || plan.tpIds.includes(item.id));
+				const detail =
+					(plan && jenis !== 'AS'
+						? included
+							? 'Tengah dan akhir semester · '
+							: 'Akhir semester saja · '
+						: '') + (item.deskripsi || group.label);
 				const weights = isF ? 'Lingkup ' + percent(group.bobot) + '\nTP ' + share : share;
 				const row = guide.addRow([idCell.address.replace(/\d+$/, ''), name, weights, detail]);
 				row.height = Math.min(
@@ -276,6 +410,7 @@ export function fillTemplate(wb: Workbook, options: TemplateOptions) {
 	sheet.getColumn(final).width = 11;
 	sheet.getColumn(revision).width = 13;
 
+	const selections = new Map<number, ReturnType<typeof selectedMidterm>>();
 	for (const [i, murid] of daftarMurid.entries()) {
 		const row = sheet.getRow(MATRIX_FIRST_ROW + i);
 		row.height = Math.max(28, Math.ceil(murid.nama.length / 24) * 15 + 5);
@@ -286,7 +421,7 @@ export function fillTemplate(wb: Workbook, options: TemplateOptions) {
 		style(row.getCell(1), stripe, '53657D');
 		style(row.getCell(2), stripe, '172B46', false, true);
 		const weights = perMapel[murid.mapelId ?? 0] ?? bobot;
-		const total = weights.lingkup + weights.sts + weights.sas;
+		const total = weights.lingkup + weights.sts + weights.sas + (weights.uts ?? 0);
 		const contributions: string[] = [];
 		const averages: string[] = [];
 		let helperIndex = 0;
@@ -340,10 +475,40 @@ export function fillTemplate(wb: Workbook, options: TemplateOptions) {
 			}
 			raw.value = { formula: mean(refs, true) };
 		}
+		if (uts) {
+			const exam = row.getCell(uts);
+			if (weights.pengaturanSts) {
+				style(exam, 'FFFFFF', '243844');
+				scoreCell(exam);
+				exam.value = murid.nilaiUts ?? null;
+				const cell = row.getCell(mid);
+				style(cell, 'EEF2FF', '312E81', true);
+				cell.numFmt = numberFormat;
+				const plan = weights.pengaturanSts,
+					subject = murid.mapelId ?? 0;
+				if (plan.tpIds && !selections.has(subject))
+					selections.set(subject, selectedMidterm(positioned, subject, plan.tpIds));
+				cell.value = midtermFormula(
+					row,
+					plan,
+					selections.get(subject),
+					averages,
+					exam.address,
+					() => calc.getCell(row.number, ++helperIndex)
+				);
+			} else {
+				style(exam, 'E2E8F0', '64748B');
+				style(row.getCell(mid), 'E2E8F0', '64748B');
+			}
+		}
 		const last = row.getCell(final);
 		style(last, 'CCFBF1', '134E4A', true);
 		last.numFmt = numberFormat;
-		if (weights.merdeka) {
+		if (uts && weights.pengaturanSts) {
+			const entries = sections.map(({ key }, i) => ({ ref: averages[i], weight: weights[key] }));
+			entries.push({ ref: row.getCell(uts).address, weight: weights.uts ?? 0 });
+			last.value = periodFormula(entries);
+		} else if (weights.merdeka) {
 			const [, s, as] = averages;
 			last.value = {
 				formula:

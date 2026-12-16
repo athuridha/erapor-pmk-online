@@ -19,11 +19,11 @@ export function simpanModeNa(userId: number | undefined, mode: ModeNa) {
 	}
 }
 
-type Bobot = { lingkup: number; sts: number; sas: number };
+type Bobot = { uts?: number; lingkup: number; sts: number; sas: number };
 
 // Only the displayed component changes. Always calculate report grades from raw scores.
 export function tampilanNa(nilai: number | null, key: keyof Bobot, bobot: Bobot, mode: ModeNa) {
 	if (nilai == null || mode === 'akhir') return nilai;
-	const total = bobot.lingkup + bobot.sts + bobot.sas;
-	return total > 0 ? Math.round(((nilai * bobot[key]) / total) * 100) / 100 : null;
+	const total = bobot.lingkup + bobot.sts + bobot.sas + (bobot.uts ?? 0);
+	return total > 0 ? Math.round(((nilai * (bobot[key] ?? 0)) / total) * 100) / 100 : null;
 }

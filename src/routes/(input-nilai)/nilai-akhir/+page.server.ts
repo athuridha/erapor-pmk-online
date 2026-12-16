@@ -55,6 +55,7 @@ function formatScore(value: number | null | undefined) {
 type MapelOption = { value: string; nama: string };
 
 type GuruNilaiRow = {
+	nilaiUts?: number | null;
 	id: number;
 	peringkat: number;
 	nama: string;
@@ -195,6 +196,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 			namaLokal: true,
 			kkm: true,
 			urutan: true,
+			pengaturanSts: true,
 			bobotSumatifMerdeka: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
@@ -315,6 +317,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 							muridId: true,
 							mataPelajaranId: true,
 							naLingkup: true,
+							nilaiUts: true,
 							sts: true,
 							sas: true,
 							nilaiAkhir: true,
@@ -385,6 +388,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 				agamaLabel,
 				naLingkup: formatScore(rec?.naLingkup),
 				sts: formatScore(rec?.sts),
+				nilaiUts: mapelRec?.pengaturanSts ? formatScore(rec?.nilaiUts) : undefined,
 				sas: formatScore(rec?.sas),
 				nilaiAkhirAsli: formatScore(eff.nilaiAkhirAsli),
 				nilaiRevisi: formatScore(rec?.nilaiRevisi),
@@ -492,6 +496,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 						muridId: true,
 						mataPelajaranId: true,
 						naLingkup: true,
+						nilaiUts: true,
 						sts: true,
 						sas: true,
 						nilaiAkhir: true,

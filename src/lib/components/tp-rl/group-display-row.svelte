@@ -109,6 +109,11 @@
 					<div class="min-w-0 flex-1 space-y-1">
 						<p class="text-xs leading-5 text-slate-700 dark:text-zinc-200">
 							{item.deskripsi}
+							{#if item.deskripsiDiRapor === false}
+								<span class="ml-1 text-xs font-medium text-slate-500 dark:text-zinc-400"
+									>· Nilai saja</span
+								>
+							{/if}
 						</p>
 						{#if item.teknikPenilaian}
 							<div>

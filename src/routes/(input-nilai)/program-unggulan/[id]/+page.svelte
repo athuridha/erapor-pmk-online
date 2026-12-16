@@ -2,6 +2,7 @@
 	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
+	import AturKopProgram from '$lib/components/cetak/AturKopProgram.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import {
@@ -428,7 +429,8 @@
 				</p>
 			</div>
 
-			<div class="flex flex-wrap items-center gap-2 shrink-0">
+			<div class="flex flex-wrap items-center gap-2">
+				<AturKopProgram newTab={hasUnsavedChanges} />
 				{#if data.pesertaList.length > 0}
 					<a
 						href="/cetak/rapor-program-unggulan.pdf?program={data.program.id}&bg_logo=1"

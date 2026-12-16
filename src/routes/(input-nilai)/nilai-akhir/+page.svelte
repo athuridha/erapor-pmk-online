@@ -34,6 +34,7 @@
 			kkm: 75
 		}
 	);
+	const hasUts = $derived(guruNilaiList.some((m) => m.nilaiUts !== undefined));
 	const hasRows = $derived(isGuruMode ? guruNilaiList.length > 0 : daftarNilai.length > 0);
 	const currentPage = $derived(data.page.currentPage ?? 1);
 	const totalPages = $derived(Math.max(1, data.page.totalPages ?? 1));
@@ -512,7 +513,8 @@
 						<th style="width: 56px; min-width: 44px;" class="px-3 py-2.5">Peringkat</th>
 						<th class="w-full px-3 py-2.5" style="min-width: 160px;">Nama Peserta Didik</th>
 						<th style="min-width: 92px;" class="px-3 py-2.5 text-right">Formatif (F)</th>
-						<th style="min-width: 92px;" class="px-3 py-2.5 text-right">Sumatif (S)</th>
+						<th style="min-width: 92px;" class="px-3 py-2.5 text-right">Sumatif (S)</th
+						>{#if hasUts}<th class="min-w-24 px-3 py-2.5 text-right">STS / UTS</th>{/if}
 						<th style="min-width: 96px;" class="px-3 py-2.5 text-right">Sumatif AS</th>
 						<th style="min-width: 112px;" class="px-3 py-2.5 text-right">Nilai Akhir</th>
 						<th style="min-width: 116px;" class="px-3 py-2.5 text-center">Status</th>
@@ -547,7 +549,9 @@
 									class="px-3 py-2.5 text-right font-mono text-slate-700 tabular-nums dark:text-zinc-300"
 								>
 									{@html formatScore(murid.sts)}
-								</td>
+								</td>{#if hasUts}<td class="px-3 py-2.5 text-right tabular-nums"
+										>{@html formatScore(murid.nilaiUts ?? null)}</td
+									>{/if}
 								<td
 									class="px-3 py-2.5 text-right font-mono text-slate-700 tabular-nums dark:text-zinc-300"
 								>
@@ -607,7 +611,7 @@
 						<tr>
 							<td
 								class="p-8 text-center text-xs italic text-slate-500 dark:text-zinc-400"
-								colspan="7"
+								colspan={hasUts ? 8 : 7}
 							>
 								{#if mapelList.length === 0}
 									Belum ada mata pelajaran yang diampu pada kelas ini.

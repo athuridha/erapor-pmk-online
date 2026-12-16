@@ -1,5 +1,9 @@
 import { getPiagamBgDataUri } from '$lib/components/piagam-bg.server';
 import {
+	DEFAULT_TELEPON_PROGRAM_UNGGULAN,
+	DEFAULT_YAYASAN_PROGRAM_UNGGULAN
+} from '$lib/program-unggulan';
+import {
 	composeAlamat,
 	fallbackTempat,
 	getLogoDinasSrc,
@@ -215,7 +219,12 @@ export async function createPrintSample({
 			return {
 				items: [
 					{
-						sekolah: { ...profil, alamat: alamatRingkas, namaYayasan: 'Yayasan Contoh' },
+						sekolah: {
+							...profil,
+							alamat: alamatRingkas,
+							namaYayasan: DEFAULT_YAYASAN_PROGRAM_UNGGULAN,
+							telepon: DEFAULT_TELEPON_PROGRAM_UNGGULAN
+						},
 						showBgLogo,
 						periode,
 						ttd,

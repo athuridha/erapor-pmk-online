@@ -14,6 +14,7 @@ import { tpEntryKey } from '$lib/server/tp-sync-plan';
 type Kolom = {
 	lingkupMateri: string;
 	deskripsi: string;
+	deskripsiDiRapor?: boolean;
 	jenisAsesmen: 'formatif' | 'sumatif';
 	teknikPenilaianId: number | null;
 };
@@ -133,7 +134,7 @@ export async function simpanAsesmenAi(
 				);
 			}
 		}
-		if (additions.length) await insertInChunks(additions, 6, (part) => tx.insert(tp).values(part));
+		if (additions.length) await insertInChunks(additions, 7, (part) => tx.insert(tp).values(part));
 		return { f, s, skipped };
 	});
 }

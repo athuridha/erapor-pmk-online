@@ -1,5 +1,6 @@
 export type TpSyncRow = {
 	id: number;
+	deskripsiDiRapor?: boolean;
 	lingkupMateri: string;
 	deskripsi: string;
 	bobot: number;
@@ -11,6 +12,7 @@ export type TpSyncRow = {
 
 export type TpSyncValues = {
 	lingkupMateri: string;
+	deskripsiDiRapor: boolean;
 	deskripsi: string;
 	bobot: number;
 	bobotTp: number;
@@ -36,6 +38,7 @@ function needsRowUpdate(existing: TpSyncRow, next: TpSyncValues, forceOrderSync:
 		forceOrderSync ||
 		existing.lingkupMateri !== next.lingkupMateri ||
 		existing.deskripsi !== next.deskripsi ||
+		(existing.deskripsiDiRapor ?? true) !== next.deskripsiDiRapor ||
 		existing.bobot !== next.bobot ||
 		(existing.bobotTp ?? 0) !== next.bobotTp ||
 		(existing.teknikPenilaianId ?? null) !== (next.teknikPenilaianId ?? null) ||
@@ -71,6 +74,7 @@ export function planTpSync({
 	const normalizedSources: TpSyncValues[] = sourceTPs.map((src, index) => ({
 		lingkupMateri: src.lingkupMateri.trim(),
 		deskripsi: src.deskripsi.trim(),
+		deskripsiDiRapor: src.deskripsiDiRapor ?? true,
 		bobot: src.bobot,
 		bobotTp: src.bobotTp ?? 0,
 		teknikPenilaianId: src.teknikPenilaianId ?? null,

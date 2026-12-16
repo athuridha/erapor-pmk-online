@@ -39,6 +39,7 @@ export function areGroupsEqual(prev: TujuanPembelajaranGroup[], next: TujuanPemb
 			const itemB = b.items[itemIndex];
 			if (itemA.id !== itemB.id) return false;
 			if (itemA.deskripsi !== itemB.deskripsi) return false;
+			if (itemA.deskripsiDiRapor !== itemB.deskripsiDiRapor) return false;
 			if (itemA.teknikPenilaianId !== itemB.teknikPenilaianId) return false;
 		}
 	}
@@ -46,9 +47,10 @@ export function areGroupsEqual(prev: TujuanPembelajaranGroup[], next: TujuanPemb
 }
 
 export function ensureTrailingEntry(entries: GroupEntry[]): GroupEntry[] {
-	const normalized = entries.map((entry) => ({
+	const normalized: GroupEntry[] = entries.map((entry) => ({
 		id: entry.id,
 		deskripsi: entry.deskripsi ?? '',
+		deskripsiDiRapor: entry.deskripsiDiRapor,
 		teknikPenilaianId: entry.teknikPenilaianId ?? null,
 		deleted: entry.deleted ?? false
 	}));

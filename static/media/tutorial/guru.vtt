@@ -1,170 +1,262 @@
 WEBVTT
 
-1
-00:00:00.000 --> 00:00:05.958
-Kita akan memasukkan nilai untuk dua
-tujuan pembelajaran pada satu materi.
+00:00:00.000 --> 00:00:02.867
+Pastikan semester dan kelas sudah benar.
 
-2
-00:00:05.958 --> 00:00:10.417
-Setelah itu, kita coba cara mengisi
-nilai sekaligus dari Excel.
+00:00:02.867 --> 00:00:06.067
+Pilih Input Penilaian Mapel untuk membuka matriks,
 
-3
-00:00:10.417 --> 00:00:15.750
-Masuk dengan akun dari sekolah. Ganti
-kata sandi awal jika diminta.
+00:00:06.067 --> 00:00:08.333
+atau siapkan TP terlebih dahulu.
 
-4
-00:00:15.750 --> 00:00:18.750
-Pilih kelas yang akan dinilai.
+00:00:08.400 --> 00:00:10.800
+Gunakan kolom pencarian di menu kiri
 
-5
-00:00:18.750 --> 00:00:23.625
-Jika mapel belum muncul, minta operator
-memeriksa penugasan Anda.
+00:00:10.800 --> 00:00:13.133
+untuk menemukan halaman lain.
 
-6
-00:00:23.625 --> 00:00:29.917
-Di Capaian Kompetensi dan TP, buka
-mapel lalu pilih lingkup materi.
+00:00:13.200 --> 00:00:16.033
+Masuk dengan akun yang diberikan sekolah.
 
-7
-00:00:29.917 --> 00:00:35.667
-Untuk materi kepala silinder, tujuan
-pertama adalah mengenali komponen.
+00:00:16.033 --> 00:00:19.100
+Jika diminta mengganti kata sandi, selesaikan dulu
 
-8
-00:00:35.667 --> 00:00:40.458
-Tambahkan tujuan kedua, misalnya
-memeriksa kondisi komponen.
+00:00:19.100 --> 00:00:20.733
+sebelum mengisi nilai.
 
-9
-00:00:40.458 --> 00:00:45.458
-Periksa Teknik Penilaian. Gunakan tes
-tertulis untuk pengetahuan.
+00:00:20.800 --> 00:00:23.800
+Buka Profil Saya dari pengaturan akun.
 
-10
-00:00:45.458 --> 00:00:50.083
-Untuk praktik pemeriksaan komponen,
-pilih penilaian kinerja.
+00:00:23.800 --> 00:00:28.100
+Periksa nama lengkap, NIY, dan status kepegawaian.
 
-11
-00:00:50.083 --> 00:00:55.417
-Di menu RPM, tuliskan kegiatan yang
-melatih kedua tujuan tadi.
+00:00:28.100 --> 00:00:30.133
+Pilih Simpan Profil.
 
-12
-00:00:55.417 --> 00:01:00.667
-Buka Input Nilai Mapel. Cocokkan kelas
-serta nama mata pelajaran.
+00:00:30.200 --> 00:00:33.533
+Pilih tingkat, jurusan, dan kelas.
 
-13
-00:01:00.667 --> 00:01:05.583
-Klik Bobot Mapel untuk memeriksa
-pembagian bobot antarkomponen.
+00:00:33.533 --> 00:00:37.533
+Pada mapel yang diampu, klik Isi TP atau Atur.
 
-14
-00:01:05.583 --> 00:01:09.750
-Bobot Lingkup mengatur porsi materi di
-dalam kelompok penilaian.
+00:00:37.600 --> 00:00:41.400
+Gunakan Tambah TP untuk memasukkan tujuan pembelajaran ke
 
-15
-00:01:09.750 --> 00:01:15.333
-Pada materi kepala silinder, klik Bobot
-TP di bawah judul kolom.
+00:00:41.400 --> 00:00:42.767
+lingkup yang sesuai.
 
-16
-00:01:15.333 --> 00:01:19.250
-Contohnya, beri tujuan pertama enam
-puluh persen.
+00:00:42.767 --> 00:00:45.533
+Jumlah TP ditampilkan di atas daftar.
 
-17
-00:01:19.250 --> 00:01:25.458
-Sisanya empat puluh persen untuk tujuan
-kedua. Periksa total lalu simpan bobot.
+00:00:45.600 --> 00:00:47.767
+Sudah punya daftar di Excel?
 
-18
-00:01:25.458 --> 00:01:30.750
-Cari nama murid. Klik judul kolom nama
-untuk membalik urutan abjad.
+00:00:47.767 --> 00:00:51.133
+Buka Pusat Impor dan pilih TP & Lingkup Materi.
 
-19
-00:01:30.750 --> 00:01:35.875
-Ketik delapan puluh lima. Tekan Tab
-lalu ketik delapan puluh delapan.
+00:00:51.133 --> 00:00:54.533
+Ikuti format dua kolom wajib pada template.
 
-20
-00:01:35.875 --> 00:01:41.375
-Enter berpindah ke baris berikutnya.
-Tekan Ctrl dan S untuk menyimpan.
+00:00:54.600 --> 00:00:58.933
+Cocokkan singkatan teknik dengan instrumen yang dipakai.
 
-21
-00:01:41.375 --> 00:01:46.958
-Untuk memasukkan banyak nilai, klik
-Unduh di kelas dan mapel yang sama.
+00:00:58.933 --> 00:01:02.933
+Misalnya, PR untuk praktik dan TT untuk tes tertulis.
 
-22
-00:01:46.958 --> 00:01:53.708
-Isi angka nol sampai seratus mulai baris kelima.
-Pertahankan judul kolom dan identitas murid.
+00:01:03.000 --> 00:01:06.800
+Dari daftar TP, pilih Generate jika AI aktif.
 
-23
-00:01:53.708 --> 00:01:58.375
-Biarkan sel kosong jika ingin
-mempertahankan nilai yang sudah tersimpan.
+00:01:06.800 --> 00:01:10.800
+Cek konteks kelas, materi, teknik, dan usulan sumatif
 
-24
-00:01:58.375 --> 00:02:04.292
-Klik Impor. Pilih berkas Excel yang baru
-diisi, lalu konfirmasi impor.
+00:01:10.800 --> 00:01:12.733
+sebelum menerapkannya.
 
-25
-00:02:04.292 --> 00:02:10.833
-Baca pesan hasilnya. Jika koneksi terputus,
-periksa nilai sebelum mencoba lagi.
+00:01:12.800 --> 00:01:16.300
+Di Penilaian, pilih kelas lalu mata pelajaran.
 
-26
-00:02:10.833 --> 00:02:16.083
-Buka kembali matriks dan cocokkan dua
-nilai tadi dengan isi berkas.
+00:01:16.300 --> 00:01:19.133
+Cek jumlah murid sebelum mengetik nilai.
 
-27
-00:02:16.083 --> 00:02:20.708
-Periksa kolom Akhir setelah semua
-komponen terisi.
+00:01:19.200 --> 00:01:20.667
+Klik Bobot Mapel.
 
-28
-00:02:20.708 --> 00:02:28.125
-Gunakan Revisi hanya jika ada koreksi. Angka
-ini menggantikan nilai akhir di rapor.
+00:01:20.667 --> 00:01:24.767
+Periksa persentase formatif, sumatif, dan sumatif akhir.
 
-29
-00:02:28.125 --> 00:02:32.750
-Setelah menyimpan, cocokkan hasilnya di
-Nilai Akhir Mapel.
+00:01:24.767 --> 00:01:28.333
+Pastikan totalnya 100 persen sebelum menyimpan.
 
-30
-00:02:32.750 --> 00:02:38.708
-Buka Jurnal Mengajar. Catat tanggal,
-kelas, dan materi praktik.
+00:01:28.400 --> 00:01:31.867
+Jika ada lingkup berbobot nol, pilih Tinjau bobot.
 
-31
-00:02:38.708 --> 00:02:45.083
-Jika ada kejadian yang perlu dicatat, buka
-Poin Siswa dan periksa nama muridnya.
+00:01:31.867 --> 00:01:35.533
+Pastikan lingkup tersebut memang boleh tidak ikut dihitung.
 
-32
-00:02:45.083 --> 00:02:51.375
-Untuk mencetak jurnal, buka Cetak
-Dokumen lalu pilih Jurnal Mengajar.
+00:01:35.600 --> 00:01:39.133
+Pilih Bagi rata, Saran AI, atau Manual.
 
-33
-00:02:51.375 --> 00:02:54.917
-Pastikan tidak ada perubahan yang belum
-disimpan.
+00:01:39.133 --> 00:01:41.800
+Bandingkan usulan dengan bobot saat ini.
 
-34
-00:02:54.917 --> 00:03:01.500
-Setelah nilai akhir sesuai, beri tahu wali
-kelas agar rekap bisa diperiksa.
+00:01:41.800 --> 00:01:44.733
+Perubahan bisa memengaruhi nilai akhir.
+
+00:01:44.800 --> 00:01:48.933
+Pilih Bobot TP untuk mengatur persentase tiap tujuan.
+
+00:01:48.933 --> 00:01:53.733
+Kosongkan bagian yang ingin mendapat sisa bobot secara merata.
+
+00:01:53.800 --> 00:01:56.933
+Cari murid, lalu cocokkan nama baris
+
+00:01:56.933 --> 00:01:59.933
+dan judul kolom sebelum mengisi angka.
+
+00:02:00.000 --> 00:02:03.667
+Tekan Tab untuk berpindah kolom atau Enter
+
+00:02:03.667 --> 00:02:05.467
+untuk turun satu baris.
+
+00:02:05.467 --> 00:02:08.533
+Periksa nilai yang belum disimpan.
+
+00:02:08.600 --> 00:02:12.533
+Klik Simpan Nilai atau tekan Ctrl dan S.
+
+00:02:12.533 --> 00:02:17.533
+Tunggu tanda Semua tersimpan sebelum pindah kelas.
+
+00:02:17.600 --> 00:02:19.767
+Bingung mengisi banyak nilai?
+
+00:02:19.767 --> 00:02:22.800
+Klik Unduh di Matriks untuk mengambil template kelas
+
+00:02:22.800 --> 00:02:24.133
+dan mapel ini.
+
+00:02:24.200 --> 00:02:26.167
+Buka file di Excel.
+
+00:02:26.167 --> 00:02:29.467
+Isi nilai pada baris murid yang tepat.
+
+00:02:29.467 --> 00:02:33.533
+Contoh ini mengisi dua TP dengan 85 dan 88.
+
+00:02:33.600 --> 00:02:37.400
+Geser ke kanan untuk melihat Sumatif dan Sumatif Akhir.
+
+00:02:37.400 --> 00:02:41.333
+Pertahankan urutan kolom dan rumus nilai akhir.
+
+00:02:41.400 --> 00:02:43.833
+Di Matriks, pilih Impor.
+
+00:02:43.833 --> 00:02:48.533
+Ambil file Excel yang sudah diisi dan pilih Pratinjau nilai.
+
+00:02:48.600 --> 00:02:52.767
+Buka nama murid untuk membandingkan setiap perubahan.
+
+00:02:52.767 --> 00:02:55.433
+Nilai akhir contoh menjadi 83,6.
+
+00:02:55.433 --> 00:02:58.933
+Pilih Simpan perubahan jika sudah sesuai.
+
+00:02:59.000 --> 00:03:02.267
+Buka Ringkasan untuk membandingkan nilai tengah
+
+00:03:02.267 --> 00:03:03.600
+dan akhir semester.
+
+00:03:03.600 --> 00:03:07.333
+Gunakan Revisi hanya jika nilai rapor perlu diganti.
+
+00:03:07.400 --> 00:03:10.233
+Di Nilai Akhir, pilih kelas dan mapel.
+
+00:03:10.233 --> 00:03:13.533
+Jika jumlah yang dinilai kurang dari jumlah murid,
+
+00:03:13.533 --> 00:03:16.333
+kembali ke Input atau Edit Nilai.
+
+00:03:16.400 --> 00:03:18.967
+Pilih kelas dan tanggal pertemuan.
+
+00:03:18.967 --> 00:03:21.867
+Pilih Tambah Jurnal, lalu isi mapel,
+
+00:03:21.867 --> 00:03:25.133
+jam, materi, dan tujuan pembelajaran.
+
+00:03:25.200 --> 00:03:29.667
+Untuk mencetak jurnal, pilih Jurnal Mengajar di Cetak Dokumen.
+
+00:03:29.667 --> 00:03:33.733
+Tentukan mapel dan rentang tanggal lalu buka pratinjau.
+
+00:03:33.800 --> 00:03:36.800
+Pilih mapel dan isi bagian Persiapan.
+
+00:03:36.800 --> 00:03:39.567
+Lanjutkan ke Isi RPM dan Lampiran.
+
+00:03:39.567 --> 00:03:42.933
+Gunakan Unduh Excel untuk menyimpan salinan.
+
+00:03:43.000 --> 00:03:46.567
+Kembali ke Intrakurikuler untuk memastikan tujuan yang
+
+00:03:46.567 --> 00:03:50.333
+akan dinilai sudah tercatat di kelas yang sesuai.
+
+00:03:50.400 --> 00:03:52.833
+Dari Matriks, pilih Riwayat.
+
+00:03:52.833 --> 00:03:56.033
+Cocokkan waktu dan akun yang melakukan perubahan,
+
+00:03:56.033 --> 00:03:58.533
+lalu buka transaksi yang sesuai.
+
+00:03:58.600 --> 00:04:01.133
+Bandingkan nilai sebelum dan sesudah.
+
+00:04:01.133 --> 00:04:03.567
+Pilih hanya murid yang perlu dikoreksi.
+
+00:04:03.567 --> 00:04:06.933
+Periksa jumlahnya sebelum memilih Pulihkan nilai.
+
+00:04:07.000 --> 00:04:11.400
+Klik AI Assist di bagian atas halaman Penilaian.
+
+00:04:11.400 --> 00:04:14.333
+Pilih Cek dan isi nilai kosong.
+
+00:04:14.400 --> 00:04:16.500
+Pilih kolom dan nama murid.
+
+00:04:16.500 --> 00:04:18.867
+Masukkan nilai yang benar ke draf.
+
+00:04:18.867 --> 00:04:21.933
+Periksa kembali di matriks lalu simpan.
+
+00:04:22.000 --> 00:04:25.000
+Pastikan semua perubahan sudah tersimpan.
+
+00:04:25.000 --> 00:04:28.533
+Tinjau kembali setiap peringatan bobot yang muncul.
+
+00:04:28.600 --> 00:04:32.400
+Bandingkan hasil di Ringkasan dengan catatan penilaian
+
+00:04:32.400 --> 00:04:35.933
+Anda sebelum menyerahkan rekap kepada wali kelas.

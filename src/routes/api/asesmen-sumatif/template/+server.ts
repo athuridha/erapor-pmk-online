@@ -64,6 +64,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			nama: true,
 			namaLokal: true,
 			kelasId: true,
+			pengaturanSts: true,
 			bobotSumatifMerdeka: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
@@ -113,6 +114,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 				muridId: true,
 				naLingkup: true,
 				nilaiRevisi: true,
+				nilaiUts: true,
 				sts: true,
 				sas: true
 			},

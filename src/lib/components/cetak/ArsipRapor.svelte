@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/icon.svelte';
 	type Item = {
 		id: number;
 		nama: string;
@@ -48,13 +49,19 @@
 </script>
 
 <details
-	class="rounded-xl border border-slate-200 p-4 text-sm dark:border-zinc-700"
+	class="group min-w-0 px-4 text-sm open:pb-4 sm:px-5 border-slate-200 not-first:border-t dark:border-zinc-800"
 	bind:this={panel}
 	ontoggle={() => {
 		if (panel?.open) void load();
 	}}
 >
-	<summary class="cursor-pointer font-semibold">Arsip PDF rapor</summary>
+	<summary
+		class="flex min-h-14 cursor-pointer list-none items-center gap-2.5 font-semibold text-slate-800 transition hover:text-blue-700 dark:text-zinc-100 dark:hover:text-blue-300"
+		><Icon name="folder" class="size-[18px] text-slate-500 dark:text-zinc-400" />Arsip PDF rapor<span
+			class="ml-auto text-slate-500 transition-transform group-open:rotate-180 dark:text-zinc-400"
+			><Icon name="down" class="size-4" /></span
+		></summary
+	>
 	<form
 		class="mt-3 flex gap-2"
 		onsubmit={(e) => {

@@ -59,6 +59,13 @@
 		];
 	});
 	const baris = $derived((data.baris ?? []) as Baris[]);
+	const targetMassal = $derived(
+		baris.filter((row) => terpilih.includes(row.id) && row.bisaReset !== false)
+	);
+	const jumlahNiy = $derived(targetMassal.filter((row) => row.jenisReset === 'niy').length);
+	const jumlahUmum = $derived(targetMassal.filter((row) => row.jenisReset === 'umum').length);
+	const tanpaNiy = $derived(targetMassal.filter((row) => row.jenisReset === 'tanpa-niy'));
+	const jumlahReset = $derived(jumlahNiy + jumlahUmum);
 	const daftarKelas = $derived(
 		(data.daftarKelas ?? []) as Array<{ id: number; nama: string; fase: string | null }>
 	);
@@ -682,7 +689,7 @@
 			<div class="mb-3 border-b border-slate-100 pb-3 dark:border-zinc-800">
 				<h3 class="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-zinc-100">
 					<Icon name="key" class="h-4 w-4 text-amber-600 dark:text-amber-400" />
-					Reset Akun Pengguna
+					{resetTarget.jenisReset === 'umum' ? 'Reset Akun Pengguna' : 'Reset Kata Sandi Guru'}
 				</h3>
 				<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
 					<strong class="text-slate-800 dark:text-zinc-200">{resetTarget.nama}</strong>
@@ -699,78 +706,94 @@
 				{#snippet children({ submitting })}
 					<input type="hidden" name="id" value={resetTarget?.id ?? ''} />
 					<div class="space-y-3.5 text-xs">
-						<div>
-							<span class="mb-1.5 block font-semibold text-slate-700 dark:text-zinc-300">
-								Kata sandi setelah direset
-							</span>
-							<div class="space-y-2">
-								<label
-									class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-800/50"
-								>
+						{#if resetTarget?.jenisReset === 'tanpa-niy'}
+							<p class="text-sm text-amber-800 dark:text-amber-300">
+								Lengkapi NIY di profil guru sebelum mereset kata sandi.
+							</p>
+						{:else if resetTarget?.jenisReset === 'niy'}
+							<input type="hidden" name="mode" value="niy" />
+							<p class="text-sm leading-relaxed">
+								NIY berlaku untuk <strong>satu kali masuk</strong> tanpa batas waktu. Guru memasukkan
+								angka NIY tanpa spasi, lalu wajib membuat kata sandi baru.
+							</p>
+							<p class="leading-relaxed text-amber-800 dark:text-amber-300">
+								NIY tercetak di rapor. Minta guru segera masuk setelah reset. Pastikan guru sudah
+								menyimpan pekerjaannya karena reset akan mengakhiri semua sesi akun ini.
+							</p>
+						{:else}
+							<div>
+								<span class="mb-1.5 block font-semibold text-slate-700 dark:text-zinc-300">
+									Kata sandi setelah direset
+								</span>
+								<div class="space-y-2">
+									<label
+										class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-800/50"
+									>
+										<input
+											type="radio"
+											name="mode"
+											value="random"
+											class="radio radio-xs"
+											checked={resetMode === 'random'}
+											onchange={() => (resetMode = 'random')}
+											disabled={submitting}
+										/>
+										<span>Buat kata sandi acak sementara</span>
+									</label>
+									<label
+										class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-800/50"
+									>
+										<input
+											type="radio"
+											name="mode"
+											value="custom"
+											class="radio radio-xs"
+											checked={resetMode === 'custom'}
+											onchange={() => (resetMode = 'custom')}
+											disabled={submitting}
+										/>
+										<span>Atur kata sandi baru secara manual</span>
+									</label>
+								</div>
+								{#if resetMode === 'custom'}
 									<input
-										type="radio"
-										name="mode"
-										value="random"
-										class="radio radio-xs"
-										checked={resetMode === 'random'}
-										onchange={() => (resetMode = 'random')}
+										type="password"
+										autocomplete="new-password"
+										name="password_baru"
+										bind:value={resetPasswordBaru}
+										required
+										disabled={submitting}
+										placeholder="Minimal 8 karakter (huruf dan angka)"
+										class="mt-2 h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+									/>
+								{/if}
+							</div>
+
+							<div
+								class="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 dark:border-zinc-800 dark:bg-zinc-800/40"
+							>
+								<p class="text-slate-700 dark:text-zinc-300">
+									Kata sandi sementara wajib diganti saat login berikutnya.
+								</p>
+
+								<input type="hidden" name="reset_izin" value={resetIzinBawaan ? 'ya' : 'tidak'} />
+								<label class="flex cursor-pointer items-start gap-2">
+									<input
+										type="checkbox"
+										class="checkbox checkbox-xs mt-0.5"
+										bind:checked={resetIzinBawaan}
 										disabled={submitting}
 									/>
-									<span>Buat kata sandi acak sementara</span>
-								</label>
-								<label
-									class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-800/50"
-								>
-									<input
-										type="radio"
-										name="mode"
-										value="custom"
-										class="radio radio-xs"
-										checked={resetMode === 'custom'}
-										onchange={() => (resetMode = 'custom')}
-										disabled={submitting}
-									/>
-									<span>Atur kata sandi baru secara manual</span>
+									<span class="text-slate-700 dark:text-zinc-300">
+										Kembalikan hak akses (izin) ke bawaan peran
+									</span>
 								</label>
 							</div>
-							{#if resetMode === 'custom'}
-								<input
-									type="password"
-									autocomplete="new-password"
-									name="password_baru"
-									bind:value={resetPasswordBaru}
-									required
-									disabled={submitting}
-									placeholder="Minimal 8 karakter (huruf dan angka)"
-									class="mt-2 h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-								/>
-							{/if}
-						</div>
 
-						<div
-							class="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 dark:border-zinc-800 dark:bg-zinc-800/40"
-						>
-							<p class="text-slate-700 dark:text-zinc-300">
-								Kata sandi sementara wajib diganti saat login berikutnya.
+							<p class="text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
+								Semua sesi login aktif pada akun ini akan langsung dikeluarkan.
 							</p>
-
-							<input type="hidden" name="reset_izin" value={resetIzinBawaan ? 'ya' : 'tidak'} />
-							<label class="flex cursor-pointer items-start gap-2">
-								<input
-									type="checkbox"
-									class="checkbox checkbox-xs mt-0.5"
-									bind:checked={resetIzinBawaan}
-									disabled={submitting}
-								/>
-								<span class="text-slate-700 dark:text-zinc-300">
-									Kembalikan hak akses (izin) ke bawaan peran
-								</span>
-							</label>
-						</div>
-
-						<p class="text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
-							Semua sesi login aktif pada akun ini akan langsung dikeluarkan.
-						</p>
+						{/if}
 					</div>
 
 					<div
@@ -787,14 +810,19 @@
 						<button
 							type="submit"
 							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
-							disabled={submitting || (resetMode === 'custom' && !resetPasswordBaru.trim())}
+							disabled={submitting ||
+								resetTarget?.jenisReset === 'tanpa-niy' ||
+								(resetMode === 'custom' && !resetPasswordBaru.trim())}
+							aria-disabled={submitting ||
+								resetTarget?.jenisReset === 'tanpa-niy' ||
+								(resetMode === 'custom' && !resetPasswordBaru.trim())}
 						>
 							{#if submitting}
 								<span class="loading loading-spinner loading-xs"></span>
 								Mereset...
 							{:else}
 								<Icon name="key" class="h-3.5 w-3.5" />
-								Reset Akun
+								{resetTarget?.jenisReset === 'umum' ? 'Reset Akun' : 'Reset dengan NIY'}
 							{/if}
 						</button>
 					</div>
@@ -821,10 +849,28 @@
 					<Icon name="key" class="h-4 w-4 text-amber-600 dark:text-amber-400" />
 					Reset {terpilih.length} Akun Terpilih
 				</h3>
-				<p class="mt-1 text-xs text-slate-600 dark:text-zinc-400">
-					Kata sandi acak sementara dibuat untuk setiap akun, wajib diganti saat login, dan seluruh
-					sesi aktifnya dikeluarkan.
-				</p>
+				<div class="mt-2 space-y-2 text-sm leading-relaxed">
+					{#if jumlahNiy}
+						<p>
+							<strong>{jumlahNiy} guru</strong> bisa masuk sekali dengan NIY masing-masing tanpa batas
+							waktu. Setelah masuk, guru wajib membuat kata sandi baru. Karena NIY tercetak di rapor,
+							minta guru segera masuk setelah reset.
+						</p>
+					{/if}
+					{#if jumlahUmum}
+						<p>{jumlahUmum} akun selain guru akan mendapat kata sandi acak sementara.</p>
+					{/if}
+					{#if tanpaNiy.length}
+						<p class="text-amber-800 dark:text-amber-300">
+							NIY belum valid. Akun yang dilewati meliputi {tanpaNiy
+								.map((row) => row.nama)
+								.join(', ')}.
+						</p>
+					{/if}
+					{#if terpilih.length > targetMassal.length}
+						<p>Akun yang sedang Anda gunakan akan dilewati.</p>
+					{/if}
+				</div>
 			</div>
 
 			<FormEnhance
@@ -839,21 +885,27 @@
 						class="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-800/40"
 					>
 						<p class="text-slate-700 dark:text-zinc-300">
-							Kata sandi acak sementara wajib diganti saat login berikutnya.
+							Reset akan mengakhiri sesi aktif. Pengguna wajib membuat kata sandi baru saat masuk.
 						</p>
 
-						<input type="hidden" name="reset_izin" value={resetMassalIzinBawaan ? 'ya' : 'tidak'} />
-						<label class="flex cursor-pointer items-start gap-2">
+						{#if jumlahUmum && !jumlahNiy}
 							<input
-								type="checkbox"
-								class="checkbox checkbox-xs mt-0.5"
-								bind:checked={resetMassalIzinBawaan}
-								disabled={submitting}
+								type="hidden"
+								name="reset_izin"
+								value={resetMassalIzinBawaan ? 'ya' : 'tidak'}
 							/>
-							<span class="text-slate-700 dark:text-zinc-300">
-								Kembalikan hak akses (izin) ke bawaan peran
-							</span>
-						</label>
+							<label class="flex cursor-pointer items-start gap-2">
+								<input
+									type="checkbox"
+									class="checkbox checkbox-xs mt-0.5"
+									bind:checked={resetMassalIzinBawaan}
+									disabled={submitting}
+								/>
+								<span class="text-slate-700 dark:text-zinc-300">
+									Kembalikan hak akses (izin) ke bawaan peran
+								</span>
+							</label>
+						{/if}
 					</div>
 
 					<div
@@ -870,14 +922,15 @@
 						<button
 							type="submit"
 							class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50"
-							disabled={submitting}
+							disabled={submitting || !jumlahReset}
+							aria-disabled={submitting || !jumlahReset}
 						>
 							{#if submitting}
 								<span class="loading loading-spinner loading-xs"></span>
 								Mereset...
 							{:else}
 								<Icon name="key" class="h-3.5 w-3.5" />
-								Reset {terpilih.length} Akun
+								Reset {jumlahReset} Akun{jumlahNiy && !jumlahUmum ? ' dengan NIY' : ''}
 							{/if}
 						</button>
 					</div>

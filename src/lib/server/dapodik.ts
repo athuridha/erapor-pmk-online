@@ -31,7 +31,11 @@ import { hashPassword } from './auth';
 import { resolveUniqueUsername } from './usernames';
 import { defaultPermissionsByType } from '../../routes/pengguna/permissions';
 import { agamaMapelOptions } from '$lib/statics';
-import { buildCapaianKompetensi, type TujuanScoreEntry } from '$lib/rapor-modes';
+import {
+	buildCapaianKompetensi,
+	sembunyikanDeskripsiTp,
+	type TujuanScoreEntry
+} from '$lib/rapor-modes';
 
 /** Nama mapel agama → key opsi (islam/kristen/katolik/buddha/hindu/konghuchu/kepercayaan/umum). */
 const keyByName = new Map<string, string>(agamaMapelOptions.map((o) => [o.name, o.key]));
@@ -3011,6 +3015,8 @@ export async function runDapodikKirim(options: {
 				mataPelajaranId: tableAsesmenSumatifTujuan.mataPelajaranId,
 				tujuanPembelajaranId: tableAsesmenSumatifTujuan.tujuanPembelajaranId,
 				nilai: tableAsesmenSumatifTujuan.nilai,
+				jenisAsesmen: tableTujuanPembelajaran.jenisAsesmen,
+				deskripsiDiRapor: tableTujuanPembelajaran.deskripsiDiRapor,
 				deskripsi: tableTujuanPembelajaran.deskripsi
 			})
 			.from(tableAsesmenSumatifTujuan)
@@ -3025,6 +3031,7 @@ export async function runDapodikKirim(options: {
 				)
 			);
 		for (const row of tujuanRows) {
+			if (sembunyikanDeskripsiTp(row)) continue;
 			const deskripsi = row.deskripsi?.trim();
 			if (!deskripsi) continue;
 			const nilai = typeof row.nilai === 'number' && Number.isFinite(row.nilai) ? row.nilai : null;

@@ -1,9 +1,8 @@
 <script lang="ts">
 	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import Icon from '$lib/components/icon.svelte';
-	import { onDestroy } from 'svelte';
-	import { searchQueryMarker } from '$lib/utils';
-	import { buildPageNumbers } from '$lib/utils/pagination';
+	import KelasPickerLokal from '$lib/components/kelas-picker-lokal.svelte';
+	import MuridPrintList from './MuridPrintList.svelte';
 	import PreviewFooter from './PreviewFooter.svelte';
 	import { periksaRapor } from './PeriksaRapor.svelte';
 	import ArsipRapor from './ArsipRapor.svelte';
@@ -50,7 +49,7 @@
 	};
 
 	let {
-		selectedDocument = $bindable(''),
+		selectedDocument = $bindable(),
 		selectedTemplate = $bindable<'1' | '2'>('1'),
 		selectedRaporPeriode = $bindable<RaporPeriode>('ras'),
 		daftarHadirPeriode = $bindable<'ras' | 'rts'>('ras'),
@@ -68,7 +67,6 @@
 		searchTerm = $bindable(''),
 		daftarMurid = [],
 		piagamRankingOptions = [],
-		muridCount: _muridCount = 0,
 		documentOptions = [
 			{ value: 'cover', label: 'Cover' },
 			{ value: 'biodata', label: 'Biodata' },
@@ -76,26 +74,17 @@
 			{ value: 'piagam', label: 'Piagam' }
 		],
 		onBulkDownload,
-		onPreviewJurnal = () => {},
-		onPreviewBukuTamu = () => {},
 		bukuTamuTanggalMulai = $bindable(''),
 		bukuTamuTanggalSelesai = $bindable(''),
 		downloadDisabled = false,
 		downloadLoading = false,
+		downloadProgress = '',
 		canPublishReports = false,
 		canArchiveReports = false,
 		jurnalTanggalMulai = $bindable(''),
 		jurnalTanggalSelesai = $bindable(''),
 		jurnalMapelId = $bindable(''),
 		daftarMapelJurnal = [],
-		showTable = true,
-		// preview footer props
-		isRaporSelected = false,
-		isRaporPklSelected = false,
-		isBiodataSelected = false,
-		isBukuIndukSelected = false,
-		isTranskripSelected = false,
-		onBgRefresh = () => {},
 		onSetKriteria = () => {},
 		kritCukup = 85,
 		kritBaik = 95,
@@ -107,9 +96,9 @@
 		showPkl = true,
 		onToggleShowPkl = () => {}
 	}: {
-		selectedDocument: DocumentType | '';
+		selectedDocument: DocumentType;
 		selectedTemplate: '1' | '2';
-		selectedRaporPeriode?: RaporPeriode | '';
+		selectedRaporPeriode?: RaporPeriode;
 		daftarHadirPeriode?: 'ras' | 'rts';
 		daftarHadirTanggal?: string;
 		daftarHadirIsiOrtu?: '0' | '1';
@@ -127,26 +116,17 @@
 		piagamRankingOptions: PiagamRankingOption[];
 		documentOptions?: Array<{ value: DocumentType; label: string }>;
 		onBulkDownload: () => void;
-		onPreviewJurnal?: () => void;
-		onPreviewBukuTamu?: () => void;
 		bukuTamuTanggalMulai?: string;
 		bukuTamuTanggalSelesai?: string;
 		downloadDisabled?: boolean;
 		downloadLoading?: boolean;
+		downloadProgress?: string;
 		canPublishReports?: boolean;
 		canArchiveReports?: boolean;
 		jurnalTanggalMulai?: string;
 		jurnalTanggalSelesai?: string;
 		jurnalMapelId?: string;
 		daftarMapelJurnal?: MapelJurnalOption[];
-		showTable?: boolean;
-		muridCount?: number;
-		isRaporSelected?: boolean;
-		isRaporPklSelected?: boolean;
-		isBiodataSelected?: boolean;
-		isBukuIndukSelected?: boolean;
-		isTranskripSelected?: boolean;
-		onBgRefresh?: () => void;
 		onSetKriteria?: (cukup: number | null, baik: number | null) => void;
 		kritCukup?: number;
 		kritBaik?: number;
@@ -164,10 +144,24 @@
 	const isBukuTamu = $derived(selectedDocument === 'buku-tamu');
 	const isDaftarHadirRapor = $derived(selectedDocument === 'daftar-hadir-rapor');
 	const hasMurid = $derived(daftarMurid.length > 0);
-	const hasPiagamRankingOptions = $derived(piagamRankingOptions.length > 0);
-
+	const isRaporSelected = $derived(selectedDocument === 'rapor');
+	const canWatermark = $derived(
+		[
+			'rapor',
+			'biodata',
+			'rapor-pkl',
+			'rapor-program-unggulan',
+			'daftar-hadir-rapor',
+			'transkrip-nilai',
+			'buku-induk'
+		].includes(selectedDocument)
+	);
 	const previewClass =
-		'inline-flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700';
+		'print-preview inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-2.5 text-[13px] font-semibold text-blue-700 transition hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300 dark:hover:bg-blue-950/50';
+	const primary =
+		'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50';
+	const panel =
+		'min-w-0 rounded-2xl border border-slate-200 bg-white shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] dark:border-zinc-800 dark:bg-zinc-900';
 	const raporOptions = $derived.by(() => {
 		const params = new URLSearchParams();
 		if (kelasId != null && String(kelasId).trim() !== '') params.set('kelas_id', String(kelasId));
@@ -180,14 +174,13 @@
 		return Array.from(params);
 	});
 
-	function buildMuridPreviewHref(muridId: number): string {
-		const doc = selectedDocument || 'cover';
-		if (doc === 'rapor') return '/cetak/rapor.pdf';
-		const entry = daftarMurid.find((m) => m.id === muridId);
+	function buildMuridPreviewHref(entry: MuridData): string {
+		const doc = selectedDocument;
+		const muridId = entry.id;
 		if (doc === 'rapor-pkl') {
 			const params = new URLSearchParams();
 			const kelompokId =
-				entry?.pklKelompokId ?? (selectedPklKelompokId ? Number(selectedPklKelompokId) : null);
+				entry.pklKelompokId ?? (selectedPklKelompokId ? Number(selectedPklKelompokId) : null);
 			if (kelompokId) params.set('kelompok', String(kelompokId));
 			params.set('murid', String(muridId));
 			if (kelasId != null && String(kelasId).trim() !== '') {
@@ -199,7 +192,7 @@
 		if (doc === 'rapor-p5') {
 			const params = new URLSearchParams();
 			const projekIds =
-				entry?.p5ProjekIds && entry.p5ProjekIds.length > 0
+				entry.p5ProjekIds && entry.p5ProjekIds.length > 0
 					? entry.p5ProjekIds
 					: selectedP5ProjekId
 						? [Number(selectedP5ProjekId)]
@@ -211,7 +204,7 @@
 		if (doc === 'rapor-program-unggulan') {
 			const params = new URLSearchParams();
 			const programIds =
-				entry?.programUnggulanIds && entry.programUnggulanIds.length > 0
+				entry.programUnggulanIds && entry.programUnggulanIds.length > 0
 					? entry.programUnggulanIds
 					: selectedProgramUnggulanId
 						? [Number(selectedProgramUnggulanId)]
@@ -279,790 +272,535 @@
 		return `/cetak/daftar-hadir-rapor.pdf?${params.toString()}`;
 	});
 
-	const filteredMurid = $derived.by(() => {
-		if (!searchTerm.trim()) return daftarMurid;
-		const q = searchTerm.trim().toLowerCase();
-		return daftarMurid.filter((m) => m.nama.toLowerCase().includes(q));
-	});
-
-	let searchTimer: ReturnType<typeof setTimeout> | undefined;
-	let localSearch = $state(searchTerm);
-
-	function handleSearchInput(event: Event) {
-		const value = (event.currentTarget as HTMLInputElement).value;
-		localSearch = value;
-		if (searchTimer) clearTimeout(searchTimer);
-		searchTimer = setTimeout(() => {
-			searchTimer = undefined;
-			searchTerm = value;
-			currentPage = 1;
-		}, 300);
-	}
-
-	function submitSearch(event: Event) {
-		event.preventDefault();
-		if (searchTimer) {
-			clearTimeout(searchTimer);
-			searchTimer = undefined;
-		}
-		searchTerm = localSearch;
-		currentPage = 1;
-	}
-
-	$effect(() => {
-		void selectedDocument;
-		currentPage = 1;
-	});
-
-	onDestroy(() => {
-		if (searchTimer) clearTimeout(searchTimer);
-	});
-
-	const PER_PAGE = 10;
-	let currentPage = $state(1);
-
-	const filteredPiagamOptions = $derived.by(() => {
-		if (!searchTerm.trim()) return piagamRankingOptions;
-		const q = searchTerm.trim().toLowerCase();
-		return piagamRankingOptions.filter((o) => o.nama.toLowerCase().includes(q));
-	});
-
-	const showPiagamTable = $derived(isPiagamSelected && hasPiagamRankingOptions);
-	const currentItems = $derived(showPiagamTable ? filteredPiagamOptions : filteredMurid);
-	const totalPages = $derived(Math.max(1, Math.ceil(currentItems.length / PER_PAGE)));
-	const nomorHalaman = $derived(buildPageNumbers(currentPage, totalPages));
-
-	const paginatedMurid = $derived(
-		!showPiagamTable
-			? (currentItems as MuridData[]).slice((currentPage - 1) * PER_PAGE, currentPage * PER_PAGE)
-			: []
+	const documentLabel = $derived(
+		documentOptions.find((option) => option.value === selectedDocument)?.label
 	);
-	const paginatedPiagam = $derived(
-		showPiagamTable
-			? (currentItems as PiagamRankingOption[]).slice(
-					(currentPage - 1) * PER_PAGE,
-					currentPage * PER_PAGE
-				)
-			: []
+	const startDate = $derived(isJurnalMengajar ? jurnalTanggalMulai : bukuTamuTanggalMulai);
+	const endDate = $derived(isJurnalMengajar ? jurnalTanggalSelesai : bukuTamuTanggalSelesai);
+	const dateError = $derived(
+		!startDate || !endDate
+			? 'Pilih tanggal mulai dan selesai.'
+			: startDate > endDate
+				? 'Tanggal selesai harus sama atau setelah tanggal mulai.'
+				: ''
 	);
-
-	$effect(() => {
-		if (currentItems.length > 0 && currentPage > totalPages) {
-			currentPage = totalPages;
+	const previewHref = $derived(
+		isDaftarHadirRapor
+			? hasMurid
+				? daftarHadirPreviewHref
+				: null
+			: dateError
+				? null
+				: isJurnalMengajar
+					? jurnalPreviewHref
+					: bukuTamuPreviewHref
+	);
+	function dateLabel(date: string) {
+		return new Date(date + 'T00:00:00').toLocaleDateString('id-ID', {
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric'
+		});
+	}
+	const rows = $derived(
+		isPiagamSelected
+			? piagamRankingOptions.map(({ muridId, ...item }) => ({ ...item, id: muridId }))
+			: daftarMurid
+	);
+	const emptyMessage = $derived.by(() => {
+		switch (selectedDocument) {
+			case 'piagam':
+				return !kelasId
+					? 'Pilih kelas untuk melihat peringkat.'
+					: 'Belum ada peringkat untuk kelas ini.';
+			case 'rapor-pkl':
+				return 'Belum ada anggota PKL untuk pilihan ini.';
+			case 'rapor-p5':
+				return 'Belum ada peserta projek P5 untuk pilihan ini.';
+			case 'rapor-program-unggulan':
+				return 'Belum ada peserta program untuk pilihan ini.';
+			default:
+				return 'Belum ada murid di kelas ini.';
 		}
 	});
-
-	function handlePageClick(pageNumber: number) {
-		if (pageNumber === currentPage) return;
-		currentPage = pageNumber;
+	function downloadAll() {
+		if (!isRaporSelected) return onBulkDownload();
+		periksaRapor({
+			ids: daftarMurid.map((m) => m.id),
+			periode: selectedRaporPeriode,
+			kelasId,
+			label: 'Unduh PDF',
+			lanjut: onBulkDownload
+		});
 	}
-
-	const showMuridTable = $derived(
-		!isJurnalMengajar &&
-			!isBukuTamu &&
-			!isDaftarHadirRapor &&
-			selectedDocument &&
-			((isPiagamSelected && hasPiagamRankingOptions) || (showTable && hasMurid))
-	);
 </script>
 
-<div class="flex flex-col gap-4">
-	<div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end lg:flex-nowrap">
-		<div class="relative flex min-w-0 flex-1 items-center">
-			<select
-				class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-				bind:value={selectedDocument}
-				title="Pilih dokumen yang ingin dipreview"
-			>
-				<option value="" disabled selected>Pilih dokumen…</option>
-				{#each documentOptions as option (option.value)}
-					<option value={option.value}>{option.label}</option>
-				{/each}
-			</select>
-			<span
-				aria-hidden="true"
-				class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-			>
-				<Icon name="down" class="h-3.5 w-3.5" />
-			</span>
-		</div>
-		{#if isPiagamSelected}
-			<div class="relative flex min-w-0 flex-1 items-center">
-				<select
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={selectedTemplate}
-					title="Pilih template piagam"
-				>
-					<option value="1">Template 1</option>
-					<option value="2">Template 2</option>
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		{/if}
-		{#if selectedDocument === 'rapor'}
-			<div class="relative flex min-w-0 flex-1 items-center">
-				<select
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={selectedRaporPeriode}
-					title="Pilih periode rapor"
-				>
-					<option value="" disabled selected>Pilih periode…</option>
-					<option value="ras">Rapor Akhir Semester</option>
-					<option value="rts">Rapor Tengah Semester</option>
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		{/if}
-		{#if selectedDocument === 'transkrip-nilai'}
-			<div class="relative flex min-w-0 flex-1 items-center">
-				<select
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={selectedTranskripMode}
-					title="Mode tampilan transkrip"
-				>
-					<option value="ringkas">Ringkas (Nilai Akhir)</option>
-					<option value="rinci">Rinci (Per Semester)</option>
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-			<input
-				type="text"
-				placeholder="Nomor transkrip (opsional)"
-				class="h-9 min-w-[160px] flex-1 rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-				bind:value={nomorTranskrip}
-			/>
-			<input
-				type="date"
-				title="Tanggal transkrip (opsional)"
-				class="h-9 min-w-[140px] rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-				bind:value={tanggalTranskrip}
-			/>
-		{/if}
-		{#if selectedDocument === 'rapor-pkl'}
-			<div class="relative flex min-w-0 flex-1 items-center">
-				<select
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={selectedPklKelompokId}
-					title="Filter kelompok PKL"
-				>
-					<option value="">Semua Kelompok PKL ({pklKelompokOptions.length})</option>
-					{#each pklKelompokOptions as kel (kel.id)}
-						<option value={String(kel.id)}>{kel.label}</option>
-					{/each}
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		{/if}
-		{#if selectedDocument === 'rapor-p5'}
-			<div class="relative flex min-w-0 flex-1 items-center">
-				<select
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={selectedP5ProjekId}
-					title="Filter projek P5"
-				>
-					<option value="">Semua Projek P5 ({p5ProjekOptions.length})</option>
-					{#each p5ProjekOptions as proj (proj.id)}
-						<option value={String(proj.id)}>{proj.label}</option>
-					{/each}
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		{/if}
-		{#if selectedDocument === 'rapor-program-unggulan'}
-			<div class="relative flex min-w-0 flex-1 items-center">
-				<select
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={selectedProgramUnggulanId}
-					title="Filter program unggulan"
-				>
-					<option value="">Semua Program Unggulan ({programUnggulanOptions.length})</option>
-					{#each programUnggulanOptions as prog (prog.id)}
-						<option value={String(prog.id)}>{prog.label}</option>
-					{/each}
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		{/if}
-		{#if isJurnalMengajar}
-			<label class="flex min-w-0 flex-1 flex-col gap-1 lg:flex-[1.5]">
-				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Mata pelajaran</span>
-				<div class="relative flex w-full min-w-0 items-center">
-					<select
-						class="h-11 w-full min-w-0 appearance-none overflow-hidden rounded-xl border border-[#7e8b9b] bg-white pr-11 pl-3 text-xs font-medium text-ellipsis whitespace-nowrap text-slate-900 transition-colors focus:border-blue-600 focus:outline-none sm:h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-						bind:value={jurnalMapelId}
-						title="Pilih mata pelajaran jurnal mengajar"
-					>
-						<option value="">Semua mata pelajaran</option>
-						{#each daftarMapelJurnal as mapel (mapel.id)}
-							<option value={String(mapel.id)}>
-								{mapel.nama}{!kelasId && mapel.kelasNama
-									? ` (${mapel.kelasNama})`
-									: ''}{mapel.pengampuNama ? ` - ${mapel.pengampuNama}` : ''}
-							</option>
-						{/each}
-					</select>
-					<span
-						aria-hidden="true"
-						class="pointer-events-none absolute top-px right-px bottom-px flex items-center rounded-r-[11px] bg-gradient-to-r from-transparent via-white via-35% to-white pr-2.5 pl-4 text-slate-500 dark:via-zinc-900 dark:to-zinc-900 dark:text-zinc-400"
-					>
-						<Icon name="down" class="h-3.5 w-3.5" />
-					</span>
-				</div>
-			</label>
-			<label class="flex min-w-0 flex-1 flex-col gap-1">
-				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tanggal mulai</span>
-				<input
-					type="date"
-					class="h-11 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none sm:h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={jurnalTanggalMulai}
-				/>
-			</label>
-			<label class="flex min-w-0 flex-1 flex-col gap-1">
-				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tanggal selesai</span>
-				<input
-					type="date"
-					class="h-11 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none sm:h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={jurnalTanggalSelesai}
-				/>
-			</label>
-		{/if}
-		{#if isBukuTamu}
-			<label class="flex min-w-0 flex-1 flex-col gap-1">
-				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tanggal mulai</span>
-				<input
-					type="date"
-					class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					value={bukuTamuTanggalMulai}
-					onchange={(e) => {
-						bukuTamuTanggalMulai = (e.target as HTMLInputElement).value;
-					}}
-				/>
-			</label>
-			<label class="flex min-w-0 flex-1 flex-col gap-1">
-				<span class="text-xs font-semibold text-slate-600 dark:text-zinc-400">Tanggal selesai</span>
-				<input
-					type="date"
-					class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					value={bukuTamuTanggalSelesai}
-					onchange={(e) => {
-						bukuTamuTanggalSelesai = (e.target as HTMLInputElement).value;
-					}}
-				/>
-			</label>
-		{/if}
-		{#if isDaftarHadirRapor}
-			<div class="relative flex min-w-0 flex-1 items-center">
-				<select
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={daftarHadirPeriode}
-					title="Pilih periode rapor"
-				>
-					<option value="ras">Rapor Akhir Semester</option>
-					<option value="rts">Rapor Tengah Semester</option>
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-			<input
-				type="date"
-				title="Tanggal pengambilan rapor"
-				class="h-9 min-w-[140px] rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-				bind:value={daftarHadirTanggal}
-			/>
-			<div class="relative flex min-w-0 flex-1 items-center">
-				<select
-					class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-					bind:value={daftarHadirIsiOrtu}
-					title="Pengisian nama orang tua atau wali"
-				>
-					<option value="0">Nama Ortu: Kosong (tulis tangan)</option>
-					<option value="1">Nama Ortu: Isi otomatis</option>
-				</select>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="down" class="h-3.5 w-3.5" />
-				</span>
-			</div>
-		{/if}
+{#snippet caret()}
+	<span
+		class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-slate-500 dark:text-zinc-400"
+		aria-hidden="true"
+	>
+		<Icon name="down" class="size-4" />
+	</span>
+{/snippet}
 
-		<div class="flex flex-row gap-2 max-sm:flex-col">
-			{#if selectedDocument === 'rapor-pkl'}
-				<div class="relative flex min-w-0 flex-1 items-center">
-					<select
-						class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-						bind:value={selectedPklKelompokId}
-						title="Filter kelompok PKL"
-					>
-						<option value="">Semua Kelompok PKL ({pklKelompokOptions.length})</option>
-						{#each pklKelompokOptions as kel (kel.id)}
-							<option value={String(kel.id)}>{kel.label}</option>
-						{/each}
-					</select>
-					<span
-						aria-hidden="true"
-						class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-					>
-						<Icon name="down" class="h-3.5 w-3.5" />
-					</span>
-				</div>
-			{/if}
-			{#if selectedDocument === 'rapor-p5'}
-				<div class="relative flex min-w-0 flex-1 items-center">
-					<select
-						class="h-9 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 transition-colors focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-						bind:value={selectedP5ProjekId}
-						title="Filter projek P5"
-					>
-						<option value="">Semua Projek P5 ({p5ProjekOptions.length})</option>
-						{#each p5ProjekOptions as proj (proj.id)}
-							<option value={String(proj.id)}>{proj.label}</option>
-						{/each}
-					</select>
-					<span
-						aria-hidden="true"
-						class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-					>
-						<Icon name="down" class="h-3.5 w-3.5" />
-					</span>
-				</div>
-			{/if}
-			{#if isJurnalMengajar}
-				{#if jurnalPreviewHref && !downloadLoading}
-					<a
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:w-full"
-						href={jurnalPreviewHref}
-						target="_blank"
-						rel="noopener noreferrer"
-						title="Buka preview Jurnal Mengajar di tab baru"
-					>
-						<Icon name="eye" class="h-4 w-4" />
-						Preview
-					</a>
-				{:else}
-					<button
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full"
-						type="button"
-						disabled={!jurnalTanggalMulai || !jurnalTanggalSelesai || downloadLoading}
-						aria-disabled={!jurnalTanggalMulai || !jurnalTanggalSelesai || downloadLoading}
-						onclick={onPreviewJurnal}
-						title={!jurnalTanggalMulai || !jurnalTanggalSelesai
-							? 'Pilih rentang tanggal terlebih dahulu'
-							: 'Preview Jurnal Mengajar'}
-					>
-						{#if downloadLoading}
-							<span class="loading loading-spinner loading-sm"></span>
-						{:else}
-							<Icon name="eye" class="h-4 w-4" />
-						{/if}
-						Preview
-					</button>
-				{/if}
-			{:else if isBukuTamu}
-				{#if bukuTamuPreviewHref && !downloadLoading}
-					<a
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:w-full"
-						href={bukuTamuPreviewHref}
-						target="_blank"
-						rel="noopener noreferrer"
-						title="Buka preview Buku Tamu di tab baru"
-					>
-						<Icon name="eye" class="h-4 w-4" />
-						Preview
-					</a>
-				{:else}
-					<button
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full"
-						type="button"
-						disabled={!bukuTamuTanggalMulai || !bukuTamuTanggalSelesai || downloadLoading}
-						aria-disabled={!bukuTamuTanggalMulai || !bukuTamuTanggalSelesai || downloadLoading}
-						onclick={onPreviewBukuTamu}
-						title={!bukuTamuTanggalMulai || !bukuTamuTanggalSelesai
-							? 'Pilih rentang tanggal terlebih dahulu'
-							: 'Preview Buku Tamu'}
-					>
-						{#if downloadLoading}
-							<span class="loading loading-spinner loading-sm"></span>
-						{:else}
-							<Icon name="eye" class="h-4 w-4" />
-						{/if}
-						Preview
-					</button>
-				{/if}
-			{:else if isDaftarHadirRapor}
-				{#if hasMurid && !downloadLoading}
-					<a
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 max-sm:w-full"
-						href={daftarHadirPreviewHref}
-						target="_blank"
-						rel="noopener noreferrer"
-						title="Buka preview Daftar Hadir Pengambilan Rapor di tab baru"
-					>
-						<Icon name="eye" class="h-4 w-4" />
-						Preview
-					</a>
-					<a
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 max-sm:w-full dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
-						href={daftarHadirDownloadHref}
-						download
-						title="Unduh PDF Daftar Hadir Pengambilan Rapor"
-					>
-						<Icon name="download" class="h-4 w-4" />
-						Unduh PDF
-					</a>
-				{:else}
-					<button
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-semibold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full"
-						type="button"
-						disabled
-						aria-disabled="true"
-					>
-						<Icon name="eye" class="h-4 w-4" />
-						Preview
-					</button>
-					<button
-						class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-						type="button"
-						disabled
-						aria-disabled="true"
-					>
-						<Icon name="download" class="h-4 w-4" />
-						Unduh PDF
-					</button>
-				{/if}
-			{:else}
+{#snippet periodPicker(value: RaporPeriode, change: (next: RaporPeriode) => void)}
+	<fieldset class="min-w-0">
+		<legend class="mb-1.5 text-sm font-medium">Periode rapor</legend>
+		<div class="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-zinc-800">
+			{#each ['rts', 'ras'] as period (period)}
 				<button
-					class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#7e8b9b] bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-full dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
 					type="button"
-					disabled={downloadDisabled}
-					aria-disabled={downloadDisabled}
-					onclick={() =>
-						selectedDocument === 'rapor'
-							? periksaRapor({
-									ids: daftarMurid.map((m) => m.id),
-									periode: selectedRaporPeriode || 'ras',
-									kelasId,
-									label: 'Unduh PDF',
-									lanjut: onBulkDownload
-								})
-							: onBulkDownload()}
-					title="Download semua murid"
+					class="min-h-10 rounded-lg px-1 text-[13px] font-semibold transition {value === period
+						? 'bg-white text-blue-700 shadow-sm dark:bg-zinc-700 dark:text-blue-300'
+						: 'text-slate-600 hover:text-slate-950 dark:text-zinc-400 dark:hover:text-white'}"
+					aria-pressed={value === period}
+					onclick={() => change(period as RaporPeriode)}
 				>
-					{#if downloadLoading}
-						<span class="loading loading-spinner loading-sm"></span>
-					{:else}
-						<Icon name="download" class="h-4 w-4" />
-					{/if}
-					Semua
+					{period === 'rts' ? 'Tengah' : 'Akhir'} semester
 				</button>
-			{/if}
+			{/each}
 		</div>
-	</div>
+	</fieldset>
+{/snippet}
 
-	<PreviewFooter
-		{hasMurid}
-		muridCount={daftarMurid.length}
-		{isPiagamSelected}
-		piagamCount={piagamRankingOptions.length}
-		{selectedTemplate}
-		{onBgRefresh}
-		{isRaporSelected}
-		{tpMode}
-		{onToggleFullTP}
-		{onSetKriteria}
-		{kritCukup}
-		{kritBaik}
-		{kelasId}
-		{isBiodataSelected}
-		{isRaporPklSelected}
-		{isBukuIndukSelected}
-		{isTranskripSelected}
-		{showBgLogo}
-		{onToggleBgLogo}
-		{showPkl}
-		{onToggleShowPkl}
-		{isJurnalMengajar}
-		{isBukuTamu}
-		{isDaftarHadirRapor}
-	/>
-
-	{#if canArchiveReports && isRaporSelected}<ArsipRapor />{/if}
-	{#if canArchiveReports && isRaporSelected && selectedRaporPeriode && hasMurid}
-		{#key String(kelasId) + '-' + selectedRaporPeriode}
-			<PublishPortalReport
-				{canPublishReports}
-				students={daftarMurid}
-				options={raporOptions}
-				disabled={downloadLoading}
-			/>
-		{/key}
-	{/if}
-
-	{#if showMuridTable}
+{#snippet previewLink(murid: MuridData)}
+	{@const title =
+		'Pratinjau ' + documentLabel + ' untuk ' + formatNamaPeserta(murid.nama) + ' di tab baru'}
+	{#if isRaporSelected}
 		<form
-			class="flex flex-col gap-2"
-			data-sveltekit-keepfocus
-			data-sveltekit-replacestate
-			autocomplete="off"
-			spellcheck="false"
-			onsubmit={submitSearch}
+			method="POST"
+			action="/cetak/rapor.pdf"
+			target="_blank"
+			rel="noopener"
+			data-sveltekit-reload
+			onsubmit={(event) => {
+				event.preventDefault();
+				const form = event.currentTarget;
+				periksaRapor({
+					ids: [murid.id],
+					periode: selectedRaporPeriode,
+					kelasId,
+					label: 'Buka pratinjau',
+					lanjut: () => form.submit()
+				});
+			}}
 		>
-			<div class="relative flex items-center">
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute left-3 flex items-center text-slate-500 dark:text-zinc-400"
-				>
-					<Icon name="search" class="h-4 w-4" />
-				</span>
-				<input
-					type="search"
-					name="q"
-					class="h-9 w-full rounded-xl border border-[#7e8b9b] bg-white pr-3 pl-9 text-xs text-slate-900 transition-colors placeholder:text-slate-500 focus:border-blue-600 focus:outline-none dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-400 dark:focus:border-blue-400"
-					value={localSearch}
-					placeholder="Cari nama murid..."
-					oninput={handleSearchInput}
-					autocomplete="off"
-				/>
-			</div>
+			<input type="hidden" name="murid_id" value={murid.id} />
+			{#each raporOptions as [name, value] (name)}
+				<input type="hidden" {name} {value} />
+			{/each}
+			<button type="submit" class={previewClass} {title} aria-label={title}>
+				<Icon name="eye" class="size-[18px]" /><span>Pratinjau</span>
+			</button>
 		</form>
+	{:else}
+		<a
+			class={previewClass}
+			href={buildMuridPreviewHref(murid)}
+			target="_blank"
+			rel="noopener noreferrer"
+			{title}
+			aria-label={title}
+		>
+			<Icon name="eye" class="size-[18px]" /><span>Pratinjau</span>
+		</a>
+	{/if}
+{/snippet}
 
-		{#if currentItems.length === 0}
-			<div
-				class="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/70 dark:text-zinc-300"
+<div class="@container/print text-slate-900 dark:text-zinc-100">
+	<div class="workspace">
+		<section aria-label="Pengaturan cetak" class="settings {panel}">
+			<h2
+				class="settings-title flex items-center gap-2.5 border-b border-slate-200 px-5 py-4 text-base font-semibold tracking-tight dark:border-zinc-800"
 			>
-				<Icon name="info" class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-				<span
-					>{isPiagamSelected
-						? 'Tidak ada peringkat piagam yang cocok dengan pencarian.'
-						: 'Tidak ada murid yang cocok dengan pencarian.'}</span
-				>
+				<Icon name="gear" class="size-[18px] text-blue-600 dark:text-blue-400" />Pengaturan cetak
+			</h2>
+			<div class="fields flex flex-col gap-4 p-4 sm:p-5">
+				{#if !isBukuTamu}
+					<KelasPickerLokal variant="field" />
+				{/if}
+				<label
+					>Jenis dokumen
+					<span class="relative block">
+						<select class="app-select" bind:value={selectedDocument}>
+							{#each documentOptions as option (option.value)}
+								<option value={option.value}>{option.label}</option>
+							{/each}
+						</select>
+						{@render caret()}
+					</span>
+				</label>
+				{#if isRaporSelected}
+					{@render periodPicker(selectedRaporPeriode, (next) => (selectedRaporPeriode = next))}
+				{:else if isDaftarHadirRapor}
+					{@render periodPicker(daftarHadirPeriode, (next) => (daftarHadirPeriode = next))}
+					<label>Tanggal pengambilan<input type="date" bind:value={daftarHadirTanggal} /></label>
+					<label
+						>Nama orang tua atau wali
+						<span class="relative block">
+							<select class="app-select" bind:value={daftarHadirIsiOrtu}>
+								<option value="0">Kosong untuk ditulis tangan</option>
+								<option value="1">Isi otomatis</option>
+							</select>
+							{@render caret()}
+						</span>
+					</label>
+				{:else if isPiagamSelected}
+					<label
+						>Templat piagam
+						<span class="relative block">
+							<select class="app-select" bind:value={selectedTemplate}>
+								<option value="1">Templat 1</option>
+								<option value="2">Templat 2</option>
+							</select>
+							{@render caret()}
+						</span>
+					</label>
+				{:else if selectedDocument === 'transkrip-nilai'}
+					<label
+						>Isi transkrip
+						<span class="relative block">
+							<select class="app-select" bind:value={selectedTranskripMode}>
+								<option value="ringkas">Ringkas (nilai akhir)</option>
+								<option value="rinci">Rinci (per semester)</option>
+							</select>
+							{@render caret()}
+						</span>
+					</label>
+					<label
+						>Nomor transkrip<input
+							type="text"
+							bind:value={nomorTranskrip}
+							placeholder="Opsional"
+						/></label
+					>
+					<label
+						>Tanggal transkrip (opsional)<input type="date" bind:value={tanggalTranskrip} /></label
+					>
+				{:else if selectedDocument === 'rapor-pkl'}
+					<label
+						>Kelompok PKL
+						<span class="relative block">
+							<select class="app-select" bind:value={selectedPklKelompokId}>
+								<option value="">Semua kelompok ({pklKelompokOptions.length})</option>
+								{#each pklKelompokOptions as item (item.id)}<option value={String(item.id)}
+										>{item.label}</option
+									>{/each}
+							</select>
+							{@render caret()}
+						</span>
+					</label>
+				{:else if selectedDocument === 'rapor-p5'}
+					<label
+						>Projek P5
+						<span class="relative block">
+							<select class="app-select" bind:value={selectedP5ProjekId}>
+								<option value="">Semua projek ({p5ProjekOptions.length})</option>
+								{#each p5ProjekOptions as item (item.id)}<option value={String(item.id)}
+										>{item.label}</option
+									>{/each}
+							</select>
+							{@render caret()}
+						</span>
+					</label>
+				{:else if selectedDocument === 'rapor-program-unggulan'}
+					<label
+						>Program unggulan
+						<span class="relative block">
+							<select class="app-select" bind:value={selectedProgramUnggulanId}>
+								<option value="">Semua program ({programUnggulanOptions.length})</option>
+								{#each programUnggulanOptions as item (item.id)}<option value={String(item.id)}
+										>{item.label}</option
+									>{/each}
+							</select>
+							{@render caret()}
+						</span>
+					</label>
+				{:else if isJurnalMengajar}
+					<label
+						>Mata pelajaran
+						<span class="relative block">
+							<select class="app-select" bind:value={jurnalMapelId}>
+								<option value="">Semua mata pelajaran</option>
+								{#each daftarMapelJurnal as mapel (mapel.id)}
+									<option value={String(mapel.id)}
+										>{mapel.nama}{!kelasId && mapel.kelasNama
+											? ' · ' + mapel.kelasNama
+											: ''}{mapel.pengampuNama ? ' · ' + mapel.pengampuNama : ''}</option
+									>
+								{/each}
+							</select>
+							{@render caret()}
+						</span>
+					</label>
+					<label>Tanggal mulai<input type="date" bind:value={jurnalTanggalMulai} /></label>
+					<label
+						>Tanggal selesai<input
+							type="date"
+							bind:value={jurnalTanggalSelesai}
+							min={jurnalTanggalMulai}
+						/></label
+					>
+				{:else if isBukuTamu}
+					<label>Tanggal mulai<input type="date" bind:value={bukuTamuTanggalMulai} /></label>
+					<label
+						>Tanggal selesai<input
+							type="date"
+							bind:value={bukuTamuTanggalSelesai}
+							min={bukuTamuTanggalMulai}
+						/></label
+					>
+				{/if}
+				{#if canWatermark || isPiagamSelected}
+					<PreviewFooter
+						{isPiagamSelected}
+						{selectedTemplate}
+						{isRaporSelected}
+						{canWatermark}
+						{tpMode}
+						{onToggleFullTP}
+						{onSetKriteria}
+						{kritCukup}
+						{kritBaik}
+						{kelasId}
+						{showBgLogo}
+						{onToggleBgLogo}
+						{showPkl}
+						{onToggleShowPkl}
+					/>
+				{/if}
 			</div>
-		{:else}
-			<div
-				class="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white dark:border-zinc-800 dark:bg-zinc-900"
-			>
-				<table class="w-full border-collapse text-xs">
-					<thead>
-						<tr
-							class="border-b border-slate-200/80 bg-slate-50/75 text-left font-semibold text-slate-700 dark:border-zinc-800 dark:bg-zinc-800/60 dark:text-zinc-300"
+		</section>
+
+		<section class="result {panel}" aria-label={documentLabel}>
+			{#if isJurnalMengajar || isBukuTamu || isDaftarHadirRapor}
+				<div class="space-y-5 p-5 sm:p-6">
+					<div class="flex items-center gap-3">
+						<span
+							class="grid size-11 shrink-0 place-items-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300"
 						>
-							<th class="px-3 py-2.5" style="width: 50px; min-width: 40px;">No</th>
-							{#if isPiagamSelected}
-								<th class="px-3 py-2.5" style="min-width: 80px;">Peringkat</th>
-							{/if}
-							<th class="w-full px-3 py-2.5" style="min-width: 160px;">Nama</th>
-							{#if isPiagamSelected}
-								<th class="px-3 py-2.5" style="min-width: 100px;">Nilai Rata-rata</th>
+							<Icon name={isDaftarHadirRapor ? 'table' : 'book-open'} class="size-5" />
+						</span>
+						<h2 class="text-lg leading-snug font-semibold tracking-tight">{documentLabel}</h2>
+					</div>
+					{#if previewHref}
+						<dl
+							class="divide-y divide-slate-200 border-y border-slate-200 text-sm dark:divide-zinc-800 dark:border-zinc-800"
+						>
+							{#if isDaftarHadirRapor}
+								<div>
+									<dt>Periode</dt>
+									<dd>{daftarHadirPeriode === 'ras' ? 'Akhir' : 'Tengah'} semester</dd>
+								</div>
+								<div>
+									<dt>Pengambilan</dt>
+									<dd>
+										{daftarHadirTanggal ? dateLabel(daftarHadirTanggal) : 'Sesuai jadwal rapor'}
+									</dd>
+								</div>
+								<div>
+									<dt>Jumlah murid</dt>
+									<dd>{daftarMurid.length}</dd>
+								</div>
+								<div>
+									<dt>Nama orang tua</dt>
+									<dd>{daftarHadirIsiOrtu === '1' ? 'Isi otomatis' : 'Tulis tangan'}</dd>
+								</div>
 							{:else}
-								<th class="px-3 py-2.5" style="min-width: 100px;">NISN</th>
+								{#if isJurnalMengajar}
+									<div>
+										<dt>Mata pelajaran</dt>
+										<dd>
+											{daftarMapelJurnal.find((mapel) => String(mapel.id) === jurnalMapelId)
+												?.nama ?? 'Semua mata pelajaran'}
+										</dd>
+									</div>
+								{/if}
+								<div>
+									<dt>Rentang tanggal</dt>
+									<dd>{dateLabel(startDate)} – {dateLabel(endDate)}</dd>
+								</div>
 							{/if}
-							<th class="px-3 py-2.5 text-center" style="min-width: 120px;">Aksi</th>
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-slate-200/70 dark:divide-zinc-800">
-						{#if isPiagamSelected}
-							{#each paginatedPiagam as item, i (item.muridId)}
-								{@const namaPeserta = formatNamaPeserta(item.nama)}
-								<tr class="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
-									<td class="px-3 py-2.5 text-slate-600 tabular-nums dark:text-zinc-400"
-										>{(currentPage - 1) * PER_PAGE + i + 1}</td
-									>
-									<td
-										class="px-3 py-2.5 font-semibold text-slate-900 tabular-nums dark:text-zinc-100"
-										>{item.peringkat}</td
-									>
-									<td class="px-3 py-2.5 font-medium text-slate-900 dark:text-zinc-100"
-										>{@html searchQueryMarker(searchTerm || null, namaPeserta)}</td
-									>
-									<td class="px-3 py-2.5 text-slate-700 tabular-nums dark:text-zinc-300"
-										>{item.nilaiRataRata != null
-											? item.nilaiRataRata.toLocaleString('id-ID', {
-													minimumFractionDigits: 2,
-													maximumFractionDigits: 2
-												})
-											: '-'}</td
-									>
-									<td class="px-3 py-2.5 text-center">
-										<a
-											href={buildMuridPreviewHref(item.muridId)}
-											target="_blank"
-											rel="noopener noreferrer"
-											class={previewClass}
-											title="Buka preview piagam untuk {namaPeserta} di tab baru"
-										>
-											<Icon name="eye" class="h-3.5 w-3.5" />
-											Preview
-										</a>
-									</td>
-								</tr>
-							{/each}
-						{:else}
-							{#each paginatedMurid as murid, i (murid.id)}
-								{@const namaPeserta = formatNamaPeserta(murid.nama)}
-								<tr class="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
-									<td class="px-3 py-2.5 text-slate-600 tabular-nums dark:text-zinc-400"
-										>{(currentPage - 1) * PER_PAGE + i + 1}</td
-									>
-									<td class="px-3 py-2.5 font-medium text-slate-900 dark:text-zinc-100"
-										>{@html searchQueryMarker(searchTerm || null, namaPeserta)}</td
-									>
-									<td class="px-3 py-2.5 text-slate-700 tabular-nums dark:text-zinc-300"
-										>{murid.nisn ?? murid.nis ?? '-'}</td
-									>
-									<td class="px-3 py-2.5 text-center">
-										{#if selectedDocument === 'rapor'}
-											<form
-												method="POST"
-												action="/cetak/rapor.pdf"
-												onsubmit={(event) => {
-													event.preventDefault();
-													const form = event.currentTarget;
-													periksaRapor({
-														ids: [murid.id],
-														periode: selectedRaporPeriode || 'ras',
-														kelasId,
-														label: 'Buka pratinjau',
-														lanjut: () => form.submit()
-													});
-												}}
-												target="_blank"
-												rel="noopener"
-												data-sveltekit-reload
-											>
-												<input type="hidden" name="murid_id" value={murid.id} />
-												{#each raporOptions as [name, value] (name)}
-													<input type="hidden" {name} {value} />
-												{/each}
-												<button
-													type="submit"
-													class={previewClass}
-													title="Buka preview rapor untuk {namaPeserta} di tab baru"
-												>
-													<Icon name="eye" class="h-3.5 w-3.5" />
-													Preview
-												</button>
-											</form>
-										{:else}
-											<a
-												href={buildMuridPreviewHref(murid.id)}
-												target="_blank"
-												rel="noopener noreferrer"
-												class={previewClass}
-												title="Buka preview dokumen untuk {namaPeserta} di tab baru"
-											>
-												<Icon name="eye" class="h-3.5 w-3.5" />
-												Preview
-											</a>
-										{/if}
-									</td>
-								</tr>
-							{/each}
-						{/if}
-					</tbody>
-				</table>
-			</div>
-			{#if totalPages > 1}
-				<div class="mt-1 flex flex-wrap items-center justify-center gap-1">
-					<button
-						type="button"
-						class="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-						disabled={currentPage <= 1}
-						onclick={() => handlePageClick(currentPage - 1)}
-						aria-label="Halaman sebelumnya"
-					>
-						&laquo;
-					</button>
-					{#each nomorHalaman as nomor, index (index)}
-						{#if nomor === '…'}
-							<span
-								class="inline-flex h-8 min-w-8 items-center justify-center text-xs text-slate-400"
-								>…</span
+						</dl>
+						<div class="flex flex-wrap gap-2">
+							<a href={previewHref} class={primary} target="_blank" rel="noopener noreferrer"
+								><Icon name="eye" class="size-4.5" />Pratinjau PDF</a
 							>
-						{:else}
-							<button
-								type="button"
-								class="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-2 text-xs font-semibold tabular-nums transition-colors {nomor ===
-								currentPage
-									? 'border-blue-600 bg-blue-600 text-white'
-									: 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}"
-								onclick={() => handlePageClick(nomor)}
-								aria-current={nomor === currentPage ? 'page' : undefined}
-							>
-								{nomor}
-							</button>
-						{/if}
-					{/each}
-					<button
-						type="button"
-						class="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-						disabled={currentPage >= totalPages}
-						onclick={() => handlePageClick(currentPage + 1)}
-						aria-label="Halaman berikutnya"
-					>
-						&raquo;
-					</button>
+							{#if isDaftarHadirRapor}
+								<a
+									class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 text-sm font-semibold transition hover:bg-slate-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+									href={daftarHadirDownloadHref}
+									download><Icon name="download" class="size-4.5" />Unduh PDF</a
+								>
+							{/if}
+						</div>
+					{:else}
+						<p role="status" class="text-sm text-slate-600 dark:text-zinc-300">
+							{isDaftarHadirRapor ? emptyMessage : dateError}
+						</p>
+					{/if}
 				</div>
+			{:else}
+				{#snippet downloadButton()}
+					<button
+						class="bulk {primary}"
+						type="button"
+						disabled={downloadDisabled}
+						aria-disabled={downloadDisabled}
+						onclick={downloadAll}
+					>
+						{#if downloadLoading}<span class="loading loading-spinner loading-sm"></span>Menyiapkan
+							PDF{downloadProgress ? ' ' + downloadProgress : '…'}
+						{:else}<Icon name="download" class="size-4.5" />Unduh semua ({rows.length}){/if}
+					</button>
+				{/snippet}
+				{#key selectedDocument}
+					<MuridPrintList
+						{rows}
+						{emptyMessage}
+						{isPiagamSelected}
+						{previewLink}
+						{downloadButton}
+						bind:searchTerm
+						pklLabels={pklKelompokOptions}
+					/>
+				{/key}
 			{/if}
-		{/if}
-	{/if}
+		</section>
 
-	{#if !selectedDocument}
-		<div
-			class="flex items-center gap-2 rounded-xl border border-blue-200/80 bg-blue-50/80 px-3.5 py-3 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200"
-		>
-			<Icon name="info" class="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-			<span>Pilih dokumen terlebih dahulu untuk melihat file yang ingin dicetak.</span>
-		</div>
-	{:else if (!showTable || isJurnalMengajar || isBukuTamu) && !isPiagamSelected}
-		<!-- no table shown for jurnal / buku tamu / presensi guru / laporan tpp -->
-	{:else if !hasMurid && !isPiagamSelected}
-		<div
-			class="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
-		>
-			<Icon name="alert" class="h-4 w-4 shrink-0" />
-			<span>Belum ada murid di kelas ini. Tambahkan murid terlebih dahulu.</span>
-		</div>
-	{:else if isPiagamSelected && !hasPiagamRankingOptions}
-		<div
-			class="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
-		>
-			<Icon name="alert" class="h-4 w-4 shrink-0" />
-			<span>Belum ada data peringkat piagam untuk kelas ini.</span>
-		</div>
-	{/if}
+		{#if canArchiveReports && isRaporSelected}
+			<div class="reports {panel}">
+				{#if hasMurid}
+					{#key String(kelasId) + '-' + selectedRaporPeriode}
+						<PublishPortalReport
+							{canPublishReports}
+							students={daftarMurid}
+							options={raporOptions}
+							disabled={downloadLoading}
+						/>
+					{/key}
+				{/if}
+				<ArsipRapor />
+			</div>
+		{/if}
+	</div>
 </div>
+
+<style>
+	.workspace {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1rem;
+		align-items: start;
+	}
+	@container print (width >= 49rem) {
+		.workspace {
+			grid-template-columns: clamp(19rem, 30%, 22rem) minmax(0, 1fr);
+			grid-template-rows: auto 1fr;
+			gap: 1.25rem;
+		}
+		.result {
+			grid-column: 2;
+			grid-row: 1/3;
+		}
+		.reports {
+			grid-column: 1;
+		}
+	}
+	@container print (width < 49rem) {
+		.settings-title {
+			display: none;
+		}
+		.fields {
+			gap: 0.75rem;
+		}
+	}
+	@container print (35rem <= width < 49rem) {
+		.fields {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			align-items: start;
+		}
+		.fields > :global(:nth-child(n + 3)),
+		.fields > label:only-child {
+			grid-column: 1/-1;
+		}
+	}
+	@container print (width < 25rem) {
+		.bulk {
+			width: 100%;
+		}
+	}
+	@container list (width < 32rem) {
+		.print-preview span {
+			display: none;
+		}
+		.print-preview {
+			width: 2.75rem;
+			background: rgb(59 130 246 / 9%);
+			border-radius: 0.75rem;
+		}
+	}
+	.fields > label {
+		display: flex;
+		flex-direction: column;
+		gap: 0.375rem;
+		font-size: 0.875rem;
+		font-weight: 500;
+		line-height: 1.25rem;
+	}
+	.fields :global(select),
+	.fields input {
+		width: 100%;
+		min-width: 0;
+		height: 2.75rem;
+		padding: 0 0.75rem;
+		font-weight: 500;
+		font-size: 0.875rem;
+		color: inherit;
+		background-color: transparent;
+		border: 1px solid #cbd5e1;
+		border-radius: 0.6875rem;
+		transition:
+			border-color 0.15s,
+			box-shadow 0.15s;
+	}
+	.fields :global(select) {
+		padding-right: 2.125rem;
+		text-overflow: ellipsis;
+	}
+	:global([data-theme='dark']) .fields :global(select),
+	:global([data-theme='dark']) .fields input {
+		border-color: #52525b;
+		background-color: #18181b;
+		color-scheme: dark;
+	}
+	.fields :global(select:hover),
+	.fields input:hover {
+		border-color: #94a3b8;
+	}
+	.fields :global(select:focus),
+	.fields input:focus {
+		outline: none;
+		border-color: #3b82f6;
+		box-shadow: 0 0 0 3px rgb(59 130 246 / 14%);
+	}
+	dl div {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0.375rem 0.75rem;
+		padding: 0.875rem 0;
+	}
+	dt {
+		color: #475569;
+	}
+	:global([data-theme='dark']) dt {
+		color: #a1a1aa;
+	}
+	dd {
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+</style>

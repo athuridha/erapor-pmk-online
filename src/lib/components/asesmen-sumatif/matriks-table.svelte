@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { weightedSts, type StsPlan } from '$lib/penilaian-sts';
+	import { isObservasiFormatif } from '$lib/rapor-modes';
+	import { registerActions, type AgentAction } from '$lib/ai-agent';
+	import AgentNilai from './agent-nilai.svelte';
 	import { tampilanNa, type ModeNa } from '$lib/tampilan-na';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -7,6 +11,8 @@
 	import { tick, untrack } from 'svelte';
 	import BobotMapelModal from './bobot-mapel-modal.svelte';
 	import { nilaiMerdeka, nilaiFormatifSeragam, mapelSumatifLama } from '$lib/penilaian-merdeka';
+	import BobotLingkupModal from './bobot-lingkup-modal.svelte';
+	import PengingatBobotLingkup from './pengingat-bobot-lingkup.svelte';
 	import BobotTpModal from './bobot-tp-modal.svelte';
 	import GenerateSumatif from './generate-sumatif.svelte';
 	import UrutKolom from './urut-kolom.svelte';
@@ -31,6 +37,7 @@
 		id: number;
 		no: number;
 		mataPelajaranId: number;
+		mapelNama?: string;
 		deskripsi: string;
 		lingkupMateri: string;
 		bobot: number;
@@ -39,6 +46,7 @@
 		teknikPenilaianId: number | null;
 		teknikNama: string | null;
 		teknikSingkatan: string | null;
+		deskripsiDiRapor: boolean;
 	};
 
 	export type MatriksTeknik = {
@@ -48,6 +56,7 @@
 	};
 
 	export type MatriksMurid = {
+		nilaiUts?: number | null;
 		id: number;
 		no: number;
 		nama: string;
@@ -66,6 +75,9 @@
 	};
 
 	export type SumatifWeightsInfo = {
+		uts?: number;
+		pengaturanSts?: StsPlan | null;
+		legacy?: { lingkup: number; sts: number; sas: number };
 		merdeka?: boolean;
 		lingkup: number;
 		sts: number;
@@ -128,6 +140,7 @@
 		canNilai: boolean;
 		tp: Record<number, string>;
 		legacyNaF: number | null;
+		nilaiUts: string;
 		legacySts: string;
 		legacySas: string;
 		revisi: string;
@@ -205,6 +218,7 @@
 
 	function editableCell(row: RowState, column: ScoreColumn) {
 		if (!row.canNilai || row.mapelId == null) return false;
+		if (column === 'nilaiUts') return !!bobotBaris(row).pengaturanSts;
 		if (typeof column === 'number') return tujuanById.get(column)?.mataPelajaranId === row.mapelId;
 		return (
 			column === 'revisi' ||
@@ -237,6 +251,7 @@
 				canNilai: m.canNilai && canEdit && !isTerkunci,
 				tp: tpMap,
 				legacyNaF: m.naLingkup ?? null,
+				nilaiUts: m.nilaiUts == null ? '' : String(m.nilaiUts),
 				legacySts: m.sts != null ? String(m.sts) : '',
 				legacySas: m.sas != null ? String(m.sas) : '',
 				revisi: m.nilaiRevisi != null ? String(m.nilaiRevisi) : ''
@@ -299,6 +314,7 @@
 		const columns: ScoreColumn[] = [
 			...tujuanList.map(({ id }) => id),
 			'legacySts',
+			'nilaiUts',
 			'legacySas',
 			'revisi'
 		];
@@ -423,7 +439,8 @@
 	const totalGroupWeight = $derived(
 		Math.max(0, sumatifWeights.lingkup) +
 			Math.max(0, sumatifWeights.sts) +
-			Math.max(0, sumatifWeights.sas)
+			Math.max(0, sumatifWeights.sas) +
+			(sumatifWeights.uts ?? 0)
 	);
 
 	function groupPct(bobot: number): string {
@@ -479,6 +496,9 @@
 	function bobotBaris(r: RowState) {
 		return (r.mapelId != null ? bobotPerMapel[r.mapelId] : null) ?? sumatifWeights;
 	}
+	const hasUts = $derived(
+		!!sumatifWeights.pengaturanSts || Object.values(bobotPerMapel).some((w) => w.pengaturanSts)
+	);
 	const modeNaOptions = ['langsung', 'akhir'] as const;
 	const judulNa = $derived(
 		modeNa === 'langsung' ? 'Nilai setelah dikalikan bobot' : 'Rata-rata sebelum dikalikan bobot'
@@ -487,6 +507,11 @@
 		const w = bobotBaris(r);
 		const s = calcRawNaS(r),
 			as = calcRawNaAs(r);
+		if (w.pengaturanSts)
+			return weightedSts(
+				{ naLingkup: calcRawNaF(r), sts: s, sas: as, nilaiUts: parseNum(r.nilaiUts) },
+				w.pengaturanSts.akhir
+			);
 		if (w.merdeka) return nilaiMerdeka(s, as, w.sts);
 		const f = calcRawNaF(r);
 		const total = w.lingkup + w.sts + w.sas;
@@ -531,6 +556,7 @@
 		for (const c of orderedFormatifCols) list.push(`tp:${c.id}`);
 		if (usesLegacySts) list.push('legacySts');
 		for (const c of sumatifCols) list.push(`tp:${c.id}`);
+		if (hasUts) list.push('nilaiUts');
 		if (usesLegacySas) list.push('legacySas');
 		else for (const c of asCols) list.push(`tp:${c.id}`);
 		list.push('revisi');
@@ -544,8 +570,8 @@
 	// ---- Mobile column selector ----
 	type KolomMobile = {
 		key: string;
-		kind: 'tp' | 'legacySts' | 'legacySas' | 'revisi';
-		group: JenisAsesmen | 'revisi';
+		kind: 'tp' | 'legacySts' | 'legacySas' | 'nilaiUts' | 'revisi';
+		group: JenisAsesmen | 'uts' | 'revisi';
 		col?: MatriksTp;
 		lingkupGroup?: FormatifLingkupGroup<MatriksTp>;
 		label: string;
@@ -599,6 +625,14 @@
 				deskripsi: c.deskripsi
 			});
 		});
+		if (hasUts)
+			cols.push({
+				key: 'nilaiUts',
+				kind: 'nilaiUts',
+				group: 'uts',
+				label: 'STS / UTS',
+				deskripsi: 'Sumatif Tengah Semester'
+			});
 		if (usesLegacySas) {
 			cols.push({
 				key: 'legacySas',
@@ -644,6 +678,7 @@
 	const mobileColumnGroups = [
 		{ key: 'formatif', name: 'Formatif' },
 		{ key: 'sumatif', name: 'Sumatif' },
+		{ key: 'uts', name: 'Tengah semester' },
 		{ key: 'as', name: 'Asesmen akhir' },
 		{ key: 'revisi', name: 'Nilai rapor' }
 	] as const;
@@ -652,6 +687,7 @@
 	function nilaiSel(r: RowState, kolom: KolomMobile | null): string {
 		if (!kolom) return '';
 		if (kolom.kind === 'tp' && kolom.col) return r.tp[kolom.col.id] ?? '';
+		if (kolom.kind === 'nilaiUts') return r.nilaiUts;
 		if (kolom.kind === 'legacySts') return r.legacySts;
 		if (kolom.kind === 'legacySas') return r.legacySas;
 		return r.revisi;
@@ -660,6 +696,7 @@
 	function ubahNilaiSel(r: RowState, kolom: KolomMobile | null, value: string) {
 		if (!kolom) return;
 		if (kolom.kind === 'tp' && kolom.col) r.tp[kolom.col.id] = value;
+		else if (kolom.kind === 'nilaiUts') r.nilaiUts = value;
 		else if (kolom.kind === 'legacySts') r.legacySts = value;
 		else if (kolom.kind === 'legacySas') r.legacySas = value;
 		else r.revisi = value;
@@ -670,6 +707,7 @@
 		const orig = initialRowMap.get(r.id);
 		if (!orig) return false;
 		if (kolom.kind === 'tp' && kolom.col) return orig.tp?.[kolom.col.id] !== r.tp[kolom.col.id];
+		if (kolom.kind === 'nilaiUts') return orig.nilaiUts !== r.nilaiUts;
 		if (kolom.kind === 'legacySts') return orig.legacySts !== r.legacySts;
 		if (kolom.kind === 'legacySas') return orig.legacySas !== r.legacySas;
 		return orig.revisi !== r.revisi;
@@ -677,6 +715,7 @@
 
 	function isRowEditableForKolom(r: RowState, kolom: KolomMobile | null): boolean {
 		if (!kolom || !r.canNilai || isTerkunci) return false;
+		if (kolom.kind === 'nilaiUts') return !!bobotBaris(r).pengaturanSts;
 		if (kolom.kind === 'legacySts') return hasLegacySts(r);
 		if (kolom.kind === 'tp' && kolom.col) return canEditTpForRow(r, kolom.col);
 		return true;
@@ -719,6 +758,7 @@
 	// ---- Keyboard navigation (Excel-style) ----
 	function handleKeyDown(event: KeyboardEvent) {
 		if ((event.ctrlKey || event.metaKey) && event.key === 's') {
+			if (event.target instanceof Element && event.target.closest('dialog')) return;
 			event.preventDefault();
 			if (isDirty && !saving && !isTerkunci && canEdit) {
 				void saveAll();
@@ -808,6 +848,10 @@
 				toast(`Nilai Sumatif (S) untuk ${r.nama} harus antara 0 - 100.`, 'error');
 				return;
 			}
+			if (bobotBaris(r).pengaturanSts && isSelInvalid(r.nilaiUts)) {
+				toast('Nilai STS untuk ' + r.nama + ' harus antara 0 dan 100.', 'error');
+				return;
+			}
 			if (usesLegacySas && isSelInvalid(r.legacySas)) {
 				toast(`Nilai Sumatif AS untuk ${r.nama} harus antara 0 - 100.`, 'error');
 				return;
@@ -834,6 +878,7 @@
 						mapelId: r.mapelId,
 						tpScores,
 						legacySts: hasLegacySts(r) ? parseNum(r.legacySts) : undefined,
+						nilaiUts: bobotBaris(r).pengaturanSts ? parseNum(r.nilaiUts) : undefined,
 						legacySas: usesLegacySas ? parseNum(r.legacySas) : undefined,
 						nilaiRevisi: parseNum(r.revisi)
 					};
@@ -883,14 +928,14 @@
 
 	// ---- Modal 1: Bulk Fill ----
 	let bulkModalCol = $state<{
-		kind: 'tp' | 'legacySts' | 'legacySas' | 'revisi';
+		kind: 'tp' | 'legacySts' | 'legacySas' | 'nilaiUts' | 'revisi';
 		tpId?: number;
 		label: string;
 	} | null>(null);
 	let bulkValueInput = $state('');
 
 	function openBulkModal(
-		kind: 'tp' | 'legacySts' | 'legacySas' | 'revisi',
+		kind: 'tp' | 'legacySts' | 'legacySas' | 'nilaiUts' | 'revisi',
 		label: string,
 		tpId?: number
 	) {
@@ -916,6 +961,9 @@
 			} else if (bulkModalCol.kind === 'legacySts') {
 				if (!hasLegacySts(r)) continue;
 				r.legacySts = val;
+			} else if (bulkModalCol.kind === 'nilaiUts') {
+				if (!bobotBaris(r).pengaturanSts) continue;
+				r.nilaiUts = val;
 			} else if (bulkModalCol.kind === 'legacySas') {
 				r.legacySas = val;
 			} else if (bulkModalCol.kind === 'revisi') {
@@ -1013,47 +1061,38 @@
 		bobot: string;
 		lingkupGroup?: FormatifLingkupGroup<MatriksTp> | null;
 		teknikPenilaianId: string;
+		deskripsiDiRapor?: boolean;
 		focusBobot?: boolean;
 		generate?: boolean;
 	} | null>(null);
 	let colFormSaving = $state(false);
+	const isObservationColumn = $derived(
+		isObservasiFormatif(
+			colFormModal?.jenisAsesmen,
+			teknikList.find((t) => String(t.id) === colFormModal?.teknikPenilaianId)
+		)
+	);
+	const showInReport = $derived(colFormModal?.deskripsiDiRapor ?? !isObservationColumn);
+	const optionalObservation = $derived(isObservationColumn && !showInReport);
 
-	// ---- Modal 3b: Bobot per Lingkup Materi (Formatif, total 100%, sinkron dengan TP-RL) ----
-	type BobotLingkupEntry = {
-		key: string;
-		lingkupMateri: string;
-		tpIds: number[];
-		tpCount: number;
-		bobot: string;
-	};
-	let bobotLingkupModal = $state<{
+	const groupsByMapel = $derived.by(() => {
+		const result = new Map<number, FormatifLingkupGroup<MatriksTp>[]>();
+		for (const group of formatifLingkupGroups) {
+			const id = group.mataPelajaranId ?? editableMapelId;
+			if (id == null) continue;
+			const groups = result.get(id) ?? [];
+			groups.push(group);
+			result.set(id, groups);
+		}
+		return result;
+	});
+	type LingkupMode = 'manual' | 'auto' | 'ai';
+	let bobotLingkupModal = $state.raw<{
 		mapelId: number;
 		focusedKey: string;
-		hasManual: boolean;
-		items: BobotLingkupEntry[];
+		initialMode: LingkupMode;
+		groups: FormatifLingkupGroup<MatriksTp>[];
 	} | null>(null);
-	let bobotLingkupSaving = $state(false);
-
-	const bobotLingkupTotal = $derived.by(() => {
-		if (!bobotLingkupModal) return 0;
-		const sum = bobotLingkupModal.items.reduce((acc, item) => {
-			const n = Number(item.bobot.trim().replace(',', '.'));
-			return acc + (Number.isFinite(n) && n >= 0 ? n : 0);
-		}, 0);
-		return Math.round(sum * 100) / 100;
-	});
-
-	const bobotLingkupValid = $derived(
-		bobotLingkupModal != null &&
-			bobotLingkupModal.items.length > 0 &&
-			bobotLingkupModal.items.every((item) => {
-				const raw = item.bobot.trim().replace(',', '.');
-				if (raw === '') return false;
-				const n = Number(raw);
-				return Number.isFinite(n) && n >= 0 && n <= 100;
-			}) &&
-			Math.abs(bobotLingkupTotal - 100) <= 0.05
-	);
 
 	$effect(() => {
 		const modal = colFormModal;
@@ -1064,20 +1103,6 @@
 				: 'col-lingkup-input';
 		void tick().then(() => {
 			const el = document.getElementById(targetId) as HTMLInputElement | null;
-			el?.focus();
-			el?.select();
-		});
-	});
-
-	$effect(() => {
-		const modal = bobotLingkupModal;
-		if (!modal) return;
-		const idx = Math.max(
-			0,
-			modal.items.findIndex((item) => item.key === modal.focusedKey)
-		);
-		void tick().then(() => {
-			const el = document.getElementById(`lingkup-bobot-${idx}`) as HTMLInputElement | null;
 			el?.focus();
 			el?.select();
 		});
@@ -1096,78 +1121,25 @@
 		tpWeightModal = { group, tpId: col.id, mapelId: col.mataPelajaranId };
 	}
 
-	function openBobotLingkupModal(group: FormatifLingkupGroup<MatriksTp>) {
-		if (!canManageStructure) return;
-		if (!guardUnsavedBeforeStructure()) return;
+	function openBobotLingkupModal(
+		group: FormatifLingkupGroup<MatriksTp>,
+		initialMode: LingkupMode = 'manual'
+	) {
+		if (!canManageStructure || saving || !guardUnsavedBeforeStructure()) return;
+		if (visibleConflicts.length) {
+			toast('Periksa draf nilai yang belum selesai sebelum mengubah bobot lingkup.', 'warning');
+			return;
+		}
 		const targetMapelId = group.mataPelajaranId ?? editableMapelId;
 		if (!targetMapelId) return;
-		const scopedGroups = formatifLingkupGroups.filter(
-			(g) => (g.mataPelajaranId ?? editableMapelId) === targetMapelId
-		);
-		if (scopedGroups.length === 0) return;
+		const groups = groupsByMapel.get(targetMapelId);
+		if (!groups?.length) return;
 		bobotLingkupModal = {
 			mapelId: targetMapelId,
 			focusedKey: group.key,
-			hasManual: scopedGroups.some((g) => g.isManual),
-			items: scopedGroups.map((g) => ({
-				key: g.key,
-				lingkupMateri: g.lingkupMateri,
-				tpIds: [...g.tpIds],
-				tpCount: g.cols.length,
-				bobot: formatPercent(g.bobot)
-			}))
+			groups,
+			initialMode
 		};
-	}
-
-	async function submitBobotLingkup(resetAuto = false) {
-		if (!bobotLingkupModal || bobotLingkupSaving) return;
-		if (!resetAuto && !bobotLingkupValid) {
-			toast(
-				`Total bobot seluruh lingkup materi harus 100% (saat ini ${bobotLingkupTotal}%).`,
-				'error'
-			);
-			return;
-		}
-
-		bobotLingkupSaving = true;
-		try {
-			const formData = new FormData();
-			formData.append('mapelId', String(bobotLingkupModal.mapelId));
-			if (resetAuto) {
-				formData.append('reset', '1');
-			} else {
-				const payload = bobotLingkupModal.items.map((item) => ({
-					tpIds: item.tpIds,
-					bobot: Math.round(Number(item.bobot.trim().replace(',', '.')) * 100) / 100
-				}));
-				formData.append('items', JSON.stringify(payload));
-			}
-
-			const res = await fetch('?/ubahBobotLingkup', { method: 'POST', body: formData });
-			const result = await res.json().catch(() => null);
-			if (!res.ok || (result?.type && result.type !== 'success')) {
-				const msg =
-					result?.data?.fail || result?.message || 'Gagal menyimpan bobot lingkup materi.';
-				toast(msg, 'error');
-				return;
-			}
-
-			toast(
-				resetAuto
-					? 'Bobot lingkup materi dibagi rata otomatis (100%).'
-					: 'Bobot lingkup materi berhasil disimpan.',
-				'success'
-			);
-			bobotLingkupModal = null;
-			await invalidate('app:asesmen-sumatif');
-		} catch (err) {
-			toast(
-				'Gagal menyimpan bobot lingkup materi: ' + String((err as Error)?.message ?? err),
-				'error'
-			);
-		} finally {
-			bobotLingkupSaving = false;
-		}
 	}
 
 	function guardUnsavedBeforeStructure(): boolean {
@@ -1216,6 +1188,7 @@
 			jenisAsesmen: col.jenisAsesmen,
 			lingkupMateri: col.lingkupMateri,
 			deskripsi: col.deskripsi,
+			deskripsiDiRapor: col.deskripsiDiRapor,
 			bobot: col.jenisAsesmen === 'formatif' ? '' : formatBobot(col.bobot),
 			lingkupGroup: meta ? meta.group : null,
 			teknikPenilaianId: col.teknikPenilaianId != null ? String(col.teknikPenilaianId) : '',
@@ -1258,7 +1231,7 @@
 			}
 			bobotNum = parsed;
 		}
-		if (!colFormModal.deskripsi.trim()) {
+		if (!optionalObservation && !colFormModal.deskripsi.trim()) {
 			toast('Deskripsi tujuan pembelajaran / keterangan wajib diisi.', 'error');
 			return;
 		}
@@ -1281,6 +1254,7 @@
 
 			formData.append('lingkupMateri', colFormModal.lingkupMateri.trim());
 			formData.append('deskripsi', colFormModal.deskripsi.trim());
+			if (isFormatif) formData.append('deskripsiDiRapor', showInReport ? '1' : '0');
 			if (bobotNum != null) {
 				formData.append('bobot', String(bobotNum));
 			}
@@ -1360,11 +1334,105 @@
 			1 +
 			Math.max(1, sumatifCount) +
 			1 +
+			(hasUts ? 1 : 0) +
 			Math.max(1, asCols.length) +
 			1 +
 			2
 	);
+
+	let checkingGrades = $state(false);
+	const missingGrades = $derived.by(() => {
+		if (!checkingGrades) return [];
+		return kolomMobile.flatMap((col, index) => {
+			if (col.kind === 'revisi') return [];
+			const eligible = rows.filter((row) => isRowEditableForKolom(row, col));
+			if (!eligible.length) return [];
+			return [
+				{
+					key: col.key,
+					label: index + 1 + '. ' + col.label,
+					students: eligible.filter((row) => !nilaiSel(row, col).trim())
+				}
+			];
+		});
+	});
+
+	function stageGrade(key: string, id: number, score: string) {
+		const col = kolomMobile.find((item) => item.key === key && item.kind !== 'revisi');
+		const row = rows.find((item) => item.id === id);
+		checkingGrades = false;
+		if (
+			!canEdit ||
+			saving ||
+			visibleConflicts.length ||
+			!col ||
+			!row ||
+			!isRowEditableForKolom(row, col) ||
+			nilaiSel(row, col).trim()
+		) {
+			toast('Periksa kembali nilai dan status kolom di matriks.', 'warning');
+			return;
+		}
+		kolomAktifKey = key;
+		ubahNilaiSel(row, col, score);
+		toast('Nilai masuk ke draf. Periksa matriks lalu pilih Simpan Nilai.', 'success');
+	}
+
+	registerActions({
+		dirty: () => unsavedCount > 0 || saving,
+		list: () => {
+			const tools: AgentAction[] = [];
+			if (!canEdit || saving || isTerkunci || visibleConflicts.length) return tools;
+			tools.push({
+				label: 'Cek dan isi nilai kosong',
+				topics: ['/asesmen-sumatif', 'nilai-kosong', 'draf'],
+				run: () => (checkingGrades = true)
+			});
+			if (!canManageStructure || isDirty) return tools;
+			for (const groups of groupsByMapel.values()) {
+				const group = groups[0];
+				if (!group || groups.length < 2) continue;
+				const suffix = groupsByMapel.size > 1 ? ' · ' + (group.cols[0].mapelNama || mapelNama) : '';
+				tools.push(
+					{
+						label: 'Tinjau bobot lingkup' + suffix,
+						topics: ['bobot-lingkup', '/asesmen-sumatif'],
+						run: () => openBobotLingkupModal(group, 'auto')
+					},
+					{
+						label: 'Saran AI untuk bobot' + suffix,
+						topics: ['bobot-lingkup'],
+						run: () => openBobotLingkupModal(group, 'ai')
+					}
+				);
+			}
+			tools.push(
+				{ label: 'Atur bobot mapel', topics: ['bobot-mapel'], run: openBobotMapelModal },
+				{ label: 'Siapkan sumatif dengan AI', topics: ['sumatif'], run: openGenerateSumatif }
+			);
+			return tools;
+		}
+	});
 </script>
+
+{#snippet stsAction()}{#if canManageStructure}
+		<button
+			type="button"
+			class="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-blue-300 bg-blue-50 px-3 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 md:h-9 md:rounded-lg dark:border-blue-500 dark:bg-blue-950 dark:text-blue-100 dark:hover:bg-blue-900 dark:focus-visible:outline-blue-300"
+			aria-haspopup="dialog"
+			title={hasUts
+				? 'Atur bobot STS / UTS di Bobot Mapel'
+				: 'Buka Bobot Mapel untuk mengaktifkan STS / UTS'}
+			onclick={openBobotMapelModal}
+		>
+			<Icon name={hasUts ? 'gear' : 'plus'} class="size-4" />
+			<span class="max-md:hidden">{hasUts ? 'Atur' : 'Tambah'}</span>STS / UTS
+		</button>
+	{/if}{/snippet}
+
+{#if checkingGrades}
+	<AgentNilai columns={missingGrades} stage={stageGrade} close={() => (checkingGrades = false)} />
+{/if}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
@@ -1398,9 +1466,11 @@
 							? tujuanById.get(column)?.deskripsi
 							: column === 'revisi'
 								? 'Revisi'
-								: column === 'legacySts'
-									? 'Sumatif'
-									: 'Asesmen akhir'}
+								: column === 'nilaiUts'
+									? 'STS'
+									: column === 'legacySts'
+										? 'Sumatif'
+										: 'Asesmen akhir'}
 					<li>
 						{row?.nama ?? 'Murid sudah tidak tersedia'} · {label || 'Kolom sudah tidak tersedia'}
 						(draf {cell.value || 'kosong'}{row && row.mapelId === cell.mapelId
@@ -1421,6 +1491,7 @@
 			</button>
 		</details>
 	{/if}
+
 	<!-- Toolbar desktop -->
 	<div
 		class="sticky top-14 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white/95 p-3 shadow-xs backdrop-blur-sm max-md:hidden dark:border-zinc-800 dark:bg-zinc-900/95"
@@ -1478,7 +1549,7 @@
 			{/if}
 		</div>
 
-		<div class="flex items-center gap-2">
+		<div class="ml-auto flex items-center gap-2">
 			{#if isDirty}
 				<button
 					type="button"
@@ -1490,6 +1561,7 @@
 				</button>
 			{/if}
 
+			{@render stsAction()}
 			<button
 				type="button"
 				class="inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-500 dark:hover:bg-blue-600"
@@ -1529,7 +1601,9 @@
 			<strong class="text-slate-700 dark:text-zinc-200">{mapelNama}</strong> · KKM
 			<strong class="text-slate-700 dark:text-zinc-200">{kkm}</strong> · Bobot
 			<strong class="text-slate-700 dark:text-zinc-200"
-				>F {sumatifWeights.lingkup}% · S {sumatifWeights.sts}% · AS {sumatifWeights.sas}%</strong
+				>F {sumatifWeights.lingkup}% · S {sumatifWeights.sts}% · {sumatifWeights.pengaturanSts
+					? 'STS ' + sumatifWeights.uts + '% · '
+					: ''}AS {sumatifWeights.sas}%</strong
 			>
 			{#if sumatifWeights.isCustom}
 				<span
@@ -1541,14 +1615,27 @@
 		</span>
 	</div>
 
-	{#if !sumatifWeights.merdeka}
+	{#if canManageStructure}
+		{#each groupsByMapel as [id, groups] (id)}
+			{#if groups.length > 1 && groups.some((group) => group.bobot === 0)}
+				<PengingatBobotLingkup
+					{groups}
+					mapelNama={groups[0].cols[0].mapelNama || mapelNama}
+					storageKey={draftKey ? 'lingkup:' + draftKey + ':' + id : null}
+					review={(mode) => openBobotLingkupModal(groups[0], mode)}
+				/>
+			{/if}
+		{/each}
+	{/if}
+
+	{#if !sumatifWeights.merdeka && (!sumatifWeights.pengaturanSts || sumatifWeights.lingkup > 0)}
 		{#if repeatedCount}
 			<p class="px-1 text-xs text-slate-600 dark:text-zinc-300">
 				{repeatedCount} murid mendapat nilai Formatif yang sama di semua TP. Cocokkan dengan hasil kerja
 				murid. Jika sudah sesuai, biarkan nilainya.
 			</p>
 		{/if}
-	{:else}
+	{:else if sumatifWeights.merdeka}
 		<p class="px-1 text-xs text-slate-600 dark:text-zinc-300">
 			Formatif untuk umpan balik · RTS dari S · RAS {sumatifWeights.sas
 				? 'dari S dan AS'
@@ -1556,7 +1643,17 @@
 		</p>
 	{/if}
 
-	<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-xs">
+	{#if sumatifWeights.pengaturanSts}
+		{@const mid = sumatifWeights.pengaturanSts.tengah}
+		<p class="px-1 text-xs text-slate-600 dark:text-zinc-300">
+			<strong>Tengah semester</strong> · F {mid.lingkup}% · S {mid.sts}% · STS {mid.uts}% · {sumatifWeights
+				.pengaturanSts.tpIds === null
+				? 'Semua TP dan S'
+				: sumatifWeights.pengaturanSts.tpIds.length + ' kolom dipilih'}. Hasil menunggu komponen
+			berbobot terisi.
+		</p>
+	{/if}
+	<div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-1 text-xs">
 		<div
 			class="grid w-full grid-cols-2 gap-0.5 rounded-xl border border-slate-200 bg-slate-100 p-0.5 sm:w-auto dark:border-zinc-700 dark:bg-zinc-800"
 			role="group"
@@ -1696,7 +1793,7 @@
 						</button>
 						{#each mobileColumnGroups as group (group.key)}
 							{@const kind = group.key}
-							{#if kind !== 'revisi'}
+							{#if kind !== 'revisi' && kind !== 'uts'}
 								<button
 									type="button"
 									class="inline-flex min-h-11 items-center gap-1 rounded-lg border border-slate-300 px-2.5 text-xs font-semibold dark:border-zinc-700"
@@ -1783,6 +1880,11 @@
 								{kolomAktif.deskripsi}
 							</p>
 						{/if}
+						{#if kolomAktif.group === 'formatif' && kolomAktif.col?.deskripsiDiRapor === false}
+							<p class="mt-1 text-xs font-medium text-slate-600 dark:text-zinc-300">
+								Hanya nilai · Deskripsi tidak masuk rapor
+							</p>
+						{/if}
 					</div>
 				{/if}
 			</details>
@@ -1841,7 +1943,10 @@
 								{/if}
 								<span class="text-slate-300 dark:text-zinc-600">·</span>
 								<span class="text-slate-500 dark:text-zinc-400">
-									F {formatScore(naF)} · S {formatScore(naS)} · AS {formatScore(naAs)}
+									F {formatScore(naF)} · S {formatScore(naS)} · {#if bobotBaris(r).pengaturanSts}STS {formatScore(
+											tampilanNa(parseNum(r.nilaiUts), 'uts', bobotBaris(r), modeNa)
+										)} ·
+									{/if}AS {formatScore(naAs)}
 								</span>
 							</p>
 						</div>
@@ -2042,6 +2147,27 @@
 						orderedFormatifCols.length
 					)}
 					{@render groupHeading('sumatif', 'Sumatif (S)', sumatifWeights.sts, sumatifCount)}
+					{#if hasUts}
+						<th
+							rowspan={headerRowCount}
+							class="min-w-28 border-r border-b border-indigo-200 bg-indigo-50 px-2 text-center text-xs font-bold text-indigo-950 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-100"
+						>
+							STS / UTS
+							<button
+								type="button"
+								disabled={!canManageStructure}
+								aria-disabled={!canManageStructure}
+								onclick={openBobotMapelModal}
+								class="mx-auto mt-1 block font-semibold text-indigo-700 dark:text-indigo-300"
+								>Akhir {sumatifWeights.uts ?? 0}%</button
+							>
+							{#if canManageStructure}<button
+									type="button"
+									class="mt-2 rounded-lg border border-indigo-200 bg-white p-1.5 text-xs font-medium dark:border-indigo-700 dark:bg-indigo-900"
+									onclick={() => openBulkModal('nilaiUts', 'STS / UTS')}>Isi semua</button
+								>{/if}
+						</th>
+					{/if}
 					{@render groupHeading('as', 'Sumatif akhir (AS)', sumatifWeights.sas, asCols.length)}
 
 					<!-- AKHIR -->
@@ -2177,8 +2303,18 @@
 								{@const label = tpLabel + ' · ' + group.lingkupMateri}
 								<th scope="col" class="score-heading">
 									<div class="flex flex-col items-center gap-0.5">
-										<span class="max-w-28 truncate" title="{label} · {col.deskripsi}">
+										<span
+											class="max-w-28 truncate"
+											title="{label} · {col.deskripsi}{col.deskripsiDiRapor === false
+												? ' · Deskripsi tidak masuk rapor'
+												: ''}"
+										>
 											{col.teknikSingkatan ? `${tpLabel} · ${col.teknikSingkatan}` : tpLabel}
+											{#if col.deskripsiDiRapor === false}
+												<span class="text-[10px] font-medium text-slate-500 dark:text-zinc-400">
+													· Nilai saja</span
+												>
+											{/if}
 										</span>
 										{@render weightButton(
 											'Bobot TP ' + formatTpShare(col.id) + '%',
@@ -2352,6 +2488,29 @@
 								{formatScore(naS)}
 							</td>
 
+							{#if hasUts}
+								{@const isUtsMod = origRow && origRow.nilaiUts !== r.nilaiUts}
+								{@const isInv = isSelInvalid(r.nilaiUts)}
+								<td class="border-r border-b border-slate-200/70 p-1 dark:border-zinc-800">
+									<input
+										type="text"
+										inputmode="decimal"
+										data-row={rowIndex}
+										data-col={colNavIndex('nilaiUts')}
+										aria-label="STS {r.nama}"
+										disabled={!r.canNilai || isTerkunci || !bobotBaris(r).pengaturanSts}
+										bind:value={r.nilaiUts}
+										onfocus={handleFocus}
+										placeholder="-"
+										aria-invalid={isInv}
+										class="h-7.5 w-16 rounded-lg border text-center font-mono text-xs font-semibold transition-all focus:outline-none disabled:bg-slate-100 disabled:opacity-45 dark:disabled:bg-zinc-800 {isInv
+											? 'border-red-400 bg-red-50/70 text-red-900 ring-1 ring-red-400/50 dark:border-red-700 dark:bg-red-950/40 dark:text-red-200'
+											: isUtsMod
+												? 'border-amber-400 bg-amber-50/80 text-amber-900 ring-1 ring-amber-400/40 dark:border-amber-600 dark:bg-amber-950/30 dark:text-amber-200'
+												: 'border-slate-300 bg-white text-slate-900 focus:border-blue-600 focus:ring-1 focus:ring-blue-600 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100'}"
+									/>
+								</td>
+							{/if}
 							<!-- Sumatif AS (AS) inputs -->
 							{#if usesLegacySas}
 								{@const isInv = isSelInvalid(r.legacySas)}
@@ -2465,9 +2624,9 @@
 	class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-sm md:hidden dark:border-zinc-800 dark:bg-zinc-900/95"
 >
 	<div
-		class="mx-auto flex max-w-3xl items-center gap-2 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+		class="mx-auto flex max-w-3xl flex-wrap items-center gap-2 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
 	>
-		<div class="min-w-0 flex-1">
+		<div class="min-w-0 flex-1 {isDirty ? 'max-[440px]:basis-full' : ''}">
 			{#if unsavedCount}
 				<p
 					class="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300"
@@ -2487,16 +2646,17 @@
 		{#if isDirty}
 			<button
 				type="button"
-				class="inline-flex h-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200"
+				class="ml-auto inline-flex h-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200"
 				onclick={resetChanges}
 				disabled={saving}
 			>
 				Batal
 			</button>
 		{/if}
+		{@render stsAction()}
 		<button
 			type="button"
-			class="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-500"
+			class="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-500"
 			onclick={saveAll}
 			disabled={saving || !isDirty || isTerkunci || !canEdit}
 			aria-disabled={saving || !isDirty || isTerkunci || !canEdit}
@@ -2590,7 +2750,11 @@
 					<p class="mt-1 leading-relaxed text-slate-800 dark:text-zinc-200">
 						{detailModal.deskripsi}
 					</p>
-					{#if detailModal.jenis === 'sumatif'}
+					{#if detailModal.jenis === 'formatif' && detailModal.col?.deskripsiDiRapor === false}
+						<p class="mt-2 text-xs text-slate-600 dark:text-zinc-300">
+							Nilai dihitung sesuai bobot formatif. Deskripsi TP ini tidak muncul di rapor.
+						</p>
+					{:else if detailModal.jenis === 'sumatif'}
 						<div
 							class="mt-2 space-y-1 border-t border-slate-200 pt-2 leading-relaxed dark:border-zinc-700"
 						>
@@ -2792,6 +2956,28 @@
 					</div>
 				{/if}
 
+				{#if colFormModal.jenisAsesmen === 'formatif'}
+					<div>
+						<label
+							for="col-rapor-select"
+							class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
+						>
+							Masukkan TP ke deskripsi rapor?
+						</label>
+						<select
+							id="col-rapor-select"
+							value={showInReport ? '1' : '0'}
+							onchange={(event) => {
+								if (colFormModal) colFormModal.deskripsiDiRapor = event.currentTarget.value === '1';
+							}}
+							class="app-select h-11 w-full rounded-xl border border-[#7e8b9b] bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none sm:h-9 sm:text-xs dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+						>
+							<option value="1">Ya, gunakan deskripsi TP</option>
+							<option value="0">Tidak, hanya hitung nilainya</option>
+						</select>
+					</div>
+				{/if}
+
 				{#if colFormModal.jenisAsesmen === 'sumatif' && editableMapelId}
 					<GenerateSumatif
 						mapelId={editableMapelId}
@@ -2815,21 +3001,29 @@
 						for="col-deskripsi-input"
 						class="mb-1 block text-xs font-semibold text-slate-700 dark:text-zinc-300"
 					>
-						{colFormModal.jenisAsesmen === 'sumatif'
-							? 'Deskripsi asesmen Sumatif (S)'
-							: 'Deskripsi Tujuan Pembelajaran (TP)'}
+						{optionalObservation
+							? 'Keterangan observasi (opsional)'
+							: colFormModal.jenisAsesmen === 'sumatif'
+								? 'Deskripsi asesmen Sumatif (S)'
+								: 'Deskripsi Tujuan Pembelajaran (TP)'}
 					</label>
 					<textarea
 						id="col-deskripsi-input"
 						rows="3"
 						bind:value={colFormModal.deskripsi}
-						required
-						placeholder={colFormModal.jenisAsesmen === 'sumatif'
-							? 'Misalnya, menghitung biaya servis dengan rumus Excel'
-							: 'Misalnya, memahami konsep jaringan komputer dan penerapannya'}
+						required={!optionalObservation}
+						placeholder={optionalObservation
+							? 'Misalnya, keaktifan saat diskusi kelompok'
+							: colFormModal.jenisAsesmen === 'sumatif'
+								? 'Misalnya, menghitung biaya servis dengan rumus Excel'
+								: 'Misalnya, memahami konsep jaringan komputer dan penerapannya'}
 						class="w-full rounded-xl border border-[#7e8b9b] bg-white p-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none sm:text-xs dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
 					></textarea>
-					{#if colFormModal.jenisAsesmen !== 'as'}
+					{#if !showInReport}
+						<p class="mt-1 text-xs text-slate-600 dark:text-zinc-300">
+							Nilai tetap dihitung sesuai bobot formatif. Deskripsi TP ini tidak muncul di rapor.
+						</p>
+					{:else if colFormModal.jenisAsesmen !== 'as'}
 						<p class="mt-1 text-[11px] text-slate-500 dark:text-zinc-400">
 							Deskripsi ini dipakai otomatis untuk menyusun kalimat Capaian Kompetensi di rapor.
 						</p>
@@ -2926,6 +3120,7 @@
 <!-- ==================== MODAL 4: BOBOT KELOMPOK MAPEL ==================== -->
 {#if bobotModalOpen}
 	<BobotMapelModal
+		{tujuanList}
 		students={muridList}
 		weights={bobotPerMapel}
 		subject={mapelNama}
@@ -3012,128 +3207,11 @@
 
 <!-- ==================== MODAL 6: UBAH BOBOT LINGKUP MATERI ==================== -->
 {#if bobotLingkupModal}
-	<div
-		class="modal modal-open modal-bottom bg-slate-950/45 backdrop-blur-[2px] sm:modal-middle"
-		role="dialog"
-		aria-label="Atur bobot lingkup materi"
-	>
-		<div
-			class="modal-box max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200/80 bg-white p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-slate-900 shadow-2xl sm:rounded-2xl sm:p-5 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
-		>
-			<div class="border-b border-slate-100 pb-3 dark:border-zinc-800">
-				<p class="text-[11px] font-semibold text-blue-600 uppercase dark:text-blue-400">
-					Formatif (F) · {bobotLingkupModal.items.length} Lingkup Materi
-				</p>
-				<h3 class="mt-0.5 text-base font-bold">Bobot Lingkup Materi</h3>
-				<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-					Total bobot seluruh Lingkup Materi harus 100%. Sinkron langsung dengan halaman TP &
-					Lingkup Materi.
-				</p>
-			</div>
-
-			<form
-				class="mt-4 space-y-2.5"
-				onsubmit={(e) => {
-					e.preventDefault();
-					void submitBobotLingkup(false);
-				}}
-			>
-				{#each bobotLingkupModal.items as item, idx (item.key)}
-					<div
-						class="flex items-center justify-between gap-3 rounded-xl border px-3 py-2 {item.key ===
-						bobotLingkupModal.focusedKey
-							? 'border-blue-300 bg-blue-50/50 dark:border-blue-800 dark:bg-blue-950/30'
-							: 'border-slate-200/80 bg-slate-50/50 dark:border-zinc-800 dark:bg-zinc-800/40'}"
-					>
-						<label for="lingkup-bobot-{idx}" class="min-w-0 flex-1">
-							<span class="block truncate text-xs font-semibold text-slate-800 dark:text-zinc-100">
-								{item.lingkupMateri}
-							</span>
-							<span class="block text-[10px] text-slate-500 dark:text-zinc-400">
-								{item.tpCount} TP
-							</span>
-						</label>
-						<div class="relative flex w-24 shrink-0 items-center">
-							<input
-								id="lingkup-bobot-{idx}"
-								type="text"
-								inputmode="decimal"
-								bind:value={item.bobot}
-								onfocus={(e) => e.currentTarget.select()}
-								disabled={bobotLingkupSaving}
-								required
-								class="h-10 w-full rounded-xl border border-[#7e8b9b] bg-white pr-6 pl-2.5 text-right font-mono text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none sm:h-9 sm:text-xs dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-							/>
-							<span
-								class="pointer-events-none absolute right-2.5 text-xs font-semibold text-slate-400"
-							>
-								%
-							</span>
-						</div>
-					</div>
-				{/each}
-
-				<div
-					class="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-zinc-800/60"
-				>
-					<span class="text-slate-600 dark:text-zinc-300">Total bobot</span>
-					<span
-						class="font-mono font-bold {bobotLingkupValid
-							? 'text-emerald-700 dark:text-emerald-400'
-							: 'text-red-600 dark:text-red-400'}"
-					>
-						{bobotLingkupTotal}%
-					</span>
-				</div>
-
-				<p class="text-[11px] leading-relaxed text-slate-500 dark:text-zinc-400">
-					Nilai formatif memakai rata-rata berbobot TP dalam setiap lingkup, lalu mengikuti bobot
-					masing-masing lingkup.
-				</p>
-
-				<div
-					class="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4 dark:border-zinc-800"
-				>
-					<button
-						type="button"
-						class="inline-flex h-11 items-center justify-center rounded-xl border border-[#7e8b9b] bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:h-9 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-						onclick={() => (bobotLingkupModal = null)}
-						disabled={bobotLingkupSaving}
-					>
-						Batal
-					</button>
-					<button
-						type="button"
-						class="inline-flex h-11 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-semibold text-amber-800 hover:bg-amber-100 sm:ml-auto sm:h-9 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300"
-						onclick={() => void submitBobotLingkup(true)}
-						disabled={bobotLingkupSaving}
-					>
-						Bagi Rata (100%)
-					</button>
-					<button
-						type="submit"
-						class="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9"
-						disabled={bobotLingkupSaving || !bobotLingkupValid}
-						aria-disabled={bobotLingkupSaving || !bobotLingkupValid}
-					>
-						{#if bobotLingkupSaving}
-							<span class="loading loading-spinner loading-xs" aria-hidden="true"></span>
-							Menyimpan...
-						{:else}
-							<Icon name="save" class="h-3.5 w-3.5" />
-							Simpan Bobot
-						{/if}
-					</button>
-				</div>
-			</form>
-		</div>
-		<button
-			type="button"
-			aria-label="Tutup"
-			class="modal-backdrop bg-transparent"
-			onclick={() => (bobotLingkupModal = null)}
-		></button>
-	</div>
+	<BobotLingkupModal
+		{...bobotLingkupModal}
+		mapelNama={bobotLingkupModal.groups[0].cols[0].mapelNama || mapelNama}
+		close={() => (bobotLingkupModal = null)}
+	/>
 {/if}
 
 <style>

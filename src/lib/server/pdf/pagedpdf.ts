@@ -188,7 +188,9 @@ async function hardenPage(page: Page): Promise<void> {
 						? req.respond({ body: file.data, contentType: file.contentType })
 						: req.abort()
 				)
-				.catch(() => {});
+				.catch(() => {
+					if (!req.isInterceptResolutionHandled()) void req.abort().catch(() => {});
+				});
 		} else {
 			void req.abort();
 		}
@@ -431,7 +433,9 @@ Paged.registerHandlers(RepeatTableHeadersHandler);
 				pageBox.prepend(image);
 				images.push(image);
 			}
-			pages.querySelectorAll('img.watermark, img.watermark-cover').forEach((image) => image.remove());
+			pages
+				.querySelectorAll('img.watermark, img.watermark-cover')
+				.forEach((image) => image.remove());
 			await Promise.allSettled(images.map((image) => image.decode()));
 		});
 
@@ -476,7 +480,7 @@ export async function renderPDF(html: string): Promise<Uint8Array> {
  * chunker can mangle. Native Chrome handles page splits of such tables fine.
  */
 export async function renderSimplePDF(html: string): Promise<Uint8Array> {
-	const key = htmlHash(html);
+	const key = 'native:' + htmlHash(html);
 	const cached = cacheGet(key);
 	if (cached) return cached;
 
@@ -491,7 +495,18 @@ export async function renderSimplePDF(html: string): Promise<Uint8Array> {
 			await hardenPage(page);
 			await page.emulateMediaType('print');
 			await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
-			await page.evaluate(() => document.fonts.ready);
+			await page.evaluate(async () => {
+				const images = new Map<string, HTMLImageElement>();
+				for (const source of document.querySelectorAll<HTMLImageElement>('img[data-print-image]')) {
+					images.set(source.dataset.printImage!, source);
+				}
+				for (const copy of document.querySelectorAll<HTMLImageElement>('img[data-print-copy]')) {
+					const src = images.get(copy.dataset.printCopy!)?.src;
+					if (src) copy.src = src;
+				}
+				await Promise.allSettled(Array.from(images.values(), (image) => image.decode()));
+				await document.fonts.ready;
+			});
 
 			const pdf = await page.pdf({
 				printBackground: true,

@@ -1,110 +1,121 @@
 WEBVTT
 
-1
-00:00:00.000 --> 00:00:05.292
-Sebelum rapor dicetak, bagaimana
-memastikan nilai setiap kelas sudah siap?
+00:00:00.000 --> 00:00:04.467
+Periksa periode, jumlah kelas, dan kelengkapan nilai di beranda.
 
-2
-00:00:05.292 --> 00:00:10.500
-Mari periksa satu kelas, telusuri
-perubahan, lalu kunci nilai yang disetujui.
+00:00:04.467 --> 00:00:08.133
+Tentukan kelas yang akan ditinjau bersama wali kelas.
 
-3
-00:00:10.500 --> 00:00:14.958
-Di Beranda, pilih Semua Kelas untuk
-meninjau data sekolah.
+00:00:08.200 --> 00:00:10.767
+Pilih semester dan kelas yang benar.
 
-4
-00:00:14.958 --> 00:00:19.000
-Cocokkan semester aktif dan jumlah
-kelas dengan data operator.
+00:00:10.767 --> 00:00:13.933
+Buka Legger untuk melihat hasil belajar murid.
 
-5
-00:00:19.000 --> 00:00:23.583
-Pilih satu kelas agar pemeriksaan
-berikutnya hanya mencakup kelas itu.
+00:00:14.000 --> 00:00:15.400
+Klik Satu Kelas.
 
-6
-00:00:23.583 --> 00:00:29.417
-Di menu Legger, pilih Satu Kelas. Periksa
-mata pelajaran dan jumlah peserta.
+00:00:15.400 --> 00:00:18.267
+Lihat persentase kelengkapan dan cari nama murid yang
 
-7
-00:00:29.417 --> 00:00:33.958
-Perhatikan nilai yang belum terisi.
-Tanyakan penyebabnya kepada guru.
+00:00:18.267 --> 00:00:19.733
+perlu diperiksa.
 
-8
-00:00:33.958 --> 00:00:39.000
-Setelah guru memperbaiki data, buka
-kembali rekap dan periksa hasilnya.
+00:00:19.800 --> 00:00:23.600
+Pilih Per Siswa untuk menelusuri nilai dari tiap semester.
 
-9
-00:00:39.000 --> 00:00:44.542
-Jika ada selisih setelah impor, buka
-Jejak Audit dan pilih Impor Nilai.
+00:00:23.600 --> 00:00:26.933
+Cocokkan mapel dan kelas sebelum membandingkan hasil.
 
-10
-00:00:44.542 --> 00:00:48.458
-Cocokkan waktu dan pengguna yang
-tercatat dengan laporan guru.
+00:00:27.000 --> 00:00:30.000
+Buka satu PDF rapor sebagai pembanding.
 
-11
-00:00:48.458 --> 00:00:53.500
-Baca keterangan serta perubahan yang
-tersedia sebelum menyetujui koreksi.
+00:00:30.000 --> 00:00:33.500
+Pastikan nilai, capaian, dan kegiatan murid sesuai data
 
-12
-00:00:53.500 --> 00:00:58.000
-Buka Tanda Tangan. Pastikan nama dan
-jabatan sudah benar.
+00:00:33.500 --> 00:00:35.133
+yang disepakati.
 
-13
-00:00:58.000 --> 00:01:02.583
-Unggah gambar tanda tangan atau gambar
-langsung pada bidang yang tersedia.
+00:00:35.200 --> 00:00:38.667
+Di Jejak Audit, gunakan filter jenis kegiatan.
 
-14
-00:01:02.583 --> 00:01:07.792
-Periksa tepi gambar. Pastikan tanda
-tangan terlihat utuh pada pratinjau.
+00:00:38.667 --> 00:00:41.967
+Pilih Impor Nilai untuk memeriksa siapa yang mengunggah
 
-15
-00:01:07.792 --> 00:01:11.375
-Pastikan wali kelas sudah menyelesaikan
-pemeriksaan.
+00:00:41.967 --> 00:00:43.333
+nilai dan kapan.
 
-16
-00:01:11.375 --> 00:01:16.875
-Di Kunci Nilai, cek pengampu lalu klik
-Kunci pada mapel yang sudah siap.
+00:00:43.400 --> 00:00:46.733
+Jika perlu koreksi, minta guru pengampu memeriksa riwayat
 
-17
-00:01:16.875 --> 00:01:22.125
-Konfirmasi penguncian. Periksa statusnya
-sebelum beralih ke kelas berikutnya.
+00:00:46.733 --> 00:00:47.900
+dari akun guru.
 
-18
-00:01:22.125 --> 00:01:26.958
-Di Kustomisasi Cetak, cocokkan nama dan
-logo sekolah pada kop.
+00:00:47.900 --> 00:00:51.133
+Bandingkan nilai sebelum dan sesudah perubahan.
 
-19
-00:01:26.958 --> 00:01:31.917
-Lihat pratinjau dan pastikan kolom nilai
-serta tanda tangan tidak terpotong.
+00:00:51.200 --> 00:00:53.467
+Pilih bagian dengan nama Anda.
 
-20
-00:01:31.917 --> 00:01:37.625
-Buka Cetak Dokumen dan periksa satu berkas
-PDF sebelum menyetujui cetak kelas.
+00:00:53.467 --> 00:00:56.267
+Gambar tanda tangan atau pilih Unggah Gambar.
 
-21
-00:01:37.625 --> 00:01:40.917
-Ulangi pemeriksaan untuk setiap kelas.
+00:00:56.267 --> 00:00:59.733
+Periksa hasilnya sebelum memilih Simpan Tanda Tangan.
 
-22
-00:01:40.917 --> 00:01:45.958
-Sampaikan kepada operator kelas mana
-saja yang siap dicetak.
+00:00:59.800 --> 00:01:02.433
+Cek nama dan NIY pada PDF.
+
+00:01:02.433 --> 00:01:04.233
+Bila tanda tangan digital belum terpasang,
+
+00:01:04.233 --> 00:01:08.133
+ruang tanda tangan akan kosong seperti pada contoh ini.
+
+00:01:08.200 --> 00:01:12.133
+Periksa status mapel, pengampu, dan siapa yang mengunci.
+
+00:01:12.133 --> 00:01:14.767
+Koordinasikan mapel yang masih memerlukan koreksi
+
+00:01:14.767 --> 00:01:16.333
+dengan operator.
+
+00:01:16.400 --> 00:01:18.867
+Pilih dokumen di Kustomisasi Cetak.
+
+00:01:18.867 --> 00:01:21.533
+Lihat pratinjau sebelum mengubah tampilan bawaan
+
+00:01:21.533 --> 00:01:22.933
+untuk semua akun.
+
+00:01:23.000 --> 00:01:27.233
+Pilih Rapor, tentukan periodenya, lalu buka Preview pada
+
+00:01:27.233 --> 00:01:28.333
+satu murid.
+
+00:01:28.400 --> 00:01:32.167
+Jika muncul peringatan, minta wali kelas menindaklanjuti temuan.
+
+00:01:32.167 --> 00:01:34.733
+Periksa ulang sesudah data dilengkapi.
+
+00:01:34.800 --> 00:01:37.800
+Periksa arsip berdasarkan nama murid
+
+00:01:37.800 --> 00:01:40.000
+dan periode yang disetujui.
+
+00:01:40.000 --> 00:01:45.733
+Jika daftar masih kosong, cek proses finalisasi bersama operator.
+
+00:01:45.800 --> 00:01:49.100
+Untuk mencari panduan, klik AI Assist.
+
+00:01:49.100 --> 00:01:51.967
+Pertanyaan dan menu mengikuti hak akses akun.
+
+00:01:51.967 --> 00:01:55.933
+Hindari menuliskan identitas atau nilai murid.

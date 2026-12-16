@@ -45,7 +45,11 @@ import {
 	isEkstrakurikulerNilaiKategori,
 	type EkstrakurikulerNilaiKategori
 } from '$lib/ekstrakurikuler';
-import { buildCapaianKompetensi, type TujuanScoreEntry } from '$lib/rapor-modes';
+import {
+	buildCapaianKompetensi,
+	sembunyikanDeskripsiTp,
+	type TujuanScoreEntry
+} from '$lib/rapor-modes';
 import { konfigurasiNilaiDariSekolah, nilaiSumatifEfektif } from '$lib/server/nilai-sumatif';
 import { loadKelompokRaporConfig } from '$lib/server/rapor-kelompok-config';
 import {
@@ -237,7 +241,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 				tujuanPembelajaran: {
 					columns: {
 						deskripsi: true,
-						jenisAsesmen: true
+						jenisAsesmen: true,
+						deskripsiDiRapor: true
 					}
 				}
 			},
@@ -280,24 +285,39 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		nilaiKosongMap.set(setting.ekstrakurikulerId, Boolean(setting.nilaiKosong));
 	}
 
+	const scopeBySubject = new Map(
+		asesmenSumatif.map((item) => [item.mataPelajaranId, item.mataPelajaran?.pengaturanSts?.tpIds])
+	);
 	const tanpaAs = new Set(
 		asesmenSumatif
-			.filter((item) => item.mataPelajaran?.bobotSumatifMerdeka === 100)
+			.filter((item) =>
+				item.mataPelajaran?.pengaturanSts
+					? item.mataPelajaran.pengaturanSts.akhir.sas === 0
+					: item.mataPelajaran?.bobotSumatifMerdeka === 100
+			)
 			.map((item) => item.mataPelajaranId)
 	);
 	const tujuanScoresByMapel = new Map<number, TujuanScoreEntry[]>();
+	const mapelDenganNilaiSaja = new Set<number>();
 	const nonAsTujuanByMapel = new Map<number, TujuanScoreEntry[]>();
 
 	for (const item of asesmenSumatifTujuan) {
+		const scope = scopeBySubject.get(item.mataPelajaranId);
+		if (isRTS && scope && !scope.includes(item.tujuanPembelajaranId)) continue;
 		if (
 			(isRTS || tanpaAs.has(item.mataPelajaranId)) &&
 			item.tujuanPembelajaran?.jenisAsesmen === 'as'
 		)
 			continue;
-		const deskripsi = item.tujuanPembelajaran?.deskripsi?.trim();
-		if (!deskripsi) continue;
 		const nilai = typeof item.nilai === 'number' && Number.isFinite(item.nilai) ? item.nilai : null;
 		if (nilai == null) continue;
+		const tp = item.tujuanPembelajaran;
+		if (sembunyikanDeskripsiTp(tp)) {
+			mapelDenganNilaiSaja.add(item.mataPelajaranId);
+			continue;
+		}
+		const deskripsi = tp?.deskripsi?.trim();
+		if (!deskripsi) continue;
 		const entry: TujuanScoreEntry = {
 			tujuanPembelajaranId: item.tujuanPembelajaranId,
 			deskripsi,
@@ -434,7 +454,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 				groupOrder: resolveRaporGroupMeta(mapel, isSmk).order,
 				nilaiAkhir: formatNilai(isRTS ? efektif.nilaiAkhirRts : efektif.nilaiAkhir),
 				deskripsi:
-					mapel.bobotSumatifMerdeka != null && !tujuanScores.length
+					!tujuanScores.length &&
+					(mapel.bobotSumatifMerdeka != null || mapelDenganNilaiSaja.has(mapel.id))
 						? '—'
 						: buildCapaianKompetensi(
 								muridNama,

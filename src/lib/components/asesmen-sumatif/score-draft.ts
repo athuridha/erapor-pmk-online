@@ -1,4 +1,4 @@
-export type ScoreColumn = number | 'legacySts' | 'legacySas' | 'revisi';
+export type ScoreColumn = number | 'nilaiUts' | 'legacySts' | 'legacySas' | 'revisi';
 
 export type DraftScore = {
 	muridId: number;
@@ -24,7 +24,7 @@ export function readScoreDraft(key: string): DraftScore[] {
 			Number.isInteger(cell.muridId) &&
 			Number.isInteger(cell.mapelId) &&
 			(Number.isInteger(cell.column) ||
-				['legacySts', 'legacySas', 'revisi'].includes(cell.column)) &&
+				['nilaiUts', 'legacySts', 'legacySas', 'revisi'].includes(cell.column)) &&
 			typeof cell.before === 'string' &&
 			typeof cell.value === 'string'
 	);

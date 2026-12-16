@@ -7,7 +7,13 @@ type SubjectColumns = {
 	sumatif: { id: number }[];
 	as: { id: number }[];
 };
-type GradeColumns = { formatif: number[]; sumatif: number[]; as: number[]; revisi?: number };
+type GradeColumns = {
+	uts?: number;
+	formatif: number[];
+	sumatif: number[];
+	as: number[];
+	revisi?: number;
+};
 type Layout = {
 	startRow: number;
 	nameIndex: number;
@@ -47,7 +53,13 @@ export function readGradeLayout(sheet: Worksheet): Layout | null {
 				(k) => k.split(':')[1] === String(mapelId)
 			).length;
 			if (inputs.includes(0) || subjectCount !== inputs.length) return null;
-			return { formatif, sumatif, as, revisi: positions.get('revisi') };
+			return {
+				formatif,
+				sumatif,
+				as,
+				...(positions.has('uts') ? { uts: positions.get('uts') } : {}),
+				revisi: positions.get('revisi')
+			};
 		}
 	};
 }

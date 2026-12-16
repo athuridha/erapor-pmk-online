@@ -2,7 +2,7 @@ import { PDFDocument } from 'pdf-lib';
 import { mkdtemp, writeFile, readFile, unlink, rm } from 'node:fs/promises';
 import { tmpdir, availableParallelism } from 'node:os';
 import { join } from 'node:path';
-import { renderPDF } from './pagedpdf';
+import { renderPDF, renderSimplePDF } from './pagedpdf';
 import { renderCoverHTML } from './templates/cover';
 import { renderRaporHTML } from './templates/rapor';
 import { renderBiodataHTML } from './templates/biodata';
@@ -12,7 +12,10 @@ import { renderBukuTamuHTML } from './templates/buku-tamu';
 import { renderBukuIndukHTML } from './templates/buku-induk';
 import { renderDaftarHadirRaporHTML } from './templates/daftar-hadir-rapor';
 import { renderTranskripNilaiHTML } from './templates/transkrip-nilai';
-import { renderRaporProgramUnggulanHTML, type RaporProgramUnggulanPrintData } from './templates/rapor-program-unggulan';
+import {
+	renderRaporProgramUnggulanHTML,
+	type RaporProgramUnggulanPrintData
+} from './templates/rapor-program-unggulan';
 import {
 	customCss,
 	DOKUMEN_CETAK,
@@ -68,12 +71,14 @@ export function renderHTML(
 
 /** Sisipkan CSS kustomisasi (jarak/layout) ke dalam HTML dokumen. */
 export function suntikCustomCss(html: string, custom: CustomCetak, docType?: string): string {
-	const style = docType && Object.hasOwn(custom.perDokumen, docType)
-		? custom.perDokumen[docType as DokumenCetak]
-		: undefined;
-	const watermark = style?.watermarkMode === 'page' && docType !== 'piagam'
-		? '<meta name="print-watermark" content="page">'
-		: '';
+	const style =
+		docType && Object.hasOwn(custom.perDokumen, docType)
+			? custom.perDokumen[docType as DokumenCetak]
+			: undefined;
+	const watermark =
+		style?.watermarkMode === 'page' && docType !== 'piagam'
+			? '<meta name="print-watermark" content="page">'
+			: '';
 	const settings = `${watermark}<style id="cetak-custom">${customCss(custom, docType)}</style>`;
 	if (html.includes('</head>')) return html.replace('</head>', `${settings}</head>`);
 	return `${settings}${html}`;
@@ -137,7 +142,10 @@ export async function generatePDF(
 	options: { locals?: App.Locals; custom?: CustomCetak; explicitDraft?: boolean } = {}
 ): Promise<Uint8Array> {
 	const custom = options.custom ?? (await loadCustomCetakForPrint(options.locals, docType));
-	return renderPDF(renderHTMLWithCustom(docType, data, template, custom, options));
+	const html = renderHTMLWithCustom(docType, data, template, custom, options);
+	// Program reports have explicit page breaks. Native Chromium can print all
+	// participants in one pass without PagedJS cloning each student's tables.
+	return docType === 'rapor-program-unggulan' ? renderSimplePDF(html) : renderPDF(html);
 }
 
 type BulkItem = {
@@ -151,7 +159,9 @@ const CONCURRENCY = Math.min(availableParallelism() || 4, 8);
 
 /** Tulis tiap PDF student ke temp file, return array path file. */
 async function generateAllPDFs(
-	items: BulkItem[], tmpDir: string, settings: ReadonlyMap<DocumentType, CustomCetak>
+	items: BulkItem[],
+	tmpDir: string,
+	settings: ReadonlyMap<DocumentType, CustomCetak>
 ): Promise<string[]> {
 	const filePaths: string[] = new Array(items.length);
 	let index = 0;
@@ -160,7 +170,9 @@ async function generateAllPDFs(
 		while (index < items.length) {
 			const i = index++;
 			const item = items[i];
-			const pdf = await generatePDF(item.docType, item.data, item.template, { custom: settings.get(item.docType) });
+			const pdf = await generatePDF(item.docType, item.data, item.template, {
+				custom: settings.get(item.docType)
+			});
 			const filePath = join(tmpDir, `${i}.pdf`);
 			await writeFile(filePath, pdf);
 			filePaths[i] = filePath;
@@ -188,11 +200,14 @@ async function mergeTwoPDFs(aPath: string, bPath: string, outPath: string): Prom
 
 export async function generateBulkPDF(items: BulkItem[], locals?: App.Locals): Promise<Uint8Array> {
 	if (!items.length) throw new Error('No items to generate PDF for.');
-	if (items.length === 1) return generatePDF(items[0].docType, items[0].data, items[0].template, { locals });
+	if (items.length === 1)
+		return generatePDF(items[0].docType, items[0].data, items[0].template, { locals });
 	const types = [...new Set(items.map((item) => item.docType))];
-	const settings = new Map(await Promise.all(types.map(async (type) =>
-		[type, await loadCustomCetakForPrint(locals, type)] as const
-	)));
+	const settings = new Map(
+		await Promise.all(
+			types.map(async (type) => [type, await loadCustomCetakForPrint(locals, type)] as const)
+		)
+	);
 
 	const tmpDir = await mkdtemp(join(tmpdir(), 'erapor-pmk-bulk-'));
 
@@ -223,7 +238,8 @@ export async function generateBulkPDF(items: BulkItem[], locals?: App.Locals): P
 				})
 			);
 
-			batch = [...next, ...mergedPaths];
+			// The unpaired file is the last student and must stay after all pairs.
+			batch = [...mergedPaths, ...next];
 		}
 
 		return await readFile(batch[0]);

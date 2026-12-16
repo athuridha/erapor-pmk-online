@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { midScores, weightedSts, type StsPlan } from '$lib/penilaian-sts';
 	import { nilaiMerdeka } from '$lib/penilaian-merdeka';
 	import {
 		computeLingkupWeightedAverage,
@@ -35,12 +36,20 @@
 		mapel: { id: number; kkm: number };
 		terkunci: boolean;
 		dikunciOleh: string | null;
-		sumatifWeights: { merdeka?: boolean; lingkup: number; sts: number; sas: number };
+		selectedS: { id: number; bobot: number; nilai: number | null }[];
+		sumatifWeights: {
+			pengaturanSts?: StsPlan | null;
+			merdeka?: boolean;
+			lingkup: number;
+			sts: number;
+			sas: number;
+		};
 		sumatifWeightsRts: { lingkup: number; sts: number };
 		hasLingkupComplete: boolean;
 		hasTujuan: boolean;
 		entries: TujuanEntry[];
 		initialScores: {
+			nilaiUts: number | null;
 			stsTes: number | null;
 			stsNonTes: number | null;
 			sasTes: number | null;
@@ -51,6 +60,7 @@
 	type SavePayload = {
 		tujuanScores: { tujuanPembelajaranId: number; nilai: number | null }[];
 		aggregates: {
+			nilaiUts: number | null;
 			naLingkup: number | null;
 			stsTes: number | null;
 			stsNonTes: number | null;
@@ -71,13 +81,16 @@
 	let sasTesText = $state(toInputText(data.initialScores.sasTes));
 	// svelte-ignore state_referenced_locally
 	let sasNonTesText = $state(toInputText(data.initialScores.sasNonTes));
-	// Sumatif Tengah Semester (STS)
+	const plan = $derived(data.sumatifWeights.pengaturanSts);
+	let utsText = $state('');
+	const nilaiUts = $derived(normalizeScoreText(utsText));
 	// svelte-ignore state_referenced_locally
 	let stsTesText = $state(toInputText(data.initialScores.stsTes));
 	// svelte-ignore state_referenced_locally
 	let stsNonTesText = $state(toInputText(data.initialScores.stsNonTes));
 	$effect(() => {
 		entries = data.entries.map(toDraft);
+		utsText = toInputText(data.initialScores.nilaiUts);
 		sasTesText = toInputText(data.initialScores.sasTes);
 		sasNonTesText = toInputText(data.initialScores.sasNonTes);
 		stsTesText = toInputText(data.initialScores.stsTes);
@@ -88,6 +101,7 @@
 	// agar nilai yang belum tersimpan tidak hilang.
 	const isDirty = $derived.by(() => {
 		if (
+			(plan && nilaiUts !== data.initialScores.nilaiUts) ||
 			normalizeScoreText(sasTesText) !== data.initialScores.sasTes ||
 			normalizeScoreText(sasNonTesText) !== data.initialScores.sasNonTes ||
 			normalizeScoreText(stsTesText) !== data.initialScores.stsTes ||
@@ -154,6 +168,11 @@
 
 	const nilaiAkhir = $derived.by(() => {
 		const eff = effectiveSumatifWeights;
+		if (plan)
+			return weightedSts(
+				{ naLingkup: naSumatifLingkup, sts: nilaiSts, nilaiUts, sas: nilaiSas },
+				plan.akhir
+			);
 		if (eff.merdeka) return nilaiMerdeka(nilaiSts, nilaiSas, eff.sts);
 		const totalW = eff.lingkup + eff.sts + eff.sas;
 		if (totalW <= 0) return null;
@@ -187,6 +206,16 @@
 	}
 
 	const nilaiAkhirRts = $derived.by(() => {
+		if (plan) {
+			const raw = { naLingkup: naSumatifLingkup, sts: nilaiSts, nilaiUts };
+			const mid = midScores(
+				plan,
+				raw,
+				{ formatif: tpColumns, sumatif: data.selectedS },
+				(id) => tpScores.get(id) ?? data.selectedS.find((t) => t.id === id)?.nilai
+			);
+			return weightedSts(mid, plan.tengah);
+		}
 		if (effectiveSumatifWeights.merdeka) return nilaiSts;
 		const bobot = {
 			lingkup: Math.max(0, data.sumatifWeightsRts?.lingkup ?? 70),
@@ -342,6 +371,7 @@
 					nilaiText: toInputText(nilai)
 				};
 			});
+			utsText = toInputText(payload.aggregates.nilaiUts);
 			stsTesText = toInputText(payload.aggregates.stsTes);
 			stsNonTesText = toInputText(payload.aggregates.stsNonTes);
 			sasTesText = toInputText(payload.aggregates.sasTes);
@@ -427,7 +457,7 @@
 			<div class="mt-6 border-t border-slate-200 pt-4 dark:border-zinc-800">
 				<div class="flex flex-col gap-1 pb-1 sm:flex-row sm:items-center sm:justify-between">
 					<h2 class="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-zinc-100">
-						<span>1. Nilai Harian / Sumatif Lingkup Materi</span>
+						<span>1. Formatif (F)</span>
 					</h2>
 					<span class="text-xs text-slate-600 dark:text-zinc-400">
 						Murid: <strong class="text-slate-900 dark:text-zinc-100">{data.murid.nama}</strong>
@@ -470,11 +500,11 @@
 				<LingkupSummaryCard {naSumatifLingkup} {lingkupSummaries} {totalBobot} {formatScore} />
 			</div>
 
-			<!-- Bagian 2: Sumatif Tengah Semester (STS) -->
+			<!-- Bagian 2: Sumatif (S) -->
 			<div class="mt-8 border-t border-slate-200 pt-5 dark:border-zinc-800">
 				<div class="flex flex-col gap-1 pb-1 sm:flex-row sm:items-center sm:justify-between">
 					<h2 class="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-zinc-100">
-						<span>2. Sumatif Tengah Semester (STS)</span>
+						<span>2. Sumatif (S)</span>
 						<span
 							class="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-zinc-800 dark:text-zinc-300"
 						>
@@ -483,14 +513,15 @@
 					</h2>
 				</div>
 				<p class="mb-3 text-xs text-slate-500 dark:text-zinc-400">
-					Isi nilai ujian tengah semester (Tes & Non-Tes) jika sekolah menyelenggarakan STS.
+					Gunakan matriks untuk mengisi nilai per asesmen S. Di sini Anda bisa mengisi nilai
+					gabungan.
 				</p>
 				<SasInputTable
 					tesText={stsTesText}
 					nonTesText={stsNonTesText}
 					namePrefix="sts"
-					tesLabel="Nilai Tes Sumatif Tengah Semester (STS)"
-					nonTesLabel="Nilai Non Tes Sumatif Tengah Semester (STS)"
+					tesLabel="Nilai Tes Sumatif (S)"
+					nonTesLabel="Nilai Non Tes Sumatif (S)"
 					{getInputClass}
 					on:sasChange={handleSasChange}
 				/>
@@ -498,15 +529,34 @@
 				<SasSummaryCard
 					nilaiSas={nilaiSts}
 					{formatScore}
-					title="NA Sumatif Tengah Semester"
-					subtitle="Rata-rata dari nilai Tes dan Non Tes STS"
+					title="NA Sumatif (S)"
+					subtitle="Rata-rata dari nilai Tes dan Non Tes S"
 				/>
 			</div>
 
-			<!-- Bagian 3: Sumatif Akhir Semester (SAS) -->
+			{#if plan}
+				<div class="mt-8 border-t border-slate-200 pt-5 dark:border-zinc-800">
+					<label class="block text-base font-bold"
+						>3. Sumatif Tengah Semester (STS / UTS)
+						<input
+							class={getInputClass(utsText) + ' mt-3 max-w-48 block font-normal'}
+							type="text"
+							inputmode="decimal"
+							name="nilaiUts"
+							bind:value={utsText}
+							disabled={data.terkunci}
+							placeholder="0–100"
+						/>
+					</label>
+					<p class="mt-2 text-xs text-slate-600 dark:text-zinc-300">
+						Nilai ini terpisah dari S. Bobot tengah semester {plan.tengah.uts}%, akhir semester {plan
+							.akhir.uts}%.
+					</p>
+				</div>
+			{/if}
 			<div class="mt-8 border-t border-slate-200 pt-5 dark:border-zinc-800">
 				<h2 class="pb-1 text-base font-bold text-slate-900 dark:text-zinc-100">
-					3. Sumatif Akhir Semester (SAS)
+					{plan ? 4 : 3}. Sumatif Akhir Semester (SAS)
 				</h2>
 				<p class="mb-3 text-xs text-slate-500 dark:text-zinc-400">
 					Isi nilai tes dan non-tes asesmen sumatif akhir semester (SAS / PAS).
@@ -524,7 +574,7 @@
 			<!-- Bagian 4: Rekapitulasi Nilai Rapor -->
 			<div class="mt-8 border-t border-slate-200 pt-5 dark:border-zinc-800">
 				<h2 class="pb-1 text-base font-bold text-slate-900 dark:text-zinc-100">
-					4. Rekapitulasi Nilai Rapor
+					{plan ? 5 : 4}. Rekapitulasi Nilai Rapor
 				</h2>
 				<p class="mb-3 text-xs text-slate-500 dark:text-zinc-400">
 					Akumulasi nilai akhir rapor berdasarkan pembobotan resmi sekolah.
@@ -536,7 +586,7 @@
 						nilaiAkhirCategory={nilaiAkhirRtsCategory}
 						{kkm}
 						{formatScore}
-						sumatifWeights={{
+						sumatifWeights={plan?.tengah ?? {
 							merdeka: effectiveSumatifWeights.merdeka,
 							lingkup: data.sumatifWeightsRts?.lingkup ?? 70,
 							sts: data.sumatifWeightsRts?.sts ?? 30
@@ -548,7 +598,7 @@
 						{nilaiAkhirCategory}
 						{kkm}
 						{formatScore}
-						sumatifWeights={effectiveSumatifWeights}
+						sumatifWeights={plan?.akhir ?? effectiveSumatifWeights}
 					/>
 				</div>
 			</div>

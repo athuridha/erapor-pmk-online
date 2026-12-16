@@ -20,7 +20,7 @@ import { normalizeKodeJurusan, parseKelasKelompok } from '$lib/tingkat';
 import { isAdminUser, isAuthorizedUser } from '../../pengguna/permissions';
 import { ownedKelasIdSet } from '$lib/server/kelas-akses';
 import { buildUrl } from '$lib/server/pdf/request-params';
-import { contentDispositionForFilename } from '$lib/server/http';
+import { pdfResponse } from '$lib/server/pdf/response';
 
 const REQUIRED_PERMISSION = 'input_nilai_p5';
 
@@ -222,12 +222,7 @@ async function handle({ locals, url }: { locals: App.Locals; url: URL }) {
 		muridFilter && printData.length === 1 ? printData[0].murid.nama : 'Semua-Anggota';
 	const filename = `Laporan_P5_${namaFile}.pdf`;
 
-	return new Response(new Blob([pdfBuffer as BlobPart], { type: 'application/pdf' }), {
-		headers: {
-			'Content-Disposition': contentDispositionForFilename(filename),
-			'Cache-Control': 'no-store, no-cache, must-revalidate'
-		}
-	});
+	return pdfResponse(pdfBuffer, filename);
 }
 
 export const GET = (async (event) => handle(event)) satisfies RequestHandler;

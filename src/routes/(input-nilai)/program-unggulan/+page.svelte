@@ -2,6 +2,7 @@
 	import { formatNiy } from '$lib/niy';
 	import { invalidate } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
+	import AturKopProgram from '$lib/components/cetak/AturKopProgram.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import type { PageData } from './$types';
@@ -135,6 +136,7 @@
 						<span>{data.semesterLabel} · {data.tahunAjaranLabel}</span>
 					</span>
 				{/if}
+				<AturKopProgram />
 				{#if data.isAdmin}
 					<button
 						type="button"

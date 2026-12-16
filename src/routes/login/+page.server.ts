@@ -5,16 +5,7 @@ import { cookieNames } from '$lib/utils';
 import db from '$lib/server/db';
 import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
 import { tableKelas, tableMataPelajaran, tableSekolah } from '$lib/server/db/schema';
-import {
-	checkLoginBlocked,
-	completeLoginAttempt,
-	clearLoginAttempts,
-	computeDelayMs,
-	pruneLoginAttempts,
-	reserveLoginAttempt,
-	recentFailureCount,
-	sleep
-} from '$lib/server/login-guard';
+import { beginLoginAttempt, completeLoginAttempt } from '$lib/server/login-guard';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -104,28 +95,15 @@ export const actions: Actions = {
 			return fail(400, { message: 'Nama pengguna atau kata sandi terlalu panjang.' });
 		}
 
-		const attemptId = await reserveLoginAttempt(username, client);
-		if (attemptId == null) {
-			const blocked = await checkLoginBlocked(username, client, { silent: true });
-			return fail(429, {
-				message: `Terlalu banyak percobaan masuk. Coba lagi dalam ${blocked.retryAfterSeconds || 30} detik.`
-			});
-		}
-		const priorFailures = Math.max(0, (await recentFailureCount(username, client)) - 1);
-		await sleep(computeDelayMs(priorFailures));
-
+		const attemptId = await beginLoginAttempt(username, client);
 		const user = await authenticateUser(username, password);
+		await completeLoginAttempt(attemptId, username, Boolean(user));
 		if (!user) {
-			await completeLoginAttempt(attemptId, false);
-			await pruneLoginAttempts();
 			logLoginEvent('Invalid credentials', { username, client });
 			return fail(401, {
 				message: 'Nama pengguna / NIK atau kata sandi tidak valid.'
 			});
 		}
-		await completeLoginAttempt(attemptId, true);
-		await pruneLoginAttempts();
-		await clearLoginAttempts(username);
 
 		const session = await createSession(user.id, {
 			userAgent: request.headers.get('user-agent'),
@@ -152,7 +130,7 @@ export const actions: Actions = {
 		// impersonation token into the next account using this browser.
 		cookies.delete(cookieNames.IMPERSONATOR_SESSION, { path: '/', secure });
 		applySessionCookie(cookies, session.token, session.expiresAt, secure);
-		if (user.type === 'user' || user.type === 'wali_kelas') {
+		if (user.type === 'user' || user.type === 'wali_kelas' || user.type === 'admin') {
 			cookies.set(cookieNames.REVIEW_GRADES, String(user.id), {
 				path: '/',
 				httpOnly: true,

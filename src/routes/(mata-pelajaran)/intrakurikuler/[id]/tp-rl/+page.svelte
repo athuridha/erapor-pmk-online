@@ -586,7 +586,8 @@
 		const entries = group.items.map((item) => ({
 			id: item.id,
 			deskripsi: item.deskripsi,
-			teknikPenilaianId: item.teknikPenilaianId ?? null
+			teknikPenilaianId: item.teknikPenilaianId ?? null,
+			deskripsiDiRapor: item.deskripsiDiRapor ?? true
 		}));
 		groupForm = {
 			mode: 'edit',
@@ -690,6 +691,11 @@
 			entryIndex === index ? { ...entry, teknikPenilaianId: value } : entry
 		);
 		groupForm = { ...groupForm, entries: nextEntries };
+	}
+
+	function handleReportChoice(index: number, value: boolean) {
+		if (!groupForm) return;
+		groupForm.entries[index].deskripsiDiRapor = value;
 	}
 
 	function openEntryDeleteDialog(index: number) {
@@ -1079,6 +1085,7 @@
 						onLingkupMateriInput={handleLingkupMateriInput}
 						onEntryInput={handleEntryInput}
 						onTeknikInput={handleTeknikInput}
+						onReportChoice={handleReportChoice}
 						onOpenDeleteEntry={openEntryDeleteDialog}
 						onSubmitSuccess={handleFormSuccess}
 						onFormRegistered={handleFormRegistered}
@@ -1101,6 +1108,7 @@
 								onLingkupMateriInput={handleLingkupMateriInput}
 								onEntryInput={handleEntryInput}
 								onTeknikInput={handleTeknikInput}
+								onReportChoice={handleReportChoice}
 								onOpenDeleteEntry={openEntryDeleteDialog}
 								onSubmitSuccess={handleFormSuccess}
 								onFormRegistered={handleFormRegistered}

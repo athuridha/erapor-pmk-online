@@ -5,6 +5,7 @@ const TANPA_LINGKUP_KEY = '__tanpa_lingkup__';
 export type FormatifLingkupItem = {
 	id: number;
 	mataPelajaranId?: number;
+	deskripsi?: string | null;
 	lingkupMateri: string | null | undefined;
 	bobot?: number | null;
 	bobotTp?: number | null;
@@ -112,6 +113,44 @@ export function sanitizeRawBobot(bobot: number | null | undefined): number {
 	const num = Number(bobot ?? 0);
 	if (!Number.isFinite(num) || num <= 0) return 0;
 	return round2(num);
+}
+
+/** Use the same version for review and save, regardless of the order of the columns. */
+export function lingkupWeightSnapshot(items: FormatifLingkupItem[]) {
+	return JSON.stringify(
+		[...items]
+			.sort((a, b) => a.id - b.id)
+			.map((item) => [
+				item.id,
+				normalizeLingkupKey(item.lingkupMateri),
+				item.deskripsi ?? '',
+				sanitizeRawBobot(item.bobot),
+				sanitizeRawBobot(item.bobotTp)
+			])
+	);
+}
+
+export function parseLingkupWeights(values: string[]) {
+	const weights: number[] = [];
+	let hundredths = 0;
+	for (const input of values) {
+		const raw = input.trim().replace(',', '.');
+		if (!/^\d+(?:\.\d{1,2})?$/.test(raw) || Number(raw) > 100) {
+			return {
+				error: 'Isi setiap bobot dari 0 sampai 100% dengan maksimal dua angka desimal.'
+			} as const;
+		}
+		weights.push(Number(raw));
+		hundredths += Math.round(Number(raw) * 100);
+	}
+	// Preserve the existing tolerance for display rounding, e.g. six times 16.67%.
+	const total = hundredths / 100;
+	if (Math.abs(hundredths - 10000) > 5 || (weights.includes(0) && hundredths !== 10000)) {
+		return {
+			error: 'Total bobot harus 100%. Saat ini ' + total.toLocaleString('id-ID') + '%.'
+		} as const;
+	}
+	return { error: null, weights, total } as const;
 }
 
 /**

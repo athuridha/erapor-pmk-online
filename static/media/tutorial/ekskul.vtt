@@ -1,96 +1,112 @@
 WEBVTT
 
-1
-00:00:00.000 --> 00:00:05.375
-Di contoh ini, satu anggota Pramuka
-belum masuk daftar penilaian.
+00:00:00.000 --> 00:00:02.700
+Masuk ke modul Pembina Ekskul.
 
-2
-00:00:05.375 --> 00:00:10.917
-Kita akan menambahkannya, memeriksa jumlah
-peserta, lalu mengisi nilainya.
+00:00:02.700 --> 00:00:06.567
+Periksa semester aktif, jumlah kegiatan binaan,
 
-3
-00:00:10.917 --> 00:00:16.750
-Buka Ekstrakurikuler dan TP. Temukan
-kegiatan Pramuka.
+00:00:06.567 --> 00:00:08.933
+dan anggota yang terdaftar.
 
-4
-00:00:16.750 --> 00:00:22.792
-Jika kegiatan belum muncul, minta admin memeriksa
-penugasan pembina pada semester aktif.
+00:00:09.000 --> 00:00:11.867
+Cocokkan nama kegiatan dan pembina.
 
-5
-00:00:22.792 --> 00:00:28.250
-Angka di tombol Atur Peserta menunjukkan
-jumlah anggota. Klik tombol itu.
+00:00:11.867 --> 00:00:14.667
+Klik Atur Peserta untuk memeriksa anggota
 
-6
-00:00:28.250 --> 00:00:33.958
-Temukan Aditya di bagian Belum
-Terdaftar. Gunakan pencarian jika perlu.
+00:00:14.667 --> 00:00:16.733
+sebelum mengisi nilai.
 
-7
-00:00:33.958 --> 00:00:39.125
-Klik tanda tambah di samping namanya untuk
-memindahkan Aditya ke daftar peserta.
+00:00:16.800 --> 00:00:19.500
+Pilih kelas dan cari nama murid.
 
-8
-00:00:39.125 --> 00:00:43.125
-Periksa daftar sebelah kanan, lalu klik
-Simpan Data.
+00:00:19.500 --> 00:00:22.600
+Gunakan tanda tambah pada daftar Belum Terdaftar
 
-9
-00:00:43.125 --> 00:00:48.333
-Sekarang angka pada Atur Peserta
-berubah dari satu menjadi dua.
+00:00:22.600 --> 00:00:24.933
+untuk memasukkan anggota.
 
-10
-00:00:48.333 --> 00:00:51.583
-Klik Isi Nilai pada baris kegiatan yang
-sama.
+00:00:25.000 --> 00:00:29.467
+Jika salah memilih, gunakan tanda kurang pada daftar peserta.
 
-11
-00:00:51.583 --> 00:00:57.208
-Kosongkan pencarian untuk melihat semua
-anggota. Pastikan kedua nama muncul.
+00:00:29.467 --> 00:00:33.933
+Periksa kembali nama dan kelas sebelum memilih Simpan Data.
 
-12
-00:00:57.208 --> 00:01:03.292
-Di baris Aditya, pilih kategori Baik.
-Kolom deskripsi sekarang bisa diisi.
+00:00:34.000 --> 00:00:38.500
+Cocokkan angka pada Atur Peserta dengan daftar anggota.
 
-13
-00:01:03.292 --> 00:01:08.833
-Tulis kemampuan yang terlihat saat
-latihan. Misalnya, mampu memimpin regu.
+00:00:38.500 --> 00:00:41.733
+Contoh ini memiliki lima peserta Fotografi.
 
-14
-00:01:08.833 --> 00:01:13.958
-Klik Simpan Nilai. Periksa lagi kategori
-dan deskripsi yang baru diisi.
+00:00:41.733 --> 00:00:43.533
+Pilih Isi Nilai.
 
-15
-00:01:13.958 --> 00:01:19.042
-Jika anggotanya banyak, pilih kegiatan
-lalu klik Unduh Template.
+00:00:43.600 --> 00:00:46.000
+Pastikan nama kegiatan sudah benar.
 
-16
-00:01:19.042 --> 00:01:24.708
-Isi nilai sesuai templat. Simpan perubahan di
-layar sebelum menekan Impor Nilai.
+00:00:46.000 --> 00:00:49.367
+Cari nama anggota untuk memastikan murid yang akan dinilai
 
-17
-00:01:24.708 --> 00:01:30.667
-Pilih berkas yang sudah diisi. Cari satu
-nama untuk memeriksa hasil impor.
+00:00:49.367 --> 00:00:50.933
+sudah terdaftar.
 
-18
-00:01:30.667 --> 00:01:35.333
-Pastikan semua peserta yang terdaftar
-sudah mendapat nilai.
+00:00:51.000 --> 00:00:55.633
+Pilih Sangat baik, Baik, Cukup, atau Kurang sesuai hasil
 
-19
-00:01:35.333 --> 00:01:40.917
-Beri tahu wali kelas jika nilai dan
-deskripsi sudah siap diperiksa.
+00:00:55.633 --> 00:00:56.367
+pengamatan.
+
+00:00:56.367 --> 00:01:00.733
+Tuliskan keterampilan yang benar-benar ditunjukkan murid.
+
+00:01:00.800 --> 00:01:04.333
+Periksa predikat dan deskripsi setiap anggota.
+
+00:01:04.333 --> 00:01:07.733
+Klik Simpan Nilai dan tunggu konfirmasi.
+
+00:01:07.800 --> 00:01:10.367
+Bingung mengisi satu per satu?
+
+00:01:10.367 --> 00:01:13.733
+Di Pusat Impor, pilih Nilai Ekstrakurikuler.
+
+00:01:13.733 --> 00:01:16.933
+Pilih kegiatan binaan dan unduh template.
+
+00:01:17.000 --> 00:01:20.900
+Isi predikat serta deskripsi di baris anggota yang tepat.
+
+00:01:20.900 --> 00:01:24.333
+Simpan berkas Excel, pilih berkas yang sudah diisi,
+
+00:01:24.333 --> 00:01:26.733
+lalu pilih Mulai Impor.
+
+00:01:26.800 --> 00:01:29.900
+Buka AI Assist di halaman nilai ekskul.
+
+00:01:29.900 --> 00:01:33.933
+Pilih tindakan untuk memeriksa anggota yang belum lengkap.
+
+00:01:33.933 --> 00:01:36.333
+Di contoh ini ada dua anggota.
+
+00:01:36.400 --> 00:01:38.800
+Lengkapi isian yang masih kosong.
+
+00:01:38.800 --> 00:01:40.933
+Simpan dan periksa kembali hasilnya
+
+00:01:40.933 --> 00:01:43.533
+sebelum memberi tahu wali kelas.
+
+00:01:43.600 --> 00:01:48.000
+Minta wali kelas memeriksa bagian Ekstrakurikuler di PDF.
+
+00:01:48.000 --> 00:01:51.633
+Pastikan nama kegiatan, predikat, dan keterangan sesuai
+
+00:01:51.633 --> 00:01:53.733
+dengan catatan pembina.

@@ -1,6 +1,7 @@
 export type GroupEntry = {
 	id?: number;
 	deskripsi: string;
+	deskripsiDiRapor?: boolean;
 	teknikPenilaianId?: number | null;
 	deleted?: boolean;
 };
@@ -27,6 +28,7 @@ export type TujuanPembelajaranGroup = {
 	items: Array<{
 		id: number;
 		deskripsi: string;
+		deskripsiDiRapor?: boolean;
 		bobot?: number | null;
 		lingkupMateri?: string | null;
 		teknikPenilaianId?: number | null;

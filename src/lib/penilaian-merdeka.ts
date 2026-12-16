@@ -50,16 +50,37 @@ type NilaiTersimpan = {
 	sts: number | null;
 	sas: number | null;
 	nilaiRevisi?: number | null;
+	nilaiUts?: number | null;
 };
 export function snapshotBobot(
 	rows: NilaiTersimpan[],
-	weights: { merdeka?: boolean; lingkup: number; sts: number; sas: number }
+	weights: {
+		pengaturanSts?: import('./penilaian-sts').StsPlan | null;
+		merdeka?: boolean;
+		lingkup: number;
+		sts: number;
+		sas: number;
+	}
 ) {
 	const scores = rows
-		.filter((r) => r.naLingkup != null || r.sts != null || r.sas != null || r.nilaiRevisi != null)
+		.filter(
+			(r) =>
+				r.nilaiUts != null ||
+				r.naLingkup != null ||
+				r.sts != null ||
+				r.sas != null ||
+				r.nilaiRevisi != null
+		)
 		.sort((a, b) => a.id - b.id)
-		.map((r) => [r.id, r.naLingkup, r.sts, r.sas, r.nilaiRevisi ?? null]);
-	return JSON.stringify([!!weights.merdeka, weights.lingkup, weights.sts, weights.sas, scores]);
+		.map((r) => [r.id, r.naLingkup, r.sts, r.sas, r.nilaiRevisi ?? null, r.nilaiUts ?? null]);
+	return JSON.stringify([
+		!!weights.merdeka,
+		weights.lingkup,
+		weights.sts,
+		weights.sas,
+		scores,
+		weights.pengaturanSts ?? null
+	]);
 }
 
 // A repeated score can be legitimate. Only flag complete rows for the teacher to review.

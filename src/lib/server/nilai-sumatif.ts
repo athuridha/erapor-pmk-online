@@ -1,3 +1,4 @@
+import { midScores, weightedSts, type StsPlan } from '$lib/penilaian-sts';
 import db from '$lib/server/db';
 import { batchUpdateById, type BatchUpdateRow } from '$lib/server/db/batch';
 import { cached } from '$lib/server/cache';
@@ -27,6 +28,8 @@ export type JenisAsesmen = 'formatif' | 'sumatif' | 'as';
 
 export interface BobotSumatif {
 	merdeka?: boolean;
+	uts?: number;
+	pengaturanSts?: StsPlan | null;
 	lingkup: number;
 	sts: number;
 	sas: number;
@@ -34,6 +37,8 @@ export interface BobotSumatif {
 
 export interface BobotSumatifRts {
 	merdeka?: boolean;
+	uts?: number;
+	pengaturanSts?: StsPlan | null;
 	lingkup: number;
 	sts: number;
 }
@@ -61,6 +66,7 @@ export type SekolahConfig = {
 } | null;
 
 export type MapelBobotConfig = {
+	pengaturanSts?: StsPlan | null;
 	bobotSumatifMerdeka?: number | null;
 	bobotFormatif?: number | null;
 	bobotSumatif?: number | null;
@@ -94,6 +100,13 @@ export function bobotMapelEfektif(
 	bobotRts: BobotSumatifRts;
 	isCustom: boolean;
 } {
+	const plan = mapel?.pengaturanSts;
+	if (plan)
+		return {
+			bobotAkhir: { ...plan.akhir, pengaturanSts: plan },
+			bobotRts: { ...plan.tengah, pengaturanSts: plan },
+			isCustom: true
+		};
 	const bobotS = mapel?.bobotSumatifMerdeka;
 	if (bobotSValid(bobotS)) {
 		return {
@@ -201,9 +214,15 @@ export function hitungKontribusiKomponen(
  * Komponen yang belum diisi dihitung 0 selama minimal satu komponen terisi.
  */
 export function hitungNilaiAkhirSumatif(
-	komponen: { naLingkup: number | null; sts: number | null; sas: number | null },
+	komponen: {
+		nilaiUts?: number | null;
+		naLingkup: number | null;
+		sts: number | null;
+		sas: number | null;
+	},
 	bobot: BobotSumatif = DEFAULT_BOBOT_SUMATIF
 ): number | null {
+	if (bobot.pengaturanSts) return weightedSts(komponen, bobot.pengaturanSts.akhir);
 	if (bobot.merdeka) return nilaiMerdeka(komponen.sts, komponen.sas, bobot.sts);
 	const totalBobot = Math.max(0, bobot.lingkup) + Math.max(0, bobot.sts) + Math.max(0, bobot.sas);
 	if (totalBobot <= 0) return null;
@@ -218,9 +237,10 @@ export function hitungNilaiAkhirSumatif(
 
 /** Nilai akhir RTS: kontribusi Formatif (F) + Sumatif (S) saja, tanpa AS. */
 export function hitungNilaiAkhirRts(
-	komponen: { naLingkup: number | null; sts: number | null },
+	komponen: { nilaiUts?: number | null; naLingkup: number | null; sts: number | null },
 	bobot: BobotSumatifRts = DEFAULT_BOBOT_SUMATIF_RTS
 ): number | null {
+	if (bobot.pengaturanSts) return weightedSts(komponen, bobot.pengaturanSts.tengah);
 	if (bobot.merdeka) return komponen.sts;
 	const totalBobot = Math.max(0, bobot.lingkup) + Math.max(0, bobot.sts);
 	if (totalBobot <= 0) return null;
@@ -238,6 +258,7 @@ export function hitungNilaiAkhirRts(
  */
 export function nilaiSumatifEfektif(
 	row: {
+		nilaiUts?: number | null;
 		naLingkup?: number | null;
 		sts?: number | null;
 		sas?: number | null;
@@ -248,7 +269,11 @@ export function nilaiSumatifEfektif(
 	mapel: MapelBobotConfig | null | undefined,
 	konfigurasiSekolah: KonfigurasiNilai
 ): { nilaiAkhirAsli: number | null; nilaiAkhir: number | null; nilaiAkhirRts: number | null } {
-	const hasKomponen = row.naLingkup != null || row.sts != null || row.sas != null;
+	const hasKomponen =
+		(mapel?.pengaturanSts && row.nilaiUts != null) ||
+		row.naLingkup != null ||
+		row.sts != null ||
+		row.sas != null;
 	if (!hasKomponen) {
 		const nilaiAkhirAsli = row.nilaiAkhir ?? null;
 		return {
@@ -258,6 +283,15 @@ export function nilaiSumatifEfektif(
 		};
 	}
 
+	if (mapel?.pengaturanSts) {
+		const nilaiAkhirAsli = weightedSts(row, mapel.pengaturanSts.akhir);
+		// RTS uses the selected TP, which are only available when scores are saved.
+		return {
+			nilaiAkhirAsli,
+			nilaiAkhir: nilaiEfektifAkhir(nilaiAkhirAsli, row.nilaiRevisi),
+			nilaiAkhirRts: row.nilaiAkhirRts ?? null
+		};
+	}
 	const bobot = bobotMapelEfektif(mapel ?? {}, konfigurasiSekolah);
 	const nilaiAkhirAsli = hitungNilaiAkhirSumatif(
 		{ naLingkup: row.naLingkup ?? null, sts: row.sts ?? null, sas: row.sas ?? null },
@@ -287,6 +321,7 @@ export async function recalcMapelSumatifScores(
 		db
 			.select({
 				id: tableMataPelajaran.id,
+				pengaturanSts: tableMataPelajaran.pengaturanSts,
 				bobotSumatifMerdeka: tableMataPelajaran.bobotSumatifMerdeka,
 				bobotFormatif: tableMataPelajaran.bobotFormatif,
 				bobotSumatif: tableMataPelajaran.bobotSumatif,
@@ -347,6 +382,7 @@ export async function recalcMapelSumatifScores(
 				muridId: tableAsesmenSumatif.muridId,
 				mataPelajaranId: tableAsesmenSumatif.mataPelajaranId,
 				naLingkup: tableAsesmenSumatif.naLingkup,
+				nilaiUts: tableAsesmenSumatif.nilaiUts,
 				sts: tableAsesmenSumatif.sts,
 				sas: tableAsesmenSumatif.sas,
 				nilaiAkhirAsli: tableAsesmenSumatif.nilaiAkhirAsli,
@@ -416,9 +452,16 @@ export async function recalcMapelSumatifScores(
 					)
 				: (rec.sas ?? null);
 
-		const nilaiAkhirAsli = hitungNilaiAkhirSumatif({ naLingkup, sts, sas }, bobot.bobotAkhir);
+		const raw = { naLingkup, sts, sas, nilaiUts: rec.nilaiUts };
+		const nilaiAkhirAsli = hitungNilaiAkhirSumatif(raw, bobot.bobotAkhir);
 		const nilaiAkhir = nilaiEfektifAkhir(nilaiAkhirAsli, rec.nilaiRevisi);
-		const nilaiAkhirRts = hitungNilaiAkhirRts({ naLingkup, sts }, bobot.bobotRts);
+		const plan = mapel?.pengaturanSts;
+		const nilaiAkhirRts = plan
+			? weightedSts(
+					midScores(plan, raw, cols, (id) => studentScores.get(id)),
+					plan.tengah
+				)
+			: hitungNilaiAkhirRts({ naLingkup, sts }, bobot.bobotRts);
 
 		if (
 			naLingkup !== rec.naLingkup ||

@@ -37,7 +37,9 @@ import type { Actions, PageServerLoad } from './$types';
 
 const MAKS_UPLOAD_GAMBAR = 1_500_000;
 
-function imageKind(value: FormDataEntryValue | null) {
+function imageKind(form: FormData) {
+	const value = form.get('jenis');
+	if (value === 'kop' && form.get('dokumen') === 'rapor-program-unggulan') return value;
 	return value === 'logo' || value === 'watermark' || value === 'piagam-1' || value === 'piagam-2'
 		? value
 		: undefined;
@@ -232,7 +234,7 @@ export const actions = {
 		const owner = requirePrintEditor(locals);
 
 		const formData = await request.formData();
-		const jenis = imageKind(formData.get('jenis'));
+		const jenis = imageKind(formData);
 		const bgPiagam = jenis === 'piagam-1' || jenis === 'piagam-2';
 		if (!jenis || (bgPiagam && !owner)) {
 			return fail(400, { fail: 'Jenis gambar tidak valid.' });
@@ -295,7 +297,7 @@ export const actions = {
 		const owner = requirePrintEditor(locals);
 
 		const formData = await request.formData();
-		const jenis = imageKind(formData.get('jenis'));
+		const jenis = imageKind(formData);
 		const bgPiagam = jenis === 'piagam-1' || jenis === 'piagam-2';
 		if (!jenis || (bgPiagam && !owner)) {
 			return fail(400, { fail: 'Jenis gambar tidak valid.' });

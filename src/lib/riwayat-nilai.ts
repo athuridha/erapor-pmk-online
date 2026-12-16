@@ -9,7 +9,8 @@ export const komponenNilai = {
 	nilaiAkhirAsli: 'Akhir asli',
 	nilaiRevisi: 'Revisi',
 	nilaiAkhir: 'Akhir',
-	nilaiAkhirRts: 'Tengah semester'
+	nilaiAkhirRts: 'Tengah semester',
+	nilaiUts: 'Sumatif Tengah Semester (STS)'
 };
 export type Angka = number | null;
 export type Nilai = Record<keyof typeof komponenNilai, Angka>;

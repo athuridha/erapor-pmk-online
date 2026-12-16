@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import Icon from './icon.svelte';
 
 	let isVisible = $state(false);
@@ -19,7 +20,11 @@
 </script>
 
 {#if isVisible}
-	<div class="fixed end-5 bottom-5 z-40">
+	<div
+		class="fixed end-5 z-40 {page.url.pathname.startsWith('/asesmen-sumatif')
+			? 'bottom-20 md:bottom-5'
+			: 'bottom-5'}"
+	>
 		<button
 			type="button"
 			onclick={scrollToTop}

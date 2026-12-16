@@ -10,6 +10,7 @@ export interface RaporProgramUnggulanPrintData {
 		telepon?: string | null;
 		website?: string | null;
 		email?: string | null;
+		kopSrc?: string | null;
 		logoSrc?: string | null;
 		bgLogoSrc?: string | null;
 	};
@@ -73,10 +74,16 @@ function resolveKepalaJabatan(sekolahNama: string, status?: string | null): stri
 	return `${prefix} ${sekolahNama}`;
 }
 
+type ImageSource = (src: string) => string;
+
 function renderKopHTML(
 	sekolah: RaporProgramUnggulanPrintData['sekolah'],
-	custom: ReturnType<typeof customDoc>
+	custom: ReturnType<typeof customDoc>,
+	imageSource: ImageSource
 ): string {
+	if (sekolah.kopSrc) {
+		return `<img class="pu-kop-image" ${imageSource(sekolah.kopSrc)} alt="Kop sekolah" />`;
+	}
 	const yayasan = (sekolah.namaYayasan ?? '').trim();
 	const lines = custom.kopBaris.length ? custom.kopBaris : yayasan ? [yayasan] : [];
 	const logo = custom.tampilkanLogo ? sekolah.logoSrc : null;
@@ -99,7 +106,7 @@ function renderKopHTML(
 		<div class="kop-accent-left-top"></div>
 		<div class="kop-accent-left-bottom"></div>
 		<div class="kop-inner">
-			${logo ? `<div class="kop-logo-col"><img class="pu-kop-logo" src="${escHtml(logo)}" alt="Logo" /></div>` : ''}
+			${logo ? `<div class="kop-logo-col"><img class="pu-kop-logo" ${imageSource(logo)} alt="Logo" /></div>` : ''}
 			<div class="kop-text-col">
 				${lines.map((line) => `<div class="kop-yayasan">${formatUpper(line)}</div>`).join('')}
 				<div class="kop-sekolah">${formatUpper(custom.kopNama || sekolah.nama)}</div>
@@ -135,7 +142,11 @@ function renderMateriRowsHTML(materi: RaporProgramUnggulanPrintData['materi']): 
 		.join('');
 }
 
-function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: boolean): string {
+function renderSinglePageHTML(
+	item: RaporProgramUnggulanPrintData,
+	pageBreak: boolean,
+	imageSource: ImageSource
+): string {
 	const custom = customDoc(item);
 	const kepalaJabatan = resolveKepalaJabatan(
 		item.sekolah.nama,
@@ -146,15 +157,15 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 	const kepalaNiy = formatNiy(item.kepalaSekolah.nip);
 	const guruNiy = formatNiy(item.guru.nip);
 	const watermark =
-		(item.showBgLogo ?? true) && custom.tampilkanWatermark && item.sekolah.bgLogoSrc
-			? `<img class="watermark" src="${escHtml(item.sekolah.bgLogoSrc)}" alt="" />`
+		!pageBreak && (item.showBgLogo ?? true) && custom.tampilkanWatermark && item.sekolah.bgLogoSrc
+			? `<img class="watermark" ${imageSource(item.sekolah.bgLogoSrc)} alt="" />`
 			: '';
 
 	return `
+	${watermark}
 	<div class="pu-page${pageBreak ? ' page-break' : ''}">
-		${watermark}
 		<div class="pu-main">
-			${renderKopHTML(item.sekolah, custom)}
+			${renderKopHTML(item.sekolah, custom, imageSource)}
 
 			<div class="doc-title">
 				<div>${formatUpper(custom.judul || 'PROGRAM UNGGULAN')}</div>
@@ -240,7 +251,7 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 						<div>${escHtml(custom.labelMengetahui)},</div>
 						<div>${escHtml(kepalaJabatan)}</div>
 						<div class="ttd-space">
-							${item.kepalaSekolah.tandaTangan ? `<img class="ttd-img" src="${escHtml(item.kepalaSekolah.tandaTangan)}" alt="" />` : ''}
+							${item.kepalaSekolah.tandaTangan ? `<img class="ttd-img" ${imageSource(item.kepalaSekolah.tandaTangan)} alt="" />` : ''}
 						</div>
 						<div class="ttd-name">${escHtml(item.kepalaSekolah.nama || '____________________')}</div>
 						${kepalaNiy ? `<div class="ttd-niy">${escHtml(kepalaNiy)}</div>` : ''}
@@ -250,7 +261,7 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 						<div class="ttd-date-spacer">&nbsp;</div>
 						<div>${escHtml(guruJabatan)}</div>
 						<div class="ttd-space">
-							${item.guru.tandaTangan ? `<img class="ttd-img" src="${escHtml(item.guru.tandaTangan)}" alt="" />` : ''}
+							${item.guru.tandaTangan ? `<img class="ttd-img" ${imageSource(item.guru.tandaTangan)} alt="" />` : ''}
 						</div>
 						<div class="ttd-name">${escHtml(item.guru.nama || '____________________')}</div>
 						${guruNiy ? `<div class="ttd-niy">${escHtml(guruNiy)}</div>` : ''}
@@ -267,7 +278,19 @@ function renderSinglePageHTML(item: RaporProgramUnggulanPrintData, pageBreak: bo
 }
 
 export function renderRaporProgramUnggulanHTML(items: RaporProgramUnggulanPrintData[]): string {
-	const pages = items.map((item, idx) => renderSinglePageHTML(item, idx > 0)).join('\n');
+	// A single print request has one school, watermark and print configuration.
+	// Keep repeated base64 logos and signatures out of the HTML sent over CDP.
+	const images = new Map<string, number>();
+	const imageSource: ImageSource = (src) => {
+		const existing = images.get(src);
+		if (existing != null) return `data-print-copy="${existing}"`;
+		const index = images.size;
+		images.set(src, index);
+		return `data-print-image="${index}" src="${escHtml(src)}"`;
+	};
+	const pages = items
+		.map((item, idx) => renderSinglePageHTML(item, idx > 0, imageSource))
+		.join('\n');
 
 	return `<!doctype html>
 <html lang="id">
@@ -289,6 +312,9 @@ body {
 	line-height: 1.35;
 }
 
+html, body { height: auto; }
+.pu-page tr { break-inside: avoid; }
+
 .pu-page {
 	position: relative;
 	display: flex;
@@ -299,6 +325,15 @@ body {
 
 .pu-main {
 	flex: 1 0 auto;
+}
+
+.pu-kop-image {
+	display: block;
+	width: 100%;
+	height: auto;
+	max-height: 50mm;
+	object-fit: contain;
+	margin: 0 auto 14px;
 }
 
 /* Kop surat bingkai hijau-oranye khas SMK Pratama Mulya */

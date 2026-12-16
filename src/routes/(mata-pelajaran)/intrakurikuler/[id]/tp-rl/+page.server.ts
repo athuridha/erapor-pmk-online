@@ -1,4 +1,5 @@
 import db from '$lib/server/db/index.js';
+import { isObservasiFormatif } from '$lib/rapor-modes';
 import {
 	ensureTeknikPenilaianSchema,
 	seedDefaultTeknikPenilaian
@@ -569,19 +570,16 @@ export const actions = {
 		}
 
 		const formData = await request.formData();
+		type SubmittedTp = {
+			id?: string | number;
+			deskripsi?: string;
+			teknikPenilaianId?: string | number | null;
+			deskripsiDiRapor?: string;
+		};
 		const payload = unflattenFormData<{
 			mode?: string;
 			lingkupMateri?: string;
-			entries?:
-				| Array<{
-						id?: string | number;
-						deskripsi?: string;
-						teknikPenilaianId?: string | number | null;
-				  }>
-				| Record<
-						string,
-						{ id?: string | number; deskripsi?: string; teknikPenilaianId?: string | number | null }
-				  >;
+			entries?: SubmittedTp[] | Record<string, SubmittedTp>;
 		}>(formData);
 
 		const mode = payload.mode === 'edit' ? 'edit' : 'create';
@@ -597,13 +595,12 @@ export const actions = {
 			return fail(400, { fail: 'Lingkup materi wajib diisi.' });
 		}
 
-		const rawEntries = Array.isArray(payload.entries)
-			? payload.entries
-			: payload.entries
-				? Object.values(
-						payload.entries as Record<string, { id?: string | number; deskripsi?: string }>
-					)
-				: [];
+		const rawEntries: SubmittedTp[] = Object.values(payload.entries ?? {});
+		if (
+			rawEntries.some((e) => e.deskripsiDiRapor != null && !['0', '1'].includes(e.deskripsiDiRapor))
+		) {
+			return fail(400, { fail: 'Pilihan deskripsi rapor tidak valid.' });
+		}
 
 		const entries = rawEntries
 			.map((entry) => {
@@ -615,9 +612,9 @@ export const actions = {
 							? Number(idRaw)
 							: undefined;
 				const teknikRaw =
-					typeof (entry as { teknikPenilaianId?: unknown }).teknikPenilaianId === 'string'
-						? ((entry as { teknikPenilaianId?: string }).teknikPenilaianId ?? '').trim()
-						: (entry as { teknikPenilaianId?: unknown }).teknikPenilaianId;
+					typeof entry.teknikPenilaianId === 'string'
+						? entry.teknikPenilaianId.trim()
+						: entry.teknikPenilaianId;
 				const teknikPenilaianId =
 					typeof teknikRaw === 'number'
 						? teknikRaw
@@ -627,6 +624,8 @@ export const actions = {
 				return {
 					id: Number.isFinite(id) ? (id as number) : undefined,
 					deskripsi: typeof entry.deskripsi === 'string' ? entry.deskripsi.trim() : '',
+					deskripsiDiRapor:
+						entry.deskripsiDiRapor == null ? undefined : entry.deskripsiDiRapor === '1',
 					teknikPenilaianId: Number.isFinite(teknikPenilaianId)
 						? (teknikPenilaianId as number)
 						: null
@@ -647,6 +646,7 @@ export const actions = {
 				columns: { id: true },
 				where: and(
 					inArray(tableTujuanPembelajaran.id, targetIds),
+					eq(tableTujuanPembelajaran.jenisAsesmen, 'formatif'),
 					eq(tableTujuanPembelajaran.mataPelajaranId, mataPelajaranId)
 				)
 			});
@@ -663,21 +663,19 @@ export const actions = {
 			formData.get('terapkanSemuaKelas') === '1' ||
 			(payload as unknown as { terapkanSemuaKelas?: string })?.terapkanSemuaKelas === '1';
 
+		const newRows = toInsert.map((entry) => ({
+			lingkupMateri,
+			deskripsi: entry.deskripsi,
+			deskripsiDiRapor: entry.deskripsiDiRapor,
+			teknikPenilaianId: entry.teknikPenilaianId ?? null,
+			mataPelajaranId
+		}));
 		if (mode === 'create') {
 			if (!hasDeskripsi || toInsert.length === 0) {
 				return fail(400, { fail: 'Minimal satu tujuan pembelajaran harus diisi.' });
 			}
 
-			await insertInChunks(
-				toInsert.map((entry) => ({
-					lingkupMateri,
-					deskripsi: entry.deskripsi,
-					teknikPenilaianId: entry.teknikPenilaianId ?? null,
-					mataPelajaranId
-				})),
-				4,
-				(part) => db.insert(tableTujuanPembelajaran).values(part)
-			);
+			await insertInChunks(newRows, 5, (part) => db.insert(tableTujuanPembelajaran).values(part));
 
 			let syncInfo = '';
 			const requestedTargetIds = parseRequestedTargetMapelIds(formData);
@@ -727,6 +725,7 @@ export const actions = {
 					.set({
 						lingkupMateri,
 						deskripsi: entry.deskripsi,
+						deskripsiDiRapor: entry.deskripsiDiRapor,
 						teknikPenilaianId: entry.teknikPenilaianId ?? null,
 						mataPelajaranId
 					})
@@ -738,17 +737,8 @@ export const actions = {
 					);
 			}
 
-			if (toInsert.length > 0) {
-				await insertInChunks(
-					toInsert.map((entry) => ({
-						lingkupMateri,
-						deskripsi: entry.deskripsi,
-						teknikPenilaianId: entry.teknikPenilaianId ?? null,
-						mataPelajaranId
-					})),
-					4,
-					(part) => tx.insert(tableTujuanPembelajaran).values(part)
-				);
+			if (newRows.length > 0) {
+				await insertInChunks(newRows, 5, (part) => tx.insert(tableTujuanPembelajaran).values(part));
 			}
 
 			if (toDeleteIds.length > 0) {
@@ -833,11 +823,11 @@ export const actions = {
 
 		const validTeknikRows = locals.sekolah?.id
 			? await db.query.tableTeknikPenilaian.findMany({
-					columns: { id: true },
+					columns: { id: true, nama: true, singkatan: true },
 					where: eq(tableTeknikPenilaian.sekolahId, locals.sekolah.id)
 				})
 			: [];
-		const validTeknikIdSet = new Set(validTeknikRows.map((row) => row.id));
+		const teknikById = new Map(validTeknikRows.map((row) => [row.id, row]));
 
 		const rawGroups = payload.groups ? Object.values(payload.groups) : [];
 		const groups = rawGroups
@@ -852,7 +842,7 @@ export const actions = {
 						if (!clean) return null;
 						const rawTeknik = Number(teknikList[idx]);
 						const teknikPenilaianId =
-							Number.isInteger(rawTeknik) && rawTeknik > 0 && validTeknikIdSet.has(rawTeknik)
+							Number.isInteger(rawTeknik) && rawTeknik > 0 && teknikById.has(rawTeknik)
 								? rawTeknik
 								: null;
 						const jenisAsesmen =
@@ -865,6 +855,7 @@ export const actions = {
 							tpNumber <= 20;
 						return {
 							deskripsi: clean,
+							deskripsiDiRapor: !isObservasiFormatif(jenisAsesmen, teknikById.get(rawTeknik)),
 							teknikPenilaianId,
 							jenisAsesmen,
 							lingkupMateri: separate ? 'TP ' + tpNumber + ' · ' + lingkupMateri : lingkupMateri

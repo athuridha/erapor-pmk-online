@@ -1,3 +1,4 @@
+import type { StsPlan } from '../../penilaian-sts';
 import { BOBOT_MAPEL_AWAL } from '$lib/penilaian-merdeka';
 import { relations } from 'drizzle-orm';
 import { statusKepegawaianOptions } from '../../profile';
@@ -50,7 +51,7 @@ export const tableAuthUser = sqliteTable(
 		// Daftar roles lengkap hasil centang form pengguna (bisa lebih dari satu,
 		// contoh: ["guru","operator"]). Nilai null = akun lama, turunkan dari
 		// `type` + `operatorLevel`.
-		roles: text({ mode: 'json' }).default('null').$type<string[] | null>(),
+		roles: text({ mode: 'json' }).$type<string[] | null>(),
 		// optional: directly associate a user to a sekolah so login can pick it reliably
 		sekolahId: int().references((): AnySQLiteColumn => tableSekolah.id),
 		// referensi opsional ke pegawai (nama wali kelas disimpan di tablePegawai)
@@ -645,6 +646,7 @@ export const tableMataPelajaran = sqliteTable(
 		bobotAs: int().$defaultFn(() => BOBOT_MAPEL_AWAL.sas),
 		// Only subjects explicitly using S and AS retain this override.
 		bobotSumatifMerdeka: int(),
+		pengaturanSts: text({ mode: 'json' }).$type<StsPlan>(),
 		...audit
 	},
 	(table) => [unique().on(table.kelasId, table.nama)]
@@ -676,6 +678,8 @@ export const tableTujuanPembelajaran = sqliteTable('tujuan_pembelajaran', {
 	bobot: real().default(0).notNull(),
 	// Percentage inside the formative group (0 = automatic). bobot belongs to the group.
 	bobotTp: real().default(0).notNull(),
+	// Controls only the report narrative. Existing TPs keep their previous visibility.
+	deskripsiDiRapor: int({ mode: 'boolean' }).default(true).notNull(),
 	jenisAsesmen: text({ enum: ['formatif', 'sumatif', 'as'] })
 		.default('formatif')
 		.notNull(),
@@ -694,6 +698,7 @@ export const tableAsesmenSumatif = sqliteTable(
 			.references(() => tableMataPelajaran.id, { onDelete: 'cascade' })
 			.notNull(),
 		naLingkup: real(),
+		nilaiUts: real(),
 		stsTes: real(),
 		stsNonTes: real(),
 		sts: real(),

@@ -31,6 +31,7 @@ async function ensureWeightedSumatifBackfill() {
 			db.query.tableMataPelajaran.findMany({
 				columns: {
 					id: true,
+					pengaturanSts: true,
 					bobotSumatifMerdeka: true,
 					bobotFormatif: true,
 					bobotSumatif: true,
@@ -43,6 +44,7 @@ async function ensureWeightedSumatifBackfill() {
 					id: true,
 					mataPelajaranId: true,
 					naLingkup: true,
+					nilaiUts: true,
 					sts: true,
 					sas: true,
 					nilaiAkhirAsli: true,
@@ -142,7 +144,9 @@ export async function ensureAsesmenSumatifSchema() {
 		`CREATE INDEX IF NOT EXISTS "asesmen_sumatif_tujuan_tp_idx" ON "asesmen_sumatif_tujuan" ("tujuan_pembelajaran_id")`
 	]);
 
-	await ensureColumns('asesmen_sumatif_columns_v4', [
+	await ensureColumns('asesmen_sumatif_columns_v6', [
+		{ table: 'mata_pelajaran', column: 'pengaturan_sts', definition: 'text' },
+		{ table: 'asesmen_sumatif', column: 'nilai_uts', definition: 'real' },
 		{ table: 'mata_pelajaran', column: 'bobot_sumatif_merdeka', definition: 'integer' },
 		{ table: 'asesmen_sumatif', column: 'sts_tes', definition: 'real' },
 		{ table: 'asesmen_sumatif', column: 'sts_non_tes', definition: 'real' },
@@ -154,6 +158,11 @@ export async function ensureAsesmenSumatifSchema() {
 		{ table: 'mata_pelajaran', column: 'bobot_sumatif', definition: 'integer' },
 		{ table: 'mata_pelajaran', column: 'bobot_as', definition: 'integer' },
 		{ table: 'tujuan_pembelajaran', column: 'bobot_tp', definition: 'REAL NOT NULL DEFAULT 0' },
+		{
+			table: 'tujuan_pembelajaran',
+			column: 'deskripsi_di_rapor',
+			definition: 'INTEGER NOT NULL DEFAULT 1'
+		},
 		{
 			table: 'tujuan_pembelajaran',
 			column: 'jenis_asesmen',

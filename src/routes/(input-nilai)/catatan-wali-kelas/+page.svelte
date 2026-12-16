@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { registerActions, type AgentAction } from '$lib/ai-agent';
+	import { isAdminUser } from '../../pengguna/permissions';
 	import { formatNamaPeserta } from '$lib/nama-peserta';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
@@ -307,6 +309,28 @@
 			aiSingleLoading = false;
 		}
 	}
+
+	registerActions({
+		dirty: () => editingRowId !== null || editingSubmitting || !!bulkCatatan.trim(),
+		list: () => {
+			const user = page.data.user;
+			const ownIds = (user as { ownKelasIds?: number[] })?.ownKelasIds ?? [];
+			if (!user || !excelKelasId || !bulkTargetCount || editingRowId !== null || editingSubmitting ||
+				(!isAdminUser(user) && (!ownIds.includes(Number(excelKelasId)) || kelasAktif?.id !== Number(excelKelasId)))) return [];
+			const missing = data.daftarCatatan.filter((item) => !item.catatan?.trim());
+			const topics = ['/catatan-wali-kelas'];
+			const tools: AgentAction[] = [];
+			if (missing.length) {
+				tools.push({
+					label: 'Isi catatan pertama dari ' + missing.length + ' yang kosong di halaman ini',
+					topics,
+					run: () => startEdit(missing[0])
+				});
+			}
+			tools.push({ label: 'Siapkan catatan dengan AI', topics, run: () => (aiBatchOpen = true) });
+			return tools;
+		}
+	});
 </script>
 
 <AiCatatanModal

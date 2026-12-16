@@ -20,17 +20,19 @@ const fixtures = {
 	'server/db/ensure-asesmen-sumatif': 'export const ensureAsesmenSumatifSchema=()=>{};',
 	'server/rekap-nilai': 'export const markRekapKelasStale=()=>{};',
 	'server/kelas-akses':
-		'export const canAccessKelas=()=>true, managedWaliKelasIdSet=()=>new Set(), ownedKelasIdSet=()=>new Set();',
+		'export const filterMapelDiampu=()=>undefined, canAccessKelas=()=>true, managedWaliKelasIdSet=()=>new Set(), ownedKelasIdSet=()=>new Set();',
 	'server/route-utils': 'export const muridAktifDiKelas=()=>undefined;',
 	'server/mapel-access':
 		'export const bolehAksesMapel=()=>true,needsMapelFilter=()=>false,getAksesMapelUser=()=>{};',
-	'server/nilai-kunci': 'export const loadKunciNilai=()=>new Map();',
 	'server/absen/rapor-ketidakhadiran':
 		'export const loadKetidakhadiranSummaryForMurids=()=>new Map();',
 	'admin/audit.server': 'export const catatAudit=()=>{};',
-	'server/ai': 'export const getAiSettings=()=>{};',
-	'server/ai-sumatif': 'export const generateDeskripsiSumatif=()=>{};',
-	'server/ai-assist': 'export const formatAiApiError=()=>{};',
+	'server/ai': 'export const getAiSettings=()=>globalThis.raporFixture.aiEnabled ? {} : null;',
+	'server/ai-assist': [
+		'export const formatAiApiError=()=>({status:502});',
+		'export function requestAiJson({parse,prompt}) {',
+		'globalThis.raporFixture.prompt=prompt;return parse(globalThis.raporFixture.aiResult);}'
+	].join('\n'),
 	'server/portal-publish': 'export const getPortalTargetMode=()=>"libsql";',
 	'server/blob-storage': [
 		'const files=globalThis.raporFixture.files;',
@@ -91,6 +93,7 @@ test('Grade import, history, report checks and private versions', async (t) => {
 		'Kelas',
 		'Murid',
 		'MataPelajaran',
+		'TeknikPenilaian',
 		'TujuanPembelajaran',
 		'AsesmenSumatif',
 		'AsesmenSumatifTujuan',
@@ -184,11 +187,11 @@ test('Grade import, history, report checks and private versions', async (t) => {
 		type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 	});
 	const importer = await load('routes/api/asesmen-sumatif/import/+server');
-	async function upload(token) {
+	async function upload(token, dataFile = file) {
 		const body = new FormData();
 		body.set('kelas_id', '1');
 		body.set('mapel_id', '10');
-		body.set('file', file);
+		body.set('file', dataFile);
 		if (token) body.set('konfirmasi', token);
 		const res = await importer.POST({
 			locals,
@@ -329,6 +332,434 @@ test('Grade import, history, report checks and private versions', async (t) => {
 		const partial = (await (await check(1)).json()).rows.find((r) => r.id === 1);
 		assert.match(partial.catatan.join(' '), /F terisi 1\/2/);
 	});
+
+	await t.test(
+		'Lingkup review keeps grades unchanged until a complete, current proposal is applied',
+		async () => {
+			const { lingkupWeightSnapshot, groupFormatifByLingkup } = await load(
+				'lib/nilai-sumatif-lingkup'
+			);
+			const fixture = globalThis.raporFixture;
+			const columns = () =>
+				db.query.tableTujuanPembelajaran.findMany({ orderBy: (t, { asc }) => asc(t.id) });
+			const formatif = async () =>
+				(await columns()).filter(
+					(row) => row.jenisAsesmen === 'formatif' && row.mataPelajaranId === 10
+				);
+			const raw = () => query('SELECT * FROM asesmen_sumatif_tujuan ORDER BY id');
+			await client.executeMultiple(
+				[
+					'UPDATE tujuan_pembelajaran SET bobot=100,bobot_tp=70 WHERE id=101',
+					"INSERT INTO tujuan_pembelajaran(id,mata_pelajaran_id,jenis_asesmen,lingkup_materi,deskripsi,bobot,bobot_tp) VALUES (106,10,'formatif','D','D1',0,0),(107,10,'formatif','E','E1',0,0),(108,10,'formatif','F','F1',0,0),(109,10,'formatif','G','G1',0,0),(110,10,'as','AS','Ujian akhir',3,0),(111,10,'formatif','A','A2',100,30),(112,11,'formatif','A','Mapel lain',50,0)",
+					'UPDATE asesmen_sumatif SET nilai_revisi=89 WHERE murid_id=1',
+					'INSERT INTO asesmen_sumatif_tujuan(murid_id,mata_pelajaran_id,tujuan_pembelajaran_id,nilai) VALUES(1,10,105,90)'
+				].join(';\n')
+			);
+			const before = await columns();
+			const previous = await grades();
+			const scores = await raw();
+			const items = await formatif();
+			const snapshot = lingkupWeightSnapshot(items);
+			assert.equal(lingkupWeightSnapshot([...items].reverse()), snapshot);
+			assert.deepEqual(
+				groupFormatifByLingkup(items).map((g) => g.bobot),
+				[100, 0, 0, 0, 0, 0]
+			);
+			const ai = () => call('saranBobotLingkup', { snapshot });
+			assert.equal((await ai()).status, 400);
+			fixture.aiEnabled = true;
+			const suggestions = [20, 18, 17, 15, 15, 15].map((bobot, i) => ({
+				nomor: i + 1,
+				bobot,
+				alasan: 'TP ' + i
+			}));
+			for (const invalid of [
+				suggestions.slice(1),
+				[...suggestions.slice(1), suggestions[1]],
+				suggestions.map((s) => ({ ...s, bobot: 10 })),
+				suggestions.map((s, i) => ({ ...s, bobot: [100, 0, 0, 0, 0, 0][i] }))
+			]) {
+				fixture.aiResult = { saran: invalid };
+				assert.equal((await ai()).status, 502);
+			}
+			fixture.aiResult = { saran: [...suggestions].reverse() };
+			const { saran } = await ai();
+			assert.deepEqual(
+				saran.map((s) => s.tpId),
+				[101, 105, 106, 107, 108, 109]
+			);
+			assert.deepEqual(
+				saran.map((s) => s.bobot),
+				[20, 18, 17, 15, 15, 15]
+			);
+			assert.match(fixture.prompt, /Latihan/);
+			assert.doesNotMatch(
+				fixture.prompt,
+				/Murid Satu|Murid Dua|Ujian akhir|Mapel lain|nilai_revisi|bobot_tp/
+			);
+			const apply = (fields, context) => call('ubahBobotLingkup', { snapshot, ...fields }, context);
+			const proposed = Object.fromEntries(saran.map((s) => ['bobot.' + s.tpId, s.bobot]));
+			assert.equal((await apply({ reset: 1 }, { ...locals, sekolah: { id: 2 } })).status, 403);
+			assert.equal((await apply({ reset: 1, snapshot: 'stale' })).status, 409);
+			assert.equal((await apply({ ...proposed, 'bobot.101': 5 })).status, 400);
+			assert.equal((await apply({ ...proposed, 'bobot.110': 10 })).status, 400);
+			await client.execute('INSERT INTO kunci_nilai(sekolah_id,mata_pelajaran_id) VALUES(1,10)');
+			assert.equal((await apply({ reset: 1 })).status, 403);
+			assert.equal((await ai()).status, 403);
+			await client.execute('DELETE FROM kunci_nilai');
+			assert.deepEqual(await columns(), before);
+			assert.deepEqual(await grades(), previous);
+			assert.ok((await apply(proposed)).success);
+			assert.deepEqual(
+				(await formatif()).map((t) => t.bobot),
+				[20, 18, 17, 15, 15, 15, 20]
+			);
+			assert.equal((await grades())[0].na_lingkup, 77.37);
+			assert.equal((await apply({ reset: 1 })).status, 409);
+			assert.equal((await ai()).status, 409);
+			assert.ok(
+				(await apply({ reset: 1, snapshot: lingkupWeightSnapshot(await formatif()) })).success
+			);
+			assert.ok(
+				groupFormatifByLingkup(await formatif()).every((g) => !g.isManual && g.bobot === 16.67)
+			);
+			assert.deepEqual(
+				(await columns()).map((t) => t.bobot_tp),
+				before.map((t) => t.bobot_tp)
+			);
+			assert.deepEqual(
+				(await columns()).filter((t) => [102, 110, 112].includes(t.id)),
+				before.filter((t) => [102, 110, 112].includes(t.id))
+			);
+			assert.equal((await grades())[0].na_lingkup, 78);
+			assert.equal((await grades())[0].nilai_akhir, 89);
+			assert.deepEqual(await raw(), scores);
+		}
+	);
+	await t.test(
+		'STS is optional, respects the selected TP, and keeps real zero distinct from missing',
+		async () => {
+			const {
+				validStsPlan,
+				readStsPlan,
+				midScores,
+				weightedSts,
+				defaultStsPlan: plan
+			} = await load('lib/penilaian-sts');
+			assert.equal(readStsPlan(null), null);
+			assert.equal(readStsPlan('not JSON'), undefined);
+			assert.equal(validStsPlan({ ...plan, tengah: { ...plan.tengah, uts: 99 } }), false);
+			assert.equal(validStsPlan({ ...plan, tpIds: [102, 102] }), false);
+			const raw = { naLingkup: 80, sts: 85, sas: 90 };
+			assert.equal(weightedSts(raw, plan.tengah), null);
+			assert.equal(weightedSts({ ...raw, nilaiUts: 0 }, plan.tengah), 57);
+			assert.equal(weightedSts(raw, { lingkup: 0, sts: 70, uts: 0, sas: 30 }), 86.5);
+			const cols = {
+				formatif: [
+					{ id: 101, lingkupMateri: 'A', bobot: 1 },
+					{ id: 105, lingkupMateri: 'B', bobot: 1 }
+				],
+				sumatif: [
+					{ id: 102, bobot: 1 },
+					{ id: 103, bobot: 1 }
+				]
+			};
+			const scores = midScores(
+				{ ...plan, tpIds: [101, 102] },
+				{ ...raw, nilaiUts: 90 },
+				cols,
+				(id) => ({ 101: 70, 102: 80, 103: 90, 105: 90 })[id]
+			);
+			assert.equal(weightedSts(scores, plan.tengah), 78);
+		}
+	);
+	await t.test(
+		'STS activation, matrix, real Excel preview, rollback and deactivation preserve S and grade revisions',
+		async () => {
+			const { snapshotBobot } = await load('lib/penilaian-merdeka');
+			const { sumatifStsPlan, defaultStsPlan } = await load('lib/penilaian-sts');
+			const { bobotMapelEfektif, konfigurasiNilaiDariSekolah } = await load(
+				'lib/server/nilai-sumatif'
+			);
+			const weights = async () =>
+				bobotMapelEfektif(
+					await db.query.tableMataPelajaran.findFirst({ where: (m, { eq }) => eq(m.id, 10) }),
+					konfigurasiNilaiDariSekolah(locals.sekolah)
+				).bobotAkhir;
+			const configure = async (plan) => {
+				const rows = await db.query.tableAsesmenSumatif.findMany();
+				return call('simpanBobotMapel', {
+					konfirmasi: 1,
+					bobotF: 50,
+					bobotS: 20,
+					bobotAS: 30,
+					snapshot: snapshotBobot(
+						rows.map((g) => ({ ...g, id: g.muridId })),
+						await weights()
+					),
+					...(plan ? { pengaturanSts: JSON.stringify(plan) } : {})
+				});
+			};
+			const matrix = async (exam) =>
+				call('simpanMatriks', {
+					payload: JSON.stringify([
+						{
+							muridId: 2,
+							mapelId: 10,
+							tpScores: { 101: 70, 105: 90, 102: 80, 110: 85 },
+							nilaiUts: exam
+						}
+					])
+				});
+			assert.equal((await matrix(90)).status, 409);
+			assert.equal((await configure({ ...defaultStsPlan, tpIds: [102, 112] })).status, 409);
+			const on = await configure({ ...defaultStsPlan, tpIds: [101, 102] });
+			assert.equal(on.success, true, JSON.stringify(on));
+			assert.equal((await grades())[0].nilai_akhir, 89);
+			assert.equal((await matrix(undefined)).status, 409);
+			assert.equal((await matrix(101)).status, 400);
+			assert.equal((await matrix(90)).success, true);
+			const row = async () => (await grades()).find((g) => g.murid_id === 2);
+			assert.equal((await row()).nilai_akhir_rts, 78);
+			assert.equal((await row()).sts, 80);
+			assert.equal((await configure(sumatifStsPlan)).success, true);
+			assert.equal((await row()).nilai_akhir, 82.5);
+			assert.equal((await row()).nilai_akhir_rts, 83);
+			const { kelompokTemplateKelas } = await load('lib/excel/kolom-nilai');
+			const { fillTemplate } = await load('lib/excel/template');
+			const goals = await db.query.tableTujuanPembelajaran.findMany();
+			const makeBook = async (config, score, s) => {
+				const doc = new ExcelJS.Workbook();
+				fillTemplate(doc, {
+					mapelName: 'Informatika',
+					kelasName: 'X RPL',
+					modeNa: 'langsung',
+					kelompok: kelompokTemplateKelas(goals, [10]),
+					bobot: config,
+					daftarMurid: [
+						{
+							nama: 'Murid Dua',
+							mapelId: 10,
+							nilaiUts: score,
+							tpScores: { 101: 70, 105: 90, 102: s, 110: 85 }
+						}
+					]
+				});
+				const sheet = doc.getWorksheet('Nilai');
+				const keys = sheet.getRow(MATRIX_KEYS_ROW).values;
+				assert.equal(keys.includes('uts'), !!config.pengaturanSts);
+				assert.equal(keys.includes('rts'), !!config.pengaturanSts);
+				if (config.pengaturanSts) {
+					const result = sheet.getRow(MATRIX_FIRST_ROW).getCell(keys.indexOf('rts'));
+					assert.match(result.formula, /COUNT\(.+\)=2/);
+					assert.ok(
+						result.formula.includes(
+							sheet.getRow(MATRIX_FIRST_ROW).getCell(keys.indexOf('uts')).address
+						)
+					);
+				}
+				if (config.pengaturanSts)
+					assert.match(
+						sheet.getRow(MATRIX_FIRST_ROW).getCell(keys.indexOf('akhir')).formula,
+						/COUNT\(.+\)=3/
+					);
+				return new File([await doc.xlsx.writeBuffer()], 'nilai.xlsx', { type: file.type });
+			};
+			const excel = await makeBook(await weights(), 0, 80);
+			const preview = await upload(null, excel);
+			assert.equal((await row()).nilai_uts, 90);
+			assert.equal(preview.preview.rows[0].baru, 73.5);
+			await upload(preview.preview.token, excel);
+			assert.equal((await row()).nilai_uts, 0);
+			assert.equal((await row()).nilai_akhir_rts, 56);
+			const entry = (await history()).at(-1);
+			assert.ok((await call('pulihkanNilai', { kelompok: entry.kelompok, id: entry.id })).message);
+			assert.equal((await row()).nilai_uts, 90);
+			const oldBook = await makeBook({ lingkup: 50, sts: 20, sas: 30 }, null, 81);
+			const oldPreview = await upload(null, oldBook);
+			await upload(oldPreview.preview.token, oldBook);
+			assert.equal((await row()).nilai_uts, 90);
+			assert.equal((await row()).sts, 81);
+			assert.equal((await configure(null)).success, true);
+			assert.equal((await row()).nilai_uts, 90);
+			assert.equal((await row()).nilai_akhir, 81.7);
+			assert.equal((await grades())[0].nilai_akhir, 89);
+		}
+	);
+	await t.test(
+		'School operators can apply STS only to eligible subjects in their own active semester',
+		async () => {
+			const { actions } = await load('routes/(admin)/master-data/bobot/+page.server');
+			const { defaultStsPlan, sumatifStsPlan } = await load('lib/penilaian-sts');
+			const apply = (plan, type = 'admin', semesterId = 1) => {
+				const form = new FormData();
+				form.set('semesterId', String(semesterId));
+				form.set('pengaturanSts', JSON.stringify(plan));
+				return actions.simpanBobot({
+					locals: { ...locals, user: { ...user, type } },
+					request: { formData: async () => form }
+				});
+			};
+			await client.executeMultiple(
+				[
+					"INSERT INTO kelas(id,sekolah_id,semester_id,nama) VALUES (2,2,1,'Sekolah lain'),(3,1,2,'Semester lain')",
+					"INSERT INTO mata_pelajaran(id,kelas_id,nama,kategori,bobot_formatif,bobot_sumatif,bobot_as) VALUES (20,1,'A','intrakurikuler',60,20,20),(21,1,'B','intrakurikuler',50,20,30),(22,2,'C','intrakurikuler',50,20,30),(23,3,'D','intrakurikuler',50,20,30),(24,1,'E','ekstrakurikuler',50,20,30)",
+					'INSERT INTO kunci_nilai(sekolah_id,mata_pelajaran_id) VALUES (1,21)'
+				].join(';\n')
+			);
+			const before = await grades();
+			assert.equal((await apply(defaultStsPlan, 'user')).status, 403);
+			assert.equal((await apply(defaultStsPlan, 'admin', 2)).status, 400);
+			assert.equal((await apply({ ...defaultStsPlan, tpIds: [101] })).status, 400);
+			assert.equal(
+				(await apply({ ...defaultStsPlan, tengah: { lingkup: 40, sts: 20, uts: 10 } })).status,
+				400
+			);
+			assert.match((await apply(defaultStsPlan)).message, /1 mapel/);
+			assert.match((await apply(sumatifStsPlan)).message, /0 mapel/);
+			const applied = await query(
+				'SELECT id,bobot_formatif,pengaturan_sts FROM mata_pelajaran WHERE pengaturan_sts IS NOT NULL'
+			);
+			assert.deepEqual(
+				applied.map((r) => r.id),
+				[20]
+			);
+			assert.equal(applied[0].bobot_formatif, 60);
+			assert.deepEqual(JSON.parse(applied[0].pengaturan_sts), defaultStsPlan);
+			assert.deepEqual(await grades(), before);
+		}
+	);
+	await t.test('Only formative observations accept scores without a description', async () => {
+		const { isObservasiFormatif, sembunyikanDeskripsiTp } = await load('lib/rapor-modes');
+		assert.equal(isObservasiFormatif('formatif', { nama: ' Observasi ' }), true);
+		assert.equal(isObservasiFormatif('formatif', { singkatan: 'ob' }), true);
+		assert.equal(isObservasiFormatif('formatif', null), false);
+		assert.equal(isObservasiFormatif('as', { singkatan: 'OB' }), false);
+		assert.equal(isObservasiFormatif('sumatif', { nama: 'Observasi' }), false);
+		assert.equal(
+			sembunyikanDeskripsiTp({ jenisAsesmen: 'sumatif', deskripsiDiRapor: false }),
+			false
+		);
+		assert.equal(
+			sembunyikanDeskripsiTp({ jenisAsesmen: 'formatif', deskripsiDiRapor: null }),
+			false
+		);
+		await client.execute(
+			"INSERT INTO teknik_penilaian(id,sekolah_id,nama,singkatan) VALUES(1,1,'Observasi','OB'),(2,1,'Praktik','PR'),(3,2,'Observasi','OB')"
+		);
+		const params = { jenisAsesmen: 'formatif', teknikPenilaianId: 1, deskripsi: ' ' };
+		for (const other of [
+			{ jenisAsesmen: 'sumatif' },
+			{ teknikPenilaianId: 2 },
+			{ teknikPenilaianId: 3 }
+		]) {
+			assert.equal((await call('tambahKolom', { ...params, ...other })).status, 400);
+		}
+		const { id, success } = await call('tambahKolom', params);
+		assert.equal(success, true);
+		const column = () =>
+			db.query.tableTujuanPembelajaran.findFirst({ where: (t, { eq }) => eq(t.id, id) });
+		assert.equal((await column()).deskripsi, 'Observasi');
+		assert.equal(sembunyikanDeskripsiTp(await column()), true);
+		assert.equal((await call('tambahKolom', { ...params, deskripsiDiRapor: 1 })).status, 400);
+		assert.equal((await call('ubahKolom', { id, deskripsiDiRapor: 'x' })).status, 400);
+		assert.equal((await call('ubahKolom', { id, deskripsi: 'Sikap saat diskusi' })).success, true);
+		assert.equal((await column()).deskripsi, 'Sikap saat diskusi');
+		assert.equal(sembunyikanDeskripsiTp(await column()), true);
+		const scoresBefore = await grades();
+		assert.equal((await call('ubahKolom', { id, deskripsiDiRapor: 1 })).success, true);
+		assert.equal(sembunyikanDeskripsiTp(await column()), false);
+		assert.equal((await call('ubahKolom', { id, deskripsi: '' })).status, 400);
+		assert.equal((await call('ubahKolom', { id, deskripsiDiRapor: 0 })).success, true);
+		assert.equal(sembunyikanDeskripsiTp(await column()), true);
+		assert.deepEqual(await grades(), scoresBefore);
+		assert.equal((await call('ubahKolom', { id, deskripsi: '' })).success, true);
+		assert.equal((await column()).deskripsi, 'Observasi');
+		const visible = await call('tambahKolom', {
+			...params,
+			deskripsi: 'Presentasi',
+			deskripsiDiRapor: 1
+		});
+		const other = await db.query.tableTujuanPembelajaran.findFirst({
+			where: (t, { eq }) => eq(t.id, visible.id)
+		});
+		assert.equal(other.deskripsiDiRapor, true);
+		assert.equal((await column()).deskripsiDiRapor, false);
+		assert.equal((await call('ubahKolom', { id: 102, deskripsiDiRapor: 0 })).status, 400);
+	});
+	await t.test(
+		'Login recommendations use only teaching text and apply after explicit review',
+		async () => {
+			const { detectCharacterObservations } = await load('lib/server/observasi-rapor');
+			const fixture = globalThis.raporFixture;
+			fixture.aiEnabled = true;
+			fixture.aiResult = { karakter: [1] };
+			const item = {
+				lingkup: 'Diskusi',
+				deskripsi: 'Menghormati rekan',
+				kelas: 'Kelas A',
+				pengampu: 'Nama Guru',
+				id: 87654
+			};
+			const duplicate = { ...item, id: 98765 };
+			const review = await detectCharacterObservations(1, [item, duplicate]);
+			assert.equal(review.source, 'ai');
+			assert.deepEqual(review.items, [item, duplicate]);
+			assert.doesNotMatch(fixture.prompt, /Kelas A|Nama Guru|87654|98765/);
+			assert.equal(fixture.prompt.split(item.deskripsi).length, 2);
+			fixture.aiResult = { karakter: [-1] };
+			const fallback = await detectCharacterObservations(1, [
+				{ ...item, deskripsi: 'Tanggung jawab saat diskusi' },
+				{ ...item, deskripsi: 'Menyajikan data dalam grafik' }
+			]);
+			assert.equal(fallback.source, 'local');
+			assert.equal(fallback.items.length, 1);
+			fixture.aiEnabled = false;
+			const { POST } = await load('routes/api/observasi-rapor/+server');
+			const request = (items, ctx = locals) =>
+				POST({
+					locals: ctx,
+					request: {
+						json: async () => ({
+							action: items ? 'sembunyikan' : 'periksa',
+							items,
+							sekolahId: 1,
+							semesterId: 1
+						})
+					}
+				});
+			await client.executeMultiple(
+				[
+					"INSERT INTO tujuan_pembelajaran(id,mata_pelajaran_id,jenis_asesmen,teknik_penilaian_id,lingkup_materi,deskripsi,deskripsi_di_rapor) VALUES (211,20,'formatif',1,'A','Kejujuran',1),(212,20,'formatif',1,'B','Sopan santun',0),(213,20,'sumatif',1,'C','Kedisiplinan',1),(214,21,'formatif',1,'D','Tanggung jawab',1),(215,22,'formatif',1,'E','Tanggung jawab',1),(216,23,'formatif',1,'F','Tanggung jawab',1),(217,20,'formatif',1,'G','Disiplin',1)",
+					'INSERT OR IGNORE INTO kunci_nilai(sekolah_id,mata_pelajaran_id) VALUES(1,21)'
+				].join(';')
+			);
+			const list = async () => (await (await request()).json()).items;
+			const candidates = await list();
+			assert.deepEqual(
+				candidates.map((i) => i.id),
+				[211, 217]
+			);
+			const before = await grades();
+			await client.execute(
+				"UPDATE tujuan_pembelajaran SET deskripsi='Kejujuran saat belajar' WHERE id=211"
+			);
+			await assert.rejects(request(candidates), { status: 409 });
+			const current = await list();
+			assert.equal(current.length, 2);
+			await assert.rejects(request(current, { ...locals, impersonator: user }), { status: 403 });
+			await assert.rejects(request(current, { ...locals, activeSemesterId: 2 }), { status: 409 });
+			await client.execute('INSERT INTO kunci_nilai(sekolah_id,mata_pelajaran_id) VALUES(1,20)');
+			await assert.rejects(request(current), { status: 409 });
+			await client.execute('DELETE FROM kunci_nilai WHERE mata_pelajaran_id=20');
+			assert.equal((await (await request([current[0]])).json()).saved, 1);
+			assert.deepEqual(
+				(await list()).map((i) => i.id),
+				[217]
+			);
+			assert.deepEqual(await grades(), before);
+		}
+	);
 	await t.test(
 		'Republishing and private archiving keep previous bytes and isolate school access',
 		async () => {

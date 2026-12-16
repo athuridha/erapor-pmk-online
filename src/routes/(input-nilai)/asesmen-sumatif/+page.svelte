@@ -1,11 +1,12 @@
 <script lang="ts">
-	/* eslint-disable @typescript-eslint/no-explicit-any -- file-level: many intentional href/goto usages and loose any/unused vars */
+	import type { SumatifWeightsInfo } from '$lib/components/asesmen-sumatif/matriks-table.svelte';
+	import { registerActions, type AgentAction } from '$lib/ai-agent';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
-	import KelasKontenPicker from '$lib/components/kelas-konten-picker.svelte';
-	import { autoSubmit, searchQueryMarker } from '$lib/utils';
+	import ToolbarPenilaian from '$lib/components/asesmen-sumatif/toolbar-penilaian.svelte';
+	import { searchQueryMarker } from '$lib/utils';
 	import { onDestroy, onMount } from 'svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import { invalidate } from '$app/navigation';
@@ -24,6 +25,9 @@
 
 	type MapelOption = { value: string; nama: string };
 	type MuridRow = {
+		nilaiUts?: number | null;
+		fRts?: number | null;
+		sRts?: number | null;
 		id: number;
 		no: number;
 		nama: string;
@@ -59,6 +63,7 @@
 			lingkupMateri: string;
 			bobot: number;
 			bobotTp: number;
+			deskripsiDiRapor: boolean;
 			jenisAsesmen: 'formatif' | 'sumatif' | 'as';
 			teknikPenilaianId: number | null;
 			teknikNama: string | null;
@@ -68,26 +73,13 @@
 		kkm?: number;
 		isTerkunci?: boolean;
 		draftKey?: string | null;
-		bobotPerMapel?: Record<
-			number,
-			{ merdeka?: boolean; lingkup: number; sts: number; sas: number }
-		>;
-		sumatifWeights?: {
-			merdeka?: boolean;
-			lingkup: number;
-			sts: number;
-			sas: number;
-			isCustom?: boolean;
-			sekolahDefault?: { lingkup: number; sts: number; sas: number };
-			rts?: { lingkup: number; sts: number };
-		};
+		bobotPerMapel?: Record<number, SumatifWeightsInfo>;
+		sumatifWeights?: SumatifWeightsInfo;
 		allowedAgamaForUser?: string[];
 	};
 
 	let { data }: { data: PageData } = $props();
 
-	// svelte-ignore state_referenced_locally
-	let selectedMapelValue = $state(data.selectedMapelValue ?? '');
 	let searchTerm = $derived(page.url.searchParams.get('q') ?? '');
 	let urutan = $state<UrutanPeserta>({ kolom: 'nama', arah: 'ascending' });
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -103,9 +95,6 @@
 		modeNa = mode;
 		simpanModeNa(page.data.user?.id, mode);
 	}
-	const toolButton =
-		'inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 shadow-2xs transition-colors enabled:hover:border-blue-300 enabled:hover:bg-blue-50 enabled:hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:px-3 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:enabled:hover:border-blue-800 dark:enabled:hover:bg-blue-950 dark:enabled:hover:text-blue-300';
-
 	const canEdit = $derived(Boolean(page.data.user));
 
 	async function downloadTemplate() {
@@ -172,17 +161,22 @@
 		mapelBobotModalOpen = true;
 	}
 
-	$effect(() => {
-		const latestSelected = data.selectedMapelValue ?? '';
-		if (selectedMapelValue !== latestSelected) {
-			selectedMapelValue = latestSelected;
-		}
-	});
+	const assessmentClass = $derived(data.kelasKontenAktif ?? data.kelasAktif);
+	const selectedMapelLabel = $derived(data.selectedMapel?.nama ?? null);
+	const hasResults = $derived(
+		data.daftarMurid.length > 0 && !!data.selectedMapelValue && !!assessmentClass?.id
+	);
 
-	const selectedMapelLabel = $derived.by(() => data.selectedMapel?.nama ?? null);
-	const kelasLabel = $derived.by(() => (data.kelasKontenAktif ?? data.kelasAktif)?.nama ?? null);
-	const hasMapel = $derived(data.mapelList.length > 0);
-	const hasResults = $derived(data.daftarMurid.length > 0);
+	function changeFilter(key: 'kelas' | 'mapel_id', value: string) {
+		clearTimeout(searchTimer);
+		const params = new SvelteURLSearchParams(page.url.search);
+		if (key === 'kelas') params.delete('mapel_id');
+		else if (assessmentClass?.id) params.set('kelas', String(assessmentClass.id));
+		params.set(key, value);
+		params.delete('page');
+		void goto(page.url.pathname + '?' + params.toString(), { keepFocus: true, noScroll: true });
+	}
+
 	const daftarRingkas = $derived.by(() => {
 		const q = searchTerm.trim().replace(/\s+/gu, ' ').toLowerCase();
 		const hasil = q
@@ -211,15 +205,29 @@
 		return String(rounded);
 	}
 
-	const bobotAkhir = $derived(data.sumatifWeights ?? { lingkup: 60, sts: 20, sas: 20 });
-	const totalBobotAkhir = $derived(
-		Math.max(0, bobotAkhir.lingkup) + Math.max(0, bobotAkhir.sts) + Math.max(0, bobotAkhir.sas)
-	);
-	const bobotRts = $derived(
-		data.sumatifWeights?.rts ?? { lingkup: bobotAkhir.lingkup, sts: bobotAkhir.sts }
-	);
-	const totalBobotRts = $derived(Math.max(0, bobotRts.lingkup) + Math.max(0, bobotRts.sts));
-
+	function komponen(m: MuridRow, tengah: boolean) {
+		const weights = data.bobotPerMapel?.[m.mapelId ?? 0] ?? data.sumatifWeights;
+		const plan = weights?.pengaturanSts;
+		const w = tengah ? (plan?.tengah ?? data.sumatifWeights?.rts ?? weights) : weights;
+		if (!w) return [];
+		const as = tengah ? 0 : (weights?.sas ?? 0);
+		const sts = (tengah ? plan?.tengah.uts : plan?.akhir.uts) ?? 0;
+		const total = w.lingkup + w.sts + sts + as;
+		const parts = [
+			{
+				code: 'F',
+				name: 'Formatif',
+				value: tengah && plan ? m.fRts : m.naLingkup,
+				weight: w.lingkup
+			},
+			{ code: 'S', name: 'Sumatif', value: tengah && plan ? m.sRts : m.sts, weight: w.sts },
+			{ code: 'STS', name: 'Tengah semester', value: m.nilaiUts, weight: sts },
+			{ code: 'AS', name: 'Akhir semester', value: m.sas, weight: as }
+		];
+		return parts
+			.filter((c) => c.weight > 0 && c.value != null)
+			.map((c) => ({ ...c, score: formatScore(kontribusi(c.value ?? null, c.weight, total)) }));
+	}
 	function kontribusi(val: number | null, bobot: number, total: number): number | null {
 		if (val == null || Number.isNaN(val) || total <= 0) return null;
 		return Math.round(((val * Math.max(0, bobot)) / total) * 100) / 100;
@@ -236,12 +244,13 @@
 	// ── Isi massal: centang beberapa murid lalu isi satu komponen sekaligus ──
 	let terpilihMurid = $state<number[]>([]);
 	let massalTerbuka = $state(false);
-	let massalKomponen = $state<'lingkup' | 'sts' | 'sas'>('lingkup');
+	let massalKomponen = $state<'lingkup' | 'sts' | 'uts' | 'sas'>('lingkup');
 	let massalNilai = $state('');
 
-	const KOMPONEN_LABEL: Record<'lingkup' | 'sts' | 'sas', string> = {
+	const KOMPONEN_LABEL: Record<'lingkup' | 'sts' | 'uts' | 'sas', string> = {
 		lingkup: 'Formatif (F)',
 		sts: 'Sumatif (S)',
+		uts: 'Sumatif Tengah Semester (STS)',
 		sas: 'Sumatif AS (AS)'
 	};
 
@@ -365,193 +374,63 @@
 			searchTimer = undefined;
 		}
 	});
+
+	function openHistory() {
+		if (matrixDirty) {
+			toast('Simpan atau batalkan draf nilai dahulu.', 'warning');
+			return;
+		}
+		const mapelIds = data.relevantMapelIds?.length
+			? data.relevantMapelIds
+			: [...new Set(data.daftarMurid.flatMap((m) => (m.mapelId ? [m.mapelId] : [])))];
+		if (!mapelIds.length) {
+			toast('Pilih mata pelajaran dahulu.', 'warning');
+			return;
+		}
+		showModal({
+			title: 'Riwayat Nilai',
+			body: RiwayatNilai,
+			bodyProps: { mapelIds, locked: !!data.isTerkunci },
+			onNeutral: { label: 'Tutup' },
+			dismissible: true
+		});
+	}
+
+	registerActions({
+		dirty: () => matrixDirty,
+		list: () => {
+			if (!canEdit || !data.selectedMapelValue || matrixDirty || !hasResults) return [];
+			const tools: AgentAction[] = [
+				{ label: 'Lihat riwayat nilai', topics: ['pulihkan'], run: openHistory }
+			];
+			if (!data.isTerkunci) {
+				tools.push({ label: 'Impor nilai Excel', topics: ['impor-nilai'], run: openImportModal });
+			}
+			return tools;
+		}
+	});
 </script>
 
 <div
 	class="cursor-default rounded-2xl border border-slate-200/75 bg-white p-3 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.06)] sm:p-5 dark:border-zinc-800 dark:bg-zinc-900"
 >
-	<div class="mb-3 border-b border-slate-200 pb-3 sm:mb-4 sm:pb-4 dark:border-zinc-800">
-		<h1
-			class="text-lg font-bold leading-snug tracking-tight text-slate-900 sm:text-xl dark:text-zinc-100"
-		>
-			Penilaian{#if selectedMapelLabel}<span class="text-slate-600 dark:text-zinc-300">
-					: {selectedMapelLabel}</span
-				>{/if}
-		</h1>
-		{#if kelasLabel}
-			<p class="mt-0.5 text-xs text-slate-600 dark:text-zinc-400">
-				Kelas: <span class="font-medium text-slate-800 dark:text-zinc-200">{kelasLabel}</span>
-			</p>
-		{:else}
-			<p class="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-				Pilih kelas untuk melihat mata pelajaran intrakurikuler.
-			</p>
-		{/if}
-	</div>
+	<ToolbarPenilaian
+		kelas={assessmentClass}
+		mapel={data.selectedMapelValue}
+		mapelList={data.mapelList}
+		count={data.daftarMurid.length}
+		{canEdit}
+		canSetWeights={!!data.relevantMapelIds?.length}
+		locked={!!data.isTerkunci}
+		bind:mode={tampilanMode}
+		change={changeFilter}
+		weights={openBobotModal}
+		download={downloadTemplate}
+		history={openHistory}
+		upload={openImportModal}
+	/>
 
-	<div class="flex flex-col gap-2.5">
-		<div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-			<KelasKontenPicker
-				currentId={((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.id ?? null}
-			/>
-			<form class="w-full sm:w-56 md:w-72" method="get" use:autoSubmit>
-				{#if ((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.id != null}
-					<input
-						type="hidden"
-						name="kelas"
-						value={String(((data as any).kelasKontenAktif ?? (data as any).kelasAktif).id)}
-					/>
-				{/if}
-				<div class="relative flex items-center">
-					<select
-						class="h-11 w-full appearance-none truncate rounded-xl border border-[#7e8b9b] bg-white pr-8 pl-3 text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-blue-400"
-						title="Pilih mata pelajaran"
-						name="mapel_id"
-						bind:value={selectedMapelValue}
-						disabled={!hasMapel}
-					>
-						{#if !hasMapel}
-							<option value="">Belum ada mata pelajaran</option>
-						{:else}
-							<option value="" disabled selected={selectedMapelValue === ''}>
-								Pilih Mata Pelajaran
-							</option>
-							{#each data.mapelList as mapel (mapel.value)}
-								<option value={mapel.value}>{mapel.nama}</option>
-							{/each}
-						{/if}
-					</select>
-					<span
-						aria-hidden="true"
-						class="pointer-events-none absolute right-2.5 flex items-center text-slate-500 dark:text-zinc-400"
-					>
-						<Icon name="down" class="h-3.5 w-3.5" />
-					</span>
-				</div>
-				{#if searchTerm.trim().length}
-					<input type="hidden" name="q" value={searchTerm.trim()} />
-				{/if}
-			</form>
-		</div>
-		<div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-			<!-- Mode View Switcher -->
-			<div
-				class="grid w-full grid-cols-2 gap-0.5 rounded-xl border border-slate-200 bg-slate-100 p-0.5 sm:flex sm:w-auto dark:border-zinc-700 dark:bg-zinc-800"
-			>
-				<button
-					type="button"
-					class="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors sm:h-8 sm:px-2.5 {tampilanMode ===
-					'matriks'
-						? 'bg-blue-600 text-white shadow-sm'
-						: 'text-slate-600 hover:text-slate-900 dark:text-zinc-300 dark:hover:text-zinc-100'}"
-					onclick={() => (tampilanMode = 'matriks')}
-					title="Tampilan Matriks Spreadsheet Excel"
-					aria-pressed={tampilanMode === 'matriks'}
-				>
-					<Icon name="table" class="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-					<span>Matriks</span>
-				</button>
-				<button
-					type="button"
-					class="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors sm:h-8 sm:px-2.5 {tampilanMode ===
-					'ringkas'
-						? 'bg-blue-600 text-white shadow-sm'
-						: 'text-slate-600 hover:text-slate-900 dark:text-zinc-300 dark:hover:text-zinc-100'}"
-					onclick={() => (tampilanMode = 'ringkas')}
-					title="Tampilan Ringkasan"
-					aria-pressed={tampilanMode === 'ringkas'}
-				>
-					<Icon name="edit" class="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-					<span>Ringkasan</span>
-				</button>
-			</div>
-
-			<div class="grid grid-cols-3 gap-2 sm:flex sm:items-center">
-				<button
-					type="button"
-					class={toolButton}
-					onclick={openBobotModal}
-					disabled={!canEdit || !hasResults || !data.relevantMapelIds?.length}
-					aria-disabled={!canEdit || !hasResults || !data.relevantMapelIds?.length}
-					title={!canEdit ? 'Anda tidak memiliki izin untuk mengatur bobot' : 'Atur bobot nilai'}
-				>
-					<Icon name="gear" class="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
-					<span class="sm:hidden">Bobot</span>
-					<span class="hidden sm:inline">Bobot Mapel</span>
-				</button>
-				<button
-					type="button"
-					class={toolButton}
-					onclick={downloadTemplate}
-					disabled={!canEdit}
-					aria-disabled={!canEdit}
-					title={!canEdit
-						? 'Anda tidak memiliki izin'
-						: 'Unduh template Excel beserta nilai yang sudah tersimpan'}
-				>
-					<Icon name="download" class="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
-					<span>Unduh</span>
-				</button>
-				<button
-					type="button"
-					class={toolButton}
-					onclick={() => {
-						if (matrixDirty) {
-							toast('Simpan atau batalkan draf nilai dahulu.', 'warning');
-							return;
-						}
-						const mapelIds = data.relevantMapelIds?.length
-							? data.relevantMapelIds
-							: [...new Set(data.daftarMurid.flatMap((m) => (m.mapelId ? [m.mapelId] : [])))];
-						if (!mapelIds.length) {
-							toast('Pilih mata pelajaran dahulu.', 'warning');
-							return;
-						}
-						showModal({
-							title: 'Riwayat Nilai',
-							body: RiwayatNilai,
-							bodyProps: { mapelIds, locked: !!data.isTerkunci },
-							onNeutral: { label: 'Tutup' },
-							dismissible: true
-						});
-					}}>Riwayat</button
-				>
-				<button
-					type="button"
-					class={toolButton}
-					onclick={openImportModal}
-					disabled={!canEdit}
-					aria-disabled={!canEdit}
-					title={!canEdit ? 'Anda tidak memiliki izin' : 'Impor nilai dari Excel'}
-				>
-					<Icon name="import" class="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
-					<span>Impor</span>
-				</button>
-			</div>
-		</div>
-	</div>
-
-	{#if !hasMapel}
-		<div
-			class="mt-5 flex items-center gap-2.5 rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 text-xs text-sky-950 dark:border-sky-900/60 dark:bg-sky-950/35 dark:text-sky-200"
-		>
-			<Icon name="info" class="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
-			<span>
-				Belum ada mata pelajaran intrakurikuler untuk kelas ini. Tambahkan terlebih dahulu di menu
-				<strong>Intrakurikuler</strong>.
-			</span>
-		</div>
-	{:else if !hasResults}
-		<div
-			class="mt-5 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200"
-		>
-			<Icon name="alert" class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-			<span
-				>Belum ada data murid untuk kelas ini. Silakan tambah murid di menu <strong>Murid</strong
-				>.</span
-			>
-		</div>
-	{:else if tampilanMode === 'matriks'}
+	{#if hasResults && tampilanMode === 'matriks'}
 		<div class="mt-4">
 			{#key data.draftKey}
 				<MatriksTable
@@ -561,7 +440,7 @@
 					bind:searchFilter={searchTerm}
 					tujuanList={data.tujuanList ?? []}
 					teknikList={data.teknikList ?? []}
-					kelasFase={((data as any).kelasKontenAktif ?? (data as any).kelasAktif)?.fase ?? null}
+					kelasFase={assessmentClass?.fase ?? null}
 					mapelId={data.selectedMapel?.id ?? null}
 					relevantMapelIds={data.relevantMapelIds ?? []}
 					kkm={data.kkm ?? 75}
@@ -577,7 +456,7 @@
 				/>
 			{/key}
 		</div>
-	{:else}
+	{:else if hasResults}
 		<form
 			class="mt-3 flex w-full items-center gap-2"
 			data-sveltekit-keepfocus
@@ -725,15 +604,15 @@
 									{formatScore(murid.nilaiAkhirRts)}
 								</p>
 								<p class="text-[10px] text-slate-500 tabular-nums dark:text-zinc-400">
-									{#if murid.naLingkup != null}F {formatScore(
-											kontribusi(murid.naLingkup, bobotRts.lingkup, totalBobotRts)
-										)}{/if}
-									{#if murid.sts != null}
-										· S {formatScore(kontribusi(murid.sts, bobotRts.sts, totalBobotRts))}{/if}
+									{komponen(murid, true)
+										.map((c) => c.code + ' ' + c.score)
+										.join(' · ')}
 								</p>
 							{:else}
 								<p class="mt-0.5 text-[11px] text-slate-500 italic dark:text-zinc-400">
-									Belum dinilai
+									{data.bobotPerMapel?.[murid.mapelId ?? 0]?.pengaturanSts
+										? 'Belum lengkap'
+										: 'Belum dinilai'}
 								</p>
 							{/if}
 						</div>
@@ -761,21 +640,15 @@
 									{/if}
 								</p>
 								<p class="text-[10px] text-slate-500 tabular-nums dark:text-zinc-400">
-									{#if murid.naLingkup != null}F {formatScore(
-											kontribusi(murid.naLingkup, bobotAkhir.lingkup, totalBobotAkhir)
-										)}{/if}{#if murid.sts != null}{#if murid.naLingkup != null}
-											·
-										{/if}S {formatScore(
-											kontribusi(murid.sts, bobotAkhir.sts, totalBobotAkhir)
-										)}{/if}{#if murid.sas != null}{#if murid.naLingkup != null || murid.sts != null}
-											·
-										{/if}AS {formatScore(
-											kontribusi(murid.sas, bobotAkhir.sas, totalBobotAkhir)
-										)}{/if}
+									{komponen(murid, false)
+										.map((c) => c.code + ' ' + c.score)
+										.join(' · ')}
 								</p>
 							{:else}
 								<p class="mt-0.5 text-[11px] text-slate-500 italic dark:text-zinc-400">
-									Belum dinilai
+									{data.bobotPerMapel?.[murid.mapelId ?? 0]?.pengaturanSts
+										? 'Belum lengkap'
+										: 'Belum dinilai'}
 								</p>
 							{/if}
 						</div>
@@ -883,23 +756,15 @@
 									<div
 										class="mt-1 space-y-0.5 text-[11px] text-slate-500 tabular-nums dark:text-zinc-400"
 									>
-										{#if murid.naLingkup != null}
-											<p>
-												Formatif (F): {formatScore(
-													kontribusi(murid.naLingkup, bobotRts.lingkup, totalBobotRts)
-												)}
-											</p>
-										{/if}
-										{#if murid.sts != null}
-											<p>
-												Sumatif (S): {formatScore(
-													kontribusi(murid.sts, bobotRts.sts, totalBobotRts)
-												)}
-											</p>
-										{/if}
+										{#each komponen(murid, true) as c (c.code)}<p>
+												{c.name} ({c.code}) {c.score}
+											</p>{/each}
 									</div>
 								{:else}
-									<span class="text-xs italic text-slate-500 dark:text-zinc-400">Belum dinilai</span
+									<span class="text-xs italic text-slate-500 dark:text-zinc-400"
+										>{data.bobotPerMapel?.[murid.mapelId ?? 0]?.pengaturanSts
+											? 'Belum lengkap'
+											: 'Belum dinilai'}</span
 									>
 								{/if}
 							</td>
@@ -924,32 +789,17 @@
 									<div
 										class="mt-1 space-y-0.5 text-[11px] text-slate-500 tabular-nums dark:text-zinc-400"
 									>
-										{#if murid.naLingkup != null}
-											<p>
-												Formatif (F): {formatScore(
-													kontribusi(murid.naLingkup, bobotAkhir.lingkup, totalBobotAkhir)
-												)}
-											</p>
-										{/if}
-										{#if murid.sts != null}
-											<p>
-												Sumatif (S): {formatScore(
-													kontribusi(murid.sts, bobotAkhir.sts, totalBobotAkhir)
-												)}
-											</p>
-										{/if}
-										{#if murid.sas != null}
-											<p>
-												Sumatif AS (AS): {formatScore(
-													kontribusi(murid.sas, bobotAkhir.sas, totalBobotAkhir)
-												)}
-											</p>
-										{/if}
+										{#each komponen(murid, false) as c (c.code)}<p>
+												{c.name} ({c.code}) {c.score}
+											</p>{/each}
 									</div>
 
 									<!-- modal moved to component -->
 								{:else}
-									<span class="text-xs italic text-slate-500 dark:text-zinc-400">Belum dinilai</span
+									<span class="text-xs italic text-slate-500 dark:text-zinc-400"
+										>{data.bobotPerMapel?.[murid.mapelId ?? 0]?.pengaturanSts
+											? 'Belum lengkap'
+											: 'Belum dinilai'}</span
 									>
 								{/if}
 							</td>
@@ -1049,7 +899,9 @@
 									disabled={submitting}
 								>
 									{#each Object.entries(KOMPONEN_LABEL) as [value, label] (value)}
-										<option {value}>{label}</option>
+										{#if value !== 'uts' || muridTerpilih.every((m) => data.bobotPerMapel?.[m.mapelId ?? 0]?.pengaturanSts)}<option
+												{value}>{label}</option
+											>{/if}
 									{/each}
 								</select>
 								<span

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '$lib/components/icon.svelte';
 	import { periksaRapor } from './PeriksaRapor.svelte';
 	import { onDestroy } from 'svelte';
 	import { toast } from '$lib/components/toast.svelte';
@@ -111,20 +112,23 @@
 	}
 </script>
 
-<details
-	class="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm dark:border-zinc-700 dark:bg-zinc-800"
->
-	<summary class="cursor-pointer font-semibold text-blue-700 dark:text-blue-300">
-		Finalisasi rapor
-	</summary>
+<details class="group min-w-0 px-4 text-sm open:pb-4 sm:px-5">
+	<summary
+		class="flex min-h-14 cursor-pointer list-none items-center gap-2.5 font-semibold text-slate-800 transition hover:text-blue-700 dark:text-zinc-100 dark:hover:text-blue-300"
+		><Icon name="check-square" class="size-[18px] text-slate-500 dark:text-zinc-400" />Finalisasi
+		rapor<span
+			class="ml-auto text-slate-500 transition-transform group-open:rotate-180 dark:text-zinc-400"
+			><Icon name="down" class="size-4" /></span
+		></summary
+	>
 	<p class="mt-2 text-slate-600 dark:text-zinc-300">
-		PDF rapor {period} mengikuti pengaturan cetak di atas. Setiap versi disimpan terpisah. Pilih Arsipkan
-		PDF jika rapor belum akan dibagikan.
+		Rapor {period} mengikuti pengaturan cetak. Setiap versi disimpan terpisah.{#if canPublishReports}
+			Pilih Arsipkan PDF untuk menyimpan tanpa membagikan ke portal.{/if}
 	</p>
-	<div class="mt-3 flex flex-col gap-2 sm:flex-row">
+	<div class="mt-3 flex flex-col gap-2">
 		<select
 			aria-label="Pilih siswa untuk penerbitan rapor"
-			class="select min-w-0 flex-1"
+			class="select h-11 w-full min-w-0"
 			bind:value={selection}
 			disabled={running}
 			onchange={reset}
@@ -165,7 +169,9 @@
 		{/if}
 	</div>
 	{#if !params.kelas_id}
-		<p class="mt-2 text-xs">Pilih kelas di menu samping untuk menerbitkan satu kelas sekaligus.</p>
+		<p class="mt-2 text-xs">
+			Pilih kelas di pengaturan cetak untuk menerbitkan satu kelas sekaligus.
+		</p>
 	{/if}
 	{#if total}
 		<div class="mt-3" role="status">

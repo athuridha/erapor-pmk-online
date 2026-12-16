@@ -95,9 +95,10 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 				bobotFormatif: true,
 				bobotSumatif: true,
 				bobotAs: true,
+				pengaturanSts: true,
 				bobotSumatifMerdeka: true
 			},
-			with: { tujuanPembelajaran: { columns: { jenisAsesmen: true } } },
+			with: { tujuanPembelajaran: { columns: { id: true, jenisAsesmen: true } } },
 			where: and(inArray(subjects.kelasId, kelasIds), eq(subjects.kategori, 'intrakurikuler'))
 		}),
 		db.select().from(grades).where(inArray(grades.muridId, ids)),
@@ -105,6 +106,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 			.select({
 				id: scores.muridId,
 				mapel: scores.mataPelajaranId,
+				tp: rts ? goals.id : sql<number>`0`,
 				jenis: goals.jenisAsesmen,
 				jumlah: sql<number>`count(*)`,
 				deskripsi: sql<number>`max(length(trim(${goals.deskripsi})))`,
@@ -120,7 +122,12 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 				)
 			)
 			.where(and(inArray(scores.muridId, ids), isNotNull(scores.nilai)))
-			.groupBy(scores.muridId, scores.mataPelajaranId, goals.jenisAsesmen),
+			.groupBy(
+				scores.muridId,
+				scores.mataPelajaranId,
+				goals.jenisAsesmen,
+				...(rts ? [goals.id] : [])
+			),
 		loadKetidakhadiranSummaryForMurids(studentsInScope),
 		db
 			.selectDistinct({ id: tableAbsensi.muridId })
@@ -140,11 +147,37 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 	]);
 	const byId = new Map(mapels.map((m) => [m.id, m]));
 	const byGrade = new Map(values.map((v) => [v.muridId + '|' + v.mataPelajaranId, v]));
-	const amounts = new Map(assessed.map((s) => [s.id + '|' + s.mapel + '|' + s.jenis, s]));
+	function selected(id: number, tp: number) {
+		const ids = byId.get(id)?.pengaturanSts?.tpIds;
+		return !rts || !ids || ids.includes(tp);
+	}
+	const relevant = assessed.filter((s) => selected(s.mapel, s.tp));
+	const amounts = new Map<string, { jumlah: number; min: number; max: number }>();
+	for (const row of relevant) {
+		const key = row.id + '|' + row.mapel + '|' + row.jenis,
+			old = amounts.get(key);
+		amounts.set(
+			key,
+			old
+				? {
+						jumlah: old.jumlah + row.jumlah,
+						min: Math.min(row.min, old.min),
+						max: Math.max(row.max, old.max)
+					}
+				: row
+		);
+	}
 	const tp = new Set(
-		assessed
+		relevant
 			.filter((s) => s.deskripsi > 0)
-			.filter((s) => s.jenis !== 'as' || (!rts && byId.get(s.mapel)?.bobotSumatifMerdeka !== 100))
+			.filter(
+				(s) =>
+					s.jenis !== 'as' ||
+					(!rts &&
+						(byId.get(s.mapel)?.pengaturanSts
+							? byId.get(s.mapel)?.pengaturanSts?.akhir.sas !== 0
+							: byId.get(s.mapel)?.bobotSumatifMerdeka !== 100))
+			)
 			.map((s) => s.id + '|' + s.mapel)
 	);
 	const hadAttendance = new Set(present.map((p) => p.id));
@@ -168,7 +201,12 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 			const name = mapel.namaLokal || subject.nama;
 			const result = grade ? nilaiSumatifEfektif(grade, mapel, config) : null;
 			const value = rts ? result?.nilaiAkhirRts : result?.nilaiAkhir;
-			if (grade && [grade.naLingkup, grade.sts, grade.sas].some((v) => v != null)) {
+			if (
+				grade &&
+				[grade.naLingkup, grade.sts, grade.sas, mapel.pengaturanSts ? grade.nilaiUts : null].some(
+					(v) => v != null
+				)
+			) {
 				const { bobotAkhir, bobotRts } = bobotMapelEfektif(mapel, config);
 				const weights = rts ? bobotRts : bobotAkhir;
 				const empty: string[] = [];
@@ -177,7 +215,9 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 					label: string,
 					score: number | null
 				) => {
-					const total = mapel.tujuanPembelajaran.filter((t) => t.jenisAsesmen === kind).length;
+					const total = mapel.tujuanPembelajaran.filter(
+						(t) => t.jenisAsesmen === kind && selected(mapel.id, t.id)
+					).length;
 					const filled = amounts.get(key + '|' + kind);
 					if (filled && (filled.min < 0 || filled.max > 100))
 						invalid.push(name + ' (' + label + ')');
@@ -187,10 +227,17 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 				};
 				if (weights.lingkup > 0) check('formatif', 'F', grade.naLingkup);
 				if (weights.sts > 0) check('sumatif', 'S', grade.sts);
+				if ((weights.uts ?? 0) > 0 && grade.nilaiUts == null) empty.push('STS');
 				if (!rts && bobotAkhir.sas > 0) check('as', 'AS', grade.sas);
 				if (empty.length) incomplete.push(name + ' (' + empty.join(', ') + ')');
 			}
-			const checked = [value, grade?.naLingkup, grade?.sts, rts ? null : grade?.sas];
+			const checked = [
+				value,
+				grade?.naLingkup,
+				grade?.sts,
+				mapel.pengaturanSts ? grade?.nilaiUts : null,
+				rts ? null : grade?.sas
+			];
 			if (checked.some((v) => v != null && (!Number.isFinite(v) || v < 0 || v > 100)))
 				invalid.push(name);
 			if (value == null) missing.push(name);

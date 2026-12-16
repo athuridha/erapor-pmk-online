@@ -111,6 +111,7 @@ export async function load({ parent, url, locals, depends }) {
 			id: true,
 			nama: true,
 			urutan: true,
+			pengaturanSts: true,
 			bobotSumatifMerdeka: true,
 			bobotFormatif: true,
 			bobotSumatif: true,
@@ -161,6 +162,7 @@ export async function load({ parent, url, locals, depends }) {
 				columns: {
 					mataPelajaranId: true,
 					naLingkup: true,
+					nilaiUts: true,
 					sts: true,
 					sas: true,
 					nilaiAkhir: true,

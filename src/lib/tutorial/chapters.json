@@ -1,0 +1,1123 @@
+{
+	"alur": {
+		"label": "Alur lengkap",
+		"title": "Alur kerja satu semester",
+		"duration": {
+			"pc": 209.2,
+			"hp": 209.2
+		},
+		"chapters": [
+			{
+				"title": "Kenali tugas tiap akun",
+				"menu": "Beranda",
+				"at": {
+					"pc": 0,
+					"hp": 0
+				},
+				"steps": [
+					"Mulai dari semester aktif. Operator menyiapkan data, guru mengisi penilaian, dan wali kelas memeriksa rapor.",
+					{
+						"pc": "Gunakan menu kiri atau pintasan di beranda guru. Pilihan yang muncul mengikuti akses akun.",
+						"hp": "Ketuk tiga garis di pojok kiri atas untuk membuka menu. Pilihan yang muncul mengikuti akses akun."
+					}
+				]
+			},
+			{
+				"title": "Siapkan semester",
+				"menu": "Tahun Ajaran · Semester",
+				"at": {
+					"pc": 15.2,
+					"hp": 15.4
+				},
+				"steps": [
+					"Operator memeriksa tahun ajaran. Gunakan Tambah jika tahun yang dibutuhkan belum tersedia.",
+					"Cocokkan semester ganjil atau genap dengan tahun ajaran. Pastikan periode yang akan diisi berstatus aktif."
+				]
+			},
+			{
+				"title": "Atur kalender dan presensi",
+				"menu": "Manajemen Akademik",
+				"at": {
+					"pc": 30,
+					"hp": 30.2
+				},
+				"steps": [
+					"Buka Manajemen Akademik. Cocokkan sekolah, semester, tanggal masuk, dan tanggal pembagian rapor.",
+					"Periksa pengaturan presensi dengan membuka Kehadiran Murid. Lihat jenis presensi dan tanggal di atas daftar."
+				]
+			},
+			{
+				"title": "Bentuk rombongan belajar",
+				"menu": "Data Kelas · Data Murid",
+				"at": {
+					"pc": 45,
+					"hp": 45.2
+				},
+				"steps": [
+					"Periksa daftar kelas. Tambahkan rombel sesuai tingkat dan jurusan sebelum memasukkan murid.",
+					"Bingung memasukkan murid satu per satu? Di Pusat Impor, pilih Impor Siswa dan unduh template yang sesuai.",
+					"Sesudah impor, periksa kembali jumlah murid aktif dan kelas setiap murid di Data Murid."
+				]
+			},
+			{
+				"title": "Bagikan tugas mengajar",
+				"menu": "Wali Kelas · Guru Pengampu",
+				"at": {
+					"pc": 64.8,
+					"hp": 65
+				},
+				"steps": [
+					"Pilih kelas perwalian pada baris guru yang bertugas. Pastikan semester di atas daftar sudah benar.",
+					"Di Guru Pengampu, pilih Tugaskan Guru. Cocokkan guru, mapel, dan rombel agar kelas muncul di akun guru."
+				]
+			},
+			{
+				"title": "Siapkan penilaian",
+				"menu": "Intrakurikuler · Bobot",
+				"at": {
+					"pc": 80.2,
+					"hp": 80.4
+				},
+				"steps": [
+					"Guru memilih kelas dan mapel di Intrakurikuler. Buka tujuan pembelajaran untuk memeriksa daftar TP.",
+					"Periksa pembagian bobot. Jika suatu lingkup berbobot nol, tinjau pengaruhnya sebelum menyimpan."
+				]
+			},
+			{
+				"title": "Masukkan nilai",
+				"menu": "Penilaian · Impor Excel",
+				"at": {
+					"pc": 94.2,
+					"hp": 94.4
+				},
+				"steps": [
+					{
+						"pc": "Isi nilai sesuai baris murid dan kolom asesmen di matriks.",
+						"hp": "Pilih satu kolom asesmen dan isi nilai di samping nama murid."
+					},
+					"Untuk mengisi banyak nilai lewat Excel, pilih Penilaian Mapel di Pusat Impor. Unduh template untuk kelas dan mapel yang sama.",
+					"Tinjau nilai lama dan baru di pratinjau. Simpan jika sudah cocok, lalu periksa transaksi di Riwayat."
+				]
+			},
+			{
+				"title": "Catat kegiatan belajar",
+				"menu": "Jurnal · Ekstrakurikuler",
+				"at": {
+					"pc": 113.8,
+					"hp": 114.2
+				},
+				"steps": [
+					"Guru mencatat tanggal, materi, dan tujuan pertemuan melalui Tambah Jurnal.",
+					"Pembina ekstrakurikuler memeriksa keanggotaan lalu mengisi predikat dan deskripsi setiap peserta."
+				]
+			},
+			{
+				"title": "Periksa kelengkapan kelas",
+				"menu": "Legger · Catatan wali kelas",
+				"at": {
+					"pc": 126.4,
+					"hp": 126.8
+				},
+				"steps": [
+					"Wali kelas membuka Legger dan memilih Satu Kelas. Perhatikan persentase kelengkapan dan telusuri nilai yang masih kosong.",
+					"Lengkapi catatan wali kelas. Jika catatan sudah disiapkan di Excel, gunakan Template Excel dan Impor Excel."
+				]
+			},
+			{
+				"title": "Periksa dan kunci nilai",
+				"menu": "Jejak Audit · Kunci Nilai",
+				"at": {
+					"pc": 142.6,
+					"hp": 143
+				},
+				"steps": [
+					"Untuk menelusuri perubahan, buka Jejak Audit. Periksa jenis kegiatan, akun, dan waktu penyimpanan.",
+					"Sesudah guru dan wali kelas menyetujui hasil, kunci mapel yang sudah selesai sesuai kewenangan Anda."
+				]
+			},
+			{
+				"title": "Uji cetak rapor",
+				"menu": "Cetak Dokumen · Preview",
+				"at": {
+					"pc": 157,
+					"hp": 157.4
+				},
+				"steps": [
+					{
+						"pc": "Pilih Rapor dan periode yang sesuai. Klik Preview untuk memeriksa satu murid terlebih dahulu.",
+						"hp": "Pilih Rapor dan periode yang sesuai. Ketuk Preview untuk memeriksa satu murid terlebih dahulu."
+					},
+					"Baca temuan pemeriksaan. Contoh ini perlu melengkapi capaian dan kehadiran sebelum cetak final.",
+					"Periksa PDF contoh. Cocokkan nilai, deskripsi kompetensi, ekstrakurikuler, dan catatan wali kelas."
+				]
+			},
+			{
+				"title": "Simpan dan bagikan",
+				"menu": "Arsip PDF · Portal Orang Tua",
+				"at": {
+					"pc": 177.8,
+					"hp": 178
+				},
+				"steps": [
+					"Periksa arsip PDF sesuai periode dan nama murid. Pastikan Anda memakai versi yang sudah disetujui.",
+					"Jika sekolah memakai Portal Orang Tua, pastikan koneksinya aktif dan semester sudah benar sebelum memublikasikan data."
+				]
+			},
+			{
+				"title": "Jika menemui kendala",
+				"menu": "AI Assist · Pusat Impor",
+				"at": {
+					"pc": 192.6,
+					"hp": 192.8
+				},
+				"steps": [
+					{
+						"pc": "Klik AI Assist di bagian atas. Pilih pertanyaan atau cari menu di modul yang bisa Anda akses.",
+						"hp": "Ketuk ikon kilau di bagian atas. Pilih pertanyaan atau cari menu di modul yang bisa Anda akses."
+					},
+					"Coba tanyakan “Impor nilai di mana?” Ikuti petunjuk dan buka menu yang disarankan. Panduan bawaan tersedia saat AI belum aktif."
+				]
+			}
+		]
+	},
+	"admin": {
+		"label": "Admin dan operator",
+		"title": "Admin dan operator",
+		"duration": {
+			"pc": 197.4,
+			"hp": 197.4
+		},
+		"chapters": [
+			{
+				"title": "Periksa kesiapan sekolah",
+				"menu": "Beranda admin",
+				"at": {
+					"pc": 0,
+					"hp": 0
+				},
+				"steps": [
+					"Periksa semester, jumlah rombel, dan murid aktif di beranda. Mulai dari kelas dengan data yang belum lengkap."
+				]
+			},
+			{
+				"title": "Urutan menyiapkan data",
+				"menu": "Sekolah dan kelas",
+				"at": {
+					"pc": 7.8,
+					"hp": 7.8
+				},
+				"steps": [
+					"Periksa daftar jurusan dan kode yang akan dipakai untuk membentuk rombel.",
+					"Di Mata Pelajaran, pilih tingkat dan jurusan. Pastikan mapel yang akan ditugaskan sudah tersedia."
+				]
+			},
+			{
+				"title": "Identitas sekolah",
+				"menu": "Data Pokok Sekolah",
+				"at": {
+					"pc": 19.2,
+					"hp": 19.2
+				},
+				"steps": [
+					"Cocokkan nama sekolah, NPSN, alamat, dan kepala sekolah dengan data resmi sekolah.",
+					"Di PDF rapor, periksa ejaan nama, gelar, dan NIY pada halaman tanda tangan."
+				]
+			},
+			{
+				"title": "Aktifkan periode yang benar",
+				"menu": "Tahun Ajaran · Semester",
+				"at": {
+					"pc": 32.4,
+					"hp": 32.4
+				},
+				"steps": [
+					"Periksa daftar tahun ajaran sebelum menambah periode baru agar tidak terjadi duplikasi.",
+					"Pilih semester yang sesuai dengan tahun ajaran. Cek tanggal mulai dan status aktif sebelum guru mengisi nilai."
+				]
+			},
+			{
+				"title": "Atur tanggal kegiatan",
+				"menu": "Manajemen Akademik",
+				"at": {
+					"pc": 45.2,
+					"hp": 45.2
+				},
+				"steps": [
+					"Cocokkan sekolah aktif dan tahun ajaran. Isi tanggal masuk semester dan tanggal pembagian rapor sesuai kalender sekolah.",
+					"Buka Cetak Dokumen. Pastikan semester yang muncul sudah sesuai sebelum melanjutkan."
+				]
+			},
+			{
+				"title": "Tambahkan rombel",
+				"menu": "Data Kelas",
+				"at": {
+					"pc": 59.4,
+					"hp": 59.4
+				},
+				"steps": [
+					"Pilih Tambah Kelas. Hindari membuat kelas baru jika rombel yang sama sudah terdaftar.",
+					"Pilih tingkat dan jurusan, lalu isi nama rombel. Periksa fase dan wali kelas sebelum memilih Tambah."
+				]
+			},
+			{
+				"title": "Masukkan murid lewat Excel",
+				"menu": "Pusat Impor · Impor Siswa",
+				"at": {
+					"pc": 72.8,
+					"hp": 72.8
+				},
+				"steps": [
+					"Di Pusat Impor, pilih Impor Siswa. Unduh Template Siswa dan isi NIS, nama, serta jenis kelamin.",
+					"Tentukan kelas bawaan dan cara menangani NIS yang sudah terdaftar. Pilih Pratinjau Data untuk memeriksa hasilnya.",
+					"Sesudah menyimpan, pilih kelas di Data Murid. Cocokkan jumlah dan nama murid dengan daftar kelas."
+				]
+			},
+			{
+				"title": "Atur akses guru",
+				"menu": "Akun Pengguna · Wali Kelas",
+				"at": {
+					"pc": 95.8,
+					"hp": 95.8
+				},
+				"steps": [
+					"Cari nama guru lebih dulu. Jika belum terdaftar, pilih Tambah akun atau Impor guru untuk beberapa akun sekaligus.",
+					"Di Wali Kelas, pilih kelas yang menjadi tanggung jawab setiap wali. Cek kembali nama dan NIY agar tidak tertukar."
+				]
+			},
+			{
+				"title": "Tugaskan guru ke mapel",
+				"menu": "Guru Pengampu",
+				"at": {
+					"pc": 113.4,
+					"hp": 113.4
+				},
+				"steps": [
+					"Pilih Tugaskan Guru. Cari nama guru yang diberi tanggung jawab mengajar.",
+					"Pilih mapel tambahan, lalu tandai rombel yang diajar. Periksa jumlah penugasan dan pilih Simpan Penugasan."
+				]
+			},
+			{
+				"title": "Tentukan bobot sekolah",
+				"menu": "Bobot Penilaian",
+				"at": {
+					"pc": 126.6,
+					"hp": 126.6
+				},
+				"steps": [
+					"Atur bobot formatif, sumatif, dan sumatif akhir hingga totalnya 100 persen. Periksa jumlah mapel kosong sebelum menerapkan.",
+					"Mapel yang sudah dinilai atau dikunci dilewati. Guru bisa memeriksa bobot mapel di halaman Penilaian."
+				]
+			},
+			{
+				"title": "Kunci setelah diperiksa",
+				"menu": "Kunci Nilai · Jejak Audit",
+				"at": {
+					"pc": 142.8,
+					"hp": 142.8
+				},
+				"steps": [
+					"Pilih kelas. Gunakan Kunci pada mapel yang sudah diperiksa. Gunakan Kunci Semua hanya jika seluruh mapel sudah siap.",
+					"Jika ada koreksi, telusuri akun dan waktu perubahan di Jejak Audit sebelum memutuskan untuk membuka kunci."
+				]
+			},
+			{
+				"title": "Siapkan tampilan dokumen",
+				"menu": "Cetak · Kustomisasi Cetak",
+				"at": {
+					"pc": 157.8,
+					"hp": 157.8
+				},
+				"steps": [
+					"Atur kelompok dan urutan mapel per tingkat dan jurusan. Periksa hasilnya di halaman cetak.",
+					"Pilih dokumen, periksa pengaturan dan pratinjau PDF. Simpan untuk semua mengatur tampilan bawaan sekolah. Pengaturan pribadi guru tetap berlaku."
+				]
+			},
+			{
+				"title": "Periksa akses portal",
+				"menu": "Portal Orang Tua",
+				"at": {
+					"pc": 173.6,
+					"hp": 173.6
+				},
+				"steps": [
+					"Cek status koneksi, semester, dan jumlah akun. Jika belum terhubung seperti contoh ini, minta pengelola menyiapkan koneksi sebelum publikasi."
+				]
+			},
+			{
+				"title": "Bantu guru menemukan menu",
+				"menu": "AI Assist · Pusat Impor",
+				"at": {
+					"pc": 183,
+					"hp": 183
+				},
+				"steps": [
+					"Jika guru kesulitan menemukan menu, arahkan ke ikon kilau AI Assist. Pilih Jelajahi menu semua modul dan ketik “impor”.",
+					"Jika kelas belum muncul, cek kembali guru pengampu dan penugasannya pada semester yang dipilih."
+				]
+			}
+		]
+	},
+	"kepala": {
+		"label": "Kepala sekolah",
+		"title": "Kepala sekolah",
+		"duration": {
+			"pc": 116,
+			"hp": 114.4
+		},
+		"chapters": [
+			{
+				"title": "Periksa progres pengisian",
+				"menu": "Beranda kepala sekolah",
+				"at": {
+					"pc": 0,
+					"hp": 0
+				},
+				"steps": [
+					"Periksa periode, jumlah kelas, dan kelengkapan nilai di beranda. Tentukan kelas yang akan ditinjau bersama wali kelas."
+				]
+			},
+			{
+				"title": "Tentukan kelas",
+				"menu": "Legger · Satu Kelas",
+				"at": {
+					"pc": 8.2,
+					"hp": 8.2
+				},
+				"steps": [
+					"Pilih semester dan kelas yang benar. Buka Legger untuk melihat hasil belajar murid.",
+					{
+						"pc": "Klik Satu Kelas. Lihat persentase kelengkapan dan cari nama murid yang perlu diperiksa.",
+						"hp": "Ketuk Satu Kelas. Lihat persentase kelengkapan dan cari nama murid yang perlu diperiksa."
+					}
+				]
+			},
+			{
+				"title": "Cocokkan nilai per murid",
+				"menu": "Legger · Per Siswa",
+				"at": {
+					"pc": 19.8,
+					"hp": 20
+				},
+				"steps": [
+					"Pilih Per Siswa untuk menelusuri nilai dari tiap semester. Cocokkan mapel dan kelas sebelum membandingkan hasil.",
+					"Buka satu PDF rapor sebagai pembanding. Pastikan nilai, capaian, dan kegiatan murid sesuai data yang disepakati."
+				]
+			},
+			{
+				"title": "Telusuri perubahan",
+				"menu": "Jejak Audit",
+				"at": {
+					"pc": 35.2,
+					"hp": 35.4
+				},
+				"steps": [
+					"Di Jejak Audit, gunakan filter jenis kegiatan. Pilih Impor Nilai untuk memeriksa siapa yang mengunggah nilai dan kapan.",
+					"Jika perlu koreksi, minta guru pengampu memeriksa riwayat dari akun guru. Bandingkan nilai sebelum dan sesudah perubahan."
+				]
+			},
+			{
+				"title": "Periksa tanda tangan",
+				"menu": "Tanda Tangan",
+				"at": {
+					"pc": 51.2,
+					"hp": 51.4
+				},
+				"steps": [
+					"Pilih bagian dengan nama Anda. Gambar tanda tangan atau pilih Unggah Gambar. Periksa hasilnya sebelum memilih Simpan Tanda Tangan.",
+					"Cek nama dan NIY pada PDF. Bila tanda tangan digital belum terpasang, ruang tanda tangan akan kosong seperti pada contoh ini."
+				]
+			},
+			{
+				"title": "Tinjau penguncian nilai",
+				"menu": "Kunci Nilai",
+				"at": {
+					"pc": 68.2,
+					"hp": 68.4
+				},
+				"steps": [
+					"Periksa status mapel, pengampu, dan siapa yang mengunci. Koordinasikan mapel yang masih memerlukan koreksi dengan operator."
+				]
+			},
+			{
+				"title": "Tinjau rapor sebelum cetak",
+				"menu": "Kustomisasi Cetak · Rapor",
+				"at": {
+					"pc": 76.4,
+					"hp": 76.6
+				},
+				"steps": [
+					"Pilih dokumen di Kustomisasi Cetak. Lihat pratinjau sebelum mengubah tampilan bawaan untuk semua akun.",
+					"Pilih Rapor, tentukan periodenya, lalu buka Preview pada satu murid.",
+					"Jika muncul peringatan, minta wali kelas menindaklanjuti temuan. Periksa ulang sesudah data dilengkapi."
+				]
+			},
+			{
+				"title": "Periksa versi final",
+				"menu": "Arsip PDF rapor",
+				"at": {
+					"pc": 94.8,
+					"hp": 95
+				},
+				"steps": [
+					"Periksa arsip berdasarkan nama murid dan periode yang disetujui. Jika daftar masih kosong, cek proses finalisasi bersama operator."
+				]
+			},
+			{
+				"title": "Cari panduan lanjutan",
+				"menu": "AI Assist",
+				"at": {
+					"pc": 105.8,
+					"hp": 106
+				},
+				"steps": [
+					{
+						"pc": "Untuk mencari panduan, klik AI Assist. Pertanyaan dan menu mengikuti hak akses akun. Hindari menuliskan identitas atau nilai murid.",
+						"hp": "Untuk mencari panduan, ketuk ikon kilau. Pertanyaan dan menu mengikuti hak akses akun. Hindari menuliskan identitas atau nilai murid."
+					}
+				]
+			}
+		]
+	},
+	"guru": {
+		"label": "Guru Pengampu",
+		"title": "Guru Pengampu Mata Pelajaran",
+		"duration": {
+			"pc": 276,
+			"hp": 273.8
+		},
+		"chapters": [
+			{
+				"title": "Mulai dari beranda guru",
+				"menu": "Guru mapel",
+				"at": {
+					"pc": 0,
+					"hp": 0
+				},
+				"steps": [
+					"Pastikan semester dan kelas sudah benar. Pilih Input Penilaian Mapel untuk membuka matriks, atau siapkan TP terlebih dahulu.",
+					{
+						"pc": "Gunakan kolom pencarian di menu kiri untuk menemukan halaman lain.",
+						"hp": "Untuk membuka menu lain, ketuk tiga garis di kiri atas. Gunakan kolom Cari menu."
+					}
+				]
+			},
+			{
+				"title": "Masuk dan lengkapi profil",
+				"menu": "Login · Profil Saya",
+				"at": {
+					"pc": 13.2,
+					"hp": 14.6
+				},
+				"steps": [
+					"Masuk dengan akun yang diberikan sekolah. Jika diminta mengganti kata sandi, selesaikan dulu sebelum mengisi nilai.",
+					"Buka Profil Saya dari pengaturan akun. Periksa nama lengkap, NIY, dan status kepegawaian. Pilih Simpan Profil."
+				]
+			},
+			{
+				"title": "Siapkan lingkup materi dan TP",
+				"menu": "Intrakurikuler · Tujuan Pembelajaran",
+				"at": {
+					"pc": 30.2,
+					"hp": 31.6
+				},
+				"steps": [
+					{
+						"pc": "Pilih tingkat, jurusan, dan kelas. Pada mapel yang diampu, klik Isi TP atau Atur.",
+						"hp": "Pilih tingkat, jurusan, dan kelas. Pada mapel yang diampu, ketuk Atur TP."
+					},
+					"Gunakan Tambah TP untuk memasukkan tujuan pembelajaran ke lingkup yang sesuai. Jumlah TP ditampilkan di atas daftar.",
+					"Sudah punya daftar di Excel? Buka Pusat Impor dan pilih TP & Lingkup Materi. Ikuti format dua kolom wajib pada template."
+				]
+			},
+			{
+				"title": "Tentukan teknik penilaian",
+				"menu": "Teknik Penilaian · Generate TP",
+				"at": {
+					"pc": 54.6,
+					"hp": 54.8
+				},
+				"steps": [
+					"Cocokkan singkatan teknik dengan instrumen yang dipakai. Misalnya, PR untuk praktik dan TT untuk tes tertulis.",
+					"Dari daftar TP, pilih Generate jika AI aktif. Cek konteks kelas, materi, teknik, dan usulan sumatif sebelum menerapkannya."
+				]
+			},
+			{
+				"title": "Pilih kelas, mapel, dan bobot",
+				"menu": "Penilaian · Matriks",
+				"at": {
+					"pc": 72.8,
+					"hp": 73
+				},
+				"steps": [
+					"Di Penilaian, pilih kelas lalu mata pelajaran. Cek jumlah murid sebelum mengetik nilai.",
+					{
+						"pc": "Klik Bobot Mapel. Periksa persentase formatif, sumatif, dan sumatif akhir. Pastikan totalnya 100 persen sebelum menyimpan.",
+						"hp": "Ketuk Bobot. Periksa persentase formatif, sumatif, dan sumatif akhir. Pastikan totalnya 100 persen sebelum menyimpan."
+					}
+				]
+			},
+			{
+				"title": "Periksa bobot lingkup dan TP",
+				"menu": "Bobot lingkup · Bobot TP",
+				"at": {
+					"pc": 88.4,
+					"hp": 88.2
+				},
+				"steps": [
+					"Jika ada lingkup berbobot nol, pilih Tinjau bobot. Pastikan lingkup tersebut memang boleh tidak ikut dihitung.",
+					"Pilih Bagi rata, Saran AI, atau Manual. Bandingkan usulan dengan bobot saat ini. Perubahan bisa memengaruhi nilai akhir.",
+					"Pilih Bobot TP untuk mengatur persentase tiap tujuan. Kosongkan bagian yang ingin mendapat sisa bobot secara merata."
+				]
+			},
+			{
+				"title": "Isi dan simpan nilai",
+				"menu": "Matriks · Draf",
+				"at": {
+					"pc": 113.8,
+					"hp": 113.6
+				},
+				"steps": [
+					{
+						"pc": "Cari murid, lalu cocokkan nama baris dan judul kolom sebelum mengisi angka.",
+						"hp": "Pilih Kolom nilai, misalnya TP pertama. Periksa nama lingkup dan jumlah murid yang sudah terisi."
+					},
+					{
+						"pc": "Tekan Tab untuk berpindah kolom atau Enter untuk turun satu baris. Periksa nilai yang belum disimpan.",
+						"hp": "Ketuk kotak di samping nama murid dan isi nilai. Jumlah perubahan yang belum disimpan terlihat di bagian bawah."
+					},
+					{
+						"pc": "Klik Simpan Nilai atau tekan Ctrl dan S. Tunggu tanda Semua tersimpan sebelum pindah kelas.",
+						"hp": "Gunakan Pindah ke nilai kosong untuk mencari isian yang terlewat. Ketuk Simpan dan tunggu konfirmasi."
+					}
+				]
+			},
+			{
+				"title": "Unduh dan isi template",
+				"menu": "Pusat Impor · Excel",
+				"at": {
+					"pc": 137.6,
+					"hp": 136
+				},
+				"steps": [
+					{
+						"pc": "Bingung mengisi banyak nilai? Klik Unduh di Matriks untuk mengambil template kelas dan mapel ini.",
+						"hp": "Bingung mengisi banyak nilai? Ketuk Unduh di Matriks untuk mengambil template kelas dan mapel ini."
+					},
+					"Buka file di Excel. Isi nilai pada baris murid yang tepat. Contoh ini mengisi dua TP dengan 85 dan 88.",
+					"Geser ke kanan untuk melihat Sumatif dan Sumatif Akhir. Pertahankan urutan kolom dan rumus nilai akhir."
+				]
+			},
+			{
+				"title": "Impor dan bandingkan nilai",
+				"menu": "Impor Excel · Pratinjau",
+				"at": {
+					"pc": 161.4,
+					"hp": 159.8
+				},
+				"steps": [
+					"Di Matriks, pilih Impor. Ambil file Excel yang sudah diisi dan pilih Pratinjau nilai.",
+					"Buka nama murid untuk membandingkan setiap perubahan. Nilai akhir contoh menjadi 83,6. Pilih Simpan perubahan jika sudah sesuai."
+				]
+			},
+			{
+				"title": "Periksa nilai akhir dan revisi",
+				"menu": "Ringkasan · Nilai Akhir",
+				"at": {
+					"pc": 179,
+					"hp": 177.4
+				},
+				"steps": [
+					"Buka Ringkasan untuk membandingkan nilai tengah dan akhir semester. Gunakan Revisi hanya jika nilai rapor perlu diganti.",
+					"Di Nilai Akhir, pilih kelas dan mapel. Jika jumlah yang dinilai kurang dari jumlah murid, kembali ke Input atau Edit Nilai."
+				]
+			},
+			{
+				"title": "Catat pertemuan",
+				"menu": "Jurnal Mengajar",
+				"at": {
+					"pc": 196.4,
+					"hp": 194.8
+				},
+				"steps": [
+					"Pilih kelas dan tanggal pertemuan. Pilih Tambah Jurnal, lalu isi mapel, jam, materi, dan tujuan pembelajaran.",
+					"Untuk mencetak jurnal, pilih Jurnal Mengajar di Cetak Dokumen. Tentukan mapel dan rentang tanggal lalu buka pratinjau."
+				]
+			},
+			{
+				"title": "Siapkan rencana pembelajaran",
+				"menu": "RPM · Excel",
+				"at": {
+					"pc": 213.8,
+					"hp": 212.2
+				},
+				"steps": [
+					"Pilih mapel dan isi bagian Persiapan. Lanjutkan ke Isi RPM dan Lampiran. Gunakan Unduh Excel untuk menyimpan salinan.",
+					"Kembali ke Intrakurikuler untuk memastikan tujuan yang akan dinilai sudah tercatat di kelas yang sesuai."
+				]
+			},
+			{
+				"title": "Pulihkan nilai yang keliru",
+				"menu": "Riwayat Nilai",
+				"at": {
+					"pc": 230.4,
+					"hp": 228.8
+				},
+				"steps": [
+					"Dari Matriks, pilih Riwayat. Cocokkan waktu dan akun yang melakukan perubahan, lalu buka transaksi yang sesuai.",
+					"Bandingkan nilai sebelum dan sesudah. Pilih hanya murid yang perlu dikoreksi. Periksa jumlahnya sebelum memilih Pulihkan nilai."
+				]
+			},
+			{
+				"title": "Minta bantuan AI Assist",
+				"menu": "AI Assist · Nilai kosong",
+				"at": {
+					"pc": 247,
+					"hp": 245.4
+				},
+				"steps": [
+					{
+						"pc": "Klik AI Assist di bagian atas halaman Penilaian. Pilih Cek dan isi nilai kosong.",
+						"hp": "Ketuk ikon kilau di bagian atas halaman Penilaian. Pilih Cek dan isi nilai kosong."
+					},
+					"Pilih kolom dan nama murid. Masukkan nilai yang benar ke draf. Periksa kembali di matriks lalu simpan."
+				]
+			},
+			{
+				"title": "Tinjau sebelum menyerahkan nilai",
+				"menu": "Penilaian · Ringkasan",
+				"at": {
+					"pc": 262,
+					"hp": 259.8
+				},
+				"steps": [
+					"Pastikan semua perubahan sudah tersimpan. Tinjau kembali setiap peringatan bobot yang muncul.",
+					"Bandingkan hasil di Ringkasan dengan catatan penilaian Anda sebelum menyerahkan rekap kepada wali kelas."
+				]
+			}
+		]
+	},
+	"wali": {
+		"label": "Wali kelas",
+		"title": "Wali kelas",
+		"duration": {
+			"pc": 214,
+			"hp": 214.8
+		},
+		"chapters": [
+			{
+				"title": "Mulai dari kelas perwalian",
+				"menu": "Beranda wali kelas",
+				"at": {
+					"pc": 0,
+					"hp": 0
+				},
+				"steps": [
+					"Pastikan modul Wali Kelas aktif. Periksa kelas, semester, dan jadwal pembagian rapor yang terlihat di beranda."
+				]
+			},
+			{
+				"title": "Periksa rombel",
+				"menu": "Beranda · Data Murid",
+				"at": {
+					"pc": 8,
+					"hp": 8
+				},
+				"steps": [
+					{
+						"pc": "Lihat kelas di bagian atas beranda. Jika rombel tidak sesuai, minta operator memeriksa penugasan.",
+						"hp": "Ketuk menu kiri atas untuk memeriksa kelas yang dipilih. Jika rombel tidak sesuai, minta operator memeriksa penugasan."
+					},
+					"Buka Data Murid. Gunakan filter kelas dan status Aktif. Cocokkan jumlah murid dengan daftar perwalian."
+				]
+			},
+			{
+				"title": "Cek biodata murid",
+				"menu": "Data Murid",
+				"at": {
+					"pc": 22.8,
+					"hp": 23.8
+				},
+				"steps": [
+					"Cari murid berdasarkan nama atau nomor induk. Cocokkan ejaan nama, NIS, NISN, dan kelas sebelum mencetak biodata.",
+					"Untuk murid baru, periksa kolom identitas dan data orang tua. Koordinasikan penambahan dengan operator untuk menghindari data ganda."
+				]
+			},
+			{
+				"title": "Rekap kehadiran",
+				"menu": "Kehadiran Murid · Excel",
+				"at": {
+					"pc": 41.4,
+					"hp": 42.4
+				},
+				"steps": [
+					"Pilih tanggal dan tab Harian. Sesuaikan isian dengan pengaturan presensi sekolah. Pilih Edit pada baris murid.",
+					"Tandai kehadiran sesuai catatan hari itu. Bedakan Hadir, Sakit, Izin, dan TK.",
+					"Buka Bulanan untuk meninjau rekap. Gunakan Download Rekap untuk memeriksa data lewat Excel."
+				]
+			},
+			{
+				"title": "Periksa kegiatan dan PKL",
+				"menu": "Kokurikuler · Ekskul · PKL",
+				"at": {
+					"pc": 63,
+					"hp": 64
+				},
+				"steps": [
+					"Periksa daftar kegiatan kokurikuler beserta pembina dan dimensi yang dinilai.",
+					"Untuk ekstrakurikuler, minta pembina memeriksa predikat dan deskripsi tiap anggota melalui akun pembina.",
+					"Jika kelas mengikuti PKL, cocokkan kelompok, tempat praktik, dan peserta sebelum membuka Cetak Rapor PKL."
+				]
+			},
+			{
+				"title": "Lacak nilai yang belum lengkap",
+				"menu": "Legger",
+				"at": {
+					"pc": 83.2,
+					"hp": 84.2
+				},
+				"steps": [
+					{
+						"pc": "Pilih Satu Kelas di Legger untuk melihat kelengkapan rombel. Klik nama murid yang perlu ditelusuri.",
+						"hp": "Pilih Satu Kelas di Legger untuk melihat kelengkapan rombel. Ketuk nama murid yang perlu ditelusuri."
+					},
+					"Di tampilan Per Siswa, cocokkan nilai tiap mapel dengan semester yang benar. Hubungi guru pengampu jika ada nilai kosong."
+				]
+			},
+			{
+				"title": "Tulis catatan atau impor Excel",
+				"menu": "Catatan Wali Kelas",
+				"at": {
+					"pc": 97.2,
+					"hp": 98
+				},
+				"steps": [
+					"Pilih Edit di samping nama murid. Periksa jumlah catatan yang belum diisi.",
+					"Tulis kemajuan yang sudah terlihat dan satu saran yang bisa dilakukan murid. Periksa nama murid sebelum menyimpan.",
+					"Bingung mengisi banyak catatan? Pilih Catatan Wali Kelas di Pusat Impor. Pilih kelas, unduh template, isi, dan unggah kembali."
+				]
+			},
+			{
+				"title": "Cek kesiapan keputusan",
+				"menu": "Legger · Kenaikan kelas",
+				"at": {
+					"pc": 120.6,
+					"hp": 121.4
+				},
+				"steps": [
+					"Cek semester aktif. Jika menu keputusan belum terlihat, pastikan periode kenaikan kelas sudah dibuka dan Anda berada di modul Wali Kelas.",
+					"Periksa kelengkapan nilai seluruh kelas sebelum mencatat keputusan sesuai hasil rapat sekolah."
+				]
+			},
+			{
+				"title": "Periksa hasil cetak",
+				"menu": "Cetak Dokumen · Rapor",
+				"at": {
+					"pc": 136.6,
+					"hp": 137.4
+				},
+				"steps": [
+					"Pilih Rapor dan periode penilaian. Periksa pengaturan capaian kompetensi serta watermark. Pilih Preview pada satu murid.",
+					"Periksa temuan. Di contoh ini, satu capaian dan catatan kehadiran perlu ditinjau. Pilih Kembali untuk melengkapi data.",
+					"Buka pratinjau PDF. Cocokkan nama, mapel, nilai, ekstrakurikuler, kehadiran, dan catatan wali kelas."
+				]
+			},
+			{
+				"title": "Atur tampilan dan tanda tangan",
+				"menu": "Kustomisasi Cetak · Tanda Tangan",
+				"at": {
+					"pc": 165.6,
+					"hp": 166.4
+				},
+				"steps": [
+					"Pilih dokumen yang ingin diatur dan lihat pratinjau PDF sebelum menyimpan. Perubahan pribadi hanya dipakai oleh akun Anda.",
+					"Di Tanda Tangan, gambar atau unggah tanda tangan Anda, lalu pilih Simpan Tanda Tangan.",
+					"Periksa posisi nama wali kelas, kepala sekolah, dan NIY di halaman tanda tangan."
+				]
+			},
+			{
+				"title": "Temukan bantuan saat mengisi",
+				"menu": "AI Assist · Impor",
+				"at": {
+					"pc": 186.2,
+					"hp": 187
+				},
+				"steps": [
+					"Buka ikon kilau AI Assist. Ketik pertanyaan tentang menu yang sedang digunakan. Hindari menyertakan nama atau data murid.",
+					"Untuk catatan dalam Excel, pilih jenis data dan kelas tujuan dengan benar. Sesudah impor, periksa lagi jumlah catatan yang terisi."
+				]
+			},
+			{
+				"title": "Periksa arsip rapor",
+				"menu": "Arsip PDF rapor",
+				"at": {
+					"pc": 203.6,
+					"hp": 204.4
+				},
+				"steps": [
+					"Setelah seluruh data diperiksa dan disetujui, buka Arsip PDF rapor. Cari nama atau nomor induk untuk memeriksa dokumen yang sudah difinalisasi."
+				]
+			}
+		]
+	},
+	"ekskul": {
+		"label": "Pembina ekskul",
+		"title": "Pembina ekstrakurikuler",
+		"duration": {
+			"pc": 113.8,
+			"hp": 113.4
+		},
+		"chapters": [
+			{
+				"title": "Periksa penugasan pembina",
+				"menu": "Beranda pembina",
+				"at": {
+					"pc": 0,
+					"hp": 0
+				},
+				"steps": [
+					"Masuk ke modul Pembina Ekskul. Periksa semester aktif, jumlah kegiatan binaan, dan anggota yang terdaftar."
+				]
+			},
+			{
+				"title": "Pilih kegiatan yang dibina",
+				"menu": "Daftar Ekstrakurikuler",
+				"at": {
+					"pc": 9,
+					"hp": 9
+				},
+				"steps": [
+					{
+						"pc": "Cocokkan nama kegiatan dan pembina. Klik Atur Peserta untuk memeriksa anggota sebelum mengisi nilai.",
+						"hp": "Cocokkan nama kegiatan dan pembina. Ketuk Atur Peserta untuk memeriksa anggota sebelum mengisi nilai."
+					}
+				]
+			},
+			{
+				"title": "Tambah atau keluarkan anggota",
+				"menu": "Atur Peserta",
+				"at": {
+					"pc": 16.8,
+					"hp": 16.6
+				},
+				"steps": [
+					"Pilih kelas dan cari nama murid. Gunakan tanda tambah pada daftar Belum Terdaftar untuk memasukkan anggota.",
+					"Jika salah memilih, gunakan tanda kurang pada daftar peserta. Periksa kembali nama dan kelas sebelum memilih Simpan Data."
+				]
+			},
+			{
+				"title": "Cocokkan jumlah peserta",
+				"menu": "Daftar Ekstrakurikuler",
+				"at": {
+					"pc": 34,
+					"hp": 33.8
+				},
+				"steps": [
+					"Cocokkan angka pada Atur Peserta dengan daftar anggota. Contoh ini memiliki lima peserta Fotografi. Pilih Isi Nilai.",
+					"Pastikan nama kegiatan sudah benar. Cari nama anggota untuk memastikan murid yang akan dinilai sudah terdaftar."
+				]
+			},
+			{
+				"title": "Isi predikat dan deskripsi",
+				"menu": "Nilai Ekstrakurikuler",
+				"at": {
+					"pc": 51,
+					"hp": 50.8
+				},
+				"steps": [
+					"Pilih Sangat baik, Baik, Cukup, atau Kurang sesuai hasil pengamatan. Tuliskan keterampilan yang benar-benar ditunjukkan murid.",
+					{
+						"pc": "Periksa predikat dan deskripsi setiap anggota. Klik Simpan Nilai dan tunggu konfirmasi.",
+						"hp": "Periksa predikat dan deskripsi setiap anggota. Ketuk Simpan Nilai dan tunggu konfirmasi."
+					}
+				]
+			},
+			{
+				"title": "Gunakan template Excel",
+				"menu": "Pusat Impor · Nilai Ekstrakurikuler",
+				"at": {
+					"pc": 67.8,
+					"hp": 67.4
+				},
+				"steps": [
+					"Bingung mengisi satu per satu? Di Pusat Impor, pilih Nilai Ekstrakurikuler. Pilih kegiatan binaan dan unduh template.",
+					"Isi predikat serta deskripsi di baris anggota yang tepat. Simpan berkas Excel, pilih berkas yang sudah diisi, lalu pilih Mulai Impor."
+				]
+			},
+			{
+				"title": "Cari anggota yang belum lengkap",
+				"menu": "AI Assist · Pemeriksaan",
+				"at": {
+					"pc": 86.8,
+					"hp": 86.4
+				},
+				"steps": [
+					"Buka AI Assist di halaman nilai ekskul. Pilih tindakan untuk memeriksa anggota yang belum lengkap. Di contoh ini ada dua anggota.",
+					"Lengkapi isian yang masih kosong. Simpan dan periksa kembali hasilnya sebelum memberi tahu wali kelas."
+				]
+			},
+			{
+				"title": "Cocokkan dengan rapor",
+				"menu": "Cetak · Hasil PDF",
+				"at": {
+					"pc": 103.6,
+					"hp": 103.2
+				},
+				"steps": [
+					"Minta wali kelas memeriksa bagian Ekstrakurikuler di PDF. Pastikan nama kegiatan, predikat, dan keterangan sesuai dengan catatan pembina."
+				]
+			}
+		]
+	},
+	"bantuan": {
+		"label": "Impor & AI Assist",
+		"title": "Impor Excel dan AI Assist",
+		"duration": {
+			"pc": 173.6,
+			"hp": 174.6
+		},
+		"chapters": [
+			{
+				"title": "Impor nilai dari Excel",
+				"menu": "Pusat Impor",
+				"at": {
+					"pc": 0,
+					"hp": 0
+				},
+				"steps": [
+					{
+						"pc": "Bingung mengisi nilai satu per satu? Buka Pusat Impor di sisi kiri, lalu pilih Penilaian Mapel.",
+						"hp": "Bingung mengisi nilai satu per satu? Buka Pusat Impor dari menu kiri atas, lalu pilih Penilaian Mapel."
+					},
+					"Pilih kelas dan mata pelajaran yang dituju. Pilih Unduh Template agar daftar murid dan susunan kolom sesuai."
+				]
+			},
+			{
+				"title": "Isi template nilai",
+				"menu": "Excel · Formatif dan Sumatif",
+				"at": {
+					"pc": 15.6,
+					"hp": 15.8
+				},
+				"steps": [
+					{
+						"pc": "Buka file unduhan di Excel. Pada baris pertama murid, contoh ini mengubah dua nilai TP menjadi 85 dan 88.",
+						"hp": "Buka file unduhan dengan aplikasi Excel di HP. Pada baris pertama murid, contoh ini mengubah dua nilai TP menjadi 85 dan 88."
+					},
+					"Isi Sumatif dan Sumatif Akhir sesuai hasil asesmen. Biarkan rumus NA dan Akhir menghitung otomatis. Simpan dalam format Excel."
+				]
+			},
+			{
+				"title": "Pilih berkas yang benar",
+				"menu": "Penilaian · Matriks",
+				"at": {
+					"pc": 36.8,
+					"hp": 37.6
+				},
+				"steps": [
+					{
+						"pc": "Kembali ke Matriks dengan kelas dan mapel yang sama. Klik Impor.",
+						"hp": "Kembali ke Matriks dengan kelas dan mapel yang sama. Ketuk Impor."
+					},
+					"Pilih berkas Excel yang tadi disimpan. Sel kosong akan mempertahankan nilai lama. Angka nol tetap dianggap nilai.",
+					"Periksa nama berkas. Di sini kita memakai Latihan.xlsx. Pilih Pratinjau nilai."
+				]
+			},
+			{
+				"title": "Bandingkan sebelum menyimpan",
+				"menu": "Pratinjau nilai",
+				"at": {
+					"pc": 58,
+					"hp": 58.4
+				},
+				"steps": [
+					"Periksa jumlah murid yang berubah dan baris yang dilewati. Nilai akhir contoh berubah dari 81 menjadi 83,6.",
+					{
+						"pc": "Klik nama murid untuk melihat perubahan tiap kolom. Pilih Kembali jika ada kesalahan. Jika sudah benar, pilih Simpan perubahan.",
+						"hp": "Ketuk nama murid untuk melihat perubahan tiap kolom. Pilih Kembali jika ada kesalahan. Jika sudah benar, pilih Simpan perubahan."
+					}
+				]
+			},
+			{
+				"title": "Periksa hasil impor",
+				"menu": "Riwayat Nilai",
+				"at": {
+					"pc": 76.8,
+					"hp": 77.2
+				},
+				"steps": [
+					"Tunggu sampai muncul tanda semua tersimpan. Buka Riwayat di atas matriks.",
+					"Pilih transaksi Impor Excel berdasarkan waktu penyimpanan. Periksa rincian perubahan sebelum melakukan pemulihan."
+				]
+			},
+			{
+				"title": "Buka AI Assist",
+				"menu": "Bantuan di setiap halaman",
+				"at": {
+					"pc": 90.4,
+					"hp": 90.8
+				},
+				"steps": [
+					{
+						"pc": "Klik AI Assist dengan ikon kilau di bagian atas halaman.",
+						"hp": "Ketuk ikon kilau biru di bagian atas layar, di sebelah kanan judul halaman."
+					},
+					"AI Assist membantu penggunaan e-Rapor. Pilih pertanyaan yang tersedia atau tulis pertanyaan sendiri tanpa menyertakan data pribadi."
+				]
+			},
+			{
+				"title": "Cari menu lintas modul",
+				"menu": "AI Assist · Jelajahi menu",
+				"at": {
+					"pc": 103,
+					"hp": 104.4
+				},
+				"steps": [
+					"Buka Jelajahi menu semua modul. Ketik “impor” dan pilih Pusat Impor. Hasil mengikuti hak akses akun Anda.",
+					{
+						"pc": "Di Pusat Impor, lihat pilihan di sebelah kiri. Jika pilihan yang dibutuhkan tidak ada, cek modul dan penugasan Anda.",
+						"hp": "Di Pusat Impor, ketuk daftar jenis data. Jika pilihan yang dibutuhkan tidak ada, cek modul dan penugasan Anda."
+					}
+				]
+			},
+			{
+				"title": "Tanyakan cara impor nilai",
+				"menu": "AI Assist · Tanya jawab",
+				"at": {
+					"pc": 120.2,
+					"hp": 121.4
+				},
+				"steps": [
+					{
+						"pc": "Ketik “Impor nilai di mana?” lalu klik tombol kirim. Jangan tulis nama murid, nilai, atau kata sandi.",
+						"hp": "Ketik “Impor nilai di mana?” lalu ketuk tombol kirim. Jangan tulis nama murid, nilai, atau kata sandi."
+					},
+					"Di akun contoh, AI belum aktif sehingga panduan bawaan menjawab. Pilih Buka Input Nilai Mapel untuk menuju halaman penilaian."
+				]
+			},
+			{
+				"title": "Temukan nilai yang masih kosong",
+				"menu": "AI Assist · Tindakan",
+				"at": {
+					"pc": 137.2,
+					"hp": 138.2
+				},
+				"steps": [
+					"Buka AI Assist dari halaman Penilaian. Pilih Cek dan isi nilai kosong. Daftar tindakan mengikuti halaman yang sedang dibuka.",
+					"Pilih kolom dan murid. Masukkan nilai sesuai bukti penilaian, lalu pilih Masukkan ke draf. Periksa lagi di matriks sebelum menyimpan."
+				]
+			},
+			{
+				"title": "Tinjau bobot bersama AI",
+				"menu": "Penilaian · Bobot lingkup",
+				"at": {
+					"pc": 154.6,
+					"hp": 155.6
+				},
+				"steps": [
+					"Untuk meninjau pembagian bobot, pilih Saran AI untuk bobot jika layanan AI sudah aktif. Anda juga bisa memilih Tinjau bobot lingkup.",
+					"Bandingkan bobot saat ini dan usulan. Contoh ini memakai Bagi rata. Terapkan hanya jika pembagian tersebut sesuai dengan rencana penilaian."
+				]
+			}
+		]
+	}
+}

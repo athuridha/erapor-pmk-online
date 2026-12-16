@@ -4,6 +4,7 @@
 	import { cookieNames, searchQueryMarker } from '$lib/utils';
 	import Icon from './icon.svelte';
 	import SemesterSwitcher from './semester-switcher.svelte';
+	import { guidePages } from '$lib/ai-guide';
 	import { appMenuItems, menuModulGuru, menuModulPembinaEskul, menuModulWaliKelas } from './menu';
 	import { tick } from 'svelte';
 
@@ -308,7 +309,7 @@
 		}
 	}
 
-	function isHiddenForUser(path?: string): boolean {
+	function isHiddenForUser(path?: string, modul = currentModul): boolean {
 		if (!path) return false;
 		const kelasOperis = isAdminUser(user ?? undefined);
 		if (path === '/dinas-luar' && user && kelasOperis) {
@@ -318,12 +319,12 @@
 			return !kelasOperis && user?.type !== 'wali_kelas' && !canAccessWaliKelas && !user?.pegawaiId;
 		}
 		if (!kelasOperis && path === '/nilai-ekstrakurikuler') return !isPembinaEkstrakurikuler;
-		if (!kelasOperis && path === '/ekstrakurikuler' && (currentModul !== 'wali_kelas' || isPembinaEkstrakurikuler)) {
+		if (!kelasOperis && path === '/ekstrakurikuler' && (modul !== 'wali_kelas' || isPembinaEkstrakurikuler)) {
 			return !isPembinaEkstrakurikuler;
 		}
 		if (
 			path === '/asesmen-kokurikuler' &&
-			(currentModul === 'guru' || currentModul === 'pembina_eskul')
+			(modul === 'guru' || modul === 'pembina_eskul')
 		) {
 			return !isPembinaKokurikuler;
 		}
@@ -333,7 +334,8 @@
 				: user.kelasId != null
 					? [user.kelasId]
 					: [];
-			if (!ownIds.includes(kelasAktif.id)) {
+			const switchingToOwnClass = modul === 'wali_kelas' && modul !== currentModul && canAccessWaliKelas;
+			if (!switchingToOwnClass && !ownIds.includes(kelasAktif.id)) {
 				const required = resolveRoutePermission(path);
 				if (required && WALI_KELAS_ONLY_PERMISSIONS.has(required)) {
 					return true;
@@ -345,13 +347,13 @@
 		return !isAuthorizedUser([required], user ?? undefined);
 	}
 
-	function filterMenuByUserType(items: MenuItem[]): MenuItem[] {
+	function filterMenuByUserType(items: MenuItem[], modul = currentModul): MenuItem[] {
 		return items
 			.map((item) => {
-				if (isHiddenForUser(item.path)) return null;
+				if (isHiddenForUser(item.path, modul)) return null;
 				if (item.subMenu) {
 					const subMenu = item.subMenu;
-					const filtered = filterMenuByUserType(subMenu);
+					const filtered = filterMenuByUserType(subMenu, modul);
 					if (filtered.length === 0 && !item.path) return null;
 					if (
 						filtered.length === subMenu.length &&
@@ -427,12 +429,30 @@
 		return appMenuItems;
 	});
 
+	// AI Assist should see the same menu even when the sidebar search is active.
+	export function agentMenu() {
+		const catalogs = {
+			admin: appMenuItems,
+			guru: menuModulGuru,
+			wali_kelas: menuModulWaliKelas,
+			pembina_eskul: menuModulPembinaEskul
+		};
+		const allowed = new Set([currentModul]);
+		if (currentModul !== 'pembina_eskul') {
+			for (const option of modulOptions) allowed.add(option.value);
+		}
+		return [...allowed].flatMap((moduleId) => {
+			const items = filterMenuByCondition(catalogs[moduleId], activeSemesterTipe);
+			return guidePages(filterMenuByUserType(items, moduleId)).map((item) => ({ ...item, moduleId }));
+		});
+	}
+
+	function guideMenu() {
+		return filterMenuByUserType(filterMenuByCondition(baseMenuItems, activeSemesterTipe));
+	}
+
 	let menuItems = $derived(
-		filterMenuByUserType(
-			search
-				? filterMenu(baseMenuItems, search)
-				: filterMenuByCondition(baseMenuItems, activeSemesterTipe)
-		)
+		search ? filterMenuByUserType(filterMenu(baseMenuItems, search)) : guideMenu()
 	);
 
 	type RailSearchEntry = {
